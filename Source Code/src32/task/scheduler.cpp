@@ -17,6 +17,9 @@ namespace task {
     phys_t kernelDirectory;
     PageWatermark observedWatermark, observedLowWatermark, observedHighWatermark;
     bool reclaimPending;
+    bool urgentReclaim;
+    bool lowReclaimPending, highReclaimPending, lowTerminate;
+    u32 poolRequests;
     enum class MigrationState : u8 { Idle, Scanning, Exhausted, DestinationFailed };
     MigrationState migrationState;
     struct MigrationCursor { u32 slot, pid, page; };
@@ -32,8 +35,8 @@ namespace task {
       }
     }
 
-    void observePoolWatermark(const char* pool, PagePoolStats stats, PageWatermark& observed) {
-      if (stats.watermark == observed) { return; }
+    bool observePoolWatermark(const char* pool, PagePoolStats stats, PageWatermark& observed) {
+      if (stats.watermark == observed) { return false; }
       pr_debug("MEM watermark ");
       pr_debug(pool);
       pr_debug(" from=");
@@ -44,6 +47,7 @@ namespace task {
       pr_debug_hex(stats.free);
       pr_debug("\n");
       observed = stats.watermark;
+      return true;
     }
 
     void observeWatermark() {
@@ -59,8 +63,15 @@ namespace task {
         observedWatermark = watermark;
         reclaimPending = watermark != PageWatermark::Normal;
       }
-      observePoolWatermark("low", page_pool_low(), observedLowWatermark);
-      observePoolWatermark("high", page_pool_high(), observedHighWatermark);
+      if (observePoolWatermark("low", page_pool_low(), observedLowWatermark)) {
+        lowReclaimPending = observedLowWatermark != PageWatermark::Normal;
+        lowTerminate = false;
+        ++poolRequests;
+      }
+      if (observePoolWatermark("high", page_pool_high(), observedHighWatermark)) {
+        highReclaimPending = observedHighWatermark != PageWatermark::Normal;
+        ++poolRequests;
+      }
     }
 
     bool migrationAllowed() {
@@ -71,7 +82,7 @@ namespace task {
     // Every visit resolves the current PID and VMA; no pointers survive a step.
     UserMigrationResult visitMigrationCandidate() {
       auto& cursor = migrationCursor;
-      const Process& p = processes[cursor.slot];
+      Process& p = processes[cursor.slot];
       if (cursor.pid != p.pid) {
         cursor.pid = p.pid;
         cursor.page = USER_DYNAMIC_BASE / PAGE_SIZE;
@@ -93,6 +104,11 @@ namespace task {
             cursor.page = next < end ? next : end;
           } else {
             ++cursor.page;
+          }
+          if (result == UserMigrationResult::Moved) {
+            if (!p.lowUserPages) { panic("Migrated low user page count", p.pid, va); }
+            --p.lowUserPages;
+            ++p.reclaimVersion;
           }
           return result;
         }
@@ -135,6 +151,41 @@ namespace task {
       if (copies) { observeWatermark(); }
     }
 
+    bool reclaimGlobal() {
+      reclaimPending = urgentReclaim = false;
+      if (observedWatermark == PageWatermark::Normal) { return false; }
+      auto progress = purgeOneRegion(ReclaimScope::Global);
+      if (progress == ReclaimProgress::Exhausted && observedWatermark == PageWatermark::Critical) {
+        progress = reclaimLowest(ReclaimScope::Global);
+        if (progress == ReclaimProgress::Exhausted) { pr_debug("MEM reclaim no eligible process\n"); }
+      }
+      reclaimPending = progress == ReclaimProgress::Released;
+      return reclaimPending;
+    }
+
+    void reclaimForPressure() {
+      // A deferred global allocation failure has only the existing one retry.
+      if (urgentReclaim && reclaimGlobal()) { return; }
+      if (migrationState == MigrationState::Scanning) { return; }
+      if (lowReclaimPending) {
+        if (!lowTerminate) {
+          if (purgeOneRegion(ReclaimScope::Low, poolRequests) != ReclaimProgress::Exhausted) { return; }
+          lowTerminate = observedLowWatermark == PageWatermark::Critical;
+          if (lowTerminate) { return; } // Begin the next scan with a fresh round's budget.
+        } else {
+          const auto progress = reclaimLowest(ReclaimScope::Low);
+          lowTerminate = false;
+          if (progress == ReclaimProgress::Released) { return; }
+          pr_debug("MEM low pool no eligible process\n");
+        }
+        lowReclaimPending = false;
+      }
+      if (reclaimPending && reclaimGlobal()) { return; }
+      if (highReclaimPending) {
+        highReclaimPending = purgeOneRegion(ReclaimScope::High, poolRequests) != ReclaimProgress::Exhausted;
+      }
+    }
+
     void containFault(u32 vector) {
       process_faults++;
       current->retire(PROCESS_FAULTED, -(int)vector, vector);
@@ -156,6 +207,7 @@ namespace task {
     bool retryAnonFault(Thread& thread) {
       const u32 page = thread.anonFaultPage;
       thread.anonFaultPage = 0;
+      if (page_watermark_low() == PageWatermark::Critical) { requestPoolReclaim(); }
       u32* pd = current->pd;
       const bool write = (thread.saved.frame.error & 2u) != 0;
       if (anonPage(pd, page, 0, write) == UserPageStatus::Ok) {
@@ -171,9 +223,23 @@ namespace task {
     }
   }
 
-  void requestReclaim() { reclaimPending = true; }
+  void requestReclaim(bool urgent) {
+    reclaimPending = true;
+    urgentReclaim = urgentReclaim || urgent;
+  }
+  void requestPoolReclaim() {
+    const bool low = page_watermark_low() != PageWatermark::Normal;
+    const bool high = page_watermark_high() != PageWatermark::Normal;
+    if (low) {
+      lowReclaimPending = true;
+      lowTerminate = false;
+    }
+    if (high) { highReclaimPending = true; }
+    if (low || high) { ++poolRequests; }
+  }
   bool hasWork(u32 now) {
-    return reclaimPending || migrationState == MigrationState::Scanning || queuedWork(now);
+    return reclaimPending || lowReclaimPending || highReclaimPending ||
+           migrationState == MigrationState::Scanning || queuedWork(now);
   }
 
   void initScheduler() {
@@ -275,19 +341,11 @@ namespace task {
     task_schedule_stats.passes++;
     reapAndExpireRuns();
     observeWatermark();
-    if (reclaimPending) {
-      reclaimPending = false;
-      const auto watermark = page_watermark();
-      if (watermark != PageWatermark::Normal) {
-        reclaimPending = purgeOneRegion();
-        if (!reclaimPending && watermark == PageWatermark::Critical) {
-          reclaimPending = reclaimLowest();
-          if (!reclaimPending) { pr_debug("MEM reclaim no eligible process\n"); }
-        }
-      }
+    migrateLowPages();
+    if (reclaimPending || lowReclaimPending || highReclaimPending) {
+      reclaimForPressure();
       observeWatermark();
     }
-    migrateLowPages();
     const u32 budget = readyCount();
     StepResult result = StepResult::NoDispatch;
     u32 attempts = 0;

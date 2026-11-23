@@ -301,6 +301,13 @@ function victims(log) {
             pages:Number(pages), pass:Number(pass), before:Number(before), after:Number(after), ...releasedPools(...pools)}));
 }
 
+function reclaimedPeers(log) {
+    const fields = /MEM reclaim peer pid=(0x[\da-f]+) group=(0x[\da-f]+) pass=(0x[\da-f]+)/i.source;
+    return [...log.matchAll(new RegExp(fields + releaseFields, 'gi'))]
+        .map(([, pid, group, pass, ...pools]) => ({pid:Number(pid), group:Number(group), pass:Number(pass),
+            ...releasedPools(...pools)}));
+}
+
 function purges(log) {
     const fields = /MEM purge pid=(0x[\da-f]+) base=(0x[\da-f]+) pages=(0x[\da-f]+) pass=(0x[\da-f]+)/i.source;
     return [...log.matchAll(new RegExp(fields + releaseFields, 'gi'))]
@@ -505,6 +512,11 @@ async function reclaimContracts(source) {
                 assert.equal(reaped[0].before, available);
                 assert(reaped[0].after > available && reaped[0].after < unrelatedFree,
                     'the primary releases first and its peer releases in the next pass');
+                const [peer, extraPeer] = reclaimedPeers(guestLog().slice(offset));
+                assert(!extraPeer && peer);
+                assert.deepEqual([peer.pid, peer.group, peer.pass], [parent, parent, reaped[0].pass + 1]);
+                assert(peer.low >= 9 && peer.high >= 1);
+                assert.equal(peer.low + peer.high, unrelatedFree - reaped[0].after);
                 assert.deepEqual(await processes(), new Map([[unrelated, 2]]));
             } finally { await cleanup(); }
 
@@ -576,7 +588,8 @@ async function purgeableContracts(source) {
                 const offset = guestLog().length;
                 await override(before + 1, before + 1, 2);
                 await until(() => purges(guestLog().slice(offset)).length > 0);
-                assert.deepEqual(purges(guestLog().slice(offset)).map(item => [item.pid, item.pages, item.low, item.high]), [[higher, 2, 1, 2]]);
+                assert.deepEqual(purges(guestLog().slice(offset)).map(item => [item.pid, item.pages, item.low, item.high]),
+                    [[higher, 2, 0, 2]], 'the startup stack keeps the shared page table resident');
                 assert.deepEqual(victims(guestLog().slice(offset)), []);
                 assert.deepEqual(await processes(), new Map([[lower, 4], [higher, 0], [ordinary, 16]]));
             } finally { await cleanup(); }
@@ -740,7 +753,7 @@ async function verifyPoolRecovery(context, tools, failDestination) {
         });
         return migrated;
     }
-    const holder = failDestination ? await launch('hold-small', 'RECLAIM HOLD READY') : null;
+    const holder = failDestination ? await launch('pool-release', 'RECLAIM HOLD READY') : null;
     const beforeMigration = await pools();
     const [low, high] = beforeMigration;
     const lowLimit = failDestination ? residentPools[0].free + 32 : low.free + lowPages.length;
@@ -819,7 +832,8 @@ async function poolContracts(source) {
         const {check, command, until, guestLog} = context;
         const tools = poolTools(context);
         const {pools, setPools, launch, reset, cleanup, signal, processes} = tools;
-        await check('memory.pools.independent-watermarks', ['pool thresholds, independent transitions and atomic overrides'], async () => {
+        await check('memory.pools.independent-watermarks', ['pool thresholds, independent transitions and atomic overrides',
+            'low-first pool discard, physical victim yield and high-only unlock rearm'], async () => {
             const original = await pools();
             assert.deepEqual(poolStats(await command('free')), original);
             const [low, high] = original.map(pool => pool.free);
@@ -844,6 +858,47 @@ async function poolContracts(source) {
                 await reset();
                 assert.deepEqual(await pools(), original);
                 assert.doesNotMatch(log(), /MEM watermark from=|MEM reclaim|MEM purge/);
+            } finally { await cleanup(); }
+
+            const reclaimOffset = guestLog().length;
+            const reclaimLog = () => guestLog().slice(reclaimOffset);
+            try {
+                const large = await launch('hold-large', 'RECLAIM HOLD READY');
+                const lowOwner = await launch('pool-hold-low', 'RECLAIM HOLD READY');
+                const cache = await launch('pool-cache', 'POOL CACHE READY');
+                const [beforeLow, beforeHigh] = await pools();
+                const critical = beforeLow.free + 2;
+                await setPools(critical, critical, beforeHigh.free + 1, beforeHigh.free + 128, '2 2');
+                await until(() => victims(reclaimLog()).length === 1 && purges(reclaimLog()).length === 2);
+                const [isolated, shared] = purges(reclaimLog());
+                const [victim] = victims(reclaimLog());
+                assert.deepEqual([isolated.pid, isolated.pages, isolated.low, isolated.high], [cache, 1, 1, 1]);
+                assert.deepEqual([victim.pid, victim.pages], [lowOwner, 2], 'same score favors low yield over more anonymous pages');
+                assert(victim.low >= 1 + 9 + 2, 'directory, stack including guard, and low data are returned');
+                assert.equal(victim.low + victim.high, victim.after - victim.before);
+                assert.deepEqual([shared.pid, shared.pages, shared.low, shared.high], [cache, 2, 0, 2]);
+                assert(isolated.pass < victim.pass && victim.pass < shared.pass, 'one direct release per pass, low before high');
+                assert.deepEqual(await processes(), new Map([[large, 16], [cache, 1]]));
+                assert.doesNotMatch(reclaimLog(), /MEM watermark from=/i);
+                const [afterLow, afterHigh] = await pools();
+                assert.equal(afterLow.free - beforeLow.free, victim.low + isolated.low + shared.low);
+                assert.equal(afterHigh.free - beforeHigh.free, victim.high + isolated.high + shared.high);
+            } finally { await cleanup(); }
+
+            const unlockOffset = guestLog().length;
+            const unlockLog = () => guestLog().slice(unlockOffset);
+            try {
+                const cache = await launch('pool-cache-unlock', 'POOL CACHE LOCKED');
+                const [beforeLow, beforeHigh] = await pools();
+                await setPools(0, 0, beforeHigh.free + 8, beforeHigh.free + 8, '0 2');
+                await until(() => unlockLog().includes('POOL CACHE UNLOCK PASS'));
+                assert.deepEqual(purges(unlockLog()).map(item => [item.pid, item.pages, item.low, item.high]),
+                    [[cache, 1, 0, 1]], 'the startup stack keeps this page table resident');
+                assert.deepEqual(victims(unlockLog()), [], 'high Critical cannot terminate a process');
+                assert.deepEqual(await pools(), [beforeLow,
+                    {...beforeHigh, free:beforeHigh.free + 1, watermark:'Critical'}]);
+                assert.deepEqual(await processes(), new Map([[cache, 0]]));
+                assert.doesNotMatch(unlockLog(), /MEM watermark from=/i);
             } finally { await cleanup(); }
         });
 
@@ -872,15 +927,14 @@ async function poolContracts(source) {
         });
 
         await check('memory.pools.global-admission', ['anonymous reservation admission follows the global watermark'], async () => {
-            const [low] = await pools();
             const offset = guestLog().length;
             const log = () => guestLog().slice(offset);
             try {
-                // Leave enough of a gap that process startup keeps the simulated low pressure.
-                await setPools(low.free + 1, low.free + 1, 0, 0, '2 0');
                 const pid = await launch('low', 'RECLAIM LOW READY');
+                const [low] = await pools();
+                await setPools(low.free, low.free, 0, 0, '1 0');
+                await until(() => /MEM watermark low from=0x00000000 to=0x00000001/i.test(log()));
                 assert.deepEqual(await processes(), new Map([[pid, 0]]), 'strict process can reserve without populating');
-                assert.match(log(), /MEM watermark low from=0x00000000 to=0x00000002/i);
                 assert.doesNotMatch(log(), /MEM watermark from=/);
                 await signal();
                 await until(() => log().includes('RECLAIM LOW PASS'));
@@ -922,6 +976,20 @@ async function poolContracts(source) {
                 assert.deepEqual(await pools(), [{...before, free:before.free - 1}, emptyHigh]);
             } finally { await cleanup(); }
             assert.deepEqual(await pools(), original);
+
+            const reclaimOffset = guestLog().length;
+            const log = () => guestLog().slice(reclaimOffset);
+            try {
+                const pid = await launch('hold-small', 'RECLAIM HOLD READY');
+                const [low] = await pools();
+                await setPools(low.free + 1, low.free + 1, 1, 1, '2 0');
+                await until(() => victims(log()).length === 1);
+                const [victim] = victims(log());
+                assert.equal(victim.pid, pid);
+                assert(victim.low >= 1 + 9 + 2);
+                assert.equal(victim.high, 0);
+                assert.deepEqual(await pools(), original);
+            } finally { await cleanup(); }
         });
     });
 }

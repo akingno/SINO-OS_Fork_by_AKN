@@ -513,6 +513,29 @@ int main() {
   if (streq(mode, "pool-populate") || streq(mode, "pool-denied")) {
     return poolPopulate(streq(mode, "pool-denied"));
   }
+  if (streq(mode, "pool-cache")) {
+    constexpr u32 SparsePages = 1025;
+    volatile u8* shared = reserve(2);
+    volatile u8* neighbor = reserve(1);
+    volatile u8* isolated = reserve(SparsePages);
+    shared[0] = shared[PageBytes] = neighbor[0] = isolated[(SparsePages - 1) * PageBytes] = 1;
+    require(AnonSetPurgeable((void*)shared, true) == S_OK &&
+            AnonSetPurgeable((void*)isolated, true) == S_OK, "mark pool caches");
+    Log("POOL CACHE READY\n");
+    hold();
+  }
+  if (streq(mode, "pool-cache-unlock")) {
+    volatile u8* page = reserve(1);
+    *page = 1;
+    void* base = (void*)page;
+    require(AnonSetPurgeable(base, true) == S_OK && AnonLock(base) == S_OK, "lock pool cache");
+    Log("POOL CACHE LOCKED\n");
+    Yield(100);
+    require(AnonQuery(base) == S_OK && *page == 1 && AnonUnlock(base) == S_OK, "unlock intact pool cache");
+    waitForDiscard(base);
+    Log("POOL CACHE UNLOCK PASS\n");
+    hold();
+  }
   if (streq(mode, "pool-recovery") || streq(mode, "pool-recovery-fail")) {
     const bool readOnly = streq(mode, "pool-recovery-fail");
     // Cross an absent PDE, then leave more than a round's PTE budget before the low page.
@@ -621,7 +644,7 @@ int main() {
   }
 
   u32 pages = 0;
-  if (streq(mode, "hold-small")) { pages = 2; }
+  if (streq(mode, "hold-small") || streq(mode, "pool-release") || streq(mode, "pool-hold-low")) { pages = 2; }
   if (streq(mode, "hold-large")) { pages = 16; }
   if (streq(mode, "protect")) { pages = 24; }
   require(pages > 0, "unknown reclaim probe mode");

@@ -20,6 +20,7 @@ public:
   void release();
   u32 bottom() const;
   u32 top() const;
+  u32 pageCount() const { return allocationPages; }
   static void selfTest();
 
 private:

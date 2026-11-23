@@ -97,9 +97,15 @@ struct Process {
   u32 boot_directory;
   u32 desktop_owner;
   u32 pages_used;
+  u32 lowUserPages;
+  u32 reclaimVersion;
   mm::VmaNode* vma_root;
   i16 reclaim_priority;
   u16 anonFragments;
+  bool reclaimPeer;
+#ifdef SINO_SHELL_BRIDGE
+  bool poolProbeProtected;
+#endif
   u32 anonIds[ANON_MAX_REGIONS / AnonIdWordBits];
   QueueLink<Process> reapLink;
   TimerNode timer;
@@ -112,9 +118,12 @@ extern Process processes[MaxProcesses];
 extern Process* current;
 extern int currentThread;
 void reapAndExpireRuns();
-bool reclaimLowest();
-bool purgeOneRegion();
-void requestReclaim();
+enum class ReclaimScope : u8 { Global, Low, High };
+enum class ReclaimProgress : u8 { Exhausted, ScanPending, Released };
+ReclaimProgress reclaimLowest(ReclaimScope scope);
+ReclaimProgress purgeOneRegion(ReclaimScope scope, u32 request = 0);
+void requestReclaim(bool urgent = false);
+void requestPoolReclaim();
 void initScheduler();
 void waitSelfTest();
 void enqueueReady(Thread& thread);

@@ -318,6 +318,34 @@ static u32 user_table_range_end(u32 base, u32 end) {
   return boundary < end ? boundary : end;
 }
 
+static void count_user_page(PagingReleasePages& pages, phys_t page) {
+  if (mm::isLowUserPage(page)) { ++pages.low; }
+  else { ++pages.high; }
+}
+
+PagingReleasePages paging_user_release_pages(const u32* pd, u32 start, u32 end) {
+  if (start >= end || end > USER_END || !page_aligned(start | end) ||
+      end != user_table_range_end(start, end)) {
+    panic("Invalid release estimate span", start, end);
+  }
+  const u32* table = user_table(pd, start);
+  if (!table) { return {}; }
+  PagingReleasePages pages{};
+  const u32 first = pte_index(start), last = first + (end - start) / PAGE_SIZE;
+  bool keptMapping = false;
+  for (u32 i = 0; i < TABLE_ENTRIES; ++i) {
+    const u32 entry = table[i];
+    if (!(entry & PAGE_PRESENT)) { continue; }
+    if (i < first || i >= last) {
+      keptMapping = true;
+    } else {
+      count_user_page(pages, entry_address(entry));
+    }
+  }
+  if (!keptMapping && pages.total()) { ++pages.low; }
+  return pages;
+}
+
 UserMigrationResult paging_user_migrate_low(const u32* pd, u32 va) {
   constexpr u32 Global = 1u << 8;
   if (!pd || !page_aligned(va) || paging_is_active(pd)) { return UserMigrationResult::Skipped; }
@@ -351,27 +379,27 @@ UserMigrationResult paging_user_migrate_low(const u32* pd, u32 va) {
   return UserMigrationResult::Moved;
 }
 
-u32 paging_user_unmap(u32* pd, u32 base, u32 end) {
+PagingReleasePages paging_user_unmap(u32* pd, u32 base, u32 end) {
   if (!pd || base < USER_BASE || end > USER_END || base > end || !page_aligned(base | end)) {
     panic("Invalid user unmap range", base, end);
   }
   const bool active = paging_is_active(pd);
-  u32 freed = 0;
+  PagingReleasePages freed{};
   for (u32 start = base, stop; start < end; start = stop) {
     stop = user_table_range_end(start, end);
     u32* table = user_table(pd, start);
     if (!table) { continue; }
-    const u32 before = freed;
+    const u32 before = freed.total();
     for (u32 va = start; va < stop; va += PAGE_SIZE) {
       u32& entry = table[pte_index(va)];
       if (!(entry & PAGE_PRESENT)) { continue; }
       const phys_t page = entry_address(entry);
       entry = 0;
       if (active) { invlpg(va); }
+      count_user_page(freed, page);
       page_free(page);
-      ++freed;
     }
-    if (freed == before) { continue; }
+    if (freed.total() == before) { continue; }
     u32 index = 0;
     while (index < TABLE_ENTRIES && !(table[index] & PAGE_PRESENT)) { ++index; }
     if (index == TABLE_ENTRIES) {
@@ -382,6 +410,14 @@ u32 paging_user_unmap(u32* pd, u32 base, u32 end) {
     }
   }
   return freed;
+}
+
+u32 paging_user_table_count(const u32* pd) {
+  u32 count = 0;
+  for (u32 slot = USER_FIRST_PDE; slot < USER_END_PDE; ++slot) {
+    if ((pd[slot] & USER_FLAGS) == USER_FLAGS) { ++count; }
+  }
+  return count;
 }
 
 // 查询某个用户虚拟地址实际生效的分页权限标志
@@ -427,11 +463,11 @@ u32 paging_user_count(const u32* pd, u32 base, u32 end) {
 
 // 彻底销毁一个用户进程的分页结构，同时释放仍由这些映射拥有的数据物理页。
 // TODO: 如果引入COW,这里逻辑就要改
-u32 paging_user_destroy(u32* pd) {
+PagingReleasePages paging_user_destroy(u32* pd) {
   if (paging_is_active(pd)){
     panic("paging_user_destroy: Destroying active user page directory", virt_to_phys(pd), 0);
   }
-  u32 freed = 0;
+  PagingReleasePages freed{};
   for (u32 pde = USER_FIRST_PDE; pde < USER_END_PDE; pde++) {
     u32* pt = user_table(pd, pde * TABLE_BYTES);
     if (!pt) {
@@ -440,8 +476,9 @@ u32 paging_user_destroy(u32* pd) {
     pd[pde] = 0;
     for (u32 i = 0; i < TABLE_ENTRIES; i++) {
       if (pt[i] & PAGE_PRESENT) {
-        page_free(entry_address(pt[i]));
-        freed++;
+        const phys_t page = entry_address(pt[i]);
+        count_user_page(freed, page);
+        page_free(page);
       }
     }
     kpage_free(pt);

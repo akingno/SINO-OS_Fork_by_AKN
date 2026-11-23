@@ -133,9 +133,9 @@ namespace task {
 #ifdef SINO_SHELL_BRIDGE
       mmtest::clear(p->pd);
 #endif
-      u32 destroyed = paging_user_destroy(p->pd);
-      if (p->pages_used > destroyed) {
-        panic("release: pages_used exceeds destroyed pages", p->pages_used, destroyed);
+      const auto destroyed = paging_user_destroy(p->pd);
+      if (p->pages_used > destroyed.total() || p->lowUserPages != destroyed.low) {
+        panic("release: user page count", p->lowUserPages, destroyed.low);
       }
     }
     p->kernelStack.release();
@@ -186,6 +186,8 @@ namespace task {
     }
     const auto mapped = paging_user_map(p->pd, va, page, write);
     if (mapped == UserMapResult::Ok) {
+      if (page < direct_map_end) { ++p->lowUserPages; }
+      ++p->reclaimVersion;
       return {page, UserPageStatus::Ok};
     }
     page_free(page);
@@ -195,6 +197,16 @@ namespace task {
   using mm::VmaNode;
   using mm::VmaType;
 
+  static u32 unmap_user_pages(Process* p, u32 base, u32 end) {
+    const auto freed = paging_user_unmap(p->pd, base, end);
+    if (freed.low > p->lowUserPages) {
+      panic("Low user page count", freed.low, p->lowUserPages);
+    }
+    p->lowUserPages -= freed.low;
+    if (freed.total()) { ++p->reclaimVersion; }
+    return freed.total();
+  }
+
   static VmaNode* anon_region(Process* p, u32 base) {
     if (!base || !page_aligned(base)) { return nullptr; }
     VmaNode* region = mm::vma_find_exact(p->vma_root, base / PAGE_SIZE);
@@ -202,7 +214,7 @@ namespace task {
   }
   static u32 free_anon_pages(Process* p, VmaNode& region) {
     const u32 base = region.startPage * PAGE_SIZE;
-    const u32 freed = paging_user_unmap(p->pd, base, base + region.pageCount * PAGE_SIZE);
+    const u32 freed = unmap_user_pages(p, base, base + region.pageCount * PAGE_SIZE);
     if (freed != region.resident || freed > p->pages_used) {
       panic("Anonymous resident page count", freed, region.resident);
     }
@@ -215,7 +227,10 @@ namespace task {
            !region.lock_count && region.resident;
   }
   static void schedule_purge(const VmaNode& region) {
-    if (can_purge(region) && page_watermark() != PageWatermark::Normal) { requestReclaim(); }
+    if (can_purge(region)) {
+      requestPoolReclaim();
+      if (page_watermark() != PageWatermark::Normal) { requestReclaim(); }
+    }
   }
   static u32 find_anon_id(const Process* p) {
     for (u32 word = 0; word < ANON_MAX_REGIONS / AnonIdWordBits; ++word) {
@@ -386,6 +401,7 @@ namespace task {
     VmaNode* head = anon_region(p, base);
     if (!head) { return S_INVALID; }
     const u8 id = head->allocId;
+    u32 released = 0;
     for (auto* n = head; n; n = mm::vma_next(n)) {
       if (belongs(n, id) && n->lock_count) { return S_BUSY; }
     }
@@ -393,13 +409,14 @@ namespace task {
       auto* next = mm::vma_next(n);
       if (belongs(n, id)) {
         if (!mm::vma_remove(p->vma_root, n)) { panic("Anonymous VMA ownership", p->pid, base); }
-        free_anon_pages(p, *n);
+        released += free_anon_pages(p, *n);
         --p->anonFragments;
         kfree(n);
       }
       n = next;
     }
     p->anonIds[id / AnonIdWordBits] &= ~(1u << (id % AnonIdWordBits));
+    if (released) { requestPoolReclaim(); }
     return S_OK;
   }
 
@@ -455,11 +472,14 @@ namespace task {
     for (unsigned i = 0; i < inputs; ++i) {
       if (!mm::vma_remove(p->vma_root, nodes[i])) { panic("Unmap range detach", p->pid, base); }
     }
-    const u32 freed = paging_user_unmap(p->pd, base, base + bytes);
+    const u32 freed = unmap_user_pages(p, base, base + bytes);
     if (freed != resident[1] || freed > p->pages_used) {
       panic("Unmap range resident", freed, resident[1]);
     }
     p->pages_used -= freed;
+    if (freed) {
+      requestPoolReclaim();
+    }
     unsigned slot = 0;
     if (keepFront) {
       auto* n = nodes[slot];
@@ -490,6 +510,7 @@ namespace task {
     switch (operation) {
       case AnonPurgeableOp::Clear:
         if (region->lock_count) { return S_BUSY; }
+        if (region->hasFlag(VmaNode::Flag::Purgeable)) { ++p->reclaimVersion; }
         region->setFlag(VmaNode::Flag::Purgeable, false);
         return S_OK;
       case AnonPurgeableOp::Mark:
@@ -502,8 +523,11 @@ namespace task {
           // A locked owner may acknowledge that it rebuilt the contents.
           region->setFlag(VmaNode::Flag::Purged, false);
         }
-        region->setFlag(VmaNode::Flag::Purgeable, true);
-        schedule_purge(*region);
+        if (!region->hasFlag(VmaNode::Flag::Purgeable)) {
+          region->setFlag(VmaNode::Flag::Purgeable, true);
+          ++p->reclaimVersion;
+          schedule_purge(*region);
+        }
         return S_OK;
       case AnonPurgeableOp::Query:
         return region->hasFlag(VmaNode::Flag::Purged) ? S_CHANGED : S_OK;
@@ -516,11 +540,15 @@ namespace task {
     if (!region || !region->hasFlag(VmaNode::Flag::Purgeable)) { return S_INVALID; }
     if (lock) {
       if (region->lock_count == 0xffffu) { return S_LIMIT; }
+      if (!region->lock_count) { ++p->reclaimVersion; }
       ++region->lock_count;
     } else {
       if (!region->lock_count) { return S_INVALID; }
       --region->lock_count;
-      schedule_purge(*region);
+      if (!region->lock_count) {
+        ++p->reclaimVersion;
+        schedule_purge(*region);
+      }
     }
     return S_OK;
   }
@@ -553,13 +581,14 @@ namespace task {
       }
       current->pages_used++;
       region->resident++;
+      if (can_purge(*region)) { requestPoolReclaim(); }
       const auto watermark = page_watermark();
       if (watermark == PageWatermark::Critical ||
           (watermark == PageWatermark::Low && can_purge(*region))) {
         requestReclaim();
       }
     } else if (status == UserPageStatus::DataNoMemory && page_watermark() == PageWatermark::Critical) {
-      requestReclaim();
+      requestReclaim(true);
       return UserPageStatus::ReclaimDataNoMemory;
     }
     return status;
@@ -593,7 +622,7 @@ namespace task {
   }
   static void release_user_stack(Process* p, u32 top) {
     const u32 start = top - UserStackBytes;
-    if (paging_user_unmap(p->pd, start, top) != UserStackBytes / PAGE_SIZE) {
+    if (unmap_user_pages(p, start, top) != UserStackBytes / PAGE_SIZE) {
       panic("User stack backing", p->pid, top);
     }
     remove_stack_vma(p, start, VmaType::Stack);
@@ -612,7 +641,7 @@ namespace task {
     for (u32 va = start; va < top; va += PAGE_SIZE) {
       const auto allocation = alloc_user_page(p, va, 1);
       if (!allocation.page) {
-        paging_user_unmap(p->pd, start, va);
+        unmap_user_pages(p, start, va);
         remove_stack_vma(p, start, VmaType::Stack);
         remove_stack_vma(p, guard, VmaType::Guard);
         return allocation.status == UserPageStatus::Invalid ? S_INVALID : S_NOMEM;
@@ -652,7 +681,7 @@ namespace task {
     if (!alloc_user_page(p, high, 0).page) {
       return S_NOMEM;
     }
-    paging_user_unmap(p->pd, high, high + PAGE_SIZE);
+    unmap_user_pages(p, high, high + PAGE_SIZE);
     if (free_pages != before) {
       return S_INVALID;
     }
@@ -863,9 +892,13 @@ namespace task {
         n == vfs_lookup("/boot/reclaim.snx")) {
       const bool copy = streq(probe_mode, "copy");
       const bool repeat = streq(probe_mode, "fault");
-      if (copy || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read")) {
+      if (copy || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read") ||
+          streq(probe_mode, "pool-recovery") || streq(probe_mode, "pool-recovery-fail") ||
+          streq(probe_mode, "pool-release")) {
         p->reclaim_priority = (i16)ReclaimClass::Service;
       }
+      // These probes use global admission as a barrier while exercising pool allocation.
+      p->poolProbeProtected = streq(probe_mode, "pool-populate") || streq(probe_mode, "pool-denied");
       if (copy || repeat || streq(probe_mode, "retry") || streq(probe_mode, "mp-retry-read") || streq(probe_mode, "mp-retry-write")) {
         mmtest::arm(p->pd, mmtest::Stage::ReclaimData, 0, repeat);
       } else if (streq(probe_mode, "e1-oom")) {
@@ -885,6 +918,8 @@ namespace task {
         pr_debug(" stack_top=");
         pr_debug_hex(p->kernelStack.top());
         pr_debug("\n");
+      } else if (streq(probe_mode, "pool-hold-low")) {
+        mmtest::arm(p->pd, mmtest::Stage::HighFallback, 0, false, mmtest::Stage::HighFallback);
       }
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/poltest.snx") &&
@@ -947,6 +982,9 @@ namespace task {
     p->policy = policy;
     p->input_frontend = p->workspace_frontend = console;
     p->state = 1;
+    if (p->reclaim_priority >= 0 && page_watermark_low() == PageWatermark::Critical) {
+      requestPoolReclaim();
+    }
     p->caps = caps & 7; /* Boot utilities have no write, network or management
     grant, regardless of launcher. */
     u32 j = 0;
@@ -1296,6 +1334,7 @@ namespace task {
                                           : ReclaimClass::InteractiveBackground);
     if (p->reclaim_priority != priority) {
       p->reclaim_priority = priority;
+      requestPoolReclaim();
       pr_debug("PROCESS foreground ");
       pr_debug(p->name);
       pr_debug(" pid=");
@@ -1712,7 +1751,10 @@ namespace task {
         if ((i32)b < current->reclaim_priority) {
           return S_DENIED;
         }
-        current->reclaim_priority = (i16)b;
+        if (current->reclaim_priority != (i16)b) {
+          current->reclaim_priority = (i16)b;
+          requestPoolReclaim();
+        }
         return S_OK;
       }
       return S_INVALID;
@@ -2454,16 +2496,6 @@ namespace task {
     return p && p->state == 1;
   }
 
-  static void reapProcesses() {
-    while (Process* p = takeReap()) {
-      release(p);
-    }
-  }
-  void reapAndExpireRuns() {
-    expireTimers(ticks);
-    reapProcesses();
-  }
-
   static void logPoolRelease(u32 lowBefore, u32 highBefore) {
     pr_debug(" low_before=");
     pr_debug_hex(lowBefore);
@@ -2476,36 +2508,24 @@ namespace task {
     pr_debug("\n");
   }
 
-  bool purgeOneRegion() {
-    Process* owner = nullptr;
-    VmaNode* victim = nullptr;
-    for (auto& p : processes) {
-      if (p.state != 1 || !p.pd || (owner && p.reclaim_priority < owner->reclaim_priority)) {
+  void reapAndExpireRuns() {
+    expireTimers(ticks);
+    while (Process* p = takeReap()) {
+      if (!p->reclaimPeer) {
+        release(p);
         continue;
       }
-      for (VmaNode* region = mm::vma_first(p.vma_root); region; region = mm::vma_next(region)) {
-        if (!can_purge(*region)) { continue; }
-        if (!owner || p.reclaim_priority > owner->reclaim_priority || region->resident > victim->resident) {
-          owner = &p;
-          victim = region;
-        }
-      }
+      const u32 pid = p->pid, group = p->group_id;
+      const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
+      release(p);
+      pr_debug("MEM reclaim peer pid=");
+      pr_debug_hex(pid);
+      pr_debug(" group=");
+      pr_debug_hex(group);
+      pr_debug(" pass=");
+      pr_debug_hex(task_schedule_stats.passes);
+      logPoolRelease(lowBefore, highBefore);
     }
-    if (!victim) { return false; }
-    // Only the unbound scheduler reaches this path. The reservation stays owned.
-    const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
-    const u32 freed = free_anon_pages(owner, *victim);
-    victim->setFlag(VmaNode::Flag::Purged, true);
-    pr_debug("MEM purge pid=");
-    pr_debug_hex(owner->pid);
-    pr_debug(" base=");
-    pr_debug_hex(victim->startPage * PAGE_SIZE);
-    pr_debug(" pages=");
-    pr_debug_hex(freed);
-    pr_debug(" pass=");
-    pr_debug_hex(task_schedule_stats.passes);
-    logPoolRelease(lowBefore, highBefore);
-    return true;
   }
 
   static bool reclaimEligible(const Process& process) {
@@ -2515,20 +2535,168 @@ namespace task {
     }
     return true;
   }
-  bool reclaimLowest() {
-    Process* victim = nullptr;
-    {
-      sync::IrqGuard guard;
+
+  namespace {
+    struct ReclaimCandidate {
+      u32 pid, version, base, end, pages;
+      i16 priority;
+    };
+    struct PoolScan {
+      ReclaimScope scope;
+      u32 request, slot, pid, nextVma, address;
+      ReclaimCandidate candidate, best;
+    };
+    PoolScan poolScan{};
+    constexpr u32 PoolScanBudget = 64;
+
+    bool poolVictimEligible(const Process& process) {
+#ifdef SINO_SHELL_BRIDGE
+      if (process.poolProbeProtected) { return false; }
+#endif
+      return reclaimEligible(process);
+    }
+
+    bool canContinue(const Process& p, const ReclaimCandidate& candidate) {
+      if (p.pid != candidate.pid || p.state != 1 || !p.pd ||
+          p.reclaimVersion != candidate.version || p.reclaim_priority != candidate.priority) {
+        return false;
+      }
+      const auto* region = mm::vma_find_exact(p.vma_root, candidate.base / PAGE_SIZE);
+      return region && can_purge(*region) && (region->startPage + region->pageCount) * PAGE_SIZE == candidate.end;
+    }
+
+    void scanPoolCandidate() {
+      auto& scan = poolScan;
+      const Process& p = processes[scan.slot];
+      if (scan.pid != p.pid) {
+        scan.pid = p.pid;
+        scan.nextVma = 0;
+        scan.candidate = {};
+      }
+      if (p.state != 1 || !p.pd ||
+          (scan.best.pid && p.reclaim_priority < scan.best.priority)) {
+        ++scan.slot;
+        scan.pid = scan.nextVma = 0;
+        scan.candidate = {};
+        return;
+      }
+      if (scan.candidate.pid && !canContinue(p, scan.candidate)) {
+        scan.candidate = {};
+      }
+      if (!scan.candidate.pid) {
+        const auto* region = mm::vma_lower_bound(p.vma_root, scan.nextVma);
+        if (!region) {
+          ++scan.slot;
+          scan.pid = scan.nextVma = 0;
+          return;
+        }
+        const u32 base = region->startPage * PAGE_SIZE;
+        const u32 end = base + region->pageCount * PAGE_SIZE;
+        scan.nextVma = region->startPage;
+        if (!can_purge(*region)) {
+          scan.nextVma = end / PAGE_SIZE;
+          return;
+        }
+        scan.candidate = {p.pid, p.reclaimVersion, base, end, 0, p.reclaim_priority};
+        scan.address = base;
+      }
+      const u32 tableEnd = (pde_index(scan.address) + 1) * TABLE_BYTES;
+      const u32 stop = tableEnd < scan.candidate.end ? tableEnd : scan.candidate.end;
+      const auto pages = paging_user_release_pages(p.pd, scan.address, stop);
+      scan.candidate.pages += scan.scope == ReclaimScope::Low ? pages.low : pages.high;
+      scan.address = stop;
+      if (stop != scan.candidate.end) { return; }
+
+      // Ascending slot and VMA order break exact ties.
+      const auto& candidate = scan.candidate;
+      if (candidate.pages && (!scan.best.pid || candidate.priority > scan.best.priority ||
+          (candidate.priority == scan.best.priority && candidate.pages > scan.best.pages))) {
+        scan.best = candidate;
+      }
+      scan.nextVma = stop / PAGE_SIZE;
+      scan.candidate = {};
+    }
+
+    ReclaimProgress selectPoolCandidate(ReclaimScope scope, u32 request,
+                                        Process*& owner, VmaNode*& region) {
+      auto& scan = poolScan;
+      if (scan.scope != scope) {
+        scan = {};
+        scan.scope = scope;
+        scan.request = request;
+      }
+      for (u32 visits = 0; visits < PoolScanBudget && scan.slot < MaxProcesses; ++visits) {
+        scanPoolCandidate();
+      }
+      if (scan.slot < MaxProcesses) { return ReclaimProgress::ScanPending; }
+      const auto best = scan.best;
+      const bool requestedAgain = scan.request != request;
+      scan = {};
+      if (!best.pid) { return requestedAgain ? ReclaimProgress::ScanPending : ReclaimProgress::Exhausted; }
+      owner = findProcess(best.pid);
+      if (!owner || !canContinue(*owner, best)) { return ReclaimProgress::ScanPending; }
+      region = mm::vma_find_exact(owner->vma_root, best.base / PAGE_SIZE);
+      return ReclaimProgress::Released; // A validated selection, ready to commit on this CPU.
+    }
+  }
+
+  ReclaimProgress purgeOneRegion(ReclaimScope scope, u32 request) {
+    Process* owner = nullptr;
+    VmaNode* victim = nullptr;
+    if (scope != ReclaimScope::Global) {
+      const auto result = selectPoolCandidate(scope, request, owner, victim);
+      if (result != ReclaimProgress::Released) { return result; }
+    } else {
       for (auto& p : processes) {
-        if (!reclaimEligible(p)) { continue; }
-        if (!victim || p.reclaim_priority > victim->reclaim_priority ||
-            (p.reclaim_priority == victim->reclaim_priority && p.pages_used > victim->pages_used)) {
-          victim = &p;
+        if (p.state != 1 || !p.pd || (owner && p.reclaim_priority < owner->reclaim_priority)) {
+          continue;
+        }
+        for (VmaNode* region = mm::vma_first(p.vma_root); region; region = mm::vma_next(region)) {
+          if (!can_purge(*region)) { continue; }
+          if (!owner || p.reclaim_priority > owner->reclaim_priority || region->resident > victim->resident) {
+            owner = &p;
+            victim = region;
+          }
         }
       }
-      if (!victim) { return false; }
-      victim->retire(PROCESS_KILLED, 0);
     }
+    if (!victim) { return ReclaimProgress::Exhausted; }
+    // Only the unbound scheduler reaches this path. The reservation stays owned.
+    const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
+    const u32 freed = free_anon_pages(owner, *victim);
+    victim->setFlag(VmaNode::Flag::Purged, true);
+    // A neighboring cache may now be able to release the shared table.
+    requestPoolReclaim();
+    pr_debug("MEM purge pid=");
+    pr_debug_hex(owner->pid);
+    pr_debug(" base=");
+    pr_debug_hex(victim->startPage * PAGE_SIZE);
+    pr_debug(" pages=");
+    pr_debug_hex(freed);
+    pr_debug(" pass=");
+    pr_debug_hex(task_schedule_stats.passes);
+    logPoolRelease(lowBefore, highBefore);
+    return ReclaimProgress::Released;
+  }
+
+  ReclaimProgress reclaimLowest(ReclaimScope scope) {
+    if (scope == ReclaimScope::High) { return ReclaimProgress::Exhausted; }
+    const bool low = scope == ReclaimScope::Low;
+    Process* victim = nullptr;
+    u32 bestPages = 0;
+    for (auto& p : processes) {
+      if (!(low ? poolVictimEligible(p) : reclaimEligible(p)) ||
+          (victim && p.reclaim_priority < victim->reclaim_priority)) { continue; }
+      const u32 pages = low ? p.lowUserPages + paging_user_table_count(p.pd) +
+                               1 + p.kernelStack.pageCount()
+                            : p.pages_used;
+      if (!victim || p.reclaim_priority > victim->reclaim_priority || pages > bestPages) {
+        victim = &p;
+        bestPages = pages;
+      }
+    }
+    if (!victim) { return ReclaimProgress::Exhausted; }
+    victim->retire(PROCESS_KILLED, 0);
     const u32 pid = victim->pid;
     const u32 pages = victim->pages_used;
     const i16 priority = victim->reclaim_priority;
@@ -2537,6 +2705,7 @@ namespace task {
     // Process retirement is serialized on this CPU. Peers stay on the reap queue.
     for (auto& peer : processes) {
       if (peer.group_id == group && reclaimEligible(peer)) {
+        peer.reclaimPeer = true;
         peer.retire(PROCESS_KILLED, 0);
       }
     }
@@ -2556,7 +2725,7 @@ namespace task {
     pr_debug(" after=");
     pr_debug_hex(free_pages);
     logPoolRelease(lowBefore, highBefore);
-    return true;
+    return ReclaimProgress::Released;
   }
 
   void setEntryStack(const Process& process) {
