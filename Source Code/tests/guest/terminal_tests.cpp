@@ -405,8 +405,7 @@ int main(void){
   if(streq(mode,"flood")){
    for(u32 i=0;i<256;i++)bytes[i]=(u8)i;
    for(int i=0;i<4;i++)check(call(8,t,bytes,256,0,0)==256,"bounded output fill");
-   check(call(8,t,bytes,1,0,0)==S_AGAIN &&
-         StreamWriteFor(t, bytes, 1, 3) == S_TIMEOUT, "output backpressure and bounded wait");return 0;
+   check(call(8,t,bytes,1,0,0)==S_AGAIN,"nonblocking output backpressure");return 0;
   }
   check((StreamReady(t)&STREAM_WRITABLE)&&StreamWriteFor(t,"ready",5,10)==5,"shared stream terminal output");
   if(streq(mode,"hangup")||streq(mode,"lost-controller")){

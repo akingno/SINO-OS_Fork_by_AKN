@@ -14,6 +14,8 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+对象等待中的用户缓冲区 OOM（`parkMemoryWait / observeMemoryWait / retryWait`）另有稳定专项：`node 'Source Code/tests/host/test-memory-waits.js' '<ShellBridge 构建目录>'`，12 项，先以 `--list` 预览。覆盖首次 prepare、low-only 页表 OOM、通知后 OOM 的票据交接、原绝对期限、保留副本时关闭原句柄、对端关闭、进程退出和缓冲区解除映射后归还预留、完成记录、join 消费者及终端请求快照。A2 选此 12 项、三类对象等待 29 项、thread-waits 8 项、普通启动 1 项，共 50 项；SDK/Shell 无修改，不追加其 5 项。退出和清理由新专项及原对象/线程等待专项直接验证。
+
 命令均从仓库根目录的 PowerShell 执行。组合套件用逗号，例如 `.\regression.ps1 -Suite 'files,persistence'`；运行前对同一选择加 `-List`。
 
 | 模块 / 修改范围 | 默认命令与参考数量 | 仅在这些改动时追加 |
@@ -36,8 +38,8 @@
 | 调度、进程/线程退出、故障回收；`process_step / release / entry.asm` | `.\regression.ps1 -Suite process`；8 项 | 完成通知/等待器变化加 `completion-waits`；管道/终端唤醒变化只加相应等待专项 |
 | 系统调用策略、权限、句柄授权；`launch_policy / syscall / object` | `.\regression.ps1 -Suite policy`；2 项 | 对象生命周期变化加受影响对象的套件；线程/进程资源变化加 `process` |
 | 内存回收优先级；`launch_policy / SYS_RECLAIM_PRIORITY / terminalForeground` | `.\regression.ps1 -Suite 'process,policy,shell-waits'`；15 项 | 进程启动与回收 8 项、评分 ABI/权限及 managed run 初始分 2 项、前台交接 5 项。另加普通启动 1 项，验证 conhost 与 gsh 的评分，共 16 项 |
-| 物理页水位、回收待办和缺页重试；`page_watermark / reclaimLowest / retryAnonFault` | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'`；5 项，先用 `reclaim --list` 预览 | 水位初始化和匿名落页接入加 `images` 7 项、`anonymous` 7 项，进程回收及空闲决策变化加 `process` 8 项、`shell-waits` 5 项及普通启动 1 项 |
-| 双池页计数、水位、低端兜底与迁移；`page_watermark_low / page_watermark_high / page_alloc / paging_user_migrate_low` | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'`；4 项，先用 `pools --list` 预览 | 启动发布、落页策略或 PTE 迁移变化加 `images` 7 项、`anonymous` 7 项及普通启动 1 项。回收和丢弃日志变化加 `reclaim`、`purgeable` 各 5 项。双池使用 4096 MiB，纯低端使用 1024 MiB。现有 high-preferred 用例核对迁移前后的 PFN、权限、数据和分池账单，覆盖稀疏扫描及高端恢复后续迁 |
+| 物理页水位、回收待办和显式内存恢复；`page_watermark / reclaimLowest / task/memory.cpp` | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'`；5 项，先用 `reclaim --list` 预览 | 水位初始化和匿名落页接入加 `images` 7 项、`anonymous` 7 项；预留及定向回收加 `pools` 4、`purgeable` 5；进程回收及空闲决策变化加 `process` 8、`shell-waits` 5、普通启动 1。A1 共 42 项；现有 reclaim ID 内覆盖 low-only 页表 OOM、持续失败上限、并发进程、同页线程竞争和取消归还。A2 对象等待衔接按实际对象另选，不能混入本步 |
+| 双池页计数、水位、低端兜底与迁移；`page_watermark_low / page_watermark_high / page_alloc / paging_user_migrate_low` | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'`；4 项，先用 `pools --list` 预览 | 启动发布、落页策略或 PTE 迁移变化加 `images` 7 项、`anonymous` 7 项及普通启动 1 项。回收和丢弃变化加 `reclaim`、`purgeable` 各 5 项。宿主核对迁移前后的 PFN、PTE 和分池净变化，客户机核对数据及后续访问 |
 | 分池丢弃、低端进程选择与延后释放；`reclaimForPressure / paging_user_release_pages / reclaimLowest` | `pools` 4 项、`reclaim` 和 `purgeable` 各 5 项 | 现有双池用例覆盖页表独占与共享的收益、分池排序及高端解锁重登记。调度接入加 `process,shell-waits` 13 项与普通启动 1 项，共 28 项。匿名落页通知或失败重试变化加 `anonymous` 7 项，通用用户页计数或加载回滚变化加 `images` 7 项 |
 | 进程组继承、查询与回收；`SYS_PROCESS_GROUP / runStartBound / interactiveStart / reclaimLowest` | `.\regression.ps1 -Suite 'process,cli,shell-waits'`；14 项，共用本次镜像执行 `test-memory.js reclaim` 5 项 | 进程生命周期 8 项、managed run 1 项、交互组继承与结果交付 5 项、回收专项 5 项、普通启动 1 项，共 20 项 |
 | 可丢弃匿名内存；`SYS_ANON_PURGEABLE / SYS_ANON_LOCK / SYS_ANON_UNLOCK / purgeOneRegion` | `node 'Source Code/tests/host/test-memory.js' purgeable '<ShellBridge 构建目录>'`；5 项，先用 `purgeable --list` 预览 | 匿名落页、解除映射和失效重建加 `anonymous` 7 项；水位回收及空闲待办变化加 `reclaim` 5 项、`process` 8 项、`shell-waits` 5 项；普通启动 1 项，共 31 项 |
@@ -49,12 +51,12 @@
 | 存储快照、磁盘持久化与恢复 | `.\regression.ps1 -Suite persistence`；4 项 | 发布/目录/文件语义变化加 `files`；额外存储故障检查按具体路径选择，不自动跑 50 项 infrastructure |
 | 管道 IPC、标准流；`pipe / transfer_pipe` | `.\regression.ps1 -Suite pipes`；1 项 | 阻塞、关闭、超时或等待缓冲区变化加 `pipe-waits`；10 项 |
 | 终端 IPC / 字节会话后端 | `.\regression.ps1 -Suite terminal`；1 项 | 阻塞读取、控制者关闭或唤醒变化加 `terminal-waits`；11 项 |
-| 终端组合输入等待；`TERM_WAIT_INPUT / TerminalWaitInput` | `.\regression.ps1 -Suite 'terminal-waits,shell-waits'`；16 项 | Shell 和分页器输入调用迁移加普通控制台 9 项，覆盖编辑、EOF、前台交接和分页继续 |
-| 终端阻塞输出与 SDK 等待；`TERM_WRITE / StreamWriteBlocking` | `.\regression.ps1 -Suite 'terminal-waits,shell-waits'`；16 项 | 标准流和完成等待共用路径迁移加 `pipes,pipe-waits,completion-waits` 19 项及普通控制台 9 项，共 44 项 |
-| 控制台阻塞与 Shell 编辑确认；`SYS_CONSOLE Wait / TERM_EDIT_BLOCK` | 普通控制台 9 项、`completion-waits,process,policy,shell-waits` 23 项 | 改动共用终端输入、输出和关闭通知加 `terminal-waits` 11 项；验证空闲时回环网络推进用 `network` 1 项 |
+| 终端组合输入和阻塞输出；`TERM_WAIT_INPUT / TerminalWaitInput / StreamWriteBlocking` | `.\regression.ps1 -Suite terminal-waits`；11 项 | Shell/SDK 调用变化加 `shell-waits` 5 项，涉及键盘、前台或分页加普通控制台 9 项。共享等待变化按受影响对象选测 |
+| 控制台阻塞与 Shell 编辑确认；`SYS_CONSOLE Wait / TERM_EDIT_BLOCK` | 普通控制台 9 项 | Shell 收帧或代理握手变化加 `shell-waits` 5 项，授权变化加 `policy` 2 项，共用终端队列变化加 `terminal-waits` 11 项 |
 | 公共等待机制；`retry_wait` | 按受影响对象选择 `completion-waits` / `pipe-waits` / `terminal-waits` | 确认影响所有对象时组合三项，共 29 项；涉及 Shell/SDK 等待再加 `shell-waits`，不得带入其他无关套件 |
 | 有限 CLI / 标准输入输出 | `.\regression.ps1 -Suite cli`；1 项 | SCS2 帧、租约、取消、捕获或宿主协议变化加 `managed-cli`；12 项 |
 | Shell / SDK 阻塞等待 | `.\regression.ps1 -Suite shell-waits`；5 项 | 影响具体管道或终端等待 API 时追加对应等待专项；纯命令语法另按其解析器/命令选择，不自动跑 108 项 |
+| `sleep` 时限及取消 | `shell-waits` 5 项覆盖零时长、分段到期与阻塞观测 | 实际键盘取消或前台恢复变化选普通控制台 9 项 |
 | 交互启动代理 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
 | 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
 | RTC 采样、解码、缓存 | `.\regression.ps1 -Suite rtc-driver`；1 项 | 仅追加实际受影响的时间接口 |

@@ -87,6 +87,14 @@ invalid memory, dimensions, operation, event, mode or reserved arguments
 S_INVALID; quota S_LIMIT, allocation S_NOMEM. Foreground changes return a client
 handle in the child's table, which is not usable in the controller's table.
 
+Decoded blocking requests retain their normalized TerminalRequest across
+buffer-preparation OOM and resume through the existing object-wait retry. Memory
+recovery preserves the original deadline and relinquishes the notification ticket;
+close/foreground broadcasts still reach the waiting request. Handoff broadcasts
+are issued before registering the memory observer, preventing EOF from repeatedly
+waking the same request and bypassing its recovery limit. Outer request-copy OOM
+keeps its existing error contract. See [memory waits](mm-access.md#对象等待的内存子阶段).
+
 | op | Name | handle | buffer / bytes | value / extra |
 | --- | --- | --- | --- | --- |
 | 1 | CREATE | 0 | 0 / 0 | width / height; returns control handle |

@@ -12,10 +12,19 @@ struct Fault {
   u32 allowed{};
   bool repeat{};
   Stage next{Stage::None};
+  u32 releaseEpoch{};
+  bool pressureStarted{};
 
   bool take(Stage request) {
-    if (stage != request) {
+    if (stage != request && !(stage == Stage::TablePressure && request == Stage::Table)) {
       return false;
+    }
+    if (stage == Stage::TablePressure) {
+      if (!pressureStarted) { releaseEpoch = mm::lowReleaseEpoch(); pressureStarted = true; }
+      if (releaseEpoch != mm::lowReleaseEpoch()) {
+        stage = Stage::None;
+        return false;
+      }
     }
     if (allowed) {
       --allowed;
@@ -24,7 +33,7 @@ struct Fault {
     pr_debug("MM PROBE injected stage=");
     pr_debug_hex(static_cast<u32>(stage));
     pr_debug("\n");
-    if (!repeat) {
+    if (!repeat && stage != Stage::TablePressure) {
       stage = next;
       next = Stage::None;
     }
@@ -43,7 +52,7 @@ void arm(const u32* owner, Stage stage, u32 allowed, bool repeat, Stage next) {
   clear(owner);
   for (auto& fault : faults) {
     if (!fault.owner) {
-      fault = Fault{owner, stage, allowed, repeat, next};
+      fault = Fault{owner, stage, allowed, repeat, next, mm::lowReleaseEpoch()};
       return;
     }
   }

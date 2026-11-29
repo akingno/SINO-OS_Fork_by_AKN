@@ -163,7 +163,7 @@
     },
     {
       "id": "memory.reclaim.exhaustion-preserves-failure-contracts",
-      "name": "no eligible victim preserves syscall OOM and contains the retried fault"
+      "name": "resource-directed recovery bounds faults, restarts safe preparation and cancels reservations"
     },
     {
       "id": "memory.reclaim.process-group-lifetime",

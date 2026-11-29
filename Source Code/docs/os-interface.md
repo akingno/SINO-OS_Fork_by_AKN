@@ -268,8 +268,13 @@ it. Nested request pointers are prepared before operations consume input, write
 files, or publish handles or results. Bounded strings are read through their
 first NUL, including a NUL at the end of a mapped page. An invalid range returns
 `S_INVALID`. With lazy mappings, syscall preparation validates the full range
-before allocating missing pages. On physical OOM the syscall returns `S_NOMEM`
-before consuming input, modifying the file or writing the caller's output.
+before allocating missing pages. Eligible preparation-only calls may suspend
+for bounded page or page-table recovery before returning `S_NOMEM`; calls without
+restart admission keep their existing error contract. Object waits keep the same
+absolute deadline, object generation and join consumer claim across this memory
+substage, relinquish notification tickets, and recheck conditions after recovery.
+Preparation failure does not consume input, modify the file or write output.
+See [memory recovery admission](mm-access.md#a1-系统调用恢复准入).
 Any pages already prepared remain owned by the mapping and are reclaimed on
 unmap or exit. If first touch still cannot be satisfied after any eligible
 reclaim retry, the process exits with `PROCESS_FAULTED`, vector 14. Protection violations

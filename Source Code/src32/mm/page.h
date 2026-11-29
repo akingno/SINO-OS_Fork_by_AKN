@@ -100,6 +100,7 @@ PagePoolStats page_pool_high();
 namespace mm {
 bool migrationHasHeadroom();
 u32 highReleaseEpoch();
+u32 lowReleaseEpoch();
 }
 #endif
 #endif

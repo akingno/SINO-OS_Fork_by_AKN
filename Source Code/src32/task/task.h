@@ -44,6 +44,7 @@ void process_tests(void);
 }
 namespace mm { struct VmaNode; }
 namespace task {
+void handleClosed(Handle* table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.
 const mm::VmaNode* userAccessVmas(const u32* pd);
 void terminalForeground(u32 pid, bool foreground);

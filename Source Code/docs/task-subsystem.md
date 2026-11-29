@@ -12,6 +12,7 @@
 | task/thread.cpp | Thread 初始化、等待期限判断、join 占用和结果 Object 释放 |
 | task/collections.h | 不分配内存的侵入式 FIFO 与可撤销定时小根堆，内核/宿主检查共用 |
 | task/wait.h/.cpp | 就绪/对象等待/回收队列、通知交接、定时到期与 Thread/Process 状态转换 |
+| task/memory.cpp | 线程内嵌内存请求、按资源域轮转、页表/数据页预留和有限恢复；安全 syscall 准备重入 |
 | task/kernel_stack.h/.cpp | 每进程入口栈的大小、实际分配、保护页、栈顶和显式回收；启动自检 |
 | task/schedule.h、scheduler.cpp | 有界轮转派发、用户中断处理、到期/就绪查询及空闲契约；每次至多运行一个线程 |
 | work.h | RTC、网络和 ShellBridge 的有界待办查询，供主循环空闲复查 |
@@ -47,6 +48,8 @@ task_schedule_stats 是宿主观察符号，记录派发、重试阻塞、公共
 启动自检覆盖空/睡眠/阻塞/期限回绕/待回收状态；现有 process 验收读取实际 idle_halt 的三个机器码并运行 probe.snx /schedule，覆盖竞争读重试、零 tick 让出、有限睡眠及空闲统计。
 
 ## 内核入口栈
+
+内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID/pd、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审；对象桶和句柄索引中的内嵌观察节点负责关闭通知，不占用第二条调度队列。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
 
 每进程一个 KernelStack，供进程内所有线程在系统调用、中断或异常进入内核时使用。
 当前内核不可抢占，不跨调度保留该 C++ 调用栈；此阶段不为每个线程另配入口栈。
@@ -158,5 +161,5 @@ launch_policy 内提交前的失败统一走 release：摘队列、关句柄、�
 交互启动在此后绑定终端失败则清理已提交进程，消耗已签发的 PID，不能回退计数器。
 退出则先完成资源与归属清理、发布历史完成结果、清空 Process，最后释放编号槽。
 alive/kill、终端取消/交互句柄和启动者归属通过完整 token 查找，不接受裸槽号。
-完成对象取消还同时校验完整 PID 和 completion_object；租约、终端前后台与 Shell 保存的仍是完整 PID。
+完成对象取消、前台绑定和交互启动通过完整 PID 找到活动进程，再核对进程持有的完成对象。终端会话记录根 Shell 的客户端槽号及对象代数，前台交给命令后仍可向根 Shell 通知结果。通知时核对对象类型、代数、所属会话和根 Shell 的完整 PID。
 内部 Object 32 位每槽代数、句柄全局每槽 cookie、TID 全局 28 位代数互相独立；参见 [寿命与实测](identifier-lifetime.md)。

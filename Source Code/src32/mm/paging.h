@@ -68,8 +68,10 @@ void paging_protect_selftest(void);
 u32 paging_bootstrap_page_budget(u32 pageLimit);
 
 enum class UserMapResult : u8 { Ok, TableNoMemory, Invalid };
+// The same low-only allocation path is used by map and scheduler reservations.
+u32* paging_user_reserve_table(const u32* pd);
 /* Success transfers the data page to pd. Failure leaves it with the caller. */
-UserMapResult paging_user_map(u32* pd, u32 va, phys_t page, int write);
+UserMapResult paging_user_map(u32* pd, u32 va, phys_t page, int write, u32** reservedTable = nullptr);
 
 enum class UserMigrationResult : u8 { Skipped, NoTable, Moved, NoDestination };
 // The scheduler must verify private anonymous ownership in the target VMA.

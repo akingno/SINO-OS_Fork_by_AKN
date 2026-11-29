@@ -33,6 +33,14 @@ are bounds, not guarantees that allocation succeeds.
 
 ## Byte streams and endpoint lifetime
 
+Blocking buffer preparation OOM uses the same memory recovery request as an
+object-wait retry. The original deadline and endpoint generation remain intact;
+the waiter hands its notification to another reader/writer before waiting for
+memory. Closing the original handle is observed even while duplicates retain the
+endpoint. Recovery rechecks the condition; a peer-close notification may finish
+an empty read as EOF without allocating an unused output page. See
+[memory wait contract](mm-access.md#对象等待的内存子阶段).
+
 Read uses READ=1 and write uses WRITE=2, on distinct endpoint object types. Dup
 retains the same endpoint and cannot reverse direction. A pipe does not retain
 user pointers or run records. Only the last object reference closes an endpoint,
@@ -83,11 +91,10 @@ StreamReady does not expose kernel pointers or the pipe's backing address.
 
 RunResult/ReadRunOutput still describe finite input consumption and captures;
 piped roles have no capture and report zero capture bytes, not total transported
-bytes. Applications can count their own transferred bytes. RunData retains the
-same finite buffer allocation and two-run budget even for fully bound runs.
-This version supports the tested two-process producer/consumer; it does not
-expand the budget for arbitrary-length native pipelines. Host run.ps1 continues
-using finite v1 requests and does not launch streaming pipelines.
+bytes. Applications can count their own transferred bytes. Even a fully
+pipe-bound run reserves a RunData record and all three finite stream buffers.
+`RUN_COUNT` limits the system to eight retained runs. Host run.ps1 uses finite
+v1 requests.
 
 Start every pipeline member before waiting, then close unused parent copies.
 Otherwise retained readers suppress S_CLOSED and retained writers suppress EOF.

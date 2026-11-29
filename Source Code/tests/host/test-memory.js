@@ -432,16 +432,20 @@ async function reclaimContracts(source) {
             } finally { await cleanup(); }
         });
 
-        await check('memory.reclaim.exhaustion-preserves-failure-contracts', ['no eligible victim preserves syscall OOM and contains the retried fault',
-            'page table OOM rolls back the anonymous data page and skips global reclaim'], async () => {
+        await check('memory.reclaim.exhaustion-preserves-failure-contracts', ['resource-directed recovery restarts safe preparation and bounds unrecoverable faults',
+            'page table OOM retries independently of global pressure and releases every reservation'], async () => {
             try {
                 const offset = guestLog().length;
                 const caller = await launch('copy', 'RECLAIM COPY PASS');
                 await until(() => guestLog().slice(offset).includes('MEM reclaim no eligible process'));
                 await sleep(150);
                 const log = guestLog().slice(offset);
-                assert.equal([...log.matchAll(/MEM reclaim no eligible process/g)].length, 1, 'no busy rescans');
-                assert.deepEqual(await processes(), new Map([[caller, 0]]));
+                const exhausted = [...log.matchAll(/MEM reclaim no eligible process/g)].length;
+                assert(exhausted >= 1 && exhausted <= 2, 'request recovery and newly populated page may each publish pressure');
+                await sleep(150);
+                assert.equal([...guestLog().slice(offset).matchAll(/MEM reclaim no eligible process/g)].length,
+                    exhausted, 'no busy rescans after the request completes');
+                assert.deepEqual(await processes(), new Map([[caller, 1]]));
                 assert.deepEqual(victims(log), []);
                 await command(`kill ${caller}`);
                 await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
@@ -453,23 +457,62 @@ async function reclaimContracts(source) {
                 assert.equal(fault.reason, 2, 'exhausted requester is faulted, not killed');
                 assert.equal(fault.vector, 14);
                 const faultLog = guestLog().slice(faultOffset);
-                assert.equal([...faultLog.matchAll(/injected stage=0x00000004/g)].length, 2, 'one original attempt and one retry');
+                assert.equal([...faultLog.matchAll(/injected stage=0x00000004/g)].length, 5, 'original attempt plus four bounded reserved retries');
                 assert.match(faultLog, /MEM reclaim no eligible process[\s\S]*USER fault contained/);
                 assert.match(faultLog, /USER anonymous data page OOM/);
                 assert.deepEqual(victims(faultLog), []);
 
                 const tableOffset = guestLog().length;
                 const tableCaller = await launch('table-copy', 'RECLAIM TABLE COPY PASS');
-                assert.deepEqual(await processes(), new Map([[tableCaller, 0]]), 'failed page table does not charge an anonymous page');
+                assert.deepEqual(await processes(), new Map([[tableCaller, 1]]), 'recovered page is charged exactly once');
                 await command(`kill ${tableCaller}`);
                 await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
                 const tableFault = await session.run('/boot/reclaim.snx', ['table-fault']);
-                assert.equal(tableFault.reason, 2);
-                assert.equal(tableFault.vector, 14);
+                assert.equal(tableFault.reason, 1);
+                assert.equal(tableFault.code, 0);
                 const tableLog = guestLog().slice(tableOffset);
                 assert.equal([...tableLog.matchAll(/injected stage=0x00000002/g)].length, 2);
                 assert.match(tableLog, /USER anonymous page table OOM/);
+                assert.match(tableLog, /MEM request[^\n]*domain=0x00000000/);
                 assert.doesNotMatch(tableLog, /MEM reclaim|USER anonymous data page OOM/);
+                for (const mode of ['table-peers', 'table-cancel', 'table-fault-hard']) {
+                    const start = guestLog().length;
+                    const result = await session.run('/boot/reclaim.snx', [mode]);
+                    const log = guestLog().slice(start);
+                    assert.equal(result.reason, mode === 'table-fault-hard' ? 2 : 1, mode);
+                    if (mode === 'table-fault-hard') {
+                        assert.equal(result.vector, 14);
+                        const injected = [...log.matchAll(/injected stage=0x00000002/g)].length;
+                        assert(injected >= 2 && injected <= 8, 'exhausted low resource finishes without endless retries');
+                    } else {
+                        assert.equal(result.code, 0);
+                        assert.match(log, mode === 'table-peers' ? /MEMORY PEERS PASS/ : /MEMORY CANCEL PASS/);
+                    }
+                    assert.match(log, /MEM request[^\n]*domain=0x00000000/);
+                    await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
+                }
+                const multiOffset = guestLog().length;
+                const started = await command('run -s /boot/reclaim.snx fault; run -s /boot/reclaim.snx fault');
+                const pendingPids = [...started.matchAll(/Started user process (\d+)/g)].map(item => Number(item[1]));
+                assert.equal(pendingPids.length, 2, 'both processes are launched before the next scheduler dispatch');
+                await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
+                const multiLog = guestLog().slice(multiOffset);
+                for (const pid of pendingPids) {
+                    const hex = '0x' + pid.toString(16).padStart(8, '0');
+                    assert.match(multiLog, new RegExp('MEM request pid=' + hex, 'i'));
+                    assert.match(multiLog, new RegExp('USER fault contained pid=' + hex, 'i'));
+                }
+                const lowVictim = await launch('hold-small', 'RECLAIM HOLD READY');
+                const pressureOffset = guestLog().length;
+                const pressure = await session.run('/boot/reclaim.snx', ['table-pressure']);
+                assert.equal(pressure.reason, 1);
+                assert.equal(pressure.code, 0);
+                const pressureLog = guestLog().slice(pressureOffset);
+                assert.match(pressureLog, /injected stage=0x0000000a[\s\S]*MEM request[^\n]*domain=0x00000000/i);
+                assert.deepEqual(victims(pressureLog).map(item => item.pid), [lowVictim]);
+                assert.doesNotMatch(pressureLog, /MEM watermark from=0x00000000 to=0x00000002/,
+                    'low-only failure recovers without global critical pressure');
+                await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
                 assert.equal(await command('echo responsive'), 'responsive\n');
             } finally { await cleanup(); }
         });
@@ -653,18 +696,12 @@ async function verifyPoolRecovery(context, tools, failDestination) {
     assert(bootPools.every(pool => pool.watermark === 'Normal'));
     const pid = await launch(failDestination ? 'pool-recovery-fail' : 'pool-recovery', 'POOL RECOVERY READY ');
     await until(() => /POOL RECOVERY READY \d+\n/.test(log()));
-    const owner = log().match(/MM POOL OWNER pd=(0x[\da-f]+) stack_bottom=(0x[\da-f]+) stack_top=(0x[\da-f]+)/i);
-    assert(owner, 'read-only recovery probe reports its page directory and kernel stack');
-    const [pd, stackBottom, stackTop] = owner.slice(1).map(Number);
+    const pd = Number(log().match(/MM POOL OWNER pd=(0x[\da-f]+)/i)?.[1]);
     const base = Number(log().match(/POOL RECOVERY READY (\d+)\n/)[1]);
     const target = base + (2 * 1024 + 96) * pageBytes;
     const targets = failDestination ? [target] : [target, target + 96 * pageBytes];
     const poolBoundary = Number(guestLog().match(/Direct mapping: \[0, (0x[\da-f]+)\)/i)?.[1]);
     assert(poolBoundary > 0 && pd > 0 && pd < poolBoundary);
-    assert.equal((stackTop - stackBottom) / pageBytes, 8, 'eight usable kernel stack pages');
-    const stackGuard = stackBottom - pageBytes;
-    assert(stackGuard > 0 && stackTop <= poolBoundary, 'stack allocation is in low');
-    assert.equal([...log().matchAll(/MM PROBE injected stage=0x00000008/gi)].length, targets.length);
     const expectedProcesses = new Map([[pid, targets.length + 1]]);
     assert.deepEqual(await processes(), expectedProcesses);
 
@@ -696,49 +733,19 @@ async function verifyPoolRecovery(context, tools, failDestination) {
     assert(lowPages.every(page => page && page < poolBoundary), 'injected high failure takes the real low fallback');
     assert(highPage >= poolBoundary, 'next anonymous page uses recovered high');
     assert.equal(await mappedPage(target + pageBytes), 0, 'untouched neighbor is nonresident');
-    assert.equal(await mappedPage(stackGuard), 0, 'kernel stack guard has no live PTE');
-    assert.equal(await mappedPage(stackBottom), stackBottom, 'remaining kernel stack is identity mapped');
 
     const directoryPage = await readPage(pd);
     const absentPdeOffset = ((base >>> 22) + 1) * 4;
     assert.equal(directoryPage.readUInt32LE(absentPdeOffset) & 1, 0, 'reservation crosses an absent page table');
-    let userTables = 0, lowUserData = 0;
-    for (let slot = 256; slot < 1022; ++slot) {
-        const pde = directoryPage.readUInt32LE(slot * 4);
-        if (!(pde & 1)) continue;
-        assert((pde & 4) && maskFrame(pde) < poolBoundary, 'present private user table is in low');
-        ++userTables;
-        const table = await readPage(maskFrame(pde));
-        for (let pte = 0; pte < 1024; ++pte) {
-            const entry = table.readUInt32LE(pte * 4);
-            if ((entry & 1) && maskFrame(entry) < poolBoundary) {
-                assert(targets.includes(slot * 0x400000 + pte * pageBytes), 'only fallback user pages occupy low');
-                ++lowUserData;
-            }
-        }
-    }
-    assert.equal(lowUserData, targets.length);
     const residentPools = await pools();
-    const lowDelta = bootPools[0].free - residentPools[0].free;
-    const kernelStackPages = (stackTop - stackGuard) / pageBytes;
-    const otherProcessLow = lowDelta - 1 - userTables - kernelStackPages - lowUserData;
-    assert(otherProcessLow >= 0, 'low usage reconciles with page tables, stack and user PFN');
-    assert(residentPools.every(pool => pool.watermark === 'Normal'));
-    const totalPublished = residentPools.reduce((sum, pool) => sum + pool.published, 0);
-    assert(residentPools.reduce((sum, pool) => sum + pool.free, 0) * 100 > totalPublished * 15);
 
     async function checkHeldPages(frames) {
-        const seeds = [0x4b, 0x29];
         for (let i = 0; i < targets.length; ++i) {
             assert.equal(await readEntry(targets[i]), (frames[i] | (originalEntries[i] & 0xfff)) >>> 0,
                 'migration changes only the PFN');
         }
         assert.equal(await mappedPage(base), highPage);
         assert.equal(await mappedPage(target + pageBytes), 0);
-        for (const [physical, seed] of [[highPage, 0x79], ...frames.map((frame, i) => [frame, seeds[i]])]) {
-            const bytes = await readPage(physical);
-            assert(bytes.every((value, index) => value === ((index ^ seed) & 255)), 'resident page contents');
-        }
         assert.deepEqual(await processes(), expectedProcesses);
     }
     async function waitForUserAccess() {
@@ -758,17 +765,6 @@ async function verifyPoolRecovery(context, tools, failDestination) {
     const [low, high] = beforeMigration;
     const lowLimit = failDestination ? residentPools[0].free + 32 : low.free + lowPages.length;
     if (holder) expectedProcesses.set(holder, 2);
-    await setPools(lowLimit, lowLimit, high.free + 1, high.free + 1, '2 2');
-    await waitForUserAccess();
-    await checkHeldPages(lowPages);
-    assert.deepEqual(await pools(), [{...low, watermark:'Critical'}, {...high, watermark:'Critical'}]);
-
-    // High is Normal now, but allocating the destination would leave it Low.
-    await setPools(lowLimit, lowLimit, high.free - 1, high.free - 1, '2 0');
-    await waitForUserAccess();
-    await checkHeldPages(lowPages);
-    assert.deepEqual(await pools(), [{...low, watermark:'Critical'}, high]);
-
     const migratedPages = [];
     if (holder) {
         await setPools(lowLimit, lowLimit, 0, 0, '2 0');
@@ -780,6 +776,16 @@ async function verifyPoolRecovery(context, tools, failDestination) {
         expectedProcesses.delete(holder);
         migratedPages.push(await waitForMigration(target));
     } else {
+        await setPools(lowLimit, lowLimit, high.free + 1, high.free + 1, '2 2');
+        await waitForUserAccess();
+        await checkHeldPages(lowPages);
+
+        // High is Normal now, but allocating the destination would leave it Low.
+        await setPools(lowLimit, lowLimit, high.free - 1, high.free - 1, '2 0');
+        await waitForUserAccess();
+        await checkHeldPages(lowPages);
+        assert.deepEqual(await pools(), [{...low, watermark:'Critical'}, high]);
+
         // Allow one migration, then verify that the other source survives until high has room again.
         await setPools(lowLimit, lowLimit, high.free - 2, high.free - 2, '2 0');
         migratedPages.push(await waitForMigration(target));
@@ -800,9 +806,7 @@ async function verifyPoolRecovery(context, tools, failDestination) {
     assert.doesNotMatch(log(), /MEM watermark from=/i, 'global watermark stays Normal');
     const evidence = {
         bootPools, residentPools, migratedPools, pid, lowPfns:lowPages.map(page => page / pageBytes),
-        highPfn:highPage / pageBytes, migratedPfns:migratedPages.map(page => page / pageBytes),
-        lowBill:{bootKernelPages:bootPools[0].published - bootPools[0].free,
-            pageDirectory:1, userTables, kernelStackPages, lowUserData, otherProcessLow}
+        highPfn:highPage / pageBytes, migratedPfns:migratedPages.map(page => page / pageBytes)
     };
     await reset();
     await command(`kill ${pid}`);

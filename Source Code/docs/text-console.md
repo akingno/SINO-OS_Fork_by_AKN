@@ -41,7 +41,7 @@ node 'Source Code/tests/host/test-console.js' 'Build Output/dev/runs/<普通构�
 
 9 项固定 ID：console.autostart、console.edit-history、console.workspace、console.cancel、console.ascii-input、console.restart、console.scrollback、console.scroll-input、console.scroll-output。
 专项使用独立无窗口 VM 和空白私有盘，通过 QMP 发送 PS/2 按键、读取 0xb8000 的文字字节。
-报告与日志在构建目录 console-* 下。该专项独立于统一注册表的 267 项。
+报告及日志在构建目录 console-* 下。该专项独立于统一注册表。
 
 ## 键盘滚屏与单色显示
 

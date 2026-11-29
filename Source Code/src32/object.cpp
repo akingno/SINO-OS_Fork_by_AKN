@@ -79,6 +79,7 @@ int handle_close(Handle* table, u32 h) {
   if (o->generation != r->generation || !o->refs)
     return S_BADHANDLE;
   memset(r, 0, sizeof(*r));
+  task::handleClosed(table, h, (u32)(o - objects) + 1);
   object_unref((int)(o - objects));
   return 0;
 }

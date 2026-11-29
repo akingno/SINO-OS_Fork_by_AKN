@@ -20,6 +20,7 @@ namespace task {
     bool urgentReclaim;
     bool lowReclaimPending, highReclaimPending, lowTerminate;
     u32 poolRequests;
+    bool memoryRecoveryWorked;
     enum class MigrationState : u8 { Idle, Scanning, Exhausted, DestinationFailed };
     MigrationState migrationState;
     struct MigrationCursor { u32 slot, pid, page; };
@@ -74,8 +75,8 @@ namespace task {
       }
     }
 
-    bool migrationAllowed() {
-      return page_watermark_low() == PageWatermark::Critical && mm::migrationHasHeadroom();
+    bool migrationAllowed(bool requested = false) {
+      return (requested || page_watermark_low() == PageWatermark::Critical) && mm::migrationHasHeadroom();
     }
 
     // Charge one visit for a slot, an empty range/table, or a single PTE.
@@ -117,8 +118,8 @@ namespace task {
       return UserMigrationResult::Skipped;
     }
 
-    void migrateLowPages() {
-      if (!migrationAllowed()) {
+    void migrateLowPages(bool requested = false) {
+      if (!migrationAllowed(requested)) {
         migrationState = MigrationState::Idle;
         return;
       }
@@ -141,7 +142,7 @@ namespace task {
         }
         if (result == UserMigrationResult::Moved) {
           ++copies;
-          if (!migrationAllowed()) {
+          if (!migrationAllowed(requested)) {
             migrationState = MigrationState::Idle;
             break;
           }
@@ -164,7 +165,8 @@ namespace task {
     }
 
     void reclaimForPressure() {
-      // A deferred global allocation failure has only the existing one retry.
+      // Explicit allocation recovery and background watermarks share these
+      // production reclaim primitives; neither allocates a worker or context.
       if (urgentReclaim && reclaimGlobal()) { return; }
       if (migrationState == MigrationState::Scanning) { return; }
       if (lowReclaimPending) {
@@ -204,23 +206,25 @@ namespace task {
       pr_debug("\n");
     }
 
-    bool retryAnonFault(Thread& thread) {
-      const u32 page = thread.anonFaultPage;
-      thread.anonFaultPage = 0;
-      if (page_watermark_low() == PageWatermark::Critical) { requestPoolReclaim(); }
-      u32* pd = current->pd;
-      const bool write = (thread.saved.frame.error & 2u) != 0;
-      if (anonPage(pd, page, 0, write) == UserPageStatus::Ok) {
-        const u32 mapped = paging_user_flags(pd, page);
-        const u32 needed = PAGE_PRESENT | PAGE_USER | (write ? PAGE_WRITE : 0);
-        if ((mapped & needed) == needed) { return true; }
-        const auto status = anonPage(pd, page, 1, write);
-        if (status == UserPageStatus::Ok) { return true; }
-        logAnonOom(status, page);
-      }
-      containFault(14);
-      return false;
+  }
+
+  ReclaimProgress recoverMemoryResource(MemoryDomain domain) {
+    if (memoryRecoveryWorked) { return ReclaimProgress::ScanPending; }
+    memoryRecoveryWorked = true;
+    const bool low = domain == MemoryDomain::Low ||
+      (!page_pool_high().free && page_watermark_low() == PageWatermark::Critical);
+    if (low) {
+      const u32 epoch = mm::lowReleaseEpoch();
+      migrateLowPages(true);
+      if (mm::lowReleaseEpoch() != epoch) { return ReclaimProgress::Released; }
+      if (migrationState == MigrationState::Scanning) { return ReclaimProgress::ScanPending; }
     }
+    const auto scope = low ? ReclaimScope::Low : ReclaimScope::Global;
+    const auto purge = purgeOneRegion(scope, poolRequests);
+    if (purge != ReclaimProgress::Exhausted) { return purge; }
+    const auto result = reclaimLowest(scope);
+    if (result == ReclaimProgress::Exhausted) { pr_debug("MEM reclaim no eligible process\n"); }
+    return result;
   }
 
   void requestReclaim(bool urgent) {
@@ -239,7 +243,7 @@ namespace task {
   }
   bool hasWork(u32 now) {
     return reclaimPending || lowReclaimPending || highReclaimPending ||
-           migrationState == MigrationState::Scanning || queuedWork(now);
+           migrationState == MigrationState::Scanning || memoryHasWork() || queuedWork(now);
   }
 
   void initScheduler() {
@@ -304,9 +308,7 @@ namespace task {
           return 1;
         }
         logAnonOom(status, address);
-        if (status == UserPageStatus::ReclaimDataNoMemory) {
-          current->thread[currentThread].anonFaultPage = page;
-          leave(f);
+        if (parkMemoryFault(f, page, (f->error & 2u) != 0, status)) {
           return 1;
         }
       }
@@ -315,10 +317,13 @@ namespace task {
       return 1;
     }
     if (f->vector == 0x80) {
+      cancelMemory(current->thread[currentThread]);
       if (current->caps & CAP_NETWORK) {
         net_poll();
       }
       const u32 result = dispatchSyscall(f);
+      if (parkMemorySyscall(f, result)) { return 1; }
+      if (!current->thread[currentThread].memory.active()) { cancelMemory(current->thread[currentThread]); }
       if (current->state == 2 && !user_switch_out) { leave(f); }
       f->eax = result;
       if (user_switch_out) {
@@ -340,9 +345,11 @@ namespace task {
     requireUnbound(true);
     task_schedule_stats.passes++;
     reapAndExpireRuns();
+    memoryRecoveryWorked = false;
+    serviceMemory();
     observeWatermark();
-    migrateLowPages();
-    if (reclaimPending || lowReclaimPending || highReclaimPending) {
+    if (!memoryRecoveryWorked) { migrateLowPages(); }
+    if (!memoryRecoveryWorked && (reclaimPending || lowReclaimPending || highReclaimPending)) {
       reclaimForPressure();
       observeWatermark();
     }
@@ -361,8 +368,8 @@ namespace task {
       user_switch_out = 0;
       paging_activate(p->pd);
       bool ready = true;
-      if (t->anonFaultPage) {
-        ready = retryAnonFault(*t);
+      if (t->memory.active()) {
+        ready = resumeMemory(*t);
       } else if (t->waitOp != WaitReason::NONE) {
         ready = retryWait(t);
         if (!ready) { task_schedule_stats.retriesBlocked++; }

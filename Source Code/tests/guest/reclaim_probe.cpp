@@ -501,11 +501,16 @@ int purgeCache() {
 }
 }
 
+#include "memory_wait_probe.h"
+
 int main() {
   const char* mode = Arguments();
   CliInfo cli;
   char* argv[2];
   if (!*mode && CliArguments(&cli, argv, 2) == 1) { mode = argv[0]; }
+  if (mode[0] == 'w' && mode[1] == 'a' && mode[2] == 'i' && mode[3] == 't' && mode[4] == '-') {
+    return memorywait::main(mode);
+  }
 
   if (mode[0] == 'e' && mode[1] == '1') { return fragmentTest(mode); }
   if (mode[0] == 'e' && mode[1] == '2') { return unmapRangeTest(mode); }
@@ -626,19 +631,49 @@ int main() {
     return 0;
   }
 
-  if (streq(mode, "retry") || streq(mode, "fault") || streq(mode, "table-fault")) {
-    volatile u8* memory = streq(mode, "table-fault") ? reserveInNewPageTable() : reserve(1);
+  if (streq(mode, "table-peers") || streq(mode, "table-cancel")) {
+    auto* memory = reserveInNewPageTable();
+    auto touch = [](void* argument) -> int {
+      auto* byte = static_cast<volatile u8*>(argument);
+      require(*byte == 0 || *byte == 0x6d, "peer reads the published page");
+      *byte = 0x6d;
+      return 17;
+    };
+    const int first = sino::thread::create(touch, (void*)memory);
+    require(first > 0, "create first faulting peer");
+    if (streq(mode, "table-cancel")) {
+      Yield(0); // Worker faults; this already-ready parent cancels its reservation.
+      Log("MEMORY CANCEL PASS\n");
+      Exit(0);
+    }
+    const int second = sino::thread::create(touch, (void*)memory);
+    require(second > 0, "create second faulting peer");
+    ThreadResult a, b;
+    require(sino::thread::join(first, &a, 500) == S_OK && a.code == 17 &&
+            sino::thread::join(second, &b, 500) == S_OK && b.code == 17 && *memory == 0x6d,
+            "same page survives peer mapping and the reserved retry");
+    Log("MEMORY PEERS PASS\n");
+    return 0;
+  }
+
+  if (streq(mode, "retry") || streq(mode, "fault") || streq(mode, "table-fault") ||
+      streq(mode, "table-fault-hard") || streq(mode, "table-pressure")) {
+    const bool table = streq(mode, "table-fault") || streq(mode, "table-fault-hard") || streq(mode, "table-pressure");
+    volatile u8* memory = table ? reserveInNewPageTable() : reserve(1);
     Log("RECLAIM TOUCH READY\n");
     require(*memory == 0, "first touch receives a zero page");
     *memory = 0x6d;
-    require(*memory == 0x6d && streq(mode, "retry"), "only retry mode may resume");
+    require(*memory == 0x6d && (streq(mode, "retry") || streq(mode, "table-fault") ||
+            streq(mode, "table-pressure")), "recoverable fault resumes");
     Log("RECLAIM TOUCH PASS\n");
+    if (table) { return 0; }
     hold();
   }
 
   if (streq(mode, "copy") || streq(mode, "table-copy")) {
     volatile u8* memory = streq(mode, "table-copy") ? reserveInNewPageTable() : reserve(1);
-    require(QuerySystemInfo((SystemInfo*)memory) == S_NOMEM, "system call preserves S_NOMEM");
+    require(QuerySystemInfo((SystemInfo*)memory) == S_OK && ((SystemInfo*)memory)->size == sizeof(SystemInfo),
+            "restart a side-effect-free preparation after OOM");
     Log(streq(mode, "copy") ? "RECLAIM COPY PASS\n" : "RECLAIM TABLE COPY PASS\n");
     hold();
   }

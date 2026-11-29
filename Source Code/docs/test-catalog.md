@@ -23,8 +23,8 @@
 | `network` | 1 | Ring 3 回环网络 |
 | `pipe-waits` | 10 | 管道阻塞与回收 |
 | `completion-waits` | 8 | 完成记录阻塞等待 |
-| `terminal-waits` | 11 | 终端阻塞读取 |
-| `shell-waits` | 5 | Shell/SDK 等待集成 |
+| `terminal-waits` | 11 | 字节读取、事件或字节就绪、输出背压及等待撤销 |
+| `shell-waits` | 5 | Shell/SDK 等待、前台交接、零时长与分段 sleep |
 | `infrastructure`（手动全量） | 47 | 存储、日志、语言资源和 6 个宿主模型 |
 | `rtc-driver` | 1 | RTC 解码、采样和缓存 |
 | `shell-transport`（手动全量） | 25 | Shell 通道和帧恢复 |
@@ -44,18 +44,19 @@
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
-| `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、编辑/历史、工作区、取消、ASCII 输入、退出重启、滚屏与输入固定；QMP 键盘和 VGA 文字内存 |
+| `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | ISO 身份、El Torito、FAT12、计时器、普通启动隔离；ID 为 boot.ordinary |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |
 | `test-thread-waits.js <ShellBridge 目录>` | 8 | SNX v2 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、参数/配额回滚、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |
+| `test-memory-waits.js <ShellBridge 目录>` | 12 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照；支持 --list，独立私有 VM，不自动加入 core |
 | `test-pids.js <ShellBridge 目录>` | 8 | PID 槽复用/旧 kill 拒绝、容量/畸形标识、历史完成记录取消隔离、映像失败回滚；Shell/文件/管道/Event/线程实际编号消耗；支持 --list，不自动加入 core |
 | `test-identifiers.js` | 6 | 直接使用内核编号算法；缩小代数耗尽、预留撤销、陈旧/畸形 PID、完整正整数边界、cookie 全局槽均衡与退役、Object/TID 不回绕；支持 --list |
 | `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、SNX v2 启动与参数、线程栈复用 |
 | `test-memory.js anonymous <ShellBridge 目录>` | 7 | 匿名映射、整窗稀疏预留、跨页 I/O、定向 OOM/首次触页故障及可写副本注入隔离 |
 | `test-memory.js heap <ShellBridge 目录>` | 7 | SDK 分配与容量、四线程、独立大块、`realloc`、预留失败重试、hot/cold 缓存及内核实际丢弃后的重建 |
-| `test-memory.js reclaim <ShellBridge 目录>` | 5 | 水位精确边界、预留准入、按评分和驻留页排序、回收后补页、失败语义、进程组继承与回收 |
+| `test-memory.js reclaim <ShellBridge 目录>` | 5 | 水位与准入、按评分和驻留页排序、回收后补页、low-only 页表恢复、有限失败、并发/竞争与取消预留、进程组继承与回收 |
 | `test-memory.js purgeable <ShellBridge 目录>` | 5 | 可丢弃 ABI、锁计数、LOW 丢弃和重建、CRITICAL 回收顺序及最后解锁重启丢弃 |
-| `test-memory.js pools <ShellBridge 目录>` | 4 | 4096 MiB 双池边界和独立转换、低端 Critical 时优先用高端、1024 MiB 纯低端兜底、全局准入与回收独立性 |
+| `test-memory.js pools <ShellBridge 目录>` | 4 | 双池阈值和定向回收、低端数据页迁移及目标分配失败重试、纯低端兜底与回收、全局匿名准入 |
 | `test-memory.js vma <ShellBridge 目录>` | 2 | 映像和工作线程栈的 VMA 登记失败回滚及资源复用 |
 | `test-memory.js mprotect <ShellBridge 目录>` | 6 | 整区权限校验和恢复、未驻留与驻留页的写保护故障、跨页 I/O、缺页重试 |
 | `test-memory.js e1 <ShellBridge 目录>` | 6 | 匿名权限拆分与合并、分配身份、旧基址要求、片段上限、VMA 节点分配失败回滚及可丢弃条件 |

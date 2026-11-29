@@ -290,6 +290,7 @@ PageFrame* page_frames;
 u32 metadata_pfn, metadata_pages, published_pages;
 BuddyZone low, high;
 u32 high_release_epoch;
+u32 low_release_epoch;
 bool logged_extended_allocation, logged_high_allocation;
 
 struct Watermarks {
@@ -418,6 +419,7 @@ bool free_run(phys_t page, u32 count, PageState state) {
   }
   free_pages += count;
   if (&zone == &high) { ++high_release_epoch; }
+  else { ++low_release_epoch; }
   return true;
 }
 }
@@ -453,6 +455,7 @@ bool mm::migrationHasHeadroom() {
 }
 
 u32 mm::highReleaseEpoch() { return high_release_epoch; }
+u32 mm::lowReleaseEpoch() { return low_release_epoch; }
 
 bool mm::isLowUserPage(phys_t page) {
   const u32 pfn = page / PAGE_SIZE;
@@ -612,6 +615,7 @@ bool mm::slab_page_free(void* base, u32 cache) {
   const u32 pfn = address / PAGE_SIZE;
   low.addFreeRange(pfn, pfn + 1);
   ++free_pages;
+  ++low_release_epoch;
   return true;
 }
 
@@ -631,6 +635,7 @@ bool mm::heap_page_free(void* base) {
   }
   const u32 pages = low.releaseHeap(address / PAGE_SIZE);
   free_pages += pages;
+  if (pages) { ++low_release_epoch; }
   return pages != 0;
 }
 

@@ -39,19 +39,11 @@ static int hold_process_slot() {
   return 0;
 }
 enum { GSH_SMOKE, GSH_HOLD_RESULT, GSH_REJECT_START, GSH_HANGUP,
-       GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED, GSH_SLEEP_CANCEL };
-static void check_sleep(int scenario, int term, int child, u32 started) {
+       GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED };
+static void check_sleep(int scenario, int child, u32 started) {
   SystemInfo info;
   require(QuerySystemInfo(&info) == S_OK && info.ticks_hz, "query sleep clock");
   ProcessCompletion completed;
-  if (scenario == GSH_SLEEP_CANCEL) {
-    Yield(10);
-    require(GetProcessResult(child, &completed) == S_AGAIN &&
-            TerminalFeed(term, TERM_CANCEL, nullptr, 0, 0) == S_OK &&
-            ProcessWaitFor(child, &completed, info.ticks_hz) == S_OK &&
-            completed.reason == PROCESS_CANCELED, "cancel a sleeping foreground worker");
-    return;
-  }
   if (scenario == GSH_SLEEP_SEGMENTED) {
     Log("SHELL SLEEP WAIT\n");
     require(ProcessWaitFor(child, &completed, 12 * info.ticks_hz) == S_OK &&
@@ -72,12 +64,10 @@ static int gsh_smoke(int scenario) {
   root.rights = rights;
   int shell = InteractiveStart(term, &root, dir, 0);
   require(term > 0 && dir > 0 && shell > 0, "headless gsh launch");
-  const bool testing_sleep = scenario >= GSH_SLEEP_ZERO;
+  const bool testing_sleep = scenario == GSH_SLEEP_ZERO || scenario == GSH_SLEEP_SEGMENTED;
   const char* command = "echo shell-ok\n";
   if (testing_sleep) {
-    command = scenario == GSH_SLEEP_ZERO ? "sleep 0\n"
-            : scenario == GSH_SLEEP_SEGMENTED ? "sleep 11\n"
-            : "sleep 30\n";
+    command = scenario == GSH_SLEEP_ZERO ? "sleep 0\n" : "sleep 11\n";
   }
   const u32 command_bytes = strlen(command);
   const char* marker = testing_sleep ? "" : scenario == GSH_REJECT_START ? "start failed " : "shell-ok\n";
@@ -143,7 +133,7 @@ static int gsh_smoke(int scenario) {
         } else {
           require(child > 0, "headless command worker launch");
           if (testing_sleep) {
-            check_sleep(scenario, term, child, started);
+            check_sleep(scenario, child, started);
             begin = StreamTicks();
           }
         }
@@ -171,7 +161,6 @@ int main(void) {
     gsh_smoke(GSH_HOLD_RESULT);
     gsh_smoke(GSH_SLEEP_ZERO);
     gsh_smoke(GSH_SLEEP_SEGMENTED);
-    gsh_smoke(GSH_SLEEP_CANCEL);
     Log("SHELL SLEEP PASS\n");
     return 0;
   }

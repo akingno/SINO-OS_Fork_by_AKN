@@ -76,10 +76,13 @@ failure126 with reason0 and the negative startup status. `status` leaves the
 retained result unchanged. Ctrl+D commits an unfinished line, executes it, then
 exits with the retained code. The console host starts a new session when the Shell exits.
 
-stdin, stdout and stderr are atomically bound directional session handles;
-display output shares one terminal stream. This path does not use the C finite
-4KiB capture buffers or either of its two retained-run slots. It is an interactive
-entry, not a new host run.ps1/v2 protocol.
+`sleep N` accepts 0 to 3600 seconds. It uses the guest tick rate and computes
+the remaining duration from the original start tick after each wake. Each wait
+is at most 1000 ticks. A duration of zero returns immediately.
+
+stdin, stdout and stderr are atomically bound directional session handles.
+Display output shares one terminal stream. The interactive broker uses the
+session for I/O and the worker's completion object for the result.
 
 ## Verification
 

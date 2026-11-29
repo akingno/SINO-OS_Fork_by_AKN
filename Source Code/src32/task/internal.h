@@ -30,7 +30,32 @@ static_assert(__builtin_offsetof(Frame, cs) == 44, "interrupt_common CS offset")
 
 enum class ThreadState : int { UNUSED, READY, RUNNING, SLEEPING, BLOCKED, EXITED };
 struct Process;
+enum class UserPageStatus : u8 {
+  Ok, Invalid, DataNoMemory, TableNoMemory, AddressLimit, QuotaLimit, MetadataNoMemory, Admission
+};
+enum class MemoryKind : u8 { None, Fault, Syscall, Wait };
+// Only Low/Data have recovery queues. Non-page failures never enter reclaim.
+enum class MemoryDomain : u8 { Low, Data, Address, Quota, Metadata, Admission };
+struct MemoryRequest {
+  MemoryKind kind;
+  MemoryDomain domain;
+  UserPageStatus failure;
+  bool write, failed, recovering, recheck;
+  u32 page, pid;
+  u32* pd;
+  u32 attempts, work, lowEpoch, highEpoch;
+  phys_t data;
+  u32* table;
+  bool active() const { return kind != MemoryKind::None; }
+};
 
+struct Thread;
+// Observation links do not schedule a thread or retain an object reference.
+struct MemoryWatch {
+  QueueLink<MemoryWatch> link;
+  Thread* thread;
+  QueueLink<MemoryWatch>& queueLink() { return link; }
+};
 struct Thread {
   ThreadState state;
   u32 wake;
@@ -39,13 +64,15 @@ struct Thread {
   bool waitNotified;
   WaitReason waitOp;
   u32 waitDeadline;
+  u32 waitHandle;
   int waitTimed;
   union {
     TerminalRequest waitTerminal;
     ConsoleWaitRequest waitConsole;
   };
   UserFrame saved;
-  u32 anonFaultPage; // Zero or an anonymous page awaiting one retry on dispatch.
+  MemoryRequest memory;
+  MemoryWatch memoryWatch, handleWatch;
   QueueLink<Thread> schedLink;
   TimerNode timer;
   Process* process;
@@ -61,7 +88,7 @@ struct Thread {
   void initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initialBytes = 0, u32 token = 0, u32 record = 0);
   void releaseJoinClaim();
   void dropJoinRecord();
-  void block(u32 object, WaitReason op, u32 timeout);
+  void block(u32 object, WaitReason op, u32 timeout, u32 handle = 0);
   void reblock();
   void sleep(u32 delay);
   void cancel(bool pass = true);
@@ -138,6 +165,18 @@ void detachProcess(Process& process);
 void setEntryStack(const Process& process);
 void leave(Frame* frame);
 int retryWait(Thread* thread);
+void cancelMemory(Thread& thread);
+void noteMemoryFailure(u32 page, bool write, UserPageStatus status);
+bool parkMemoryFault(Frame* frame, u32 page, bool write, UserPageStatus status, bool fromUser = true);
+bool parkMemorySyscall(Frame* frame, u32 result, bool fromUser = true);
+bool parkMemoryWait(Frame* frame, bool fromUser = true);
+void observeMemoryWait(Thread& thread);
+void forgetMemoryWait(Thread& thread);
+void recheckMemoryWait(Thread& thread);
+bool resumeMemory(Thread& thread);
+void serviceMemory();
+bool memoryHasWork();
+ReclaimProgress recoverMemoryResource(MemoryDomain domain);
 u32 dispatchSyscall(Frame* frame);
 int joinResult(Thread& caller, Frame& frame);
 extern "C" void user_enter(UserFrame*);
@@ -169,7 +208,6 @@ int list(ProcessInfo * a0, u32 a1);
 int alive(u32 a0);
 int kill(u32 a0, i32 a1);
 int interrupt(Frame * a0);
-enum class UserPageStatus : u8 { Ok, Invalid, DataNoMemory, TableNoMemory, ReclaimDataNoMemory };
 UserPageStatus anonPage(u32* pd, u32 page, int populate, bool write);
 void tests();
 }

@@ -39,6 +39,7 @@ extern "C" {
   int process_interrupt(Frame * a0) { return task::interrupt(a0); }
   int process_populate_anon_page(u32* pd, u32 page, bool write) {
     const auto status = task::anonPage(pd, page, 1, write);
+    task::noteMemoryFailure(page, write, status);
     if (status == task::UserPageStatus::Ok) { return S_OK; }
     return status == task::UserPageStatus::Invalid ? S_INVALID : S_NOMEM;
   }

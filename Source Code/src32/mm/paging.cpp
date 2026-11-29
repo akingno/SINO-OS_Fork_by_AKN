@@ -284,7 +284,16 @@ u32* paging_user_create(void) {
     page: 已经准备好的物理页起始页
     write: 是否允许用户写入
 */
-UserMapResult paging_user_map(u32* pd, u32 va, phys_t page, int write) {
+u32* paging_user_reserve_table(const u32* pd) {
+#ifdef SINO_SHELL_BRIDGE
+  if (mmtest::fail(pd, mmtest::Stage::Table)) { return nullptr; }
+#else
+  (void)pd;
+#endif
+  return static_cast<u32*>(kpage_alloc());
+}
+
+UserMapResult paging_user_map(u32* pd, u32 va, phys_t page, int write, u32** reservedTable) {
   if (!pd || !page || va < USER_BASE || va >= USER_END || !page_aligned(va | page)) {
     return UserMapResult::Invalid;
   }
@@ -293,16 +302,12 @@ UserMapResult paging_user_map(u32* pd, u32 va, phys_t page, int write) {
     if (pd[pde_index(va)] & PAGE_PRESENT) {
       return UserMapResult::Invalid;
     }
-#ifdef SINO_SHELL_BRIDGE
-    if (mmtest::fail(pd, mmtest::Stage::Table)) {
-      return UserMapResult::TableNoMemory;
-    }
-#endif
-    pt = (u32*)kpage_alloc();
+    pt = reservedTable && *reservedTable ? *reservedTable : paging_user_reserve_table(pd);
     if (!pt) {
       return UserMapResult::TableNoMemory;
     }
     pd[pde_index(va)] = make_entry(virt_to_phys(pt), USER_FLAGS | PAGE_WRITE);
+    if (reservedTable) { *reservedTable = nullptr; }
   } else if ((pt[pte_index(va)] & PAGE_PRESENT) ||
              (write && !(pd[pde_index(va)] & PAGE_WRITE))) {
     return UserMapResult::Invalid;

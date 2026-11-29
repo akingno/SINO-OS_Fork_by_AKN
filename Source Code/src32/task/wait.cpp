@@ -13,8 +13,10 @@ TimerHeap<MaxProcesses * (MaxThreads + 1)> timers;
 struct WaitBucket {
   u32 generation, inFlight;
   IntrusiveQueue<Thread> waiters;
+  IntrusiveQueue<MemoryWatch> memory;
 };
 WaitBucket buckets[OBJECTS][(u32)WaitReason::Count];
+IntrusiveQueue<MemoryWatch> handleWatches[OBJECTS];
 
 WaitBucket& bucket(WaitKey key) {
   if (!key.object || key.object > OBJECTS || key.reason == WaitReason::NONE ||
@@ -49,11 +51,12 @@ WaitKey clearWait(Thread& t) {
   unlink(t);
   disarmTimer(t.timer);
   dropTicket(t);
+  cancelMemory(t);
   if (key.reason == WaitReason::CONSOLE) {
     terminal::disarmConsoleKeyboard(key);
   }
   t.releaseJoinClaim();
-  t.waitObject = t.waitGeneration = t.waitDeadline = 0;
+  t.waitObject = t.waitGeneration = t.waitDeadline = t.waitHandle = 0;
   t.waitTimed = 0;
   t.waitOp = WaitReason::NONE;
   return key;
@@ -90,9 +93,10 @@ Process* takeReap() { sync::IrqGuard guard; return reaping.pop(); }
 
 void objectCreated(u32 object) {
   sync::IrqGuard guard;
+  if (!handleWatches[object - 1].empty()) { panic("Reused object has handle watches", object, 0); }
   for (u32 reason = 1; reason < (u32)WaitReason::Count; reason++) {
     WaitBucket& b = buckets[object - 1][reason];
-    if (!b.waiters.empty()) { panic("Reused object has waiters", object, reason); }
+    if (!b.waiters.empty() || !b.memory.empty()) { panic("Reused object has waiters", object, reason); }
     b = {};
     b.generation = objects[object - 1].generation;
   }
@@ -104,6 +108,9 @@ void notify(u32 object, WaitReason reason, bool all) {
   WaitBucket& b = bucket(key);
   if (b.generation != key.generation || (!all && b.inFlight)) { return; }
   task_schedule_stats.notifications++;
+  if (all) {
+    while (auto* watch = b.memory.pop()) { recheckMemoryWait(*watch->thread); }
+  }
   do {
     Thread* t = b.waiters.pop();
     if (!t) { break; }
@@ -119,14 +126,58 @@ void notify(u32 object, WaitReason reason, bool all) {
   } while (all);
 }
 void objectClosed(u32 object) {
+  sync::IrqGuard guard;
   for (u32 reason = 1; reason < (u32)WaitReason::Count; reason++) {
     notify(object, (WaitReason)reason, true);
+  }
+  while (auto* watch = handleWatches[object - 1].pop()) { recheckMemoryWait(*watch->thread); }
+}
+void handleClosed(Handle* table, u32 handle, u32 object) {
+  sync::IrqGuard guard;
+  auto& watches = handleWatches[object - 1];
+  for (auto* watch = watches.front(); watch;) {
+    auto* next = watch->link.next;
+    Thread& thread = *watch->thread;
+    if (thread.process->handles == table && thread.waitHandle == handle) {
+      watches.erase(*watch);
+      recheckMemoryWait(thread);
+    }
+    watch = next;
+  }
+}
+void forgetMemoryWait(Thread& thread) {
+  MemoryWatch* watches[] = {&thread.memoryWatch, &thread.handleWatch};
+  for (auto* watch : watches) {
+    if (watch->link.owner) { watch->link.owner->erase(*watch); }
+    *watch = {};
+  }
+}
+void observeMemoryWait(Thread& thread) {
+  sync::IrqGuard guard;
+  unlink(thread);
+  dropTicket(thread);
+  forgetMemoryWait(thread);
+  // Handoff can broadcast EOF/closure. Observe only after handing off, so this
+  // request cannot wake itself repeatedly and bypass the memory retry budget.
+  handoff(thread.waitKey());
+  auto& b = bucket(thread.waitKey());
+  if (b.generation == thread.waitGeneration && objects[thread.waitObject - 1].refs) {
+    thread.memoryWatch.thread = &thread;
+    b.memory.push(thread.memoryWatch);
+  }
+  const u32 slot = (thread.waitHandle & 255) - 1;
+  if (slot < HANDLES) {
+    const auto& handle = thread.process->handles[slot];
+    if (handle.generation && handle.cookie == (thread.waitHandle >> 8)) {
+      thread.handleWatch.thread = &thread;
+      handleWatches[handle.object].push(thread.handleWatch);
+    }
   }
 }
 bool waitOccupied(WaitKey key) {
   sync::IrqGuard guard;
   const WaitBucket& b = bucket(key);
-  return b.generation == key.generation && (!b.waiters.empty() || b.inFlight);
+  return b.generation == key.generation && (!b.waiters.empty() || b.inFlight || !b.memory.empty());
 }
 void handoff(WaitKey key) {
   if (!key.object || key.object > OBJECTS) { return; }
@@ -140,7 +191,7 @@ void handoff(WaitKey key) {
   }
 }
 
-void Thread::block(u32 object, WaitReason op, u32 timeout) {
+void Thread::block(u32 object, WaitReason op, u32 timeout, u32 handle) {
   sync::IrqGuard guard;
   if (state != ThreadState::RUNNING || waitOp != WaitReason::NONE ||
       !object || object > OBJECTS || !objects[object - 1].refs) {
@@ -149,6 +200,7 @@ void Thread::block(u32 object, WaitReason op, u32 timeout) {
   waitObject = object;
   waitGeneration = objects[object - 1].generation;
   waitOp = op;
+  waitHandle = handle;
   waitTimed = timeout != 0;
   waitDeadline = ticks + timeout;
   state = ThreadState::BLOCKED;
@@ -160,6 +212,7 @@ void Thread::block(u32 object, WaitReason op, u32 timeout) {
 }
 void Thread::reblock() {
   sync::IrqGuard guard;
+  cancelMemory(*this);
   dropTicket(*this);
   WaitBucket& b = bucket(waitKey());
   if (b.generation != waitGeneration || !b.waiters.push(*this)) {
@@ -192,7 +245,6 @@ void Thread::cancel(bool pass) {
   {
     sync::IrqGuard guard;
     key = clearWait(*this);
-    anonFaultPage = 0;
     state = ThreadState::UNUSED;
   }
   if (pass) { handoff(key); }

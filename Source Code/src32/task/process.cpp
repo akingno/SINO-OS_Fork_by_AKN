@@ -168,6 +168,9 @@ namespace task {
     UserPageStatus status;
   };
   static UserPageAllocation alloc_user_page(Process* p, u32 va, int write, bool anonymous = false) {
+    MemoryRequest* reservation = anonymous && p == current && currentThread >= 0
+      ? &current->thread[currentThread].memory : nullptr;
+    const bool reserved = reservation && reservation->active() && reservation->page == va;
 #ifdef SINO_SHELL_BRIDGE
     if (mmtest::fail(p->pd, mmtest::Stage::Image)) {
       return {PHYS_NULL, UserPageStatus::DataNoMemory};
@@ -175,16 +178,20 @@ namespace task {
     if (anonymous && mmtest::fail(p->pd, mmtest::Stage::ReclaimData)) {
       return {PHYS_NULL, UserPageStatus::DataNoMemory};
     }
-    const phys_t page = anonymous && mmtest::fail(p->pd, mmtest::Stage::HighFallback)
+    phys_t page = reserved && reservation->data ? reservation->data : anonymous && mmtest::fail(p->pd, mmtest::Stage::HighFallback)
       ? mmtest::allocateFallbackPage() : page_alloc();
 #else
     (void)anonymous;
-    const phys_t page = page_alloc();
+    phys_t page = reserved && reservation->data ? reservation->data : page_alloc();
 #endif
     if (!page) {
       return {PHYS_NULL, UserPageStatus::DataNoMemory};
     }
-    const auto mapped = paging_user_map(p->pd, va, page, write);
+    // A scheduler reservation belongs to this exact fault page, never to the
+    // first page encountered while restarting an unrelated preparation span.
+    if (reserved) { reservation->data = 0; }
+    const auto mapped = paging_user_map(p->pd, va, page, write,
+      reserved ? &reservation->table : nullptr);
     if (mapped == UserMapResult::Ok) {
       if (page < direct_map_end) { ++p->lowUserPages; }
       ++p->reclaimVersion;
@@ -244,21 +251,30 @@ namespace task {
       return S_INVALID;
     }
     if (p->anonFragments >= ANON_MAX_FRAGMENTS || bytes > ANON_MAX_BYTES) {
+      noteMemoryFailure(0, false, UserPageStatus::QuotaLimit);
       return S_LIMIT;
     }
     const u32 id = find_anon_id(p);
-    if (id == ANON_MAX_REGIONS) { return S_LIMIT; }
+    if (id == ANON_MAX_REGIONS) {
+      noteMemoryFailure(0, false, UserPageStatus::QuotaLimit);
+      return S_LIMIT;
+    }
     const u32 pages = bytes / PAGE_SIZE;
     u32 basePage;
     if (!mm::vma_find_gap(p->vma_root, USER_DYNAMIC_BASE / PAGE_SIZE, USER_DYNAMIC_END / PAGE_SIZE, pages, basePage)) {
+      noteMemoryFailure(0, false, UserPageStatus::AddressLimit);
       return S_LIMIT;
     }
     if (p->reclaim_priority >= (i16)ReclaimClass::Background &&
         page_watermark() != PageWatermark::Normal) {
+      noteMemoryFailure(0, false, UserPageStatus::Admission);
       return S_NOMEM;
     }
     auto* region = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode)));
-    if (!region) { return S_LIMIT; }
+    if (!region) {
+      noteMemoryFailure(0, false, UserPageStatus::MetadataNoMemory);
+      return S_LIMIT;
+    }
     *region = VmaNode{basePage, pages, 0, 0, 0, VmaType::Anonymous};
     region->allocId = (u8)id;
     region->setFlag(VmaNode::Flag::Head, true);
@@ -587,9 +603,6 @@ namespace task {
           (watermark == PageWatermark::Low && can_purge(*region))) {
         requestReclaim();
       }
-    } else if (status == UserPageStatus::DataNoMemory && page_watermark() == PageWatermark::Critical) {
-      requestReclaim(true);
-      return UserPageStatus::ReclaimDataNoMemory;
     }
     return status;
   }
@@ -888,35 +901,50 @@ namespace task {
       return status;
     }
 #ifdef SINO_SHELL_BRIDGE
-    if (policy == PROCESS_STRICT && nodes[n].readonly && nodes[n].boot >= 0 &&
+    // The completion parent needs the existing compatibility launch authority.
+    // Its exact read-only probe selector may inject preparation failure too.
+    if ((policy == PROCESS_STRICT || streq(probe_mode, "wait-completion")) && nodes[n].readonly && nodes[n].boot >= 0 &&
         n == vfs_lookup("/boot/reclaim.snx")) {
       const bool copy = streq(probe_mode, "copy");
       const bool repeat = streq(probe_mode, "fault");
-      if (copy || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read") ||
+      if (copy || repeat || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read") ||
           streq(probe_mode, "pool-recovery") || streq(probe_mode, "pool-recovery-fail") ||
           streq(probe_mode, "pool-release")) {
         p->reclaim_priority = (i16)ReclaimClass::Service;
       }
       // These probes use global admission as a barrier while exercising pool allocation.
       p->poolProbeProtected = streq(probe_mode, "pool-populate") || streq(probe_mode, "pool-denied");
-      if (copy || repeat || streq(probe_mode, "retry") || streq(probe_mode, "mp-retry-read") || streq(probe_mode, "mp-retry-write")) {
+      if (streq(probe_mode, "wait-pipe") || streq(probe_mode, "wait-retry") ||
+          streq(probe_mode, "wait-timeout") || streq(probe_mode, "wait-close") ||
+          streq(probe_mode, "wait-cancel") || streq(probe_mode, "wait-unmap") || streq(probe_mode, "wait-completion") ||
+          streq(probe_mode, "wait-join") || streq(probe_mode, "wait-join-timeout") ||
+          streq(probe_mode, "wait-peer-close") || streq(probe_mode, "wait-terminal") ||
+          streq(probe_mode, "wait-terminal-hard")) {
+        mmtest::arm(p->pd, mmtest::Stage::Anonymous,
+          streq(probe_mode, "wait-retry") || streq(probe_mode, "wait-timeout") ? 1 : 0,
+          streq(probe_mode, "wait-close") || streq(probe_mode, "wait-peer-close") ||
+          streq(probe_mode, "wait-unmap") || streq(probe_mode, "wait-cancel") ||
+          streq(probe_mode, "wait-terminal-hard"));
+      } else if (streq(probe_mode, "wait-table")) {
+        mmtest::arm(p->pd, mmtest::Stage::Table, 0);
+      } else if (copy || repeat || streq(probe_mode, "retry") || streq(probe_mode, "mp-retry-read") || streq(probe_mode, "mp-retry-write")) {
         mmtest::arm(p->pd, mmtest::Stage::ReclaimData, 0, repeat);
       } else if (streq(probe_mode, "e1-oom")) {
         mmtest::arm(p->pd, mmtest::Stage::Fragment, 1);
       } else if (streq(probe_mode, "e2-oom")) {
         mmtest::arm(p->pd, mmtest::Stage::Fragment, 0);
-      } else if (streq(probe_mode, "table-copy") || streq(probe_mode, "table-fault")) {
-        mmtest::arm(p->pd, mmtest::Stage::Table, 0);
+      } else if (streq(probe_mode, "table-copy") || streq(probe_mode, "table-fault") ||
+                 streq(probe_mode, "table-fault-hard") || streq(probe_mode, "table-peers") ||
+                 streq(probe_mode, "table-cancel")) {
+        mmtest::arm(p->pd, mmtest::Stage::Table, 0, streq(probe_mode, "table-fault-hard"));
+      } else if (streq(probe_mode, "table-pressure")) {
+        mmtest::arm(p->pd, mmtest::Stage::TablePressure, 0);
       } else if (streq(probe_mode, "pool-recovery") || streq(probe_mode, "pool-recovery-fail")) {
         const auto next = streq(probe_mode, "pool-recovery-fail") ? mmtest::Stage::MigrationHigh
                                                                 : mmtest::Stage::HighFallback;
         mmtest::arm(p->pd, mmtest::Stage::HighFallback, 0, false, next);
         pr_debug("MM POOL OWNER pd=");
         pr_debug_hex(virt_to_phys(p->pd));
-        pr_debug(" stack_bottom=");
-        pr_debug_hex(p->kernelStack.bottom());
-        pr_debug(" stack_top=");
-        pr_debug_hex(p->kernelStack.top());
         pr_debug("\n");
       } else if (streq(probe_mode, "pool-hold-low")) {
         mmtest::arm(p->pd, mmtest::Stage::HighFallback, 0, false, mmtest::Stage::HighFallback);
@@ -1407,7 +1435,7 @@ namespace task {
   }
   static int user_completion_result(Frame* f, const Object* object) {
     int run_query = f->eax == SYS_RUN_RESULT;
-    if (!run_query && !object) {
+    if (!object) {
       return S_BADHANDLE;
     }
     u32 bytes = run_query ? sizeof(RunResult) : sizeof(ProcessCompletion);
@@ -1491,8 +1519,12 @@ namespace task {
     Thread* target = threadTarget(f.ebx);
     if (!target) { return S_BADHANDLE; }
     if (target == &caller || !target->joinObject) { return S_INVALID; }
-    UACCESS_TRY(uaccess_prepare(current->pd, f.ecx, sizeof(ThreadResult), UserAccess::WRITE));
     if (target->joiner && target->joiner != &caller) { return S_BUSY; }
+    if (blocking) {
+      target->joiner = &caller;
+      caller.joinTarget = target;
+    }
+    UACCESS_TRY(uaccess_prepare(current->pd, f.ecx, sizeof(ThreadResult), UserAccess::WRITE));
     if (target->state != ThreadState::EXITED) { return S_AGAIN; }
     ThreadResult result{sizeof(result), 1, target->tid, target->exitCode};
     UACCESS_TRY(copy_to_user(current->pd, f.ecx, &result, sizeof(result)));
@@ -1540,12 +1572,22 @@ namespace task {
            reason == WaitReason::TERM_WRITE || reason == WaitReason::TERM_EDIT_ACK ||
            reason == WaitReason::IX_RESULT;
   }
+  static bool waitNeeded(int result) {
+    const auto failure = current->thread[currentThread].memory.failure;
+    return result == S_AGAIN || (result == S_NOMEM &&
+      (failure == UserPageStatus::DataNoMemory || failure == UserPageStatus::TableNoMemory));
+  }
+  static void blockWait(Frame* frame, u32 object, WaitReason reason, u32 timeout, int result, u32 handle = 0) {
+    Thread& thread = current->thread[currentThread];
+    thread.block(object, reason, timeout, handle);
+    if (result == S_NOMEM && parkMemoryWait(frame)) { return; }
+    leave(frame);
+  }
   static void blockTerminal(Frame* frame, const Object* client, const TerminalRequest& request,
-                            WaitReason reason, u32 timeout) {
+                            WaitReason reason, u32 timeout, int result) {
     Thread& thread = current->thread[currentThread];
     thread.waitTerminal = request;
-    thread.block((u32)(client - objects) + 1, reason, timeout);
-    leave(frame);
+    blockWait(frame, (u32)(client - objects) + 1, reason, timeout, result, request.handle);
   }
   static bool validConsoleWait(const ConsoleWaitRequest& request) {
     const u32 interests = request.interests;
@@ -1611,16 +1653,25 @@ namespace task {
         }
       } else {
         if (isTerminalWait(t->waitOp)) {
-          result = terminal_call(current->handles, current->pid, current->policy,
-            &t->waitTerminal, current->pd);
+          TerminalRequest query{TERM_READY, t->waitTerminal.handle, 0, 0, 0, 0};
+          const int ready = t->memory.recheck &&
+            (t->waitOp == WaitReason::TERM_READ || t->waitOp == WaitReason::TERM_WRITE)
+            ? terminal_call(current->handles, current->pid, current->policy, &query, current->pd) : 0;
+          // A terminal condition requiring no transfer needs no output page.
+          result = ready >= 0 && (ready & STREAM_HANGUP) &&
+            (t->waitOp == WaitReason::TERM_WRITE || !(ready & STREAM_READABLE)) ? S_CLOSED :
+            terminal_call(current->handles, current->pid, current->policy, &t->waitTerminal, current->pd);
         } else {
           int reading = t->waitOp == WaitReason::PIPE_READ;
           Object* endpoint = pipe_handle(f->ebx, reading);
-          result = endpoint ? transfer_pipe(endpoint, reading, f->ecx, f->edx & ~STREAM_BLOCK_FLAG)
-          : S_BADHANDLE;
+          const int ready = endpoint && t->memory.recheck ? pipe_ready(endpoint) : 0;
+          result = !endpoint ? S_BADHANDLE : reading && (ready & STREAM_EOF) ? 0 :
+            !reading && (ready & STREAM_HANGUP) ? S_CLOSED :
+            transfer_pipe(endpoint, reading, f->ecx, f->edx & ~STREAM_BLOCK_FLAG);
         }
       }
     }
+    if (result == S_NOMEM && parkMemoryWait(&t->saved.frame, false)) { return 0; }
     if (result == S_AGAIN) {
       /* Another waiter may have transferred first. Keep the original deadline. */
       t->reblock();
@@ -1790,9 +1841,9 @@ namespace task {
           request.extra = 0;
         }
         r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd);
-        if (waitOp != WaitReason::NONE && r == S_AGAIN) {
+        if (waitOp != WaitReason::NONE && waitNeeded(r)) {
           o = handle_get(current->handles, request.handle, ObjType::TERM_CLIENT, 0);
-          blockTerminal(f, o, request, waitOp, timeout);
+          if (o) { blockTerminal(f, o, request, waitOp, timeout, r); }
         }
         return r;
       }
@@ -1926,8 +1977,8 @@ namespace task {
           }
           TerminalRequest request{reading ? TERM_READ : TERM_WRITE, a, b, c & ~STREAM_BLOCK_FLAG, 0, 0};
           r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd);
-          if (blocking && r == S_AGAIN) {
-            blockTerminal(f, o, request, reading ? WaitReason::TERM_READ : WaitReason::TERM_WRITE, f->esi);
+          if (blocking && waitNeeded(r)) {
+            blockTerminal(f, o, request, reading ? WaitReason::TERM_READ : WaitReason::TERM_WRITE, f->esi, r);
           }
           return r;
         }
@@ -1937,10 +1988,10 @@ namespace task {
             return S_INVALID;
           }
           r = transfer_pipe(o, reading, b, c & ~STREAM_BLOCK_FLAG);
-          if (blocking && r == S_AGAIN) {
-            current->thread[currentThread].block(pipe_peer(o),
-              reading ? WaitReason::PIPE_READ : WaitReason::PIPE_WRITE, f->esi);
-            leave(f);
+          if (blocking && waitNeeded(r)) {
+            const u32 peer = pipe_peer(o);
+            blockWait(f, peer ? peer : (u32)(o - objects) + 1,
+              reading ? WaitReason::PIPE_READ : WaitReason::PIPE_WRITE, f->esi, r, a);
           }
           return r;
         }
@@ -1995,10 +2046,8 @@ namespace task {
     case SYS_PROCESS_RESULT: {
         o = handle_get(current->handles, a, ObjType::PROCESS, PROCESS_WAIT);
         r = user_completion_result(f, o);
-        if (c == RESULT_BLOCK_FLAG && r == S_AGAIN) {
-          current->thread[currentThread].block((u32)(o - objects) + 1,
-            WaitReason::COMPLETION, f->esi);
-          leave(f);
+        if (c == RESULT_BLOCK_FLAG && waitNeeded(r)) {
+          blockWait(f, (u32)(o - objects) + 1, WaitReason::COMPLETION, f->esi, r, a);
         }
         return r;
       }
@@ -2406,13 +2455,12 @@ namespace task {
     case SYS_THREAD_JOIN: {
       Thread& caller = current->thread[currentThread];
       int result = joinResult(caller, *f);
-      if (result == S_AGAIN && c == THREAD_JOIN_BLOCK_FLAG) {
+      if (waitNeeded(result) && c == THREAD_JOIN_BLOCK_FLAG) {
         Thread* target = threadTarget(a);
         target->joiner = &caller;
         caller.joinTarget = target;
-        caller.block(target->joinObject, WaitReason::JOIN, f->esi);
-        leave(f);
-      }
+        blockWait(f, target->joinObject, WaitReason::JOIN, f->esi, result);
+      } else { caller.releaseJoinClaim(); }
       return result;
     }
     case SYS_THREAD_DETACH:
@@ -2531,7 +2579,7 @@ namespace task {
   static bool reclaimEligible(const Process& process) {
     if (process.state != 1 || !process.pd || process.reclaim_priority < 0) { return false; }
     for (const auto& thread : process.thread) {
-      if (thread.anonFaultPage) { return false; }
+      if (thread.memory.active()) { return false; }
     }
     return true;
   }
