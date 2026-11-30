@@ -139,8 +139,8 @@ void multipleThreads() {
 }
 
 void directMapping() {
-  const u32 maxPayload = ANON_MAX_BYTES - sizeof(sino::heap::detail::BigBlock);
-  require(!malloc(maxPayload + 1), "heap header fits within the anonymous window");
+  const u32 maxPayload = ANON_PREFERRED_BYTES - sizeof(sino::heap::detail::BigBlock);
+  require(!malloc(ANON_MAX_BYTES - sizeof(sino::heap::detail::BigBlock) + 1), "heap header fits within the anonymous window");
   auto* whole = static_cast<volatile u8*>(malloc(maxPayload));
   require(whole && (u32)pageBase((const void*)whole) == USER_DYNAMIC_BASE &&
           malloc_size((const void*)whole) == maxPayload, "heap reserves the full high window");
@@ -192,7 +192,7 @@ void resize() {
   require(large && large != small && malloc_size(large) == 8193, "moving realloc reports capacity");
   verifyBytes(large, 20, 0x7A);
 
-  const u32 reservation = AnonMap(ANON_MAX_BYTES - 160 * 1024);
+  const u32 reservation = AnonMap(ANON_PREFERRED_BYTES - 160 * 1024);
   require(AnonMapStatus(reservation) == S_OK, "occupy preferred capacity");
   const u32 fallback = occupyFallback();
   require(!realloc(large, 256 * 1024), "new mapping fails without a large enough gap");

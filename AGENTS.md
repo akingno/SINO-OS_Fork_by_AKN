@@ -95,7 +95,8 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 内核通用堆 | src32/mm/kmalloc.h、src32/mm/kmalloc.cpp、src32/mm/page.cpp:heap_page_alloc / heap_page_free | 普通启动与 process 核对大小类、清零、多页精确兜底、释放及页归属，基线见 TESTING.md |
 | 用户页表、权限和线程栈 | src32/mm/paging.cpp、src32/mm/uaccess.cpp:uaccess_prepare、src32/task/process.cpp:launch_policy / alloc_user_stack | ShellBridge 中 `run -s /boot/poltest.snx paging-a/b` |
 | 多用户页表与动态地址窗口 | src32/mm/paging.cpp:paging_user_map、src32/mm/vma.cpp:vma_find_gap | ShellBridge 中 `run -s /boot/poltest.snx paging-c` 系列；VMA 选址按 TESTING.md 验证 |
-| 匿名内存 | src32/task/process.cpp:anon_map / anon_unmap / protect_anon / anon_unmap_range | ShellBridge 中 `run -s /boot/fstest.snx anon-*` 系列；范围改权与部分解除映射按 TESTING.md 选 e1 / e2 |
+| 范围事务与配额 | mm/range.cpp、mm/address_space.cpp、task/process.cpp | `test-ranges.js <ShellBridge 目录>` 2 项（先 --list），C2 实际组合 50 项见 TESTING.md；验证回滚、门禁、退出接管及独立配额 |
+| 匿名内存 | src32/task/process.cpp:anon_map / startRange，mm/range.cpp、address_space.cpp | ShellBridge 中 `run -s /boot/fstest.snx anon-*` 系列；范围改权与部分解除映射按 TESTING.md 选 e1 / e2 |
 | 用户态 slab 分配器 | user/heap.h | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 |
 | SDK 堆与线程同步 | user/runtime.cpp、user/sdk.h | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览；选测组合见 TESTING.md |
 | 内存范围与用户复制边界 | src32/mm/e820.h、addr.h、uaccess.cpp；docs/mm-access.md | `node 'Source Code/tests/host/test-mm-boundaries.js'`；10 项，`--list` 预览；系统验收按 images / anonymous 选测 |
@@ -108,7 +109,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 物理页水位与回收 | src32/mm/page.cpp:page_watermark；task/process.cpp:reclaimLowest；task/memory.cpp:serviceMemory / resumeMemory；task/scheduler.cpp:step | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'` 5 项（`reclaim --list`）；OOM 恢复选测见 TESTING.md；契约 docs/mm-access.md |
 | 双池水位、低端兜底与迁移 | src32/mm/page.cpp:page_watermark_low / page_watermark_high / page_alloc；src32/mm/paging.cpp:paging_user_migrate_low；task/scheduler.cpp:migrateLowPages | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'` 4 项（`pools --list`）；PTE 迁移变化加 images 7、anonymous 7、普通启动 1；契约 docs/mm-access.md |
 | 分池丢弃与进程回收 | src32/task/reclaim.cpp:selectPurge、scheduler.cpp:reclaimLow、process.cpp:purgeOneRegion / reclaimLowest | pools 4、reclaim 5、purgeable 5；预算接入组合见 TESTING.md |
-| 共享维护预算、候选索引与页表 present 计数 | task/reclaim.cpp、task/scheduler.cpp、mm/maintenance.h、mm/paging.cpp、mm/page.cpp | `test-maintenance.js <ShellBridge 目录>` 5 项（--list）；组合见 TESTING.md；准备/迁移/提交/清理及嵌套析构共用 256 单位，事务门禁保护普通访问 |
+| 共享维护预算、候选索引与页表 present 计数 | task/reclaim.cpp、task/scheduler.cpp、mm/maintenance.h、mm/paging.cpp、mm/page.cpp | `test-maintenance.js <ShellBridge 目录>` 5 项（--list）；组合见 TESTING.md；准备/迁移/提交/清理及嵌套析构共用 256 单位；普通切片 64，单次 AVL 更新可按高度借用更大额度后立即让出，整轮仍受 256 限制；事务门禁保护普通访问 |
 | 进程组 | src32/task/process.cpp:SYS_PROCESS_GROUP / runStartBound / interactiveStart / reclaimLowest | `regression.ps1 -Suite 'process,cli,shell-waits'` 14 项、`reclaim` 5 项、普通启动 1 项；契约 docs/os-interface.md |
 | 可丢弃匿名内存 | src32/task/process.cpp:anon_purgeable / anon_lock / purgeOneRegion；src32/task/scheduler.cpp:step | `test-memory.js purgeable ` 5 项、anonymous 7、reclaim 5、process 8、shell-waits 5、普通启动 1；契约 docs/os-interface.md |
 | 地址空间所有权与增强空洞搜索 | mm/address_space.h/.cpp、mm/vma.cpp、task/process.cpp、mm/uaccess.cpp | C1 实际选测 50 项见 TESTING.md；同一所有者贯通加载/触页/恢复/回收，移除旧 Process 字段和高窗口资格检查 |
@@ -144,7 +145,7 @@ task 提取契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)。C
 
 - 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。用户栈有 16 KiB 映射和紧邻下方的 16 KiB 无映射 Guard VMA。主栈顶为 `0x80010000`，工作栈及 Guard 在 `[0x80010000, 0x80030000)` first-fit。拒绝 v1 与资源回收由 process 专项覆盖
 - `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 GCC `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 30 项，映像边界变化加 images 7 项，详见 TESTING.md
-- 每进程最多 128 份匿名分配和 512 个 VMA 片段（含分配头）。匿名选址优先 `[0x80030000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。整个参数/栈窗口永久布局保留，原约 2040 MiB 仅为单次请求上界。高地址及页表边界变更按 TESTING.md 选 43 项
+- AddressPolicy 默认 128 份匿名分配、512 个片段，显式记录使用非回绕 64 位身份；预留/匿名驻留各有独立策略与计数。匿名选址优先 `[0x80030000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。整个参数/栈窗口永久布局保留。ANON_MAX_BYTES 为 USER_END - USER_BASE 的 ABI 请求上界，约 2040 MiB 首选容量单列 ANON_PREFERRED_BYTES；实际申请仍受连续洞限制。范围操作接入同一事务/门禁/退出清理，整份解除不申请新元数据。C2 组合及后续追加规则见 TESTING.md
 - `SYS_ANON_MAP=0x14e` 通过 EAX 返回非零页对齐地址或 `0xffffffe0..0xffffffff` 中的错误编码。SDK `AnonMap` 返回 `u32`，用 `AnonMapStatus` 解码。返回约定迁移选 heap 7 项、三类 waits 29 项及 thread-waits 8 项，共 44 项
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
@@ -183,4 +184,3 @@ task 提取契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)。C
 ## 提交与推送
 
 仅在用户明确要求时 push，并核对目标：origin 是 AKN fork，upstream 是原项目。结束时报告实际验证结果；修改入口、限制或测试命令时同步更新此页。
-

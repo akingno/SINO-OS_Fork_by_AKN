@@ -31,6 +31,13 @@ struct MaintenanceBudget {
     stats->last[(u32)kind] += count; stats->total[(u32)kind] += count;
     return true;
   }
+  // One allocation-free AVL mutation is indivisible. Reserve its bounded O(height)
+  // cost from the same global allowance, then yield this lane immediately.
+  bool tree(u32 height) {
+    const u32 units = 8 * height + 16;
+    if (units > Limit - used) { ++stats->deferred; return false; }
+    stop = used + units; take(MaintenanceWork::Index, units); stop = used; return true;
+  }
   bool available(u32 units = 1) const { return units <= stop - used; }
   void finish() {
     stats->lastUnits = used;

@@ -233,10 +233,16 @@ only `FEATURE_ANON_MEMORY` allocate and zero the entire mapping up front.
   A released address may be reused by a later map.
 - Both calls require ECX and EDX to be zero. Invalid inputs, including zero
   map size, rounding overflow, and unknown or interior unmap addresses, return
-  `S_INVALID`. Each process can hold up to 128 live allocations, 512 anonymous
-  fragments including allocation heads. The single-request upper bound remains
-  2,138,898,432 bytes. This is independent of total free virtual space and
-  physical residency. A request must fit in one allowed contiguous gap. Slot, address-space or VMA metadata exhaustion returns `S_LIMIT`.
+  `S_INVALID`. The default per-address-space policy permits 128 live allocations and 512 anonymous
+  fragments. Allocation records have independent 64-bit identities; these limits
+  are policy values rather than representation limits. `ANON_MAX_BYTES` is the
+  ABI request bound, 3,212,836,864 bytes (`USER_END - USER_BASE`).
+  `ANON_PREFERRED_BYTES` separately describes the 2,138,898,432-byte preferred area.
+  Total reserved and resident anonymous pages have separate policy limits,
+  each defaulting to the layout's anonymous-page capacity. A request must fit
+  in one allowed contiguous gap; the fixed argument/stack area still divides
+  the space. Allocation, reservation, gap, fragment or VMA metadata exhaustion
+  returns `S_LIMIT`. Whole-allocation release requires no new metadata allocation.
 
 SDK `AnonMap` returns raw `u32` bits. `AnonMapStatus` returns `S_OK` for a
 successful result or the decoded error, including reserved encodings. When it
@@ -244,7 +250,7 @@ returns `S_OK`, use the original bits as the address. `AnonUnmap` returns an
 ordinary signed status. Use these APIs for page-aligned reservations or page
 protection. The SDK heap provides
 16-byte-aligned allocations. Small allocations share slabs, and large allocations
-have independent anonymous mappings. Retained empty slabs occupy window space.
+have independent anonymous mappings. Retained empty slabs occupy reserved virtual space.
 A large allocation also needs room for its heap header.
 
 - `malloc` returns null for a zero size or a reservation failure. The bytes it
@@ -276,7 +282,9 @@ for bounded page or page-table recovery before returning `S_NOMEM`; calls withou
 restart admission keep their existing error contract. Object waits keep the same
 absolute deadline, object generation and join consumer claim across this memory
 substage, relinquish notification tickets, and recheck conditions after recovery.
-Preparation failure does not consume input, modify the file or write output.
+Reaching the anonymous resident-page policy limit returns `S_LIMIT` immediately
+and does not enter physical-memory recovery. Preparation failure does not
+consume input, modify the file or write output.
 See [memory recovery admission](mm-access.md#a1-系统调用恢复准入).
 Any pages already prepared remain owned by the mapping and are reclaimed on
 unmap or exit. If first touch still cannot be satisfied after any eligible
@@ -298,6 +306,10 @@ a hole or allocation boundary, or includes discardable, locked or purged pages,
 returns `S_INVALID`. The kernel splits fragments as needed and coalesces adjacent
 fragments of the same allocation when their permissions match. Fragment budget
 or metadata exhaustion returns `S_LIMIT` and leaves the mapping intact.
+Protection and unmap transactions validate and reserve metadata before commit,
+with the whole address space gated across batches. Commit does not allocate.
+Only the initiating thread receives the final syscall result; sibling threads
+may resume first and observe the committed permissions.
 Protection preserves contents, reservation size and residency. Resident and lazy
 pages follow the same write permission. A prohibited user write faults with
 vector 14. Syscall buffer preparation rejects prohibited output before consuming
@@ -308,7 +320,7 @@ input.
 `FEATURE_ANON_UNMAP_RANGE` advertises `SYS_ANON_UNMAP_RANGE=0x15c` for both
 policies. Pass the page-aligned base in EBX, a nonzero page-multiple length in
 ECX and zero in EDX. The SDK exposes `AnonUnmapRange(base, bytes)`.
-The range must lie within the dynamic window and contain only contiguous
+The range must lie within a permitted anonymous layout interval and contain only contiguous
 ordinary anonymous pages of one allocation. A hole, another allocation,
 the original base page, or discardable, locked or purged pages cause `S_INVALID`.
 Fragment budget or metadata exhaustion returns `S_LIMIT` and preserves the mapping.

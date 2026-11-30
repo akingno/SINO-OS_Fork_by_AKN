@@ -1,5 +1,6 @@
 #include "address_space.h"
 #include "page.h"
+#include "kmalloc.h"
 #include "test_fault.h"
 #include "../panic.h"
 #include "../klog.h"
@@ -11,19 +12,51 @@ bool AddressLayout::anonymousRange(u32 base, u32 bytes) const {
 bool AddressSpace::initialize() {
   static u64 nextIdentity;
   if (identity || pd || vma_root || nextIdentity == ~(u64)0) { return false; }
-  layout = AddressLayout::native(); identity = ++nextIdentity; return true;
+  layout = AddressLayout::native(); identity = ++nextIdentity;
+  policy = {ANON_MAX_REGIONS, ANON_MAX_FRAGMENTS, layout.anonymousPages(), layout.anonymousPages()}; return true;
 }
-bool AddressSpace::insert(VmaNode* node) {
-  if (!node || closed() || node->startPage < layout.begin / PAGE_SIZE ||
+bool AddressSpace::insert(VmaNode* node, MappingAccess access) {
+  if (!node || (access == MappingAccess::Ordinary ? closed() : transaction.phase != TransactionPhase::Commit) || node->startPage < layout.begin / PAGE_SIZE ||
       node->startPage >= layout.end / PAGE_SIZE || node->pageCount > layout.end / PAGE_SIZE - node->startPage) { return false; }
   const u32 base = node->startPage * PAGE_SIZE, bytes = node->pageCount * PAGE_SIZE;
   if (node->type == VmaType::Anonymous && !layout.anonymousRange(base, bytes)) { return false; }
   if ((node->type == VmaType::Stack || node->type == VmaType::Guard || node->type == VmaType::Params) &&
       (base < layout.reservedBegin || bytes > layout.reservedEnd - base || base >= layout.reservedEnd)) { return false; }
   if (node->type == VmaType::Image && (base >= layout.reservedBegin || bytes > layout.reservedBegin - base)) { return false; }
-  return vma_insert(vma_root, node);
+  if ((node->allocation && node->allocation->owner != this) || (node->type == VmaType::Anonymous && !node->allocation)) { return false; }
+  if (!vma_insert(vma_root, node)) { return false; }
+  if (node->allocation) {
+    ++anonFragments; reservedPages += node->pageCount;
+    ++node->allocation->fragments; node->allocation->reservedPages += node->pageCount;
+  }
+  return true;
 }
-bool AddressSpace::remove(VmaNode* node) { return !closed() && vma_remove(vma_root, node); }
+bool AddressSpace::remove(VmaNode* node, MappingAccess access) {
+  if ((access == MappingAccess::Ordinary ? closed() : transaction.phase != TransactionPhase::Commit) || !vma_remove(vma_root, node)) { return false; }
+  if (node->allocation) {
+    --anonFragments; reservedPages -= node->pageCount;
+    --node->allocation->fragments; node->allocation->reservedPages -= node->pageCount;
+  }
+  return true;
+}
+VmAllocation* AddressSpace::createAllocation(u32 base, u32 pages) {
+  static u64 nextIdentity;
+  if (closed() || !pages || base < layout.begin / PAGE_SIZE || base >= layout.end / PAGE_SIZE ||
+      pages > layout.end / PAGE_SIZE - base || !layout.anonymousRange(base * PAGE_SIZE, pages * PAGE_SIZE) ||
+      allocationCount >= policy.allocations || nextIdentity == ~(u64)0) { return nullptr; }
+  auto* record = static_cast<VmAllocation*>(kmalloc(sizeof(VmAllocation)));
+  if (!record) { return nullptr; }
+  *record = {}; record->owner = this; record->identity = ++nextIdentity;
+  record->basePage = base; record->endPage = base + pages;
+  record->next = allocations; if (allocations) { allocations->previous = record; }
+  allocations = record; ++allocationCount; return record;
+}
+void AddressSpace::releaseAllocation(VmAllocation* record) {
+  if (!record || record->owner != this || record->fragments || record->reservedPages) { panic("Allocation ownership", 0, 0); }
+  if (record->previous) { record->previous->next = record->next; } else { allocations = record->next; }
+  if (record->next) { record->next->previous = record->previous; }
+  --allocationCount; kfree(record);
+}
 bool AddressSpace::findAnonymous(u32 pages, u32& basePage, u32 alignment) const {
   if (closed()) { return false; }
   const auto available = capacity();
@@ -100,13 +133,14 @@ UserPageStatus AddressSpace::prepare(u32 page, bool write, bool populate, PageRe
     default: return UserPageStatus::Invalid;
   }
   if (!populate) { return UserPageStatus::Ok; }
+  if (pages_used >= policy.residentPages) { return UserPageStatus::QuotaLimit; }
 #ifdef SINO_SHELL_BRIDGE
   if (mmtest::fail(pd, mmtest::Stage::Anonymous)) { return UserPageStatus::DataNoMemory; }
 #endif
   auto* n = resolution.region;
   const auto result = allocate(page, n->hasFlag(VmaNode::Flag::Write), true, reservation);
   if (result.status == UserPageStatus::Ok) {
-    if (n->resident >= n->pageCount || pages_used >= layout.anonymousPages()) { panic("Anonymous resident count", pages_used, n->resident); }
+    if (n->resident >= n->pageCount || pages_used >= policy.residentPages) { panic("Anonymous resident count", pages_used, n->resident); }
     ++pages_used; ++n->resident;
   }
   return result.status;
@@ -118,6 +152,7 @@ void address_space_selftest() {
   VmaNode image{USER_BASE / PAGE_SIZE, 1, 0, 0, 0, VmaType::Image};
   VmaNode preferred{USER_STACK_END / PAGE_SIZE, (USER_END - USER_STACK_END) / PAGE_SIZE, 0, 0, 0, VmaType::Anonymous};
   VmaNode forbidden{USER_ARGUMENTS / PAGE_SIZE, 1, 0, 0, 0, VmaType::Anonymous};
+  VmAllocation owner{}; owner.owner = &first; preferred.allocation = &owner;
   image.setFlag(VmaNode::Flag::Read, true);
   if (!first.pd || !first.insert(&image) || !first.insert(&preferred) || first.insert(&forbidden)) { panic("Address layout ownership", 0, 0); }
   u32 page = 0;

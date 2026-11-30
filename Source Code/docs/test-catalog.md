@@ -51,6 +51,7 @@
 | `test-memory-waits.js <ShellBridge 目录>` | 12 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照；支持 --list，独立私有 VM，不自动加入 core |
 | `test-maintenance.js <ShellBridge 目录>` | 5 | 共享维护预算、失效候选轮转、密集/稀疏驻留估算、无关 VMA 缺页不重置游标、高池在低池活动中推进、旧同步提交独立统计；支持 --list，独立私有 VM，不自动加入 core |
 | `test-pids.js <ShellBridge 目录>` | 8 | PID 槽复用/旧 kill 拒绝、容量/畸形标识、历史完成记录取消隔离、映像失败回滚；Shell/文件/管道/Event/线程实际编号消耗；支持 --list，不自动加入 core |
+| `test-ranges.js <ShellBridge 目录>` | 2 | 范围事务准备/提交/元数据替换、配额策略、通知与原期限、回滚和退出接管；--list 预览，不自动加入 core |
 | `test-cleanup.js <ShellBridge 目录>` | 3 | 统一分批清理、嵌套对象先于完成发布、门禁内通知/绝对超时、准备取消与提交退出接管；支持 --list，不自动加入 core |
 | `test-identifiers.js` | 6 | 直接使用内核编号算法；缩小代数耗尽、预留撤销、陈旧/畸形 PID、完整正整数边界、cookie 全局槽均衡与退役、Object/TID 不回绕；支持 --list |
 | `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、SNX v2 启动与参数、线程栈复用 |

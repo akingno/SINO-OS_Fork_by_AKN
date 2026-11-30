@@ -4,11 +4,13 @@
 #include "../types.h"
 
 namespace mm {
+struct VmAllocation;
+enum class MappingSharing : u8 { Private, Shared };
 
 enum class VmaType : u8 { Anonymous, Stack, Image, Params, Probe, Guard };
 
 struct VmaNode {
-  enum class Flag : u8 { Read = 1, Write = 2, Execute = 4, Purgeable = 8, Purged = 16, Head = 32 };
+  enum class Flag : u8 { Read = 1, Write = 2, Execute = 4, Purgeable = 8, Purged = 16 };
 
   u32 startPage;
   u32 pageCount;
@@ -18,7 +20,7 @@ struct VmaNode {
   VmaType type;
   i8 balance;
   bool linked;
-  u8 allocId;
+  u8 height;
   VmaNode* left;
   VmaNode* right;
   VmaNode* parent;
@@ -26,6 +28,9 @@ struct VmaNode {
   VmaNode* purgePrevious;
   VmaNode* purgeNext;
   u32 subtreeFirst, subtreeEnd, maxGap, mappedPages;
+  VmAllocation* allocation;
+  VmaNode* planNext;
+  MappingSharing sharing;
 
   bool hasFlag(Flag flag) const { return flags & static_cast<u8>(flag); }
   void setFlag(Flag flag, bool enabled) {
@@ -37,6 +42,7 @@ static_assert(sizeof(void*) != 4 || sizeof(VmaNode) <= 128, "VMA node must fit t
 
 // Insert a zero-initialized or previously detached node with a valid range.
 // Intervals are half-open in page numbers. Keep the range fixed while linked.
+bool vma_prepare_identity(VmaNode& node);
 bool vma_insert(VmaNode*& root, VmaNode* node);
 // Detach this exact node without freeing it or moving any other node's payload.
 bool vma_remove(VmaNode*& root, VmaNode* node);

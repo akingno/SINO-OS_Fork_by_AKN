@@ -8,6 +8,7 @@
 namespace mm {
 namespace {
 
+u64 nextIdentity;
 constexpr u32 PageLimit = 1u << (32 - PAGE_SHIFT);
 // An AVL tree at least doubles its minimum node count every two levels.
 constexpr u32 CheckDepth = 2 * (32 - PAGE_SHIFT);
@@ -28,6 +29,7 @@ void replace_child(VmaNode*& root, VmaNode* node, VmaNode* replacement) {
 
 u32 maximum(u32 a, u32 b) { return a > b ? a : b; }
 void summarize(VmaNode* n) {
+  n->height = 1 + maximum(n->left ? n->left->height : 0, n->right ? n->right->height : 0);
   n->subtreeFirst = n->left ? n->left->subtreeFirst : n->startPage;
   n->subtreeEnd = n->right ? n->right->subtreeEnd : n->startPage + n->pageCount;
   n->mappedPages = n->pageCount;
@@ -121,7 +123,7 @@ int checked_height(const VmaNode* node, const VmaNode* parent, u32 first, u32 en
   }
   VmaNode expected = *node; summarize(&expected);
   if (node->subtreeFirst != expected.subtreeFirst || node->subtreeEnd != expected.subtreeEnd ||
-      node->maxGap != expected.maxGap || node->mappedPages != expected.mappedPages) { return -1; }
+      node->maxGap != expected.maxGap || node->mappedPages != expected.mappedPages || node->height != expected.height) { return -1; }
   return 1 + (left > right ? left : right);
 }
 
@@ -246,8 +248,12 @@ void check_mutations(bool shuffled) {
 
 }  // namespace
 
+bool vma_prepare_identity(VmaNode& node) {
+  if (node.identity) { return true; }
+  if (nextIdentity == ~(u64)0) { return false; }
+  node.identity = ++nextIdentity; return true;
+}
 bool vma_insert(VmaNode*& root, VmaNode* node) {
-  static u64 nextIdentity;
   if (!node || node->linked || node->left || node->right || node->parent || !node->pageCount ||
       node->startPage >= PageLimit || node->pageCount > PageLimit - node->startPage) {
     return false;
@@ -265,10 +271,7 @@ bool vma_insert(VmaNode*& root, VmaNode* node) {
       return false;
     }
   }
-  if (!node->identity) {
-    if (nextIdentity == ~(u64)0) { return false; }
-    node->identity = ++nextIdentity;
-  }
+  if (!vma_prepare_identity(*node)) { return false; }
   ++node->revision;
   *link = node;
   node->parent = parent;
@@ -285,6 +288,7 @@ bool vma_insert(VmaNode*& root, VmaNode* node) {
       break;
     }
   }
+  summarize_up(node);
   return true;
 }
 
@@ -318,6 +322,7 @@ bool vma_remove(VmaNode*& root, VmaNode* node) {
   node->balance = 0;
   node->linked = false;
 
+  VmaNode* changed = parent;
   while (parent) {
     parent->balance += leftShrank ? 1 : -1;
     VmaNode* subtree = parent;
@@ -331,6 +336,7 @@ bool vma_remove(VmaNode*& root, VmaNode* node) {
     parent = subtree->parent;
     leftShrank = parent && parent->left == subtree;
   }
+  summarize_up(changed);
   return true;
 }
 

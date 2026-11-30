@@ -8,6 +8,7 @@
 #include "mm/slab.h"
 #include "mm/vma.h"
 #include "mm/address_space.h"
+#include "mm/range.h"
 #include "storage.h"
 #include "disk.h"
 #include "task/task.h"
@@ -336,6 +337,7 @@ void kernel_tests(void) {
   mm::kmalloc_selftest();
   mm::vma_selftest();
   mm::address_space_selftest();
+  mm::range_selftest();
   kmap_selftest();
   __asm__ volatile("int3");
   u32 v = 2;

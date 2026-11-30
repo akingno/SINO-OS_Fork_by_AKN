@@ -111,7 +111,7 @@ static int anon_mapping_test(void) {
   first[4095] = 0x56;
   first[4096] = 0x78;
   *second = 0x91;
-  require(AnonMapStatus(AnonMap(ANON_MAX_BYTES - 4096)) == S_LIMIT &&
+  require(AnonMapStatus(AnonMap(ANON_PREFERRED_BYTES - 4096)) == S_LIMIT &&
           AnonUnmap(first + 4096) == S_INVALID &&
           api(SYS_ANON_UNMAP, (u32)first, 1, 0) == S_INVALID &&
           first[4095] == 0x56 && first[4096] == 0x78 && *second == 0x91,
@@ -222,7 +222,7 @@ static void fallback_space_test() {
   Log("ANON FALLBACK PASS\n");
 }
 static int anon_window_test() {
-  const u32 base = AnonMap(ANON_MAX_BYTES);
+  const u32 base = AnonMap(ANON_PREFERRED_BYTES);
   const u32 fallback = AnonMap(1);
   require(base == USER_DYNAMIC_BASE && AnonMapStatus(fallback) == S_OK && fallback < USER_ARGUMENTS &&
           AnonUnmap((void*)fallback) == S_OK &&

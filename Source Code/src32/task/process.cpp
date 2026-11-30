@@ -7,6 +7,7 @@
 #include "../mm/kmap.h"
 #include "../mm/uaccess.h"
 #include "../mm/vma.h"
+#include "../mm/range.h"
 #include "../object.h"
 #include "../vfs.h"
 #include "../storage.h"
@@ -129,14 +130,14 @@ namespace task {
     const bool building = p.life == ProcessLife::Building;
     if (p.life == ProcessLife::Cleaning) { return; }
     p.life = ProcessLife::Cleaning; p.state = 2; p.space.closing = true;
-    p.cleanup.phase = CleanupPhase::Threads;
+    p.cleanup.phase = CleanupPhase::Transaction;
     p.cleanup.expectedLow = p.space.lowUserPages; p.cleanup.initialPages = p.space.pages_used;
     p.cleanup.pages.address = p.space.layout.begin;
     p.cleanup.lowBefore = page_pool_low().free; p.cleanup.highBefore = page_pool_high().free;
     p.cleanup.freeBefore = free_pages;
     memory_maintenance_stats.releasedLow += p.space.transaction.releasedLow;
     memory_maintenance_stats.releasedHigh += p.space.transaction.releasedHigh;
-    p.space.transaction = {}; transactionIndex(p, false);
+    p.space.transaction.releasedLow = p.space.transaction.releasedHigh = 0; transactionIndex(p, false);
     revokeReclaim(p); detachProcess(p); queueReap(p);
     if (building) {
       mm::MaintenanceStats stats{}; mm::MaintenanceBudget batch{}; batch.begin(stats);
@@ -172,7 +173,7 @@ namespace task {
     while (budget.available(4)) {
       switch (c.phase) {
         case CleanupPhase::Group: {
-          if (c.slot == MaxProcesses) { c.slot = 0; c.phase = CleanupPhase::Threads; break; }
+          if (c.slot == MaxProcesses) { c.slot = 0; c.phase = CleanupPhase::Transaction; break; }
           budget.take(Work::Owner);
           auto& peer = processes[c.slot++];
           if (peer.group_id == p.group_id && reclaimEligible(peer)) {
@@ -183,6 +184,9 @@ namespace task {
           }
           break;
         }
+        case CleanupPhase::Transaction:
+          if (!mm::range_abort_step(p.space, budget)) { return false; }
+          c.phase = CleanupPhase::Threads; break;
         case CleanupPhase::Threads:
           if (c.slot == MaxThreads) { c.slot = 0; c.phase = CleanupPhase::Handles; break; }
           if (auto& r = c.reservations[c.slot]; r.data) { budget.take(Work::Unmap); page_free(r.data); r.data = 0; }
@@ -200,7 +204,7 @@ namespace task {
           c.phase = CleanupPhase::Vmas; c.node = p.space.vma_root; break;
         case CleanupPhase::Vmas: {
           auto* n = c.node;
-          if (!n) { c.phase = CleanupPhase::Paging; break; }
+          if (!n) { c.phase = CleanupPhase::Allocations; break; }
           budget.take(Work::Vma);
           if (n->left) { c.node = n->left; break; }
           if (n->right) { c.node = n->right; break; }
@@ -212,6 +216,13 @@ namespace task {
           else { c.node->right = nullptr; }
           kfree(n); break;
         }
+        case CleanupPhase::Allocations:
+          if (p.space.allocations) {
+            budget.take(Work::Unmap);
+            auto* record = p.space.allocations; p.space.allocations = record->next; kfree(record); break;
+          }
+          p.space.allocationCount = p.space.anonFragments = p.space.reservedPages = 0;
+          c.phase = CleanupPhase::Paging; break;
         case CleanupPhase::Paging:
           if (!paging_user_release_step(p.space.pd, c.pages, p.space.layout.end, true, budget)) { return false; }
           if (c.expectedLow != c.pages.freed.low || c.initialPages > c.pages.freed.total()) {
@@ -316,18 +327,8 @@ namespace task {
   static VmaNode* anon_region(Process* p, u32 base) {
     if (!base || !page_aligned(base)) { return nullptr; }
     VmaNode* region = mm::vma_find_exact(p->space.vma_root, base / PAGE_SIZE);
-    return region && region->type == VmaType::Anonymous && region->hasFlag(VmaNode::Flag::Head) ? region : nullptr;
-  }
-  static u32 free_anon_pages(Process* p, VmaNode& region) {
-    const u32 base = region.startPage * PAGE_SIZE;
-    const u32 freed = unmap_user_pages(p, base, base + region.pageCount * PAGE_SIZE, true);
-    if (freed != region.resident || freed > p->space.pages_used) {
-      panic("Anonymous resident page count", freed, region.resident);
-    }
-    p->space.pages_used -= freed;
-    region.resident = 0;
-    refreshReclaim(*p, region);
-    return freed;
+    return region && region->type == VmaType::Anonymous && region->allocation &&
+      region->allocation->basePage == base / PAGE_SIZE ? region : nullptr;
   }
   static bool can_purge(const VmaNode& region) { return canPurge(region); }
   static void schedule_purge(const VmaNode& region) {
@@ -336,284 +337,41 @@ namespace task {
       if (page_watermark() != PageWatermark::Normal) { requestReclaim(); }
     }
   }
-  static u32 find_anon_id(const Process* p) {
-    for (u32 word = 0; word < ANON_MAX_REGIONS / AnonIdWordBits; ++word) {
-      const u32 available = ~p->space.anonIds[word];
-      if (available) { return word * AnonIdWordBits + (u32)__builtin_ctz(available); }
-    }
-    return ANON_MAX_REGIONS;
-  }
   static u32 anon_map(Process* p, u32 bytes) {
-    if (!bytes || !page_ceil_checked(bytes, &bytes)) {
-      return S_INVALID;
-    }
-    if (p->space.anonFragments >= ANON_MAX_FRAGMENTS || bytes > ANON_MAX_BYTES) {
-      noteMemoryFailure(0, false, UserPageStatus::QuotaLimit);
-      return S_LIMIT;
-    }
-    const u32 id = find_anon_id(p);
-    if (id == ANON_MAX_REGIONS) {
-      noteMemoryFailure(0, false, UserPageStatus::QuotaLimit);
-      return S_LIMIT;
-    }
+    if (!bytes || !page_ceil_checked(bytes, &bytes)) { return S_INVALID; }
+    auto& space = p->space;
     const u32 pages = bytes / PAGE_SIZE;
+    if (space.anonFragments >= space.policy.fragments || space.allocationCount >= space.policy.allocations ||
+        bytes > ANON_MAX_BYTES || space.reservedPages > space.policy.reservedPages || pages > space.policy.reservedPages - space.reservedPages) {
+      noteMemoryFailure(0, false, UserPageStatus::QuotaLimit); return S_LIMIT;
+    }
     u32 basePage;
-    if (!p->space.findAnonymous(pages, basePage)) {
-      noteMemoryFailure(0, false, UserPageStatus::AddressLimit);
-      return S_LIMIT;
+    if (!space.findAnonymous(pages, basePage)) { noteMemoryFailure(0, false, UserPageStatus::AddressLimit); return S_LIMIT; }
+    if (p->reclaim_priority >= (i16)ReclaimClass::Background && page_watermark() != PageWatermark::Normal) {
+      noteMemoryFailure(0, false, UserPageStatus::Admission); return S_NOMEM;
     }
-    if (p->reclaim_priority >= (i16)ReclaimClass::Background &&
-        page_watermark() != PageWatermark::Normal) {
-      noteMemoryFailure(0, false, UserPageStatus::Admission);
-      return S_NOMEM;
-    }
+    auto* allocation = space.createAllocation(basePage, pages);
+    if (!allocation) { noteMemoryFailure(0, false, UserPageStatus::MetadataNoMemory); return S_LIMIT; }
     auto* region = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode)));
-    if (!region) {
-      noteMemoryFailure(0, false, UserPageStatus::MetadataNoMemory);
-      return S_LIMIT;
-    }
+    if (!region) { space.releaseAllocation(allocation); return S_LIMIT; }
     *region = VmaNode{basePage, pages, 0, 0, 0, VmaType::Anonymous};
-    region->allocId = (u8)id;
-    region->setFlag(VmaNode::Flag::Head, true);
-    region->setFlag(VmaNode::Flag::Read, true);
-    region->setFlag(VmaNode::Flag::Write, true);
-    if (!insertRegion(p, region)) {
-      kfree(region);
-      return S_LIMIT;
-    }
-    p->space.anonIds[id / AnonIdWordBits] |= 1u << (id % AnonIdWordBits);
-    ++p->space.anonFragments;
+    region->allocation = allocation;
+    region->setFlag(VmaNode::Flag::Read, true); region->setFlag(VmaNode::Flag::Write, true);
+    if (!insertRegion(p, region)) { kfree(region); space.releaseAllocation(allocation); return S_LIMIT; }
     return basePage * PAGE_SIZE;
   }
-  static bool belongs(const VmaNode* n, u8 id) {
-    return n && n->type == VmaType::Anonymous && n->allocId == id;
-  }
-  static bool ordinary(const VmaNode* n, u8 id) {
-    return belongs(n, id) && !n->lock_count && !n->hasFlag(VmaNode::Flag::Purgeable) &&
-           !n->hasFlag(VmaNode::Flag::Purged);
-  }
-  // Add this node's resident pages before, inside, and after [begin, end).
-  static void split_resident(const Process* p, const VmaNode& node, u32 begin, u32 end, u32 (&counts)[3]) {
-    const u32 start = node.startPage;
-    const u32 stop = start + node.pageCount;
-    auto clip = [&](u32 page) { return page < start ? start : (page > stop ? stop : page); };
-    const u32 boundary[] = {start, clip(begin), clip(end), stop};
-    const u32 pages[] = {boundary[1] - start, boundary[2] - boundary[1], stop - boundary[2]};
-    unsigned largest = 0;
-    for (unsigned i = 1; i < 3; ++i) {
-      if (pages[i] > pages[largest]) { largest = i; }
-    }
-
-    u32 remaining = node.resident;
-    if (remaining > node.pageCount) { panic("VMA resident exceeds range", start, remaining); }
-    for (unsigned i = 0; i < 3; ++i) {
-      if (i == largest || !pages[i]) { continue; }
-      const u32 resident = paging_user_count(p->space.pd, boundary[i] * PAGE_SIZE, boundary[i + 1] * PAGE_SIZE);
-      if (resident > remaining) { panic("VMA resident split underflow", start, resident); }
-      counts[i] += resident;
-      remaining -= resident;
-    }
-    if (remaining > pages[largest]) { panic("VMA resident split exceeds range", start, remaining); }
-#ifdef SINO_SHELL_BRIDGE
-    const u32 actual = paging_user_count(p->space.pd, boundary[largest] * PAGE_SIZE, boundary[largest + 1] * PAGE_SIZE);
-    if (remaining != actual) { panic("VMA resident split mismatch", remaining, actual); }
-#endif
-    counts[largest] += remaining;
-  }
-
-  static int protect_anon(Process* p, u32 base, u32 bytes, u32 protection) {
+  static int startRange(Frame* frame, mm::TransactionKind kind, u32 base, u32 bytes, u32 protection = 0) {
+    const bool whole = kind == mm::TransactionKind::UnmapAllocation;
     const bool write = protection == (u32)MemoryProtection::ReadWrite;
-    if ((!write && protection != (u32)MemoryProtection::Read) ||
-        !bytes || !page_aligned(bytes) || !page_aligned(base) || !p->space.layout.anonymousRange(base, bytes)) { return S_INVALID; }
-    const u32 begin = base / PAGE_SIZE, end = (base + bytes) / PAGE_SIZE;
-    auto* first = mm::vma_find(p->space.vma_root, begin);
-    if (!first) { return S_INVALID; }
-    const u8 id = first->allocId;
-    auto* last = first;
-    bool changed = false;
-    for (;;) {
-      if (!ordinary(last, id)) { return S_INVALID; }
-      changed |= last->hasFlag(VmaNode::Flag::Write) != write;
-      u32 next = last->startPage + last->pageCount;
-      if (next >= end) { break; }
-      last = mm::vma_next(last);
-      if (!last || last->startPage != next) { return S_INVALID; }
-    }
-    if (!changed) { return S_OK; }
-    if (first->startPage == begin) {
-      auto* prev = mm::vma_find(p->space.vma_root, begin - 1);
-      if (ordinary(prev, id) && prev->hasFlag(VmaNode::Flag::Write) == write) { first = prev; }
-    }
-    if (last->startPage + last->pageCount == end) {
-      auto* next = mm::vma_find_exact(p->space.vma_root, end);
-      if (ordinary(next, id) && next->hasFlag(VmaNode::Flag::Write) == write) { last = next; }
-    }
-
-    struct Piece { u32 begin, end; bool write; u32 resident; };
-    Piece pieces[3] = {};
-    unsigned outputs = 0;
-    auto append = [&](u32 lo, u32 hi, bool writable) -> unsigned {
-      if (lo == hi) { return 0; }
-      if (outputs && pieces[outputs - 1].end == lo && pieces[outputs - 1].write == writable) {
-        pieces[outputs - 1].end = hi;
-      } else { pieces[outputs++] = {lo, hi, writable, 0}; }
-      return outputs - 1;
-    };
-    const unsigned destinations[] = {
-      append(first->startPage, begin, first->hasFlag(VmaNode::Flag::Write)),
-      append(begin, end, write),
-      append(end, last->startPage + last->pageCount, last->hasFlag(VmaNode::Flag::Write))
-    };
-
-    VmaNode* nodes[ANON_MAX_FRAGMENTS];
-    unsigned inputs = 0;
-    const bool head = first->hasFlag(VmaNode::Flag::Head);
-    for (auto* n = first;; n = mm::vma_next(n)) {
-      nodes[inputs++] = n;
-      if (n == last) { break; }
-    }
-    if (p->space.anonFragments - inputs + outputs > ANON_MAX_FRAGMENTS) { return S_LIMIT; }
-    for (unsigned i = inputs; i < outputs; ++i) {
-      nodes[i] = nullptr;
+    if (!base || !page_aligned(base) || (!whole && (!bytes || !page_aligned(bytes) || !current->space.layout.anonymousRange(base, bytes))) ||
+        (kind == mm::TransactionKind::Protect && !write && protection != (u32)MemoryProtection::Read)) { return S_INVALID; }
+    mm::begin_range(current->space, {kind, base, whole ? base : base + bytes, write, true, kind == mm::TransactionKind::UnmapRange}, currentThread);
+    transactionIndex(*current, true); closeAccess(*current);
 #ifdef SINO_SHELL_BRIDGE
-      if (!mmtest::fail(p->space.pd, mmtest::Stage::Fragment))
+    if (current->space.traceRange) { pr_debug("MEM range prepare pid="); pr_debug_hex(current->pid); pr_debug("\n"); }
 #endif
-      { nodes[i] = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode))); }
-      if (!nodes[i]) {
-        while (i > inputs) { kfree(nodes[--i]); }
-        return S_LIMIT;
-      }
-    }
-    u32 resident[3]{};
-    for (unsigned i = 0; i < inputs; ++i) {
-      split_resident(p, *nodes[i], begin, end, resident);
-    }
-    for (unsigned i = 0; i < 3; ++i) {
-      pieces[destinations[i]].resident += resident[i];
-    }
-    for (unsigned i = 0; i < inputs; ++i) {
-      if (!removeRegion(p, nodes[i])) { panic("Fragment detach", p->pid, base); }
-    }
-    for (unsigned i = 0; i < outputs; ++i) {
-      auto* n = nodes[i];
-      const auto& piece = pieces[i];
-      *n = VmaNode{piece.begin, piece.end - piece.begin, piece.resident, 0, 0, VmaType::Anonymous};
-      n->allocId = id;
-      n->setFlag(VmaNode::Flag::Read, true);
-      n->setFlag(VmaNode::Flag::Write, piece.write);
-      n->setFlag(VmaNode::Flag::Head, head && i == 0);
-      if (!insertRegion(p, n)) { panic("Fragment overlap", p->pid, base); }
-    }
-    for (unsigned i = outputs; i < inputs; ++i) { kfree(nodes[i]); }
-    p->space.anonFragments = p->space.anonFragments - inputs + outputs;
-    paging_user_protect(p->space.pd, base, base + bytes, write);
-    return S_OK;
-  }
-  static int anon_unmap(Process* p, u32 base) {
-    VmaNode* head = anon_region(p, base);
-    if (!head) { return S_INVALID; }
-    const u8 id = head->allocId;
-    u32 released = 0;
-    for (auto* n = head; n; n = mm::vma_next(n)) {
-      if (belongs(n, id) && n->lock_count) { return S_BUSY; }
-    }
-    for (auto* n = head; n;) {
-      auto* next = mm::vma_next(n);
-      if (belongs(n, id)) {
-        if (!removeRegion(p, n)) { panic("Anonymous VMA ownership", p->pid, base); }
-        released += free_anon_pages(p, *n);
-        --p->space.anonFragments;
-        kfree(n);
-      }
-      n = next;
-    }
-    p->space.anonIds[id / AnonIdWordBits] &= ~(1u << (id % AnonIdWordBits));
-    if (released) { requestPoolReclaim(); }
-    return S_OK;
-  }
-
-  static int anon_unmap_range(Process* p, u32 base, u32 bytes) {
-    if (!bytes || !page_aligned(bytes) || !page_aligned(base) ||
-        !p->space.layout.anonymousRange(base, bytes)) { return S_INVALID; }
-    const u32 begin = base / PAGE_SIZE, end = (base + bytes) / PAGE_SIZE;
-    auto* first = mm::vma_find(p->space.vma_root, begin);
-    if (!first) { return S_INVALID; }
-    const u8 id = first->allocId;
-    auto* last = first;
-    for (;;) {
-      if (!ordinary(last, id)) { return S_INVALID; }
-      if (last->hasFlag(VmaNode::Flag::Head) && last->startPage >= begin && last->startPage < end) {
-        return S_INVALID;
-      }
-      u32 nodeEnd = last->startPage + last->pageCount;
-      if (nodeEnd >= end) { break; }
-      auto* next = mm::vma_next(last);
-      if (!next || next->startPage != nodeEnd) { return S_INVALID; }
-      last = next;
-    }
-    const bool keepFront = begin > first->startPage;
-    const bool keepBack = end < last->startPage + last->pageCount;
-    const unsigned outputs = (keepFront ? 1u : 0u) + (keepBack ? 1u : 0u);
-    VmaNode* nodes[ANON_MAX_FRAGMENTS];
-    unsigned inputs = 0;
-    for (auto* n = first;; n = mm::vma_next(n)) {
-      nodes[inputs++] = n;
-      if (n == last) { break; }
-    }
-    if (p->space.anonFragments - inputs + outputs > ANON_MAX_FRAGMENTS) { return S_LIMIT; }
-    for (unsigned i = inputs; i < outputs; ++i) {
-      nodes[i] = nullptr;
-#ifdef SINO_SHELL_BRIDGE
-      if (!mmtest::fail(p->space.pd, mmtest::Stage::Fragment))
-#endif
-      { nodes[i] = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode))); }
-      if (!nodes[i]) {
-        while (i > inputs) { kfree(nodes[--i]); }
-        return S_LIMIT;
-      }
-    }
-    const u32 frontStart = first->startPage;
-    const u32 lastEnd = last->startPage + last->pageCount;
-    u32 resident[3]{};
-    for (unsigned i = 0; i < inputs; ++i) {
-      split_resident(p, *nodes[i], begin, end, resident);
-    }
-    const u8 frontFlags = first->flags;
-    const u8 backFlags = last->flags;
-    for (unsigned i = 0; i < inputs; ++i) {
-      if (!removeRegion(p, nodes[i])) { panic("Unmap range detach", p->pid, base); }
-    }
-    const u32 freed = unmap_user_pages(p, base, base + bytes, true);
-    if (freed != resident[1] || freed > p->space.pages_used) {
-      panic("Unmap range resident", freed, resident[1]);
-    }
-    p->space.pages_used -= freed;
-    if (freed) {
-      requestPoolReclaim();
-    }
-    unsigned slot = 0;
-    if (keepFront) {
-      auto* n = nodes[slot];
-      *n = VmaNode{frontStart, begin - frontStart, resident[0], 0, 0, VmaType::Anonymous};
-      n->allocId = id;
-      n->setFlag(VmaNode::Flag::Read, true);
-      n->setFlag(VmaNode::Flag::Write, frontFlags & (u8)VmaNode::Flag::Write);
-      n->setFlag(VmaNode::Flag::Head, frontFlags & (u8)VmaNode::Flag::Head);
-      if (!insertRegion(p, n)) { panic("Unmap range front", p->pid, base); }
-      ++slot;
-    }
-    if (keepBack) {
-      auto* n = nodes[slot];
-      *n = VmaNode{end, lastEnd - end, resident[2], 0, 0, VmaType::Anonymous};
-      n->allocId = id;
-      n->setFlag(VmaNode::Flag::Read, true);
-      n->setFlag(VmaNode::Flag::Write, backFlags & (u8)VmaNode::Flag::Write);
-      if (!insertRegion(p, n)) { panic("Unmap range back", p->pid, base); }
-      ++slot;
-    }
-    for (unsigned i = slot; i < inputs; ++i) { kfree(nodes[i]); }
-    p->space.anonFragments = p->space.anonFragments - inputs + outputs;
-    return S_OK;
+    leave(frame); enqueueReady(current->thread[currentThread]);
+    return S_AGAIN;
   }
   static int anon_purgeable(Process* p, u32 base, AnonPurgeableOp operation) {
     VmaNode* region = anon_region(p, base);
@@ -625,9 +383,7 @@ namespace task {
         refreshReclaim(*p, *region);
         return S_OK;
       case AnonPurgeableOp::Mark:
-        for (auto* n = mm::vma_next(region); n; n = mm::vma_next(n)) {
-          if (belongs(n, region->allocId)) { return S_INVALID; }
-        }
+        if (region->allocation->fragments != 1) { return S_INVALID; }
         if (!region->hasFlag(VmaNode::Flag::Write)) { return S_INVALID; }
         if (region->hasFlag(VmaNode::Flag::Purgeable) && region->hasFlag(VmaNode::Flag::Purged)) {
           if (!region->lock_count) { return S_BUSY; }
@@ -688,6 +444,7 @@ namespace task {
     noteMemoryFailure(page, write, status);
     if (status == UserPageStatus::Ok) { return S_OK; }
     if (status == UserPageStatus::Blocked) { return S_AGAIN; }
+    if (status == UserPageStatus::QuotaLimit) { return S_LIMIT; }
     return status == UserPageStatus::DataNoMemory || status == UserPageStatus::TableNoMemory ? S_NOMEM : S_INVALID;
   }
   static int register_mapping(Process* p, u32 base, u32 bytes, VmaType type, bool writable, bool code = false) {
@@ -993,6 +750,12 @@ namespace task {
       if (streq(probe_mode, "cleanup-gate") || streq(probe_mode, "cleanup-timeout")) {
         pr_debug("MM CLEANUP pd="); pr_debug_hex(virt_to_phys(p->space.pd)); pr_debug("\n");
       }
+      if (streq(probe_mode, "range-policy")) { p->space.policy = {320, 1024, 400, 8}; }
+      if (streq(probe_mode, "range-rollback")) { mmtest::arm(p->space.pd, mmtest::Stage::Fragment, 1); }
+      p->space.traceRange = streq(probe_mode, "mp-retry-write") || streq(probe_mode, "range-budget") || streq(probe_mode, "range-metadata") || streq(probe_mode, "range-cancel") ||
+        streq(probe_mode, "range-unmap") || streq(probe_mode, "range-rollback") ||
+        streq(probe_mode, "range-gate") || streq(probe_mode, "range-timeout");
+      if (p->space.traceRange) { pr_debug("MM RANGE pd="); pr_debug_hex(virt_to_phys(p->space.pd)); pr_debug("\n"); }
       const bool repeat = streq(probe_mode, "fault");
       if (copy || repeat || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read") ||
           streq(probe_mode, "pool-recovery") || streq(probe_mode, "pool-recovery-fail") ||
@@ -1863,13 +1626,13 @@ namespace task {
         return S_OK;
       }
     case SYS_MPROTECT:
-      return protect_anon(current, a, b, c);
+      return startRange(f, mm::TransactionKind::Protect, a, b, c);
     case SYS_ANON_MAP:
       return b || c ? (u32)S_INVALID : anon_map(current, a);
     case SYS_ANON_UNMAP:
-      return b || c ? S_INVALID : anon_unmap(current, a);
+      return b || c ? S_INVALID : startRange(f, mm::TransactionKind::UnmapAllocation, a, 0);
     case SYS_ANON_UNMAP_RANGE:
-      return c ? S_INVALID : anon_unmap_range(current, a, b);
+      return c ? S_INVALID : startRange(f, mm::TransactionKind::UnmapRange, a, b);
     case SYS_ANON_PURGEABLE:
       return c ? S_INVALID : anon_purgeable(current, a, (AnonPurgeableOp)b);
     case SYS_ANON_LOCK:
@@ -2663,6 +2426,19 @@ namespace task {
     pr_debug("MEM transaction prepare pid="); pr_debug_hex(p->pid); pr_debug("\n");
     return ReclaimProgress::ScanPending;
   }
+  static void completeTransaction(Process& p) {
+    auto& tx = p.space.transaction;
+#ifdef SINO_SHELL_BRIDGE
+    if (p.space.traceRange && tx.kind != mm::TransactionKind::Purge) {
+      pr_debug("MEM range done pid="); pr_debug_hex(p.pid);
+      pr_debug(" kind="); pr_debug_hex((u32)tx.kind); pr_debug(" code="); pr_debug_hex((u32)tx.result); pr_debug("\n");
+    }
+#endif
+    if (tx.kind != mm::TransactionKind::Purge && tx.initiator < MaxThreads) { p.thread[tx.initiator].saved.frame.eax = (u32)tx.result; }
+    ++memory_maintenance_stats.transactionsDone;
+    memory_maintenance_stats.releasedLow += tx.releasedLow; memory_maintenance_stats.releasedHigh += tx.releasedHigh;
+    tx = {}; transactionIndex(p, false); openAccess(p); requestPoolReclaim();
+  }
   void serviceTransactions() {
     using Work = mm::MaintenanceWork;
     Process* p = nullptr;
@@ -2677,6 +2453,26 @@ namespace task {
     transactionNext = ((u32)(p - processes) + 1) % MaxProcesses;
     auto& tx = p->space.transaction;
     if (p->state != 1 || tx.phase == TransactionPhase::None) { transactionIndex(*p, false); return; }
+    if (tx.kind != mm::TransactionKind::Purge) {
+      const mm::RangeHooks hooks{p,
+        [](void* owner, VmaNode& node) { forgetReclaim(*static_cast<Process*>(owner), node); },
+        [](void* owner, VmaNode& node) { refreshReclaim(*static_cast<Process*>(owner), node); }};
+      const bool preparing = tx.phase == TransactionPhase::Prepare;
+      const bool metadata = tx.stage == mm::RangeStage::Detach || tx.stage == mm::RangeStage::Insert;
+      const bool done = mm::range_step(p->space, maintenanceBudget, hooks);
+#ifdef SINO_SHELL_BRIDGE
+      if (preparing && tx.phase == TransactionPhase::Commit && p->space.traceRange) {
+        pr_debug("MEM range commit pid="); pr_debug_hex(p->pid); pr_debug("\n");
+      }
+      if (!metadata && (tx.stage == mm::RangeStage::Detach || tx.stage == mm::RangeStage::Insert) && p->space.traceRange) {
+        pr_debug("MEM range metadata pid="); pr_debug_hex(p->pid); pr_debug("\n");
+      }
+#else
+      (void)preparing; (void)metadata;
+#endif
+      if (!done) { return; }
+      completeTransaction(*p); return;
+    }
     if (!maintenanceBudget.available(36)) { return; }
     u32 visits = 0;
     auto* n = mm::vma_find_exact(p->space.vma_root, tx.base / PAGE_SIZE, &visits);
@@ -2719,13 +2515,11 @@ namespace task {
     }
     if (!maintenanceBudget.take(Work::Index, 2)) { return; }
     n->setFlag(VmaNode::Flag::Purged, true); refreshReclaim(*p, *n);
-    ++memory_maintenance_stats.transactionsDone;
-    memory_maintenance_stats.releasedLow += tx.releasedLow; memory_maintenance_stats.releasedHigh += tx.releasedHigh;
     pr_debug("MEM purge pid="); pr_debug_hex(p->pid); pr_debug(" base="); pr_debug_hex(tx.base);
     pr_debug(" pages="); pr_debug_hex(tx.expected); pr_debug(" pass="); pr_debug_hex(task_schedule_stats.passes);
     pr_debug(" low_before="); pr_debug_hex(tx.lowBefore); pr_debug(" low_after="); pr_debug_hex(tx.lowBefore + tx.releasedLow);
     pr_debug(" high_before="); pr_debug_hex(tx.highBefore); pr_debug(" high_after="); pr_debug_hex(tx.highBefore + tx.releasedHigh); pr_debug("\n");
-    tx = {}; transactionIndex(*p, false); openAccess(*p); requestPoolReclaim();
+    completeTransaction(*p);
   }
 
   ReclaimProgress reclaimLowest(ReclaimScope scope) {

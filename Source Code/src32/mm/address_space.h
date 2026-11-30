@@ -12,9 +12,40 @@ enum class PageAction : u8 { Ready, ZeroAnonymous, PermissionDenied, MissingMapp
 struct PageResolution { PageAction action; VmaNode* region; };
 struct PageReservation { phys_t data; u32* table; };
 struct UserPageAllocation { phys_t page; UserPageStatus status; };
+struct AddressSpace;
+struct VmAllocation {
+  AddressSpace* owner;
+  u64 identity;
+  u32 basePage, endPage, reservedPages, fragments;
+  VmAllocation *previous, *next, *collectNext;
+  bool collecting;
+};
+struct AddressPolicy { u32 allocations, fragments, reservedPages, residentPages; };
+enum class MappingAccess : u8 { Ordinary, Transaction };
+enum class TransactionKind : u8 { Purge, Protect, UnmapRange, UnmapAllocation };
+enum class RangeStage : u8 { Lookup, Left, Validate, Input, Piece, Count, Advance, Pages, Detach, Insert, Collect, Rollback };
+struct RangeInput { VmaNode* node; RangeInput* next; };
+struct RangeRequest {
+  TransactionKind kind;
+  u32 base, end;
+  bool write, singleAllocation, keepBase;
+};
 enum class TransactionPhase : u8 { None, Prepare, Commit, Complete };
 struct AddressTransaction {
   TransactionPhase phase;
+  TransactionKind kind;
+  RangeStage stage;
+  RangeRequest request;
+  u32 initiator;
+  int result;
+  VmAllocation* allocation;
+  VmAllocation* collected;
+  RangeInput *inputs, *inputTail, *input;
+  VmaNode *outputs, *outputTail, *node, *first, *last;
+  u32 piece, countPage, pieceEnd, sourceSeen, inputsCount, outputsCount;
+  u32 coverage;
+  bool includeRight, validated, changed;
+  u32 inputAnon, outputAnon;
   u32 base, end, validate, expected, seen;
   u64 identity, revision;
   PagingReleaseCursor pages;
@@ -33,16 +64,22 @@ struct AddressSpace {
   AddressLayout layout;
   u64 identity;
   bool closing;
+#ifdef SINO_SHELL_BRIDGE
+  bool traceRange;
+#endif
   AddressTransaction transaction;
   u32 pages_used, lowUserPages, lowAnonPages;
   VmaNode* purgeFirst;
   VmaNode* purgeLast;
   u32 purgeCount;
-  u16 anonFragments;
-  u32 anonIds[ANON_MAX_REGIONS / 32];
+  AddressPolicy policy;
+  VmAllocation* allocations;
+  u32 allocationCount, anonFragments, reservedPages;
   bool initialize();
-  bool insert(VmaNode* node);
-  bool remove(VmaNode* node);
+  bool insert(VmaNode* node, MappingAccess access = MappingAccess::Ordinary);
+  bool remove(VmaNode* node, MappingAccess access = MappingAccess::Ordinary);
+  VmAllocation* createAllocation(u32 basePage, u32 pages);
+  void releaseAllocation(VmAllocation* allocation);
   bool closed() const { return closing || transaction.phase != TransactionPhase::None; }
   bool findAnonymous(u32 pages, u32& basePage, u32 alignment = 1) const;
   struct Capacity { u32 totalPages, largestPages; };

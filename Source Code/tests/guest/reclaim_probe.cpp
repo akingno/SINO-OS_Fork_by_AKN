@@ -263,7 +263,7 @@ int unmapRangeTest(const char* mode) {
     SystemInfo info;
     require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_ANON_UNMAP_RANGE),
             "range-unmap feature bit");
-    const u32 tailCapacity = ANON_MAX_BYTES - 6 * PageBytes;
+    const u32 tailCapacity = ANON_PREFERRED_BYTES - 6 * PageBytes;
     require(AnonMapStatus(AnonMap(tailCapacity)) == S_LIMIT, "tail still occupied before shrink");
     require(unmap(6, 2) == S_OK, "tail shrink");
     require(page[0] == 0x10 && page[5 * PageBytes] == 0x15, "tail content");
@@ -322,7 +322,7 @@ int unmapRangeTest(const char* mode) {
     page[3 * PageBytes] = 0x55;
     require(unmap(3, 2) == S_LIMIT, "oom rollback");
     require(page[3 * PageBytes] == 0x55, "content after oom");
-    require(AnonMapStatus(AnonMap(ANON_MAX_BYTES - 6 * PageBytes)) == S_LIMIT, "oom leaves reservation charged");
+    require(AnonMapStatus(AnonMap(ANON_PREFERRED_BYTES - 6 * PageBytes)) == S_LIMIT, "oom leaves reservation charged");
     require(unmap(3, 2) == S_OK, "retry after oom");
     require(AnonUnmap(addr(0)) == S_OK, "cleanup oom");
   } else {
@@ -507,12 +507,14 @@ int purgeCache() {
 #include "memory_wait_probe.h"
 #include "maintenance_probe.h"
 #include "cleanup_probe.h"
+#include "range_probe.h"
 
 int main() {
   const char* mode = Arguments();
   CliInfo cli;
   char* argv[2];
   if (!*mode && CliArguments(&cli, argv, 2) == 1) { mode = argv[0]; }
+  if (mode[0] == 'r' && mode[1] == 'a' && mode[2] == 'n' && mode[3] == 'g' && mode[4] == 'e' && mode[5] == '-') { return rangeprobe::main(mode); }
   if (mode[0] == 'c' && mode[1] == 'l' && mode[2] == 'e' && mode[3] == 'a' && mode[4] == 'n' && mode[5] == 'u' && mode[6] == 'p') {
     return cleanupprobe::main(mode);
   }

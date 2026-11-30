@@ -436,24 +436,24 @@ u32 paging_user_flags(const u32* pd, u32 va) {
 }
 
 // 统计一个进程当前有多少个有效的用户虚拟页映射
-void paging_user_protect(u32* pd, u32 base, u32 end, bool write) {
-  if (!pd || base < USER_BASE || end > USER_END || base >= end ||
-      !page_aligned(base | end)) { panic("Invalid protection range", base, end); }
+bool paging_user_protect_step(u32* pd, u32& cursor, u32 end, bool write, mm::MaintenanceBudget& budget) {
+  using Work = mm::MaintenanceWork;
   const bool active = paging_is_active(pd);
-  for (u32 start = base, stop; start < end; start = stop) {
-    stop = user_table_range_end(start, end);
-    u32* table = user_table(pd, start);
-    if (!table) { continue; }
-    for (u32 va = start; va < stop; va += PAGE_SIZE) {
-      u32& entry = table[pte_index(va)];
-      if (!(entry & PAGE_PRESENT)) { continue; }
+  while (cursor < end) {
+    if (!budget.available(3)) { return false; }
+    budget.take(Work::Table);
+    auto* table = user_table(pd, cursor);
+    if (!table) { cursor = user_table_range_end(cursor, end); continue; }
+    budget.take(Work::Pte);
+    auto& entry = table[pte_index(cursor)];
+    if (entry & PAGE_PRESENT) {
+      budget.take(Work::Index);
       const u32 updated = write ? entry | PAGE_WRITE : entry & ~PAGE_WRITE;
-      if (updated != entry) {
-        entry = updated;
-        if (active) { invlpg(va); }
-      }
+      if (updated != entry) { entry = updated; if (active) { invlpg(cursor); } }
     }
+    cursor += PAGE_SIZE;
   }
+  return true;
 }
 
 u32 paging_user_count(const u32* pd, u32 base, u32 end) {

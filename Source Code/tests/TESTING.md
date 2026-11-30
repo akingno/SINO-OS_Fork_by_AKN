@@ -115,3 +115,5 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 B2 统一清理及访问门禁选 `test-cleanup.js <ShellBridge 构建目录>`，3 项（先 `--list`）：密集和稀疏 PTE、暂存文件及管道资源归还后才发布完成；门禁内通知/绝对超时不传输用户缓冲区；准备取消与提交中退出接管。只读 QMP 核对门禁内输出字节，普通命令触发压力、输入和取消；另一地址空间持续派发。当前组合 process 8、completion-waits 8、files 2、network 1、images 7、vma 2、PID 8、reclaim 5、purgeable 5、cleanup 3、普通启动 1，共 50 项；覆盖实际修改的析构调用链，不自动追加其他全部等待专项。
 
 C1 地址空间所有权、增强空洞搜索和统一页准备：anonymous 7、images 7、vma 2、heap 7、e2 6、reclaim 5、memory-waits 12、cleanup 3、普通启动 1，共 50 项。先逐模式 --list 及专项 --list 预览，共用同一次 ShellBridge。匿名整窗用例耗尽首选区后经正常 AnonMap 回退，验证低地址触页、跨页 uaccess、改权、部分/整份解除、丢弃重建及全部 worker 槽的重建。heap 保留真实无足够连续洞时的 realloc 失败核对，同时验证高区耗尽可回退；e2 覆盖跨权限与等待输出重验，故本步未追加完整 e1。VMA 启动自检核对增强摘要和对齐搜索，并由普通启动/现有镜像用例断言；边界宿主适配器已同步使用实际 AddressSpace 并独立编译，未将其 10 项执行计入本步。
+
+C2 范围事务与配额选 e1 6、e2 6、anonymous 7、heap 7、mprotect 6、cleanup 3、memory-waits 12、test-ranges.js 2、普通启动 1，共 50 项。先逐模式 --list 和专项 --list 预览。新增范围专项只用普通接口与只读物理内存检查，验证 320 份独立分配、预留/驻留配额、无元数据预留的整份释放、通知/原期限、准备回滚及 PTE/元数据提交退出接管。全部临时测试已收尾，不增加统一 core 的固定 ID。AVL 单次更新按高度从共享 256 单位预留保守额度并立即让出；它是不可分割操作，允许借用超过普通 lane 的 64 单位，不能单据 lane 额度推断其节点工作量。其余验证/PTE/回滚沿原切片推进，统计 maxUnits 必须不超过 256。

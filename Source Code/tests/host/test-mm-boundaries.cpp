@@ -25,7 +25,7 @@ mm::AddressSpace* userAddressSpace(const u32* pd) { return pd == &directory ? &s
 int prepareUserPage(u32* pd, u32 address, bool write) {
   if (pd != &directory) { return S_INVALID; }
   auto status = space.prepare(address, write, true);
-  return status == mm::UserPageStatus::Ok ? S_OK : status == mm::UserPageStatus::DataNoMemory ? S_NOMEM : S_INVALID;
+  return status == mm::UserPageStatus::Ok ? S_OK : status == mm::UserPageStatus::DataNoMemory ? S_NOMEM : status == mm::UserPageStatus::QuotaLimit ? S_LIMIT : S_INVALID;
 }
 }
 namespace mm {
@@ -66,6 +66,8 @@ UserMapResult paging_user_map(u32* pd, u32 address, phys_t, int write, u32**) {
 extern "C" u32* paging_user_create() { assert(false); return nullptr; }
 PagingReleasePages paging_user_destroy(u32*) { abort(); }
 extern "C" void pr_debug(const char*) {}
+extern "C" void* kmalloc(u32) { abort(); }
+extern "C" void kfree(void*) { abort(); }
 extern "C" void panic(const char*, u32, u32) { abort(); }
 namespace mm {
 VmaNode* vma_at_or_after(VmaNode*, u32 page, u32* visits) {

@@ -13,7 +13,7 @@ constexpr u32 RetryLimit = 4;
 // A slice is now smaller than a table. Keep a finite guard without mistaking
 // a valid dense/sparse scan of all indexed address spaces for exhaustion.
 constexpr u32 RecoveryWorkLimit = MaxProcesses *
-  (ANON_MAX_FRAGMENTS + (USER_END - USER_BASE) / PAGE_SIZE) * 2u;
+  (2u * ((USER_END - USER_BASE) / PAGE_SIZE)) * 2u;
 
 void releaseReservation(MemoryRequest& request) {
   if (request.data) {

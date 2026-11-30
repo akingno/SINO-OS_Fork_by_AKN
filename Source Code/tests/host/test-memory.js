@@ -1071,7 +1071,7 @@ async function protectionContracts(source) {
                     assert.equal(result.reason, 2);
                     assert.equal(result.vector, 14);
                     if (modeName === 'retry-write') {
-                        assert.match(log, /injected stage=0x00000004[\s\S]*MP DOWNGRADED[\s\S]*USER fault contained/);
+                        assert.match(log, /injected stage=0x00000004[\s\S]*MEM range done pid=[^\n]*kind=0x00000001 code=0x00000000[\s\S]*USER fault contained/);
                     } else if (modeName === 'retry-read') {
                         assert.match(log, /injected stage=0x00000004[\s\S]*MP RETRIED READ/);
                     } else { assert.match(log, /MP EXPECT WRITE FAULT/); }

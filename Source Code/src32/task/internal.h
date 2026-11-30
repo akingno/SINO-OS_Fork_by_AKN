@@ -96,17 +96,12 @@ struct Thread {
 };
 static_assert(__is_trivially_copyable(Thread), "thread state needs no runtime construction");
 
-inline constexpr u32 AnonIdWordBits = sizeof(u32) * 8;
-static_assert(ANON_MAX_REGIONS % AnonIdWordBits == 0 && ANON_MAX_REGIONS <= 256u,
-              "anonymous ID bitmap uses whole words and IDs fit u8");
-static_assert(ANON_MAX_REGIONS <= ANON_MAX_FRAGMENTS && ANON_MAX_FRAGMENTS <= 0xffffu,
-              "anonymous fragment budget includes all allocation heads and fits u16");
 enum class ReclaimClass : i16 {
   System = -1000, Service = -800, Foreground = 0, InteractiveBackground = 200,
   Background = 400
 };
 enum class ProcessLife : u8 { Empty, Building, Live, Cleaning };
-enum class CleanupPhase : u8 { None, Group, Threads, Handles, Interactive, Vmas, Paging, Stack, Leases, Objects, Publish, Final };
+enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Stack, Leases, Objects, Publish, Final };
 using TransactionPhase = mm::TransactionPhase;
 struct DeferredReservation { phys_t data; u32* table; };
 struct CleanupCursor {

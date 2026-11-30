@@ -50,7 +50,6 @@ extern u32 direct_map_end;
 u32* paging_user_create(void);
 
 u32 paging_user_flags(const u32* pd, u32 va);
-void paging_user_protect(u32* pd, u32 base, u32 end, bool write);
 u32 paging_user_count(const u32* pd, u32 base, u32 end);
 void paging_activate(const u32* pd);
 
@@ -94,6 +93,7 @@ struct PagingReleaseCursor {
   PagingReleasePages freed;
 };
 // Shared incremental unmap/destroy engine. The caller owns exclusion and pd.
+bool paging_user_protect_step(u32* pd, u32& cursor, u32 end, bool write, mm::MaintenanceBudget& budget);
 bool paging_user_release_step(u32*& pd, PagingReleaseCursor& cursor, u32 end,
                               bool destroy, mm::MaintenanceBudget& budget);
 #endif
