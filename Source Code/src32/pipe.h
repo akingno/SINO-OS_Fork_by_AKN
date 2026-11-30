@@ -6,6 +6,7 @@ extern "C" {
 #endif
 int pipe_create(Handle*, u32, PipePair*);
 void pipe_release(Object*);
+void pipe_close(Object*);
 u32 pipe_peer(const Object*);
 int pipe_acquire(Handle*, u32, int);
 int pipe_transfer(Object*, int, void*, u32);

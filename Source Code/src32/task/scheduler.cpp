@@ -11,7 +11,7 @@ extern "C" {
   task::ScheduleStats task_schedule_stats;
   mm::MaintenanceStats memory_maintenance_stats;
 }
-namespace mm { u32 legacyMaintenanceDepth; }
+
 
 namespace task {
   mm::MaintenanceBudget maintenanceBudget;
@@ -97,6 +97,7 @@ namespace task {
       while (migrationRemaining && maintenanceBudget.available(36)) {
         Process* p = lowReclaimFirst();
         if (!p) { return; }
+        if (accessClosed(*p)) { rotateLowReclaim(*p); --migrationRemaining; migrationCursor = {}; continue; }
         auto& cursor = migrationCursor;
         if (cursor.pid != p->pid) { cursor.pid = p->pid; cursor.page = USER_BASE / PAGE_SIZE; }
         u32 visits = 0;
@@ -221,7 +222,7 @@ namespace task {
   }
   bool hasWork(u32 now) {
     return reclaimPending || lowReclaimPending || highReclaimPending ||
-           migrationState == MigrationState::Scanning || memoryHasWork() || queuedWork(now);
+           migrationState == MigrationState::Scanning || memoryHasWork() || transactionWork() || object_cleanup_work() || queuedWork(now);
   }
 
   void initScheduler() {
@@ -323,20 +324,24 @@ namespace task {
     requireUnbound(true);
     task_schedule_stats.passes++;
     maintenanceBudget.begin(memory_maintenance_stats);
-    reapAndExpireRuns(); // B2 migrates synchronous destruction to this budget.
+    maintenanceBudget.turn();
+    reapAndExpireRuns();
     maintenanceCommitted = false;
     observeWatermark();
-    const u32 firstLane = maintenanceLane++ % 5;
-    for (u32 count = 0; count < 5; ++count) {
+    const u32 firstLane = maintenanceLane++ % 8;
+    for (u32 count = 0; count < 8; ++count) {
       maintenanceBudget.turn();
-      switch ((firstLane + count) % 5) {
-        case 0: serviceMemory(); break;
-        case 1: migrateLowPages(); break;
-        case 2: reclaimLow(); break;
-        case 3:
+      switch ((firstLane + count) % 8) {
+        case 0: serviceCleanup(); break;
+        case 1: object_cleanup_step(maintenanceBudget); break;
+        case 2: serviceTransactions(); break;
+        case 3: serviceMemory(); break;
+        case 4: migrateLowPages(); break;
+        case 5: reclaimLow(); break;
+        case 6:
           if (reclaimPending || urgentReclaim) { ++memory_maintenance_stats.globalTurns; reclaimGlobal(); }
           break;
-        case 4:
+        case 7:
           if (highReclaimPending) {
             const u32 before = maintenanceBudget.used;
             const bool lowActive = lowReclaimPending || migrationState == MigrationState::Scanning;
@@ -360,6 +365,7 @@ namespace task {
       attempts++;
       Process* p = t->process;
       if (p->state != 1) { panic("Retired process in ready queue", p->pid, 0); }
+      if (accessClosed(*p)) { parkAccess(*t); sti(); continue; }
       current = p;
       currentThread = (int)t->index;
       user_switch_out = 0;
@@ -372,6 +378,7 @@ namespace task {
         if (!ready) { task_schedule_stats.retriesBlocked++; }
       }
       if (ready) {
+        if (accessClosed(*p)) { panic("Closed address space at user entry", p->pid, t->index); }
         quantum_end = ticks + 2;
         setEntryStack(*p);
         process_switches++;

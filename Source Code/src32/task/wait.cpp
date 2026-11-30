@@ -26,10 +26,12 @@ WaitBucket& bucket(WaitKey key) {
   return buckets[key.object - 1][(u32)key.reason];
 }
 void pushReady(Thread& t) {
-  if (!t.process || t.process->state != 1 || !ready.push(t)) {
+  if (!t.process || t.process->state != 1 ||
+      !(accessClosed(*t.process) ? t.process->gated.push(t) : ready.push(t))) {
     panic("Invalid ready enqueue", (u32)t.state, t.index);
   }
   t.state = ThreadState::READY;
+  if (accessClosed(*t.process)) { ++memory_maintenance_stats.gateBlocks; }
 }
 void unlink(Thread& t) {
   if (t.schedLink.owner) {
@@ -74,6 +76,25 @@ Thread* takeReady() {
   return t;
 }
 u32 readyCount() { sync::IrqGuard guard; return ready.size(); }
+bool accessClosed(const Process& p) { return p.life == ProcessLife::Cleaning || p.transaction.phase != TransactionPhase::None; }
+void parkAccess(Thread& t) {
+  sync::IrqGuard guard;
+  unlink(t); dropTicket(t); t.state = ThreadState::READY;
+  if (!t.process->gated.push(t)) { panic("Gate queue ownership", t.process->pid, t.index); }
+  handoff(t.waitKey());
+}
+void closeAccess(Process& p) {
+  sync::IrqGuard guard;
+  for (auto& t : p.thread) {
+    if (t.schedLink.owner == &ready) { parkAccess(t); }
+  }
+}
+void openAccess(Process& p) {
+  sync::IrqGuard guard;
+  if (accessClosed(p)) { panic("Open active transaction", p.pid, 0); }
+  while (auto* t = p.gated.pop()) { pushReady(*t); }
+  refreshLowReclaim(p);
+}
 void armTimer(TimerNode& node, u32 deadline, TimerKind kind, void* target) {
   sync::IrqGuard guard;
   node.kind = kind;
@@ -89,7 +110,12 @@ void disarmTimer(TimerNode& node) {
   }
 }
 bool queuedWork(u32 now) { return !ready.empty() || !reaping.empty() || timers.due(now); }
+bool cleanupWork() { return !reaping.empty(); }
 Process* takeReap() { sync::IrqGuard guard; return reaping.pop(); }
+void queueReap(Process& p) {
+  sync::IrqGuard guard;
+  if (!p.reapLink.linked() && !reaping.push(p)) { panic("Cleanup queue ownership", p.pid, 0); }
+}
 
 void objectCreated(u32 object) {
   sync::IrqGuard guard;
@@ -111,6 +137,7 @@ void notify(u32 object, WaitReason reason, bool all) {
   if (all) {
     while (auto* watch = b.memory.pop()) { recheckMemoryWait(*watch->thread); }
   }
+  bool again = all;
   do {
     Thread* t = b.waiters.pop();
     if (!t) { break; }
@@ -118,12 +145,12 @@ void notify(u32 object, WaitReason reason, bool all) {
     if (t->waitGeneration != key.generation || t->waitNotified) {
       panic("Wait generation/membership", object, t->waitGeneration);
     }
-    t->waitNotified = true;
-    b.inFlight++;
+    again = all || accessClosed(*t->process);
+    if (!accessClosed(*t->process)) { t->waitNotified = true; b.inFlight++; }
     pushReady(*t);
     if (all) { task_schedule_stats.broadcastWakes++; }
     else { task_schedule_stats.finiteWakes++; }
-  } while (all);
+  } while (again);
 }
 void objectClosed(u32 object) {
   sync::IrqGuard guard;
@@ -264,21 +291,27 @@ void detachProcess(Process& p) {
 }
 void Process::retire(u32 why, int result, u32 vector) {
   if (state != 1) { return; }
-  state = 2;
-  dropReclaim(*this);
   reason = why;
   code = result;
   fault_vector = vector;
-  detachProcess(*this);
-  sync::IrqGuard guard;
-  if (!reaping.push(*this)) { panic("Duplicate process reap", pid, 0); }
+  abandonProcess(*this);
 }
-void expireTimers(u32 now) {
+void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
   for (;;) {
     TimerNode* node;
     {
       sync::IrqGuard guard;
       if (!timers.due(now)) { break; }
+      if (budget) {
+        u32 pages = 0;
+        if (timers.front()->kind == TimerKind::Wait) {
+          const auto& request = ((Thread*)timers.front()->target)->memory;
+          pages = !!request.data + !!request.table;
+        }
+        if (!budget->available(1 + pages)) { break; }
+        budget->take(mm::MaintenanceWork::Owner);
+        budget->take(mm::MaintenanceWork::Unmap, pages);
+      }
       node = timers.pop();
     }
     task_schedule_stats.timerExpirations++;

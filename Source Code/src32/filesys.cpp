@@ -7,6 +7,7 @@
 #include "lib/kstring.h"
 #include "mm/kmalloc.h"
 #include "mm/page.h"
+#include "mm/maintenance.h"
 
 typedef struct {
   int node, parent;
@@ -32,12 +33,21 @@ static FileObject* get(Handle* owner, u32 h, ObjType type, u32 rights) {
   if (type == ObjType::STAGING && !live(f->parent, f->parent_generation)) return 0;
   return f;
 }
-void filesys_release(int pointer) {
+void filesys_close(int pointer) {
   FileObject* f = (FileObject*)pointer;
-  if (f->node >= 0 && live(f->node, f->generation)) vfs_refs[f->node]--;
-  if (f->parent >= 0 && live(f->parent, f->parent_generation)) vfs_refs[f->parent]--;
-  for (u32 i = 0; i < VFS_PAGES; i++) if (f->pages[i]) kpage_free(f->pages[i]);
-  kfree(f);
+  if (f->node >= 0 && live(f->node, f->generation)) { object_cleanup_charge(mm::MaintenanceWork::Reference); vfs_refs[f->node]--; }
+  if (f->parent >= 0 && live(f->parent, f->parent_generation)) { object_cleanup_charge(mm::MaintenanceWork::Reference); vfs_refs[f->parent]--; }
+}
+bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budget) {
+  FileObject* f = (FileObject*)pointer;
+  while (cursor < VFS_PAGES) {
+    if (!budget.available(2)) { return false; }
+    budget.take(mm::MaintenanceWork::Validate);
+    if (f->pages[cursor]) { budget.take(mm::MaintenanceWork::Unmap); kpage_free(f->pages[cursor]); f->pages[cursor] = nullptr; }
+    ++cursor;
+  }
+  if (!budget.take(mm::MaintenanceWork::Unmap)) { return false; }
+  kfree(f); return true;
 }
 /* Reserve resources before a create/truncate can become visible. */
 static int reserve(Handle* owner, ObjType type, u32 rights, FileObject** out) {

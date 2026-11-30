@@ -9,12 +9,64 @@
 #include "terminal.h"
 #include "lib/kstring.h"
 #include "panic.h"
+#include "mm/maintenance.h"
+#include "mm/page.h"
 Object objects[OBJECTS];
 extern "C" { ids::Stats identifier_stats; }
 static ids::Cookies<HANDLES, 0x7fffffu> cookies;
+namespace {
+struct ReleaseJob { bool active; u32 cursor, next; ObjectCleanup* owner; };
+ReleaseJob jobs[OBJECTS];
+u32 releaseHead, releaseTail;
+ObjectCleanup* releaseOwner;
+mm::MaintenanceBudget* releaseBudget;
+bool servicing;
+void queueRelease(u32 slot) {
+  jobs[slot].next = 0;
+  if (releaseTail) { jobs[releaseTail - 1].next = slot + 1; } else { releaseHead = slot + 1; }
+  releaseTail = slot + 1;
+}
+}
+ObjectReleaseScope::ObjectReleaseScope(ObjectCleanup* owner, mm::MaintenanceBudget* budget)
+  : previousOwner(releaseOwner), previousBudget(releaseBudget) { releaseOwner = owner; releaseBudget = budget; }
+ObjectReleaseScope::~ObjectReleaseScope() { releaseOwner = previousOwner; releaseBudget = previousBudget; }
+bool object_cleanup_work() { return releaseHead != 0; }
+void object_cleanup_charge(mm::MaintenanceWork kind, u32 count) {
+  if (releaseBudget && !releaseBudget->take(kind, count)) { panic("Object destructor budget", (u32)kind, count); }
+}
+void object_cleanup_step(mm::MaintenanceBudget& budget) {
+  const bool previous = servicing; servicing = true;
+  while (releaseHead && budget.available(32)) {
+    const u32 slot = releaseHead - 1;
+    auto& job = jobs[slot]; auto& object = objects[slot];
+    const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
+    ObjectReleaseScope scope(job.owner, &budget);
+    bool done = true;
+    if (object.type == ObjType::DIRECTORY || object.type == ObjType::FILE || object.type == ObjType::STAGING) {
+      done = filesys_release_step(object.value, job.cursor, budget);
+    } else {
+      // The remaining payloads are fixed-size: RunData has 3 buffers and at
+      // most 4 references; pipe/terminal metadata occupies at most two pages.
+      budget.take(mm::MaintenanceWork::Validate);
+      if (object.type == ObjType::PROCESS) process_completion_release(object.value);
+      else if (object.type == ObjType::STREAM) process_stream_release(object.value);
+      else if (object.type == ObjType::PIPE_READ || object.type == ObjType::PIPE_WRITE) pipe_release(&object);
+      else if (object.type == ObjType::TERM_CONTROL || object.type == ObjType::TERM_CLIENT) terminal::release(object);
+    }
+    if (job.owner) {
+      job.owner->releasedLow += page_pool_low().free - lowBefore;
+      job.owner->releasedHigh += page_pool_high().free - highBefore;
+    }
+    releaseHead = job.next; if (!releaseHead) { releaseTail = 0; }
+    if (!done) { queueRelease(slot); break; }
+    ObjectCleanup* owner = job.owner; job = {};
+    if (owner) { if (!owner->pending) panic("Object cleanup ownership", slot, 0); --owner->pending; }
+  }
+  servicing = previous;
+}
 int object_new(ObjType type, int value) {
   for (int i = 0; i < OBJECTS; i++) {
-    if (!objects[i].refs && objects[i].generation != 0xffffffffu) {
+    if (!objects[i].refs && !jobs[i].active && objects[i].generation != 0xffffffffu) {
       // 每槽独立的完整 32 位代数；最后一代销毁后退役，不重新变成零。
       ids::Counter<0xffffffffu> counter{objects[i].generation};
       objects[i] = Object{counter.issue(), 1, type, value};
@@ -53,18 +105,20 @@ Object* handle_get(Handle* table, u32 h, ObjType type, u32 rights) {
 /* Drop either a handle reference or a kernel execution reference. */
 void object_unref(int index) {
   if (index < 0 || index >= OBJECTS || !objects[index].refs) return;
+  if (releaseBudget && !releaseBudget->take(mm::MaintenanceWork::Reference)) { panic("Object reference budget", index, 0); }
   Object* o = &objects[index];
   if (!--o->refs) {
+    jobs[index] = {true, 0, 0, releaseOwner};
+    if (releaseOwner) { ++releaseOwner->pending; }
     task::objectClosed((u32)index + 1);
     if (o->type == ObjType::SOCKET) net_close(o->value);
-    else if (o->type == ObjType::PROCESS) process_completion_release(o->value);
-    else if (o->type == ObjType::STREAM) process_stream_release(o->value);
-    else if (o->type == ObjType::DIRECTORY || o->type == ObjType::FILE || o->type == ObjType::STAGING)
-      filesys_release(o->value);
-    else if (o->type == ObjType::PIPE_READ || o->type == ObjType::PIPE_WRITE)
-      pipe_release(o);
-    else if (o->type == ObjType::TERM_CONTROL || o->type == ObjType::TERM_CLIENT) {
-      terminal::release(*o);
+    else if (o->type == ObjType::DIRECTORY || o->type == ObjType::FILE || o->type == ObjType::STAGING) filesys_close(o->value);
+    else if (o->type == ObjType::PIPE_READ || o->type == ObjType::PIPE_WRITE) pipe_close(o);
+    else if (o->type == ObjType::TERM_CONTROL || o->type == ObjType::TERM_CLIENT) terminal::close(*o);
+    queueRelease((u32)index);
+    if (!releaseBudget && !servicing) {
+      mm::MaintenanceStats stats{}; mm::MaintenanceBudget budget{}; budget.begin(stats);
+      budget.turn(); object_cleanup_step(budget);
     }
   }
 }

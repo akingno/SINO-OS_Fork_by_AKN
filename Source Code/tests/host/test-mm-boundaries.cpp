@@ -18,6 +18,7 @@ static u32 flags[3];
 static VmaNode vmas[3];
 static u8* memory;
 namespace task {
+bool userAccessAllowed(const u32* pd) { return pd == &directory; }
 const VmaNode* userAccessVmas(const u32* pd) { return pd == &directory ? vmas : nullptr; }
 }
 namespace mm {

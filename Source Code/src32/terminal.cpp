@@ -10,6 +10,7 @@
 #include "mm/kmalloc.h"
 #include "mm/page.h"
 #include "panic.h"
+#include "mm/maintenance.h"
 struct ClientIdentity {
   u32 index; /* Object index + 1, or zero when detached. */
   u32 generation;
@@ -159,11 +160,12 @@ static void unref(Terminal* t) {
   if (!--t->refs) {
     if (t->root)
       object_unref(t->root - 1);
+    object_cleanup_charge(mm::MaintenanceWork::Unmap);
     kpage_free(t);
     count--;
   }
 }
-void terminal::release(const Object& object) {
+void terminal::close(const Object& object) {
   if (object.type == ObjType::TERM_CLIENT) {
     Client* c = (Client*)object.value;
     Terminal* t = c->terminal;
@@ -173,8 +175,6 @@ void terminal::release(const Object& object) {
     }
     if (t->foreground == c->pid)
       reset(t);
-    kfree(c);
-    unref(t);
   } else {
     Terminal* t = (Terminal*)object.value;
     t->closed = 1;
@@ -189,8 +189,15 @@ void terminal::release(const Object& object) {
       process_terminal_cancel(t->shell);
     if (t->task)
       process_terminal_cancel(t->task);
-    unref(t);
   }
+}
+void terminal::release(const Object& object) {
+  if (object.type == ObjType::TERM_CLIENT) {
+    Client* c = (Client*)object.value;
+    Terminal* t = c->terminal;
+    object_cleanup_charge(mm::MaintenanceWork::Unmap);
+    kfree(c); unref(t);
+  } else { unref((Terminal*)object.value); }
 }
 static int dimensions(u32 w, u32 h) {
   return w && w <= 240 && h && h <= 100;

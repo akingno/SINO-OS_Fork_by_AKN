@@ -49,7 +49,7 @@ task_schedule_stats 是宿主观察符号，记录派发、重试阻塞、公共
 
 ## 内核入口栈
 
-内存维护准备与迁移由 `mm::MaintenanceBudget` 在每轮 step 中共享 256 单位，显式恢复、迁移及 low/global/high 各借用最多 64 单位并轮转。`task/reclaim.cpp` 维护候选所有者位图、VMA 队列与三份独立扫描游标；不再按进程整体映射版本重启无关 VMA 的进度。页表与页目录的项数由分页层在 PFN 元数据中维护。`memory_maintenance_stats` 为 144 字节私有观察布局，与原 60 字节调度统计分开；旧同步丢弃/析构仍单列 legacy，B2 才负责清理引擎与门禁下的分批提交。
+内存维护由 `mm::MaintenanceBudget` 每轮共享 256 单位，清理、对象析构、活地址空间事务、显式恢复、迁移及 low/global/high 各借用最多 64 单位并轮转。`task/reclaim.cpp` 维护同一套候选索引；`memory_maintenance_stats` 为 164 字节私有观察布局。进程资源和对象后续析构均分批推进，不再保留旧同步 release。事务门禁在绑定/恢复、retryWait、uaccess 及 user_enter 前校验，冻结线程挂在所属进程门禁队列；事务与清理待办进入 hasWork，其他获准地址空间仍得到派发机会。
 
 内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID/pd、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审；对象桶和句柄索引中的内嵌观察节点负责关闭通知，不占用第二条调度队列。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
 
@@ -62,7 +62,7 @@ task_schedule_stats 是宿主观察符号，记录派发、重试阻塞、公共
 | 基址 + 4 KiB 至基址 + 36 KiB | 32 KiB 可用栈，向低地址增长 |
 | TSS.esp0 | 基址 + 36 KiB，即可用栈的上界，首个压栈写入其下方 |
 
-当前连续分配 9 页，每进程 36 KiB，8 个槽全占用共 288 KiB，按实际创建分配。
+当前连续分配 9 页，每进程 36 KiB，64 个槽全占用共 2304 KiB，按实际创建分配。
 KernelStack 单独记录 allocationPages，释放使用实际分配描述；未来 buddy 若返回更大有序块，必须同步修改分配描述，不能按可用页数推断释放大小。
 对象必须先零初始化，活动时地址稳定且不可复制/移动；KernelGuard 以 token 地址校验所有权。
 分配失败保持空状态；保护失败立即回收分配；进程退出或后续创建失败时先恢复保护页，再释放实际分配。
@@ -159,7 +159,7 @@ Event 接入选择独立 test-event-waits.js 8、process 8、policy 2、普通�
 
 `identifiers.h` 的 ProcessPool 与进程数组一一对应，预留、提交、活动、退役状态与 Process 的内存分开保存。
 launch_policy 完成所有可失败资源分配后提交完整 PID、绑定完成记录，再发布 READY 主线程。
-launch_policy 内提交前的失败统一走 release：摘队列、关句柄、释放页表/入口栈之后撤销预留，不消耗代数。
+launch_policy 提交前失败统一移交 abandonProcess/serviceCleanup；最多同步驱动一批，剩余资源继续按预算清理，最终 abort 未发布槽，不消耗代数。Building、Live、Cleaning 显式区分，不能以队列成员资格推断所有权。
 交互启动在此后绑定终端失败则清理已提交进程，消耗已签发的 PID，不能回退计数器。
 退出则先完成资源与归属清理、发布历史完成结果、清空 Process，最后释放编号槽。
 alive/kill、终端取消/交互句柄和启动者归属通过完整 token 查找，不接受裸槽号。

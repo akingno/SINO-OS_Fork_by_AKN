@@ -8,6 +8,8 @@
 #include "lib/kstring.h"
 #include "mm/page.h"
 #include "panic.h"
+#include "object.h"
+#include "mm/maintenance.h"
 #define NS 16
 #define RX_CAP 1024u
 #define SYN 2
@@ -134,6 +136,7 @@ int net_socket(int type) {
 }
 static void destroy(int n) {
   if (valid(n)) {
+    object_cleanup_charge(mm::MaintenanceWork::Unmap);
     kpage_free(sockets[n]);
     sockets[n] = 0;
   }
@@ -339,13 +342,15 @@ void net_close(int n) {
   if (!s)
     return;
   if (s->state == LISTEN) {
-    for (int i = 0; i < NS; i++)
+    for (int i = 0; i < NS; i++) {
+      object_cleanup_charge(mm::MaintenanceWork::Owner);
       if (sockets[i] && sockets[i]->parent == n) {
         if (!sockets[i]->accepted)
           destroy(i);
         else
           sockets[i]->parent = -1;
       }
+    }
     destroy(n);
     return;
   }

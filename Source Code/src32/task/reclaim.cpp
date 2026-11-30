@@ -49,7 +49,7 @@ VmaNode* lookup(Process& p, u32 base) {
 }
 VmaNode* resolve(const Key& key, Process*& p) {
   p = findProcess(key.pid);
-  if (!p || p->state != 1 || !p->pd || p->reclaim_priority != key.priority) { return nullptr; }
+  if (!p || p->state != 1 || accessClosed(*p) || !p->pd || p->reclaim_priority != key.priority) { return nullptr; }
   auto* n = lookup(*p, key.base / PAGE_SIZE);
   return n && canPurge(*n) && n->identity == key.identity && n->revision == key.revision &&
     (n->startPage + n->pageCount) * PAGE_SIZE == key.end ? n : nullptr;
@@ -97,10 +97,7 @@ void refreshReclaim(Process& p, mm::VmaNode& n) {
   indexOwner(p);
 }
 void refreshLowReclaim(Process& p) { ++lowEpoch; indexOwner(p); }
-void dropReclaim(Process& p) {
-  while (p.purgeFirst) { forgetReclaim(p, *p.purgeFirst); }
-  indexOwner(p);
-}
+void revokeReclaim(Process& p) { indexOwner(p); }
 u32 lowReclaimEpoch() { return lowEpoch; }
 u32 lowReclaimCount() {
   u32 count = 0;
@@ -172,7 +169,7 @@ ReclaimProgress selectPurge(ReclaimScope scope, Process*& owner, mm::VmaNode*& r
       s.owner = true;
     }
     Process& p = processes[s.slot];
-    if (p.state != 1 || p.pid != s.pid || !p.purgeCount || !s.remaining) {
+    if (p.state != 1 || accessClosed(p) || p.pid != s.pid || !p.purgeCount || !s.remaining) {
       ++s.slot; s.owner = false; s.candidate = {}; s.estimating = false; continue;
     }
     if (!s.estimating) {

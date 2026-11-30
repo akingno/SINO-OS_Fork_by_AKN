@@ -14,7 +14,7 @@
 
 ## 模块 → 默认命令 → 追加条件
 
-共享内存维护预算与候选索引（`MaintenanceBudget / selectPurge / refreshReclaim`）选 `test-maintenance.js '<ShellBridge 构建目录>'`，5 项，先 `--list`。覆盖失效候选轮转、密集驻留、稀疏页表跳过、其他 VMA 持续缺页及高低池公平；普通启动自检覆盖 present/low 计数、最后 PTE 归还页表和元数据所有权。B1 实际组合为此 5 项、reclaim 5、pools 4、purgeable 5、images 7、process 8、memory-waits 12、普通启动 1，共 47 项，共用一次 ShellBridge 构建。legacy 整区丢弃及同步析构单独计数，分批接管属于 B2，不据 maxUnits 推断它们已有延迟上界。
+共享内存维护预算与候选索引（`MaintenanceBudget / selectPurge / refreshReclaim`）选 `test-maintenance.js '<ShellBridge 构建目录>'`，5 项，先 `--list`。覆盖失效候选轮转、密集驻留、稀疏页表跳过、其他 VMA 持续缺页及高低池公平；普通启动自检覆盖 present/low 计数、最后 PTE 归还页表和元数据所有权。B1 实际组合为此 5 项、reclaim 5、pools 4、purgeable 5、images 7、process 8、memory-waits 12、普通启动 1，共 47 项，共用一次 ShellBridge 构建。B2 已将活缓存丢弃、进程清理及嵌套对象析构纳入同一预算；该专项继续验证候选索引与公平性。
 
 对象等待中的用户缓冲区 OOM（`parkMemoryWait / observeMemoryWait / retryWait`）另有稳定专项：`node 'Source Code/tests/host/test-memory-waits.js' '<ShellBridge 构建目录>'`，12 项，先以 `--list` 预览。覆盖首次 prepare、low-only 页表 OOM、通知后 OOM 的票据交接、原绝对期限、保留副本时关闭原句柄、对端关闭、进程退出和缓冲区解除映射后归还预留、完成记录、join 消费者及终端请求快照。A2 选此 12 项、三类对象等待 29 项、thread-waits 8 项、普通启动 1 项，共 50 项；SDK/Shell 无修改，不追加其 5 项。退出和清理由新专项及原对象/线程等待专项直接验证。
 
@@ -37,7 +37,7 @@
 | 用户缓冲区；`uaccess_*` | `anonymous`；7 项，含跨页文件/管道 I/O | 文件或终端系统调用校验路径变化时，加对应 `files` 或 `terminal-waits`；新的非法指针边界另加针对性探针 |
 | VMA 权限与匿名驻留拆分；`uaccess_prepare / split_resident` | `test-mm-boundaries.js` 10 项、`anonymous` 7 项、`e1` 和 `e2` 各 6 项、`files,policy` 4 项 | 跨 VMA 的映像、参数页及 PDE 探针变化时加 `images` 7 项，共 40 项 |
 | SNX 头和加载兼容性；`native_header_valid / launch_policy / linker.ld` | `images` 7 项、`process,policy` 10 项及普通启动 1 项 | process 现有 Ring 3 用例先运行 v2 副本，再修改同一文件的版本字段，验证 v1 拒绝和资源对账 |
-| 调度、进程/线程退出、故障回收；`process_step / release / entry.asm` | `.\regression.ps1 -Suite process`；8 项 | 完成通知/等待器变化加 `completion-waits`；管道/终端唤醒变化只加相应等待专项 |
+| 调度、进程/线程退出、故障回收；`process_step / serviceCleanup / entry.asm` | `.\regression.ps1 -Suite process`；8 项 | 完成通知/等待器变化加 `completion-waits`；管道/终端唤醒变化只加相应等待专项 |
 | 系统调用策略、权限、句柄授权；`launch_policy / syscall / object` | `.\regression.ps1 -Suite policy`；2 项 | 对象生命周期变化加受影响对象的套件；线程/进程资源变化加 `process` |
 | 内存回收优先级；`launch_policy / SYS_RECLAIM_PRIORITY / terminalForeground` | `.\regression.ps1 -Suite 'process,policy,shell-waits'`；15 项 | 进程启动与回收 8 项、评分 ABI/权限及 managed run 初始分 2 项、前台交接 5 项。另加普通启动 1 项，验证 conhost 与 gsh 的评分，共 16 项 |
 | 物理页水位、回收待办和显式内存恢复；`page_watermark / reclaimLowest / task/memory.cpp` | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'`；5 项，先用 `reclaim --list` 预览 | 水位初始化和匿名落页接入加 `images` 7 项、`anonymous` 7 项；预留及定向回收加 `pools` 4、`purgeable` 5；进程回收及空闲决策变化加 `process` 8、`shell-waits` 5、普通启动 1。A1 共 42 项；现有 reclaim ID 内覆盖 low-only 页表 OOM、持续失败上限、并发进程、同页线程竞争和取消归还。A2 对象等待衔接按实际对象另选，不能混入本步 |
@@ -111,3 +111,5 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 ## 临时测试与收尾
 
 临时测试放在 `tests/development/<模块>/<功能>/`，先在 [INDEX.md](development/INDEX.md) 登记模块、命令、用例数和启用条件；AI 仅查看当前功能对应条目。只有当前功能开发或明确的缺陷调查才执行，不自动加入稳定注册表。阶段/功能完成时必须逐项决定：提升为稳定契约、合并重复、迁入压力专项或删除临时验证，并清理登记。具体规则见 [README.md](development/README.md)。
+
+B2 统一清理及访问门禁选 `test-cleanup.js <ShellBridge 构建目录>`，3 项（先 `--list`）：密集和稀疏 PTE、暂存文件及管道资源归还后才发布完成；门禁内通知/绝对超时不传输用户缓冲区；准备取消与提交中退出接管。只读 QMP 核对门禁内输出字节，普通命令触发压力、输入和取消；另一地址空间持续派发。当前组合 process 8、completion-waits 8、files 2、network 1、images 7、vma 2、PID 8、reclaim 5、purgeable 5、cleanup 3、普通启动 1，共 50 项；覆盖实际修改的析构调用链，不自动追加其他全部等待专项。

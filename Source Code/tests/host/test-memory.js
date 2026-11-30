@@ -423,8 +423,10 @@ async function reclaimContracts(source) {
                 const victim = await launch('hold-small', 'RECLAIM HOLD READY');
                 const offset = guestLog().length;
                 const requester = await launch('retry', 'RECLAIM TOUCH PASS');
+                // Real pages may satisfy a request before the victim's final cleanup/publication.
+                await until(() => victims(guestLog().slice(offset)).some(item => item.pid === victim));
                 const log = guestLog().slice(offset);
-                assert.match(log, /injected stage=0x00000004[\s\S]*MEM reclaim pid=[^\n]+[\s\S]*RECLAIM TOUCH PASS/);
+                assert.match(log, /injected stage=0x00000004[\s\S]*RECLAIM TOUCH PASS/);
                 const reaped = victims(log);
                 assert.deepEqual(reaped.map(item => item.pid), [victim]);
                 assert(reaped[0].after > reaped[0].before);
@@ -441,7 +443,7 @@ async function reclaimContracts(source) {
                 await sleep(150);
                 const log = guestLog().slice(offset);
                 const exhausted = [...log.matchAll(/MEM reclaim no eligible process/g)].length;
-                assert(exhausted >= 1 && exhausted <= 2, 'request recovery and newly populated page may each publish pressure');
+                assert(exhausted >= 1 && exhausted <= 3, 'explicit recovery, global pressure and page publication each allow one exhausted scan');
                 await sleep(150);
                 assert.equal([...guestLog().slice(offset).matchAll(/MEM reclaim no eligible process/g)].length,
                     exhausted, 'no busy rescans after the request completes');
@@ -554,10 +556,11 @@ async function reclaimContracts(source) {
                 assert.deepEqual(reaped.map(item => item.pid), [child], 'only one primary victim is selected');
                 assert.equal(reaped[0].before, available);
                 assert(reaped[0].after > available && reaped[0].after < unrelatedFree,
-                    'the primary releases first and its peer releases in the next pass');
+                    'primary attribution excludes pages owned by its peer');
                 const [peer, extraPeer] = reclaimedPeers(guestLog().slice(offset));
                 assert(!extraPeer && peer);
-                assert.deepEqual([peer.pid, peer.group, peer.pass], [parent, parent, reaped[0].pass + 1]);
+                assert.deepEqual([peer.pid, peer.group], [parent, parent]);
+                assert.notEqual(peer.pass, reaped[0].pass, 'each member completes in its own cleanup turn');
                 assert(peer.low >= 9 && peer.high >= 1);
                 assert.equal(peer.low + peer.high, unrelatedFree - reaped[0].after);
                 assert.deepEqual(await processes(), new Map([[unrelated, 2]]));
@@ -641,8 +644,9 @@ async function purgeableContracts(source) {
                 const cache = await launch('purge-hold', 'PURGE HOLD READY');
                 const offset = guestLog().length;
                 const requester = await launch('retry', 'RECLAIM TOUCH PASS');
+                await until(() => purges(guestLog().slice(offset)).some(item => item.pid === cache));
                 const log = guestLog().slice(offset);
-                assert.match(log, /injected stage=0x00000004[\s\S]*MEM purge pid=[^\n]+[\s\S]*RECLAIM TOUCH PASS/);
+                assert.match(log, /injected stage=0x00000004[\s\S]*RECLAIM TOUCH PASS/);
                 assert.deepEqual(victims(log), []);
                 assert.deepEqual(await processes(), new Map([[cache, 0], [requester, 1]]));
             } finally { await cleanup(); }
@@ -1013,6 +1017,8 @@ async function vmaContracts(source) {
             const offset = guestLog().length;
             await assert.rejects(session.start('/boot/memv2.snx', ['oom-vma-image']), e => e.guestStatus === -2);
             assert.match(guestLog().slice(offset), /MM PROBE injected stage=0x00000005/i);
+            // A failed unpublished launch transfers its entire partial image to bounded cleanup.
+            await until(async () => free(await command('mem')) === baseline);
             assert.equal(free(await command('mem')), baseline);
             assert.doesNotMatch(await command('ps'), /memv2/i);
             await probe('run -s /boot/memv2.snx wide', /Launch VMA coverage passed[\s\S]*SNX V2 PASS/);

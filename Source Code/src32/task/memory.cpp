@@ -121,6 +121,11 @@ void cancelMemory(Thread& thread) {
   if (thread.schedLink.owner == &waiting[0] || thread.schedLink.owner == &waiting[1]) {
     thread.schedLink.owner->erase(thread);
   }
+  if (thread.process && thread.process->life == ProcessLife::Cleaning && (r.data || r.table)) {
+    auto& deferred = thread.process->cleanup.reservations[thread.index];
+    if (deferred.data || deferred.table) { panic("Duplicate cleanup reservation", thread.index, 0); }
+    deferred = {r.data, r.table}; r.data = 0; r.table = nullptr;
+  }
   releaseReservation(r);
   r = {};
 }
@@ -185,6 +190,9 @@ void serviceMemory() {
     const u32 domain = (firstDomain + count) % 2;
     Thread* thread = waiting[domain].pop();
     if (!thread) { continue; }
+    if (accessClosed(*thread->process)) {
+      waiting[domain].push(*thread); continue;
+    }
     maintenanceBudget.take(mm::MaintenanceWork::Pte);
     auto& r = thread->memory;
     u32 visits = 0;
@@ -225,6 +233,7 @@ void serviceMemory() {
 }
 
 bool resumeMemory(Thread& thread) {
+  if (accessClosed(*thread.process)) { parkAccess(thread); return false; }
   auto& r = thread.memory;
   if (r.kind == MemoryKind::Wait) {
     if (!r.recheck && (r.failed || !validPage(thread))) {

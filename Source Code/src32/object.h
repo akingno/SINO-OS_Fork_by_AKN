@@ -28,5 +28,17 @@ void handles_close(Handle *);
 void object_tests(void);
 #ifdef __cplusplus
 }
+namespace mm { struct MaintenanceBudget; enum class MaintenanceWork : u32; }
+struct ObjectCleanup { u32 pending, releasedLow, releasedHigh; };
+class ObjectReleaseScope {
+  ObjectCleanup* previousOwner;
+  mm::MaintenanceBudget* previousBudget;
+public:
+  ObjectReleaseScope(ObjectCleanup* owner, mm::MaintenanceBudget* budget);
+  ~ObjectReleaseScope();
+};
+bool object_cleanup_work();
+void object_cleanup_step(mm::MaintenanceBudget& budget);
+void object_cleanup_charge(mm::MaintenanceWork kind, u32 count = 1);
 #endif
 #endif

@@ -367,40 +367,54 @@ UserMigrationResult paging_user_migrate_low(const u32* pd, u32 va) {
   return UserMigrationResult::Moved;
 }
 
+bool paging_user_release_step(u32*& pd, PagingReleaseCursor& cursor, u32 end,
+                              bool destroy, mm::MaintenanceBudget& budget) {
+  using Work = mm::MaintenanceWork;
+  if (!pd) { return true; }
+  const bool active = paging_is_active(pd);
+  if (destroy && active) { panic("Destroy active directory", (u32)pd, 0); }
+  while (cursor.address < end) {
+    if (!budget.available(4)) { return false; }
+    if (destroy && !mm::paging_page_counts(pd, true).present) { cursor.address = end; break; }
+    budget.take(Work::Table);
+    u32* table = user_table(pd, cursor.address);
+    if (!table) { cursor.address = user_table_range_end(cursor.address, end); continue; }
+    budget.take(Work::Pte);
+    u32& entry = table[pte_index(cursor.address)];
+    if (entry & PAGE_PRESENT) {
+      budget.take(Work::Unmap);
+      const phys_t page = entry_address(entry);
+      entry = 0;
+      if (active) { invlpg(cursor.address); }
+      count_user_page(cursor.freed, page);
+      ++budget.stats->destroyedPages;
+      mm::paging_page_change(table, -1, mm::isLowUserPage(page) ? -1 : 0);
+      if (!page_free(page)) { panic("User mapping ownership", page, cursor.address); }
+    }
+    const u32 address = cursor.address;
+    cursor.address += PAGE_SIZE;
+    if (!mm::paging_page_counts(table).present) {
+      budget.take(Work::Unmap);
+      pd[pde_index(address)] = 0; mm::paging_page_change(pd, -1, 0, true);
+      if (active) { paging_activate(pd); }
+      mm::paging_page_release(table); kpage_free(table);
+      cursor.address = user_table_range_end(address, end);
+    }
+  }
+  if (destroy) {
+    if (!budget.take(Work::Unmap)) { return false; }
+    mm::paging_page_release(pd, true); kpage_free(pd); pd = nullptr;
+  }
+  return true;
+}
 PagingReleasePages paging_user_unmap(u32* pd, u32 base, u32 end) {
   if (!pd || base < USER_BASE || end > USER_END || base > end || !page_aligned(base | end)) {
     panic("Invalid user unmap range", base, end);
   }
-  const bool active = paging_is_active(pd);
-  PagingReleasePages freed{};
-  for (u32 start = base, stop; start < end; start = stop) {
-    stop = user_table_range_end(start, end);
-    u32* table = user_table(pd, start);
-    if (!table) { continue; }
-    const u32 before = freed.total();
-    for (u32 va = start; va < stop; va += PAGE_SIZE) {
-      if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPtes; }
-      u32& entry = table[pte_index(va)];
-      if (!(entry & PAGE_PRESENT)) { continue; }
-      const phys_t page = entry_address(entry);
-      entry = 0;
-      if (active) { invlpg(va); }
-      count_user_page(freed, page);
-      if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPages; }
-      mm::paging_page_change(table, -1, mm::isLowUserPage(page) ? -1 : 0);
-      page_free(page);
-    }
-    if (freed.total() == before) { continue; }
-    if (!mm::paging_page_counts(table).present) {
-      pd[pde_index(start)] = 0;
-      mm::paging_page_change(pd, -1, 0, true);
-      // Drop cached paging-structure references before recycling the table itself.
-      if (active) { paging_activate(pd); }
-      mm::paging_page_release(table);
-      kpage_free(table);
-    }
-  }
-  return freed;
+  PagingReleaseCursor cursor{base, {}};
+  mm::MaintenanceStats stats{}; mm::MaintenanceBudget budget{};
+  do { budget.begin(stats); } while (!paging_user_release_step(pd, cursor, end, false, budget));
+  return cursor.freed;
 }
 
 u32 paging_user_table_count(const u32* pd) { return mm::paging_page_counts(pd, true).present; }
@@ -458,33 +472,10 @@ u32 paging_user_count(const u32* pd, u32 base, u32 end) {
 // 彻底销毁一个用户进程的分页结构，同时释放仍由这些映射拥有的数据物理页。
 // TODO: 如果引入COW,这里逻辑就要改
 PagingReleasePages paging_user_destroy(u32* pd) {
-  if (paging_is_active(pd)){
-    panic("paging_user_destroy: Destroying active user page directory", virt_to_phys(pd), 0);
-  }
-  PagingReleasePages freed{};
-  for (u32 pde = USER_FIRST_PDE; pde < USER_END_PDE; pde++) {
-    u32* pt = user_table(pd, pde * TABLE_BYTES);
-    if (!pt) {
-      continue;
-    }
-    pd[pde] = 0;
-    for (u32 i = 0; i < TABLE_ENTRIES; i++) {
-      if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPtes; }
-      if (pt[i] & PAGE_PRESENT) {
-        const phys_t page = entry_address(pt[i]);
-        count_user_page(freed, page);
-        if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPages; }
-        mm::paging_page_change(pt, -1, mm::isLowUserPage(page) ? -1 : 0);
-        page_free(page);
-      }
-    }
-    mm::paging_page_change(pd, -1, 0, true);
-    mm::paging_page_release(pt);
-    kpage_free(pt);
-  }
-  mm::paging_page_release(pd, true);
-  kpage_free(pd);
-  return freed;
+  PagingReleaseCursor cursor{USER_BASE, {}};
+  mm::MaintenanceStats stats{}; mm::MaintenanceBudget budget{};
+  do { budget.begin(stats); } while (!paging_user_release_step(pd, cursor, USER_END, true, budget));
+  return cursor.freed;
 }
 
 static void user_table_count_selftest() {

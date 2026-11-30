@@ -50,9 +50,11 @@ namespace task {
     }
     for (int i = 0; i < 3; i++) {
       if (run->buffer[i]) {
+        object_cleanup_charge(mm::MaintenanceWork::Unmap);
         kpage_free(run->buffer[i]);
       }
     }
+    object_cleanup_charge(mm::MaintenanceWork::Unmap);
     kpage_free(run);
     run_count--;
   }
@@ -74,6 +76,13 @@ namespace task {
   Process* current;
   int currentThread = -1;
   static ids::ProcessPool<MaxProcesses, 7, 0x00ffffffu> processIds;
+  static u32 transactionOwners[(MaxProcesses + 31) / 32], transactionNext;
+  static void transactionIndex(Process& p, bool enabled) {
+    const u32 slot = (u32)(&p - processes), bit = 1u << (slot % 32);
+    if (enabled) { transactionOwners[slot / 32] |= bit; } else { transactionOwners[slot / 32] &= ~bit; }
+  }
+  bool transactionWork() { for (u32 word : transactionOwners) { if (word) { return true; } } return false; }
+
   Process* findProcess(u32 pid) {
     int slot = processIds.lookup(pid);
     if (slot < 0) { return nullptr; }
@@ -115,59 +124,160 @@ namespace task {
     object_tests();
     pr_debug("USER GDT/TSS ready, CPL3 selectors 1B/23, I/O denied\n");
   }
-  static void release(Process* p) {
-    mm::LegacyMaintenance legacy;
-    const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
-    const terminal::ControlIdentity console = p->consoleCompletion;
-    detachProcess(*p);
-    for (auto& t : p->thread) { t.dropJoinRecord(); }
-    for (int i = 0; i < MaxProcesses; i++) {
-      if (leases[i].pid == p->pid) {
-        leases[i].pid = 0;
-      }
+  static void serviceCleanupBudget(mm::MaintenanceBudget& budget, Process* selected = nullptr);
+  void abandonProcess(Process& p) {
+    const bool building = p.life == ProcessLife::Building;
+    if (p.life == ProcessLife::Cleaning) { return; }
+    p.life = ProcessLife::Cleaning; p.state = 2;
+    p.cleanup.phase = CleanupPhase::Threads;
+    p.cleanup.expectedLow = p.lowUserPages; p.cleanup.initialPages = p.pages_used;
+    p.cleanup.pages.address = USER_BASE;
+    p.cleanup.lowBefore = page_pool_low().free; p.cleanup.highBefore = page_pool_high().free;
+    p.cleanup.freeBefore = free_pages;
+    memory_maintenance_stats.releasedLow += p.transaction.releasedLow;
+    memory_maintenance_stats.releasedHigh += p.transaction.releasedHigh;
+    p.transaction = {}; transactionIndex(p, false);
+    revokeReclaim(p); detachProcess(p); queueReap(p);
+    if (building) {
+      mm::MaintenanceStats stats{}; mm::MaintenanceBudget batch{}; batch.begin(stats);
+      serviceCleanupBudget(batch, &p);
+      object_cleanup_step(batch);
+      if (p.life == ProcessLife::Cleaning) { serviceCleanupBudget(batch, &p); }
     }
-    handles_close(p->handles);
-    if (p->interactive) {
-      kpage_free(p->interactive);
-    }
-    dropReclaim(*p);
-    mm::vma_destroy(p->vma_root);
-    if (p->pd) {
-#ifdef SINO_SHELL_BRIDGE
-      mmtest::clear(p->pd);
-#endif
-      const auto destroyed = paging_user_destroy(p->pd);
-      if (p->pages_used > destroyed.total() || p->lowUserPages != destroyed.low) {
-        panic("release: user page count", p->lowUserPages, destroyed.low);
-      }
-    }
-    p->kernelStack.release();
-    /* Publish only after execution resources and owned handles are gone. */
-    if (p->completion_object) {
-      int object = (int)p->completion_object - 1;
-      int slot = objects[object].value;
-      completions[slot].result = (ProcessCompletion){sizeof(ProcessCompletion), 1,
-        p->pid, p->reason, p->reason == PROCESS_EXITED ? p->code : 0,
-        p->fault_vector, {0, 0}};
-      completions[slot].complete = 1;
-      if (completions[slot].run && p->reason != PROCESS_EXITED) {
-        completions[slot].run->incomplete = 1;
-      }
-      notify(p->completion_object, WaitReason::COMPLETION, true);
-      terminal::completionPublished(console, p->pid);
-      object_unref(object);
-    }
-    // 资源、等待节点、归属与历史结果处理完，才允许复用编号槽位。
-    const u32 pid = p->pid;
-    const u32 slot = (u32)(p - processes);
-    memset((void*)p, 0, sizeof(*p));
-    if (pid ? !processIds.release(pid) : !processIds.abort(slot)) {
-      panic("PID release state", pid, slot);
-    }
-    if (!pid) { identifier_stats.abortedProcesses++; }
-    memory_maintenance_stats.releasedLow += page_pool_low().free - lowBefore;
-    memory_maintenance_stats.releasedHigh += page_pool_high().free - highBefore;
   }
+  static void publishCleanup(Process& p) {
+    const u32 record = p.completion_object;
+    if (!record) { return; }
+    p.completion_object = 0;
+    if (p.pid) {
+      const int slot = objects[record - 1].value;
+      completions[slot].result = ProcessCompletion{sizeof(ProcessCompletion), 1, p.pid, p.reason,
+        p.reason == PROCESS_EXITED ? p.code : 0, p.fault_vector, {0, 0}};
+      completions[slot].complete = 1;
+      if (completions[slot].run && p.reason != PROCESS_EXITED) { completions[slot].run->incomplete = 1; }
+      notify(record, WaitReason::COMPLETION, true);
+      terminal::completionPublished(p.consoleCompletion, p.pid);
+    }
+    object_unref((int)record - 1);
+  }
+  static bool reclaimEligible(const Process& process);
+  static bool cleanupBatch(Process& p, mm::MaintenanceBudget& budget) {
+    using Work = mm::MaintenanceWork;
+    auto& c = p.cleanup;
+    if (c.groupBarrier && c.groupBarrier != p.pid) {
+      auto* leader = findProcess(c.groupBarrier);
+      if (leader && leader->cleanup.phase == CleanupPhase::Group) { return false; }
+    }
+    ObjectReleaseScope scope(&c.objects, &budget);
+    while (budget.available(4)) {
+      switch (c.phase) {
+        case CleanupPhase::Group: {
+          if (c.slot == MaxProcesses) { c.slot = 0; c.phase = CleanupPhase::Threads; break; }
+          budget.take(Work::Owner);
+          auto& peer = processes[c.slot++];
+          if (peer.group_id == p.group_id && reclaimEligible(peer)) {
+            // Every group member is revoked before any member closes its handles.
+            ObjectReleaseScope peerScope(&peer.cleanup.objects, &budget);
+            peer.reclaimPeer = true; peer.retire(PROCESS_KILLED, 0);
+            peer.cleanup.groupBarrier = p.pid;
+          }
+          break;
+        }
+        case CleanupPhase::Threads:
+          if (c.slot == MaxThreads) { c.slot = 0; c.phase = CleanupPhase::Handles; break; }
+          if (auto& r = c.reservations[c.slot]; r.data) { budget.take(Work::Unmap); page_free(r.data); r.data = 0; }
+          if (auto& r = c.reservations[c.slot]; r.table) { budget.take(Work::Unmap); kpage_free(r.table); r.table = nullptr; }
+          p.thread[c.slot++].dropJoinRecord(); break;
+        case CleanupPhase::Handles:
+          if (c.slot == HANDLES) { c.slot = 0; c.phase = CleanupPhase::Interactive; break; }
+          if (auto& h = p.handles[c.slot]; h.generation) {
+            if (!budget.available(64)) { return false; }
+            handle_close(p.handles, (h.cookie << 8) | (c.slot + 1));
+          } else { budget.take(Work::Validate); }
+          ++c.slot; break;
+        case CleanupPhase::Interactive:
+          if (p.interactive) { budget.take(Work::Unmap); kpage_free(p.interactive); p.interactive = nullptr; }
+          c.phase = CleanupPhase::Vmas; c.node = p.vma_root; break;
+        case CleanupPhase::Vmas: {
+          auto* n = c.node;
+          if (!n) { c.phase = CleanupPhase::Paging; break; }
+          budget.take(Work::Vma);
+          if (n->left) { c.node = n->left; break; }
+          if (n->right) { c.node = n->right; break; }
+          budget.take(Work::Index); budget.take(Work::Unmap);
+          forgetReclaim(p, *n);
+          c.node = n->parent;
+          if (!c.node) { p.vma_root = nullptr; }
+          else if (c.node->left == n) { c.node->left = nullptr; }
+          else { c.node->right = nullptr; }
+          kfree(n); break;
+        }
+        case CleanupPhase::Paging:
+          if (!paging_user_release_step(p.pd, c.pages, USER_END, true, budget)) { return false; }
+          if (c.expectedLow != c.pages.freed.low || c.initialPages > c.pages.freed.total()) {
+            panic("Cleanup mapping ownership", c.expectedLow, c.pages.freed.low);
+          }
+          p.lowUserPages = p.lowAnonPages = p.pages_used = 0;
+          c.phase = CleanupPhase::Stack; break;
+        case CleanupPhase::Stack:
+          if (!budget.available(KernelStack::TotalPages + 1)) { return false; }
+          budget.take(Work::Unmap, p.kernelStack.pageCount()); budget.take(Work::Validate);
+          p.kernelStack.release(); c.phase = CleanupPhase::Leases; break;
+        case CleanupPhase::Leases:
+          if (!p.pid || c.slot == MaxProcesses) { c.phase = CleanupPhase::Objects; break; }
+          budget.take(Work::Owner);
+          if (leases[c.slot].pid == p.pid) { leases[c.slot].pid = 0; }
+          ++c.slot; break;
+        case CleanupPhase::Objects:
+          if (c.objects.pending) { return false; }
+          c.phase = CleanupPhase::Publish; break;
+        case CleanupPhase::Publish:
+          publishCleanup(p); c.phase = CleanupPhase::Final; break;
+        case CleanupPhase::Final: return !c.objects.pending;
+        default: panic("Invalid cleanup phase", p.pid, (u32)c.phase);
+      }
+    }
+    return false;
+  }
+  static void serviceCleanupBudget(mm::MaintenanceBudget& budget, Process* selected) {
+    Process* p = selected ? selected : takeReap();
+    if (selected && p->reapLink.owner) { p->reapLink.owner->erase(*p); }
+    if (!p) { return; }
+#ifdef SINO_SHELL_BRIDGE
+    if (p->pd) { mmtest::clear(p->pd); }
+#endif
+    const u32 low = page_pool_low().free, high = page_pool_high().free;
+    ++memory_maintenance_stats.cleanupRounds;
+    const bool done = cleanupBatch(*p, budget);
+    auto& c = p->cleanup;
+    c.releasedLow += page_pool_low().free - low; c.releasedHigh += page_pool_high().free - high;
+    if (!done) { queueReap(*p); return; }
+    const u32 lowFreed = c.releasedLow + c.objects.releasedLow, highFreed = c.releasedHigh + c.objects.releasedHigh;
+    memory_maintenance_stats.releasedLow += lowFreed; memory_maintenance_stats.releasedHigh += highFreed;
+    if (c.reclaimLog || p->reclaimPeer) {
+      pr_debug(p->reclaimPeer ? "MEM reclaim peer pid=" : "MEM reclaim pid="); pr_debug_hex(p->pid);
+      if (p->reclaimPeer) { pr_debug(" group="); pr_debug_hex(p->group_id); }
+      else {
+        pr_debug(" priority="); pr_debug_hex((u32)(i32)p->reclaim_priority);
+        pr_debug(" pages="); pr_debug_hex(c.initialPages);
+      }
+      pr_debug(" pass="); pr_debug_hex(task_schedule_stats.passes);
+      if (!p->reclaimPeer) {
+        pr_debug(" before="); pr_debug_hex(c.freeBefore);
+        pr_debug(" after="); pr_debug_hex(c.freeBefore + lowFreed + highFreed);
+      }
+      pr_debug(" low_before="); pr_debug_hex(c.lowBefore);
+      pr_debug(" low_after="); pr_debug_hex(c.lowBefore + lowFreed);
+      pr_debug(" high_before="); pr_debug_hex(c.highBefore);
+      pr_debug(" high_after="); pr_debug_hex(c.highBefore + highFreed); pr_debug("\n");
+    }
+    const u32 pid = p->pid, slot = (u32)(p - processes);
+    memset((void*)p, 0, sizeof(*p));
+    if (pid ? !processIds.release(pid) : !processIds.abort(slot)) { panic("PID cleanup release", pid, slot); }
+    if (!pid) { ++identifier_stats.abortedProcesses; ++memory_maintenance_stats.cleanupAborted; }
+    else { ++memory_maintenance_stats.cleanupFinished; }
+  }
+  void serviceCleanup() { serviceCleanupBudget(maintenanceBudget); }
   struct UserPageAllocation {
     phys_t page;
     UserPageStatus status;
@@ -590,7 +700,7 @@ namespace task {
   }
 
   UserPageStatus anonPage(u32* pd, u32 page, int populate, bool write) {
-    if (!current || current->pd != pd || !page_aligned(page) ||
+    if (!current || accessClosed(*current) || current->pd != pd || !page_aligned(page) ||
       page < USER_DYNAMIC_BASE || page >= USER_DYNAMIC_END) {
       return UserPageStatus::Invalid;
     }
@@ -628,6 +738,7 @@ namespace task {
     return status;
   }
 
+  bool userAccessAllowed(const u32* pd) { return current && current->pd == pd && !accessClosed(*current); }
   const VmaNode* userAccessVmas(const u32* pd) {
     return current && current->pd == pd ? current->vma_root : nullptr;
   }
@@ -759,7 +870,7 @@ namespace task {
     return launchArgs(path, caps, "");
   }
   static int launch_policy(const char*, u32, const char*, u32, int, bool console = false,
-                           const Process* groupParent = nullptr);
+                           const Process* groupParent = nullptr, bool* adopted = nullptr);
   int launchArgs(const char* path, u32 caps, const char* arguments) {
     return launch_policy(path, caps, arguments, PROCESS_COMPAT, -1);
   }
@@ -820,7 +931,7 @@ namespace task {
   // 若增加内核线程、异步 I/O 或可挂起加载，应先改成每次加载独占并负责回收的缓冲。
   static u8 image_scratch[MAX_FILE];
   static int launch_policy(const char* path, u32 caps, const char* arguments,
-    u32 policy, int completion, bool console, const Process* groupParent) {
+    u32 policy, int completion, bool console, const Process* groupParent, bool* adopted) {
     int n = vfs_lookup(path);
     if (n < 0) {
       return S_NOTFOUND;
@@ -843,12 +954,15 @@ namespace task {
     Process* p = &processes[reserved];
     if (p->state) { panic("PID slot still owned", reserved, p->pid); }
     memset((void*)p, 0, sizeof(*p));
+    p->state = 3; p->life = ProcessLife::Building;
+    p->completion_object = (u32)(completion + 1);
+    if (adopted) { *adopted = true; }
     p->reclaim_priority = (i16)(policy == PROCESS_STRICT ? ReclaimClass::Background
                                                        : ReclaimClass::InteractiveBackground);
     if (console) { p->reclaim_priority = (i16)ReclaimClass::Service; }
     p->pd = paging_user_create();
     if (!p->pd || p->kernelStack.allocate() != S_OK) {
-      release(p);
+      abandonProcess(*p);
       return S_NOMEM;
     }
     RunData* run = completion >= 0 ? completions[objects[completion].value].run : 0;
@@ -883,7 +997,7 @@ namespace task {
     for (u32 offset = 0; offset < h->memory_bytes; offset += PAGE_SIZE) {
       phys_t page = alloc_user_page(p, USER_BASE + offset, offset >= h->data_offset).page;
       if (!page) {
-        release(p);
+        abandonProcess(*p);
         return S_NOMEM;
       }
       u32 length = h->image_bytes > offset ? h->image_bytes - offset : 0;
@@ -902,23 +1016,23 @@ namespace task {
     if (status == S_OK && imageBytes > h->data_offset) {
       status = register_mapping(p, USER_BASE + h->data_offset, imageBytes - h->data_offset, VmaType::Image, true);
     }
-    if (status != S_OK) { release(p); return status; }
+    if (status != S_OK) { abandonProcess(*p); return status; }
     phys_t params_page = alloc_user_page(p, USER_ARGUMENTS, 0).page;
     if (!params_page) {
-      release(p);
+      abandonProcess(*p);
       return S_NOMEM;
     }
     char executable[128];
     vfs_path(n, executable);
     status = register_mapping(p, USER_ARGUMENTS, PAGE_SIZE, VmaType::Params, false);
-    if (status != S_OK) { release(p); return status; }
+    if (status != S_OK) { abandonProcess(*p); return status; }
     u8* params = (u8*)kmap(params_page);
     memcpy(params, arguments, strlen(arguments) + 1);
     memcpy(params + 256, executable, strlen(executable) + 1);
     kunmap(params);
     status = alloc_user_stack(p, USER_MAIN_STACK_TOP);
     if (status != S_OK) {
-      release(p);
+      abandonProcess(*p);
       return status;
     }
 #ifdef SINO_SHELL_BRIDGE
@@ -927,6 +1041,9 @@ namespace task {
     if ((policy == PROCESS_STRICT || streq(probe_mode, "wait-completion")) && nodes[n].readonly && nodes[n].boot >= 0 &&
         n == vfs_lookup("/boot/reclaim.snx")) {
       const bool copy = streq(probe_mode, "copy");
+      if (streq(probe_mode, "cleanup-gate") || streq(probe_mode, "cleanup-timeout")) {
+        pr_debug("MM CLEANUP pd="); pr_debug_hex(virt_to_phys(p->pd)); pr_debug("\n");
+      }
       const bool repeat = streq(probe_mode, "fault");
       if (copy || repeat || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read") ||
           streq(probe_mode, "pool-recovery") || streq(probe_mode, "pool-recovery-fail") ||
@@ -979,7 +1096,7 @@ namespace task {
       streq(arguments, "paging-c-oom"))) {
       int status = paging_probe_setup(p, streq(arguments, "paging-c-oom"));
       if (status != S_OK) {
-        release(p);
+        abandonProcess(*p);
         return status;
       }
       check_launch_mappings(p);
@@ -996,7 +1113,7 @@ namespace task {
     if (run) {
       if (run->pending_directory) {
         int h = handle_open(p->handles, (int)run->pending_directory - 1, run->directory_rights);
-        if (h < 0) { release(p); return h; }
+        if (h < 0) { abandonProcess(*p); return h; }
         p->directory = (u32)h;
         run->pending_directory = 0; /* Transfer the pending reference to the child. */
       }
@@ -1005,7 +1122,7 @@ namespace task {
         int bound = run->pending_pipe[i] != 0;
         int stream = bound ? (int)run->pending_pipe[i] - 1
         : object_new(ObjType::STREAM, completion * 3 + i);
-        if (stream < 0) { release(p); return stream; }
+        if (stream < 0) { abandonProcess(*p); return stream; }
         if (!bound) {
           objects[completion].refs++;
         } /* Finite streams pin the run. */
@@ -1014,7 +1131,7 @@ namespace task {
           if (!bound) {
             object_unref(stream);
           }
-          release(p); return handle;
+          abandonProcess(*p); return handle;
         }
         if (bound) {
           run->pending_pipe[i] = 0;
@@ -1033,7 +1150,7 @@ namespace task {
     }
     p->policy = policy;
     p->input_frontend = p->workspace_frontend = console;
-    p->state = 1;
+    p->state = 1; p->life = ProcessLife::Live;
     if (p->reclaim_priority >= 0 && page_watermark_low() == PageWatermark::Critical) {
       requestPoolReclaim();
     }
@@ -1082,10 +1199,11 @@ namespace task {
     int handle = handle_open(owner, object, PROCESS_WAIT | PROCESS_CANCEL);
     if (handle < 0) { object_unref(object); return handle; }
     objects[object].refs++;
-    int pid = launch_policy(path, 0, args, PROCESS_STRICT, object, false, groupParent);
+    bool adopted = false;
+    int pid = launch_policy(path, 0, args, PROCESS_STRICT, object, false, groupParent, &adopted);
     if (pid < 0) {
       handle_close(owner, (u32)handle);
-      object_unref(object);
+      if (!adopted) { object_unref(object); }
       return pid;
     }
     return handle;
@@ -1212,7 +1330,7 @@ namespace task {
       status = terminal_bind_interactive(session, handles, *pid, cli);
     }
     if (status < 0) {
-      release(child);
+      child->retire(PROCESS_CANCELED, 0);
       handle_close(owner, h);
       return status;
     }
@@ -1651,6 +1769,7 @@ namespace task {
     return terminal::consoleReady(control, request, shell.result.pid, childPid, completed);
   }
   int retryWait(Thread* t) {
+    if (accessClosed(*t->process)) { parkAccess(*t); return 0; }
     u32 now = ticks;
     int result = S_TIMEOUT;
     // 超时裁决的重审见 expireTimers() 中的 TODO；当前仍保持到期优先。
@@ -2544,7 +2663,7 @@ namespace task {
   int list(ProcessInfo* out, u32 cap) {
     u32 count = 0;
     for (int i = 0; i < MaxProcesses && count < cap; i++) {
-      if (processes[i].state) {
+      if (processes[i].pid) {
         Process* p = &processes[i];
         ProcessInfo* v = &out[count++];
         memset(v, 0, sizeof(*v));
@@ -2568,40 +2687,10 @@ namespace task {
     return p && p->state == 1;
   }
 
-  static void logPoolRelease(u32 lowBefore, u32 highBefore) {
-    pr_debug(" low_before=");
-    pr_debug_hex(lowBefore);
-    pr_debug(" low_after=");
-    pr_debug_hex(page_pool_low().free);
-    pr_debug(" high_before=");
-    pr_debug_hex(highBefore);
-    pr_debug(" high_after=");
-    pr_debug_hex(page_pool_high().free);
-    pr_debug("\n");
-  }
-
-  void reapAndExpireRuns() {
-    expireTimers(ticks);
-    while (Process* p = takeReap()) {
-      if (!p->reclaimPeer) {
-        release(p);
-        continue;
-      }
-      const u32 pid = p->pid, group = p->group_id;
-      const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
-      release(p);
-      pr_debug("MEM reclaim peer pid=");
-      pr_debug_hex(pid);
-      pr_debug(" group=");
-      pr_debug_hex(group);
-      pr_debug(" pass=");
-      pr_debug_hex(task_schedule_stats.passes);
-      logPoolRelease(lowBefore, highBefore);
-    }
-  }
+  void reapAndExpireRuns() { expireTimers(ticks, &maintenanceBudget); }
 
   static bool reclaimEligible(const Process& process) {
-    if (process.state != 1 || !process.pd || process.reclaim_priority < 0) { return false; }
+    if (process.state != 1 || accessClosed(process) || !process.pd || process.reclaim_priority < 0) { return false; }
     for (const auto& thread : process.thread) {
       if (thread.memory.active()) { return false; }
     }
@@ -2609,39 +2698,89 @@ namespace task {
   }
 
   ReclaimProgress purgeOneRegion(ReclaimScope scope, u32 request) {
-    if (maintenanceCommitted) { return ReclaimProgress::ScanPending; }
-    Process* owner = nullptr;
-    VmaNode* victim = nullptr;
     (void)request;
-    const auto selected = selectPurge(scope, owner, victim);
+    Process* p = nullptr; VmaNode* n = nullptr;
+    const auto selected = selectPurge(scope, p, n);
     if (selected != ReclaimProgress::Released) { return selected; }
-    if (!victim) { return ReclaimProgress::Exhausted; }
-    maintenanceCommitted = true;
-    // Only the unbound scheduler reaches this path. The reservation stays owned.
-    const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
-    mm::LegacyMaintenance legacy;
-    const u32 freed = free_anon_pages(owner, *victim);
-    memory_maintenance_stats.releasedLow += page_pool_low().free - lowBefore;
-    memory_maintenance_stats.releasedHigh += page_pool_high().free - highBefore;
-    victim->setFlag(VmaNode::Flag::Purged, true);
-    // A neighboring cache may now be able to release the shared table.
-    requestPoolReclaim();
-    pr_debug("MEM purge pid=");
-    pr_debug_hex(owner->pid);
-    pr_debug(" base=");
-    pr_debug_hex(victim->startPage * PAGE_SIZE);
-    pr_debug(" pages=");
-    pr_debug_hex(freed);
-    pr_debug(" pass=");
-    pr_debug_hex(task_schedule_stats.passes);
-    logPoolRelease(lowBefore, highBefore);
-    const bool released = scope == ReclaimScope::Global ? freed != 0 :
-      scope == ReclaimScope::Low ? page_pool_low().free > lowBefore : page_pool_high().free > highBefore;
-    return released ? ReclaimProgress::Released : ReclaimProgress::ScanPending;
+    if (!p || !n || accessClosed(*p)) { return ReclaimProgress::ScanPending; }
+    if (!maintenanceBudget.take(mm::MaintenanceWork::Index)) { return ReclaimProgress::ScanPending; }
+    auto& tx = p->transaction;
+    tx = {}; tx.phase = TransactionPhase::Prepare;
+    tx.base = tx.validate = tx.pages.address = n->startPage * PAGE_SIZE;
+    tx.end = tx.base + n->pageCount * PAGE_SIZE;
+    tx.expected = n->resident; tx.identity = n->identity; tx.revision = n->revision;
+    tx.lowBefore = page_pool_low().free; tx.highBefore = page_pool_high().free;
+    transactionIndex(*p, true); closeAccess(*p);
+    pr_debug("MEM transaction prepare pid="); pr_debug_hex(p->pid); pr_debug("\n");
+    return ReclaimProgress::ScanPending;
+  }
+  void serviceTransactions() {
+    using Work = mm::MaintenanceWork;
+    Process* p = nullptr;
+    for (u32 scanned = 0; scanned < (MaxProcesses + 31) / 32; ++scanned) {
+      if (!maintenanceBudget.take(Work::Owner)) { return; }
+      const u32 word = (transactionNext / 32 + scanned) % ((MaxProcesses + 31) / 32);
+      u32 bits = transactionOwners[word];
+      if (!scanned) { bits &= ~0u << (transactionNext % 32); }
+      if (bits) { transactionNext = word * 32 + (u32)__builtin_ctz(bits); p = &processes[transactionNext]; break; }
+    }
+    if (!p) { transactionNext = 0; return; }
+    transactionNext = ((u32)(p - processes) + 1) % MaxProcesses;
+    auto& tx = p->transaction;
+    if (p->state != 1 || tx.phase == TransactionPhase::None) { transactionIndex(*p, false); return; }
+    if (!maintenanceBudget.available(36)) { return; }
+    u32 visits = 0;
+    auto* n = mm::vma_find_exact(p->vma_root, tx.base / PAGE_SIZE, &visits);
+    if (visits > 32 || !maintenanceBudget.take(Work::Vma, visits)) { panic("Transaction VMA budget", p->pid, visits); }
+    if (!n || n->identity != tx.identity || n->revision != tx.revision) {
+      if (tx.phase != TransactionPhase::Prepare) { panic("Changed committed transaction", p->pid, tx.base); }
+      maintenanceBudget.take(Work::Rollback); tx = {}; transactionIndex(*p, false); openAccess(*p); return;
+    }
+    if (tx.phase == TransactionPhase::Prepare) {
+      while (tx.validate < tx.end && maintenanceBudget.available(2)) {
+        maintenanceBudget.take(Work::Table);
+        if (!paging_user_table_info(p->pd, tx.validate).present) {
+          const u32 next = (pde_index(tx.validate) + 1) * TABLE_BYTES;
+          tx.validate = next < tx.end ? next : tx.end; continue;
+        }
+        maintenanceBudget.take(Work::Pte);
+        const u32 entry = paging_user_entry(p->pd, tx.validate);
+        if (entry & PAGE_PRESENT) { ++tx.seen; }
+        tx.validate += PAGE_SIZE;
+      }
+      if (tx.validate != tx.end) { return; }
+      if (tx.seen != tx.expected || !canPurge(*n)) {
+        tx = {}; transactionIndex(*p, false); openAccess(*p); return;
+      }
+      tx.phase = TransactionPhase::Commit;
+      pr_debug("MEM transaction commit pid="); pr_debug_hex(p->pid); pr_debug("\n");
+    }
+    if (tx.phase == TransactionPhase::Commit) {
+      const auto before = tx.pages.freed;
+      const u32 low = page_pool_low().free, high = page_pool_high().free;
+      const bool done = paging_user_release_step(p->pd, tx.pages, tx.end, false, maintenanceBudget);
+      const u32 pages = tx.pages.freed.total() - before.total(), lowPages = tx.pages.freed.low - before.low;
+      if (pages > p->pages_used || pages > n->resident || lowPages > p->lowAnonPages || lowPages > p->lowUserPages) {
+        panic("Transaction resident ownership", p->pid, pages);
+      }
+      p->pages_used -= pages; n->resident -= pages; p->lowUserPages -= lowPages; p->lowAnonPages -= lowPages;
+      tx.releasedLow += page_pool_low().free - low; tx.releasedHigh += page_pool_high().free - high;
+      if (!done) { return; }
+      tx.phase = TransactionPhase::Complete;
+    }
+    if (!maintenanceBudget.take(Work::Index, 2)) { return; }
+    n->setFlag(VmaNode::Flag::Purged, true); refreshReclaim(*p, *n);
+    ++memory_maintenance_stats.transactionsDone;
+    memory_maintenance_stats.releasedLow += tx.releasedLow; memory_maintenance_stats.releasedHigh += tx.releasedHigh;
+    pr_debug("MEM purge pid="); pr_debug_hex(p->pid); pr_debug(" base="); pr_debug_hex(tx.base);
+    pr_debug(" pages="); pr_debug_hex(tx.expected); pr_debug(" pass="); pr_debug_hex(task_schedule_stats.passes);
+    pr_debug(" low_before="); pr_debug_hex(tx.lowBefore); pr_debug(" low_after="); pr_debug_hex(tx.lowBefore + tx.releasedLow);
+    pr_debug(" high_before="); pr_debug_hex(tx.highBefore); pr_debug(" high_after="); pr_debug_hex(tx.highBefore + tx.releasedHigh); pr_debug("\n");
+    tx = {}; transactionIndex(*p, false); openAccess(*p); requestPoolReclaim();
   }
 
   ReclaimProgress reclaimLowest(ReclaimScope scope) {
-    if (maintenanceCommitted) { return ReclaimProgress::ScanPending; }
+    if (maintenanceCommitted || transactionWork() || cleanupWork() || object_cleanup_work()) { return ReclaimProgress::ScanPending; }
     if (scope == ReclaimScope::High) { return ReclaimProgress::Exhausted; }
     const bool low = scope == ReclaimScope::Low;
     struct VictimScan { u32 slot, pid, pages; i16 priority; };
@@ -2669,35 +2808,11 @@ namespace task {
     if (!victim) { return ReclaimProgress::Exhausted; }
     maintenanceCommitted = true;
     victim->retire(PROCESS_KILLED, 0);
-    const u32 pid = victim->pid;
-    const u32 pages = victim->pages_used;
-    const i16 priority = victim->reclaim_priority;
-    const u32 group = victim->group_id;
-    // Retire eligible peers before closing any handles so their exit reason wins.
-    // Process retirement is serialized on this CPU. Peers stay on the reap queue.
-    for (auto& peer : processes) {
-      if (peer.group_id == group && reclaimEligible(peer)) {
-        peer.reclaimPeer = true;
-        peer.retire(PROCESS_KILLED, 0);
-      }
-    }
-    const u32 before = free_pages;
-    const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
-    release(victim);
-    pr_debug("MEM reclaim pid=");
-    pr_debug_hex(pid);
-    pr_debug(" priority=");
-    pr_debug_hex((u32)priority);
-    pr_debug(" pages=");
-    pr_debug_hex(pages);
-    pr_debug(" pass=");
-    pr_debug_hex(task_schedule_stats.passes);
-    pr_debug(" before=");
-    pr_debug_hex(before);
-    pr_debug(" after=");
-    pr_debug_hex(free_pages);
-    logPoolRelease(lowBefore, highBefore);
-    return ReclaimProgress::Released;
+    victim->cleanup.reclaimLog = true;
+    victim->cleanup.phase = CleanupPhase::Group;
+    victim->cleanup.groupBarrier = victim->pid;
+    return ReclaimProgress::ScanPending;
+
   }
 
   void setEntryStack(const Process& process) {

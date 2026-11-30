@@ -88,5 +88,13 @@ PagingReleasePages paging_user_destroy(u32* pd);
 u32 paging_user_table_count(const u32* pd);
 mm::PagingCounts paging_user_table_info(const u32* pd, u32 va);
 u32 paging_user_entry(const u32* pd, u32 va);
+namespace mm { struct MaintenanceBudget; }
+struct PagingReleaseCursor {
+  u32 address;
+  PagingReleasePages freed;
+};
+// Shared incremental unmap/destroy engine. The caller owns exclusion and pd.
+bool paging_user_release_step(u32*& pd, PagingReleaseCursor& cursor, u32 end,
+                              bool destroy, mm::MaintenanceBudget& budget);
 #endif
 #endif

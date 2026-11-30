@@ -5,6 +5,7 @@
 #include "lib/kstring.h"
 #include "mm/kmalloc.h"
 #include "mm/page.h"
+#include "mm/maintenance.h"
 typedef struct {
   u8* data;
   u32 capacity, head, used, readers, writers, ends;
@@ -12,14 +13,18 @@ typedef struct {
 } Pipe;
 static u32 pipe_count;
 static void destroy(Pipe* p) {
+  object_cleanup_charge(mm::MaintenanceWork::Unmap, 2);
   kpage_free(p->data);
   kfree(p);
   pipe_count--;
 }
-void pipe_release(Object* endpoint) {
+void pipe_close(Object* endpoint) {
   Pipe* p = (Pipe*)endpoint->value;
   if (endpoint->type == ObjType::PIPE_WRITE) p->writers = 0; else p->readers = 0;
   process_pipe_wake(endpoint);
+}
+void pipe_release(Object* endpoint) {
+  Pipe* p = (Pipe*)endpoint->value;
   if (!--p->ends) destroy(p);
 }
 /* Both endpoints share the pipe address. S_AGAIN guarantees a live peer. */

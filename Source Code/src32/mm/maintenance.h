@@ -7,11 +7,12 @@ struct MaintenanceStats {
   u32 rounds, lastUnits, maxUnits, deferred;
   u32 last[(u32)MaintenanceWork::Count], total[(u32)MaintenanceWork::Count];
   u32 invalidated, lowTurns, highTurns, globalTurns;
-  u32 legacyCommits, legacyPtes, legacyPages;
+  u32 transactionsDone, cleanupRounds, destroyedPages;
   u32 releasedLow, releasedHigh;
   u32 highWhileLow;
+  u32 gateBlocks, cleanupFinished, cleanupAborted, maxWorkStreak, workStreak;
 };
-static_assert(sizeof(MaintenanceStats) == 144, "host maintenance inspection layout");
+static_assert(sizeof(MaintenanceStats) == 164, "host maintenance inspection layout");
 // Visits cost one unit; copying/zeroing a page costs 16. A turn borrows from
 // this same round allowance. It never creates or refills a private quota.
 struct MaintenanceBudget {
@@ -34,17 +35,10 @@ struct MaintenanceBudget {
   void finish() {
     stats->lastUnits = used;
     if (used > stats->maxUnits) { stats->maxUnits = used; }
+    stats->workStreak = used ? stats->workStreak + 1 : 0;
+    if (stats->workStreak > stats->maxWorkStreak) { stats->maxWorkStreak = stats->workStreak; }
   }
 };
 }
 extern "C" mm::MaintenanceStats memory_maintenance_stats;
-namespace mm {
-extern u32 legacyMaintenanceDepth;
-// B2 replaces these existing atomic destructors. Their real PTE/page work is
-// reported separately and must never be mistaken for budget-enforced work.
-struct LegacyMaintenance {
-  LegacyMaintenance() { ++legacyMaintenanceDepth; ++memory_maintenance_stats.legacyCommits; }
-  ~LegacyMaintenance() { --legacyMaintenanceDepth; }
-};
-}
 #endif

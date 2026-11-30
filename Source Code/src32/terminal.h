@@ -25,5 +25,6 @@ void consoleSelfTest();
 #endif
 void wakeWaiter(u32 object, task::WaitReason reason);
 void release(const Object& object);
+void close(const Object& object);
 }
 #endif

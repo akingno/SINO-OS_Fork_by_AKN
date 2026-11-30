@@ -503,12 +503,16 @@ int purgeCache() {
 
 #include "memory_wait_probe.h"
 #include "maintenance_probe.h"
+#include "cleanup_probe.h"
 
 int main() {
   const char* mode = Arguments();
   CliInfo cli;
   char* argv[2];
   if (!*mode && CliArguments(&cli, argv, 2) == 1) { mode = argv[0]; }
+  if (mode[0] == 'c' && mode[1] == 'l' && mode[2] == 'e' && mode[3] == 'a' && mode[4] == 'n' && mode[5] == 'u' && mode[6] == 'p') {
+    return cleanupprobe::main(mode);
+  }
   if (mode[0] == 'b' && mode[1] == 'u' && mode[2] == 'd' && mode[3] == 'g' && mode[4] == 'e' && mode[5] == 't' && mode[6] == '-') {
     return maintenanceprobe::main(mode);
   }

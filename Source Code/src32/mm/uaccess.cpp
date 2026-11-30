@@ -6,6 +6,7 @@
 #include "../lib/kstring.h"
 
 int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
+  if (!task::userAccessAllowed(pd)) { return S_AGAIN; }
   const bool write = access == UserAccess::WRITE;
   if ((!write && access != UserAccess::READ) || address < USER_BASE || address >= USER_END ||
       bytes > USER_END - address) {
