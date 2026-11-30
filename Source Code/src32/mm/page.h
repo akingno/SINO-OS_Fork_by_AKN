@@ -37,6 +37,13 @@ struct PageFrame {
   u32 order() const { return (lo >> 23) & 15u; }
   bool isHead() const { return (lo & HeadBit) != 0; }
   bool isSlab() const { return (lo & SlabBit) != 0; }
+  bool isUserTable() const { return (lo & TableBit) != 0; }
+  bool isUserDirectory() const { return (lo & DirectoryBit) != 0; }
+  void setPaging(bool directory) { lo |= directory ? DirectoryBit : TableBit; hi = 0; }
+  void clearPaging() { lo &= ~(TableBit | DirectoryBit); hi = 0; }
+  u32 pagingCount() const { return hi & 0x7ffu; }
+  u32 pagingLow() const { return (hi >> 11) & 0x7ffu; }
+  void setPagingCounts(u32 present, u32 low) { hi = present | (low << 11); }
   u32 slabCache() const { return (hi >> 20) & (SlabCacheCount - 1); }
   u32 heapPages() const { return (hi >> HeapCountShift) & HeapCountMask; }
   bool isFreeHead(u32 expected) const {
@@ -66,6 +73,8 @@ private:
   // hi: next[19:0], slab cache index[22:20], heap head page count[30:23].
   static constexpr u32 HeadBit = 1u << 27;
   static constexpr u32 SlabBit = 1u << 28;
+  static constexpr u32 TableBit = 1u << 29;
+  static constexpr u32 DirectoryBit = 1u << 30;
   static constexpr u32 HeapCountShift = 23;
   static constexpr u32 HeapCountMask = 0xff;
   static_assert(MaxPageRun <= HeapCountMask, "heap page count must fit in the frame");
@@ -83,6 +92,12 @@ bool slab_page_free(void* base, u32 cache);
 // Heap allocations own a contiguous run. Only its original base frees it.
 void* heap_page_alloc(u32 pages);
 bool heap_page_free(void* base);
+// Paging overlays only live, single kernel allocations; PFN metadata stays 8 bytes.
+struct PagingCounts { u32 present, low; };
+void paging_page_claim(void* page, bool directory);
+PagingCounts paging_page_counts(const void* page, bool directory = false);
+void paging_page_change(void* page, int present, int low, bool directory = false);
+void paging_page_release(void* page, bool directory = false);
 }
 
 enum class PageWatermark : u8 { Normal, Low, Critical };

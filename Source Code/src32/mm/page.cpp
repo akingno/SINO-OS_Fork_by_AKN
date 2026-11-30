@@ -197,7 +197,7 @@ bool BuddyZone::release(u32 first, u32 count, PageState state) {
   const u32 last = first + count;
   for (u32 pfn = first; pfn < last; ++pfn) {
     const PageFrame& page = frame(pfn);
-    if (page.state() != state || page.isSlab() || (pfn != first && page.isHead())) {
+    if (page.state() != state || page.isSlab() || page.isUserTable() || page.isUserDirectory() || (pfn != first && page.isHead())) {
       return false;
     }
   }
@@ -587,6 +587,46 @@ int kpage_free(void* page) {
   return kpage_free_run(page, 1);
 }
 
+namespace mm {
+namespace {
+PageFrame& pagingFrame(const void* page) {
+  const phys_t address = virt_to_phys(page);
+  if (!page || !page_aligned(address) || address / PAGE_SIZE >= low.end) {
+    panic("Invalid paging frame", address, 0);
+  }
+  auto& frame = page_frames[address / PAGE_SIZE];
+  if (frame.state() != PageState::Kernel || frame.isSlab() || frame.isHead()) {
+    panic("Paging frame ownership", address, 0);
+  }
+  return frame;
+}
+}
+void paging_page_claim(void* page, bool directory) {
+  auto& frame = pagingFrame(page);
+  if (frame.isUserTable() || frame.isUserDirectory()) { panic("Paging frame already claimed", (u32)page, 0); }
+  frame.setPaging(directory);
+}
+PagingCounts paging_page_counts(const void* page, bool directory) {
+  auto& frame = pagingFrame(page);
+  if (directory ? !frame.isUserDirectory() : !frame.isUserTable()) {
+    panic("Paging frame type", (u32)page, directory);
+  }
+  return {frame.pagingCount(), frame.pagingLow()};
+}
+void paging_page_change(void* page, int present, int lowPages, bool directory) {
+  auto counts = paging_page_counts(page, directory);
+  const int next = (int)counts.present + present, lowNext = (int)counts.low + lowPages;
+  if (next < 0 || next > 1024 || lowNext < 0 || lowNext > next) {
+    panic("Paging frame counts", (u32)next, (u32)lowNext);
+  }
+  pagingFrame(page).setPagingCounts((u32)next, (u32)lowNext);
+}
+void paging_page_release(void* page, bool directory) {
+  if (paging_page_counts(page, directory).present) { panic("Release nonempty paging frame", (u32)page, directory); }
+  pagingFrame(page).clearPaging();
+}
+}
+
 void* mm::slab_page_alloc(u32 cache) {
   if (cache >= SlabCacheCount) {
     return nullptr;
@@ -645,7 +685,8 @@ int kpage_guard_claim(void* page) {
   const phys_t address = virt_to_phys(page);
   const u32 pfn = address / PAGE_SIZE;
   if (!page_aligned(address) || !direct_map_end || !low.contains(pfn, 1) ||
-      page_frames[pfn].state() != PageState::Kernel || page_frames[pfn].isSlab()) {
+      page_frames[pfn].state() != PageState::Kernel || page_frames[pfn].isSlab() ||
+      page_frames[pfn].isUserTable() || page_frames[pfn].isUserDirectory()) {
     return 0;
   }
   page_frames[pfn].reset(PageState::Guarded);

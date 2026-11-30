@@ -10,7 +10,10 @@ namespace {
 IntrusiveQueue<Thread> waiting[2];
 u32 nextDomain;
 constexpr u32 RetryLimit = 4;
-constexpr u32 RecoveryWorkLimit = 4096;
+// A slice is now smaller than a table. Keep a finite guard without mistaking
+// a valid dense/sparse scan of all indexed address spaces for exhaustion.
+constexpr u32 RecoveryWorkLimit = MaxProcesses *
+  (ANON_MAX_FRAGMENTS + (USER_END - USER_BASE) / PAGE_SIZE) * 2u;
 
 void releaseReservation(MemoryRequest& request) {
   if (request.data) {
@@ -86,23 +89,27 @@ void wake(Thread& thread, UserPageStatus failure = UserPageStatus::Ok) {
   enqueueReady(thread);
 }
 
-bool validPage(const Thread& thread) {
+bool validPage(const Thread& thread, u32* visits = nullptr) {
   const auto& r = thread.memory;
   const auto& p = *thread.process;
   if (p.pid != r.pid || p.pd != r.pd || p.state != 1) { return false; }
-  const auto* vma = mm::vma_find(p.vma_root, r.page / PAGE_SIZE);
-  return vma && vma->type == mm::VmaType::Anonymous &&
+  const u32 page = r.page / PAGE_SIZE;
+  const auto* vma = mm::vma_at_or_after(p.vma_root, page, visits);
+  return vma && vma->startPage <= page && vma->type == mm::VmaType::Anonymous &&
     vma->hasFlag(mm::VmaNode::Flag::Read) && (!r.write || vma->hasFlag(mm::VmaNode::Flag::Write));
 }
 
 bool reserve(MemoryRequest& r) {
+  const u32 cost = (!(r.pd[pde_index(r.page)] & PAGE_PRESENT) && !r.table ? 16 : 0) + (!r.data ? 16 : 0);
+  if (!maintenanceBudget.available(cost)) { return false; }
   // Reserve the low-only resource first. A data page must never consume the
   // single remaining low page that this request needs for its page table.
   if (!(r.pd[pde_index(r.page)] & PAGE_PRESENT) && !r.table) {
+    maintenanceBudget.take(mm::MaintenanceWork::Reserve);
     r.table = paging_user_reserve_table(r.pd);
     if (!r.table) { r.domain = MemoryDomain::Low; r.failure = UserPageStatus::TableNoMemory; return false; }
   }
-  if (!r.data) { r.data = page_alloc(); }
+  if (!r.data) { maintenanceBudget.take(mm::MaintenanceWork::Reserve); r.data = page_alloc(); }
   if (!r.data) { r.domain = MemoryDomain::Data; r.failure = UserPageStatus::DataNoMemory; return false; }
   return true;
 }
@@ -169,15 +176,21 @@ void recheckMemoryWait(Thread& thread) {
 bool memoryHasWork() { return !waiting[0].empty() || !waiting[1].empty(); }
 
 void serviceMemory() {
-  // B will supply the shared maintenance budget. A1 already bounds queue visits
-  // to two per scheduler pass and keeps all continuation storage in the thread.
+  // Queue visits, validation and reservations borrow from the same allowance
+  // as candidate scans and migration. Continuations remain inside the thread.
   const u32 firstDomain = nextDomain++ % 2;
   for (u32 count = 0; count < 2; ++count) {
+    if (!maintenanceBudget.available(36)) { return; }
+    maintenanceBudget.take(mm::MaintenanceWork::Owner);
     const u32 domain = (firstDomain + count) % 2;
     Thread* thread = waiting[domain].pop();
     if (!thread) { continue; }
+    maintenanceBudget.take(mm::MaintenanceWork::Pte);
     auto& r = thread->memory;
-    if (!validPage(*thread)) { releaseReservation(r); wake(*thread, UserPageStatus::Invalid); continue; }
+    u32 visits = 0;
+    const bool valid = validPage(*thread, &visits);
+    if (visits > 32 || !maintenanceBudget.take(mm::MaintenanceWork::Vma, visits)) { panic("Memory lookup budget", visits, r.pid); }
+    if (!valid) { releaseReservation(r); wake(*thread, UserPageStatus::Invalid); continue; }
     const u32 flags = paging_user_flags(r.pd, r.page);
     const u32 needed = PAGE_PRESENT | PAGE_USER | (r.write ? PAGE_WRITE : 0);
     if ((flags & needed) == needed) { releaseReservation(r); wake(*thread); continue; }
@@ -192,6 +205,10 @@ void serviceMemory() {
     r.lowEpoch = mm::lowReleaseEpoch(); r.highEpoch = mm::highReleaseEpoch();
     r.recovering = true;
     const auto progress = recoverMemoryResource(r.domain);
+    if (!maintenanceBudget.available(32)) {
+      if (!waiting[static_cast<u32>(r.domain)].push(*thread)) { panic("Memory budget rotation", r.pid, 0); }
+      continue;
+    }
     if (progress == ReclaimProgress::Exhausted) {
       // Recheck the allocator after candidate processing; exhaustion of victim
       // selection is not itself proof that the resource is still unavailable.

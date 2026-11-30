@@ -49,6 +49,8 @@ task_schedule_stats 是宿主观察符号，记录派发、重试阻塞、公共
 
 ## 内核入口栈
 
+内存维护准备与迁移由 `mm::MaintenanceBudget` 在每轮 step 中共享 256 单位，显式恢复、迁移及 low/global/high 各借用最多 64 单位并轮转。`task/reclaim.cpp` 维护候选所有者位图、VMA 队列与三份独立扫描游标；不再按进程整体映射版本重启无关 VMA 的进度。页表与页目录的项数由分页层在 PFN 元数据中维护。`memory_maintenance_stats` 为 144 字节私有观察布局，与原 60 字节调度统计分开；旧同步丢弃/析构仍单列 legacy，B2 才负责清理引擎与门禁下的分批提交。
+
 内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID/pd、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审；对象桶和句柄索引中的内嵌观察节点负责关闭通知，不占用第二条调度队列。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
 
 每进程一个 KernelStack，供进程内所有线程在系统调用、中断或异常进入内核时使用。

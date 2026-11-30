@@ -22,6 +22,9 @@ struct VmaNode {
   VmaNode* left;
   VmaNode* right;
   VmaNode* parent;
+  u64 identity, revision;
+  VmaNode* purgePrevious;
+  VmaNode* purgeNext;
 
   bool hasFlag(Flag flag) const { return flags & static_cast<u8>(flag); }
   void setFlag(Flag flag, bool enabled) {
@@ -29,7 +32,7 @@ struct VmaNode {
     flags = enabled ? flags | bit : flags & ~bit;
   }
 };
-static_assert(sizeof(void*) != 4 || sizeof(VmaNode) == 32, "VMA node must fit the i386 32-byte slab class");
+static_assert(sizeof(void*) != 4 || sizeof(VmaNode) <= 64, "VMA node must fit the i386 64-byte slab class");
 
 // Insert a zero-initialized or previously detached node with a valid range.
 // Intervals are half-open in page numbers. Keep the range fixed while linked.
@@ -39,8 +42,9 @@ bool vma_remove(VmaNode*& root, VmaNode* node);
 
 VmaNode* vma_find(VmaNode* root, u32 page);
 const VmaNode* vma_find(const VmaNode* root, u32 page);
-VmaNode* vma_find_exact(VmaNode* root, u32 startPage);
-VmaNode* vma_lower_bound(VmaNode* root, u32 page);
+VmaNode* vma_find_exact(VmaNode* root, u32 startPage, u32* visits = nullptr);
+VmaNode* vma_lower_bound(VmaNode* root, u32 page, u32* visits = nullptr);
+VmaNode* vma_at_or_after(VmaNode* root, u32 page, u32* visits = nullptr);
 // Walk in ascending address order while the tree is unchanged.
 VmaNode* vma_first(VmaNode* root);
 VmaNode* vma_next(VmaNode* node);

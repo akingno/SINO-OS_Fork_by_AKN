@@ -265,6 +265,7 @@ void detachProcess(Process& p) {
 void Process::retire(u32 why, int result, u32 vector) {
   if (state != 1) { return; }
   state = 2;
+  dropReclaim(*this);
   reason = why;
   code = result;
   fault_vector = vector;

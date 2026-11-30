@@ -874,14 +874,20 @@ async function poolContracts(source) {
                 const critical = beforeLow.free + 2;
                 await setPools(critical, critical, beforeHigh.free + 1, beforeHigh.free + 128, '2 2');
                 await until(() => victims(reclaimLog()).length === 1 && purges(reclaimLog()).length === 2);
-                const [isolated, shared] = purges(reclaimLog());
+                const dropped = purges(reclaimLog());
+                assert.equal(dropped.length, 2);
+                const isolated = dropped.find(item => item.low > 0);
+                const shared = dropped.find(item => item.low === 0);
+                assert(isolated && shared, 'both pool-specific yields are represented');
                 const [victim] = victims(reclaimLog());
                 assert.deepEqual([isolated.pid, isolated.pages, isolated.low, isolated.high], [cache, 1, 1, 1]);
                 assert.deepEqual([victim.pid, victim.pages], [lowOwner, 2], 'same score favors low yield over more anonymous pages');
                 assert(victim.low >= 1 + 9 + 2, 'directory, stack including guard, and low data are returned');
                 assert.equal(victim.low + victim.high, victim.after - victim.before);
                 assert.deepEqual([shared.pid, shared.pages, shared.low, shared.high], [cache, 2, 0, 2]);
-                assert(isolated.pass < victim.pass && victim.pass < shared.pass, 'one direct release per pass, low before high');
+                assert(isolated.pass < victim.pass, 'low discard precedes low process reclaim');
+                assert.equal(new Set([isolated.pass, shared.pass, victim.pass]).size, 3,
+                    'one direct pressure release per pass; high work may interleave');
                 assert.deepEqual(await processes(), new Map([[large, 16], [cache, 1]]));
                 assert.doesNotMatch(reclaimLog(), /MEM watermark from=/i);
                 const [afterLow, afterHigh] = await pools();

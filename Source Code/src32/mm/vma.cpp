@@ -193,6 +193,7 @@ void check_mutations(bool shuffled) {
 }  // namespace
 
 bool vma_insert(VmaNode*& root, VmaNode* node) {
+  static u64 nextIdentity;
   if (!node || node->linked || node->left || node->right || node->parent || !node->pageCount ||
       node->startPage >= PageLimit || node->pageCount > PageLimit - node->startPage) {
     return false;
@@ -210,6 +211,11 @@ bool vma_insert(VmaNode*& root, VmaNode* node) {
       return false;
     }
   }
+  if (!node->identity) {
+    if (nextIdentity == ~(u64)0) { return false; }
+    node->identity = ++nextIdentity;
+  }
+  ++node->revision;
   *link = node;
   node->parent = parent;
   node->balance = 0;
@@ -289,20 +295,31 @@ VmaNode* vma_find(VmaNode* root, u32 page) {
   return const_cast<VmaNode*>(vma_find(static_cast<const VmaNode*>(root), page));
 }
 
-VmaNode* vma_find_exact(VmaNode* root, u32 startPage) {
-  VmaNode* node = vma_lower_bound(root, startPage);
+VmaNode* vma_find_exact(VmaNode* root, u32 startPage, u32* visits) {
+  VmaNode* node = vma_lower_bound(root, startPage, visits);
   return node && node->startPage == startPage ? node : nullptr;
 }
 
-VmaNode* vma_lower_bound(VmaNode* root, u32 page) {
+VmaNode* vma_lower_bound(VmaNode* root, u32 page, u32* visits) {
   VmaNode* next = nullptr;
   while (root) {
+    if (visits) { ++*visits; }
     if (root->startPage >= page) {
       next = root;
       root = root->left;
     } else {
       root = root->right;
     }
+  }
+  return next;
+}
+VmaNode* vma_at_or_after(VmaNode* root, u32 page, u32* visits) {
+  VmaNode* next = nullptr;
+  while (root) {
+    if (visits) { ++*visits; }
+    if (page < root->startPage) { next = root; root = root->left; }
+    else if (page - root->startPage < root->pageCount) { return root; }
+    else { root = root->right; }
   }
   return next;
 }

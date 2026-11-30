@@ -9,9 +9,13 @@
 
 extern "C" {
   task::ScheduleStats task_schedule_stats;
+  mm::MaintenanceStats memory_maintenance_stats;
 }
+namespace mm { u32 legacyMaintenanceDepth; }
 
 namespace task {
+  mm::MaintenanceBudget maintenanceBudget;
+  bool maintenanceCommitted;
   namespace {
     u32 quantum_end;
     phys_t kernelDirectory;
@@ -20,14 +24,13 @@ namespace task {
     bool urgentReclaim;
     bool lowReclaimPending, highReclaimPending, lowTerminate;
     u32 poolRequests;
-    bool memoryRecoveryWorked;
+    u32 maintenanceLane;
     enum class MigrationState : u8 { Idle, Scanning, Exhausted, DestinationFailed };
     MigrationState migrationState;
-    struct MigrationCursor { u32 slot, pid, page; };
+    struct MigrationCursor { u32 pid, page; };
     MigrationCursor migrationCursor;
     u32 migrationFailedAt;
-    constexpr u32 MigrationScanBudget = 64;
-    constexpr u32 MigrationCopyBudget = 4;
+    u32 migrationRemaining, migrationEpoch;
 
     void requireUnbound(bool interrupts) {
       if (current || currentThread != -1 || read_cr3() != kernelDirectory ||
@@ -79,77 +82,62 @@ namespace task {
       return (requested || page_watermark_low() == PageWatermark::Critical) && mm::migrationHasHeadroom();
     }
 
-    // Charge one visit for a slot, an empty range/table, or a single PTE.
-    // Every visit resolves the current PID and VMA; no pointers survive a step.
-    UserMigrationResult visitMigrationCandidate() {
-      auto& cursor = migrationCursor;
-      Process& p = processes[cursor.slot];
-      if (cursor.pid != p.pid) {
-        cursor.pid = p.pid;
-        cursor.page = USER_DYNAMIC_BASE / PAGE_SIZE;
-      }
-      if (p.state == 1 && p.pd && p.pages_used) {
-        const mm::VmaNode* vma = mm::vma_find(p.vma_root, cursor.page);
-        if (!vma) { vma = mm::vma_lower_bound(p.vma_root, cursor.page); }
-        if (vma) {
-          const u32 end = vma->startPage + vma->pageCount;
-          if (vma->type != mm::VmaType::Anonymous || !vma->resident) {
-            cursor.page = end;
-            return UserMigrationResult::Skipped;
-          }
-          if (cursor.page < vma->startPage) { cursor.page = vma->startPage; }
-          const u32 va = cursor.page * PAGE_SIZE;
-          const auto result = paging_user_migrate_low(p.pd, va);
-          if (result == UserMigrationResult::NoTable) {
-            const u32 next = (pde_index(va) + 1) * (TABLE_BYTES / PAGE_SIZE);
-            cursor.page = next < end ? next : end;
-          } else {
-            ++cursor.page;
-          }
-          if (result == UserMigrationResult::Moved) {
-            if (!p.lowUserPages) { panic("Migrated low user page count", p.pid, va); }
-            --p.lowUserPages;
-            ++p.reclaimVersion;
-          }
-          return result;
-        }
-      }
-      cursor = {cursor.slot + 1, 0, USER_DYNAMIC_BASE / PAGE_SIZE};
-      return UserMigrationResult::Skipped;
-    }
-
     void migrateLowPages(bool requested = false) {
-      if (!migrationAllowed(requested)) {
-        migrationState = MigrationState::Idle;
-        return;
-      }
+      using Work = mm::MaintenanceWork;
+      if (!migrationAllowed(requested)) { migrationState = MigrationState::Idle; return; }
       if (migrationState == MigrationState::Idle ||
-          (migrationState == MigrationState::DestinationFailed &&
-           migrationFailedAt != mm::highReleaseEpoch())) {
-        migrationCursor = {0, 0, USER_DYNAMIC_BASE / PAGE_SIZE};
-        migrationState = MigrationState::Scanning;
+          (migrationState == MigrationState::Exhausted && migrationEpoch != lowReclaimEpoch()) ||
+          (migrationState == MigrationState::DestinationFailed && migrationFailedAt != mm::highReleaseEpoch())) {
+        migrationState = MigrationState::Scanning; migrationRemaining = lowReclaimCount();
+        migrationEpoch = lowReclaimEpoch(); migrationCursor = {};
       }
       if (migrationState != MigrationState::Scanning) { return; }
-
-      u32 copies = 0;
-      for (u32 visits = 0; visits < MigrationScanBudget &&
-           migrationCursor.slot < MaxProcesses && copies < MigrationCopyBudget; ++visits) {
-        const auto result = visitMigrationCandidate();
+      if (!lowReclaimCount()) { migrationRemaining = 0; }
+      if (migrationRemaining > lowReclaimCount()) { migrationRemaining = lowReclaimCount(); }
+      while (migrationRemaining && maintenanceBudget.available(36)) {
+        Process* p = lowReclaimFirst();
+        if (!p) { return; }
+        auto& cursor = migrationCursor;
+        if (cursor.pid != p->pid) { cursor.pid = p->pid; cursor.page = USER_BASE / PAGE_SIZE; }
+        u32 visits = 0;
+        auto* vma = mm::vma_at_or_after(p->vma_root, cursor.page, &visits);
+        if (visits > 32 || !maintenanceBudget.take(Work::Vma, visits)) { panic("Migration lookup budget", visits, p->pid); }
+        if (!vma) {
+          rotateLowReclaim(*p); --migrationRemaining; cursor = {}; continue;
+        }
+        const u32 end = vma->startPage + vma->pageCount;
+        if (vma->type != mm::VmaType::Anonymous || !vma->resident) { cursor.page = end; continue; }
+        if (cursor.page < vma->startPage) { cursor.page = vma->startPage; }
+        const u32 va = cursor.page * PAGE_SIZE;
+        maintenanceBudget.take(Work::Table);
+        if (!paging_user_table_info(p->pd, va).low) {
+          const u32 next = (pde_index(va) + 1) * (TABLE_BYTES / PAGE_SIZE);
+          cursor.page = next < end ? next : end; continue;
+        }
+        maintenanceBudget.take(Work::Pte);
+        const u32 entry = paging_user_entry(p->pd, va);
+        if ((entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER) || entry_address(entry) >= direct_map_end) { ++cursor.page; continue; }
+        if (!maintenanceBudget.available(34)) { return; }
+        maintenanceBudget.take(Work::Reserve);
+        const auto result = paging_user_migrate_low(p->pd, va);
         if (result == UserMigrationResult::NoDestination) {
-          migrationFailedAt = mm::highReleaseEpoch();
-          migrationState = MigrationState::DestinationFailed;
-          return;
+          migrationFailedAt = mm::highReleaseEpoch(); migrationState = MigrationState::DestinationFailed; return;
+        }
+        ++cursor.page;
+        if (result == UserMigrationResult::RolledBack) {
+          maintenanceBudget.take(Work::Copy); maintenanceBudget.take(Work::Rollback);
         }
         if (result == UserMigrationResult::Moved) {
-          ++copies;
-          if (!migrationAllowed(requested)) {
-            migrationState = MigrationState::Idle;
-            break;
-          }
+          maintenanceBudget.take(Work::Copy);
+          maintenanceBudget.take(Work::Index, 2);
+          if (!p->lowUserPages || !p->lowAnonPages) { panic("Migrated low anonymous count", p->pid, va); }
+          --p->lowUserPages; --p->lowAnonPages; refreshLowReclaim(*p); refreshReclaim(*p, *vma);
+          ++memory_maintenance_stats.releasedLow;
+          if (!p->lowAnonPages) { --migrationRemaining; cursor = {}; }
+          if (!migrationAllowed(requested)) { migrationState = MigrationState::Idle; break; }
         }
       }
-      if (migrationCursor.slot == MaxProcesses) { migrationState = MigrationState::Exhausted; }
-      if (copies) { observeWatermark(); }
+      if (!migrationRemaining) { migrationState = MigrationState::Exhausted; }
     }
 
     bool reclaimGlobal() {
@@ -160,32 +148,23 @@ namespace task {
         progress = reclaimLowest(ReclaimScope::Global);
         if (progress == ReclaimProgress::Exhausted) { pr_debug("MEM reclaim no eligible process\n"); }
       }
-      reclaimPending = progress == ReclaimProgress::Released;
+      reclaimPending = progress != ReclaimProgress::Exhausted;
       return reclaimPending;
     }
 
-    void reclaimForPressure() {
-      // Explicit allocation recovery and background watermarks share these
-      // production reclaim primitives; neither allocates a worker or context.
-      if (urgentReclaim && reclaimGlobal()) { return; }
-      if (migrationState == MigrationState::Scanning) { return; }
-      if (lowReclaimPending) {
-        if (!lowTerminate) {
-          if (purgeOneRegion(ReclaimScope::Low, poolRequests) != ReclaimProgress::Exhausted) { return; }
-          lowTerminate = observedLowWatermark == PageWatermark::Critical;
-          if (lowTerminate) { return; } // Begin the next scan with a fresh round's budget.
-        } else {
-          const auto progress = reclaimLowest(ReclaimScope::Low);
-          lowTerminate = false;
-          if (progress == ReclaimProgress::Released) { return; }
-          pr_debug("MEM low pool no eligible process\n");
-        }
-        lowReclaimPending = false;
+    void reclaimLow() {
+      if (!lowReclaimPending) { return; }
+      ++memory_maintenance_stats.lowTurns;
+      if (!lowTerminate) {
+        if (purgeOneRegion(ReclaimScope::Low, poolRequests) != ReclaimProgress::Exhausted) { return; }
+        lowTerminate = observedLowWatermark == PageWatermark::Critical && migrationState != MigrationState::Scanning;
+        if (lowTerminate) { return; }
+      } else {
+        const auto progress = reclaimLowest(ReclaimScope::Low);
+        if (progress != ReclaimProgress::Exhausted) { return; }
+        lowTerminate = false;
       }
-      if (reclaimPending && reclaimGlobal()) { return; }
-      if (highReclaimPending) {
-        highReclaimPending = purgeOneRegion(ReclaimScope::High, poolRequests) != ReclaimProgress::Exhausted;
-      }
+      lowReclaimPending = false;
     }
 
     void containFault(u32 vector) {
@@ -209,8 +188,7 @@ namespace task {
   }
 
   ReclaimProgress recoverMemoryResource(MemoryDomain domain) {
-    if (memoryRecoveryWorked) { return ReclaimProgress::ScanPending; }
-    memoryRecoveryWorked = true;
+
     const bool low = domain == MemoryDomain::Low ||
       (!page_pool_high().free && page_watermark_low() == PageWatermark::Critical);
     if (low) {
@@ -344,15 +322,34 @@ namespace task {
   StepResult step() {
     requireUnbound(true);
     task_schedule_stats.passes++;
-    reapAndExpireRuns();
-    memoryRecoveryWorked = false;
-    serviceMemory();
+    maintenanceBudget.begin(memory_maintenance_stats);
+    reapAndExpireRuns(); // B2 migrates synchronous destruction to this budget.
+    maintenanceCommitted = false;
     observeWatermark();
-    if (!memoryRecoveryWorked) { migrateLowPages(); }
-    if (!memoryRecoveryWorked && (reclaimPending || lowReclaimPending || highReclaimPending)) {
-      reclaimForPressure();
+    const u32 firstLane = maintenanceLane++ % 5;
+    for (u32 count = 0; count < 5; ++count) {
+      maintenanceBudget.turn();
+      switch ((firstLane + count) % 5) {
+        case 0: serviceMemory(); break;
+        case 1: migrateLowPages(); break;
+        case 2: reclaimLow(); break;
+        case 3:
+          if (reclaimPending || urgentReclaim) { ++memory_maintenance_stats.globalTurns; reclaimGlobal(); }
+          break;
+        case 4:
+          if (highReclaimPending) {
+            const u32 before = maintenanceBudget.used;
+            const bool lowActive = lowReclaimPending || migrationState == MigrationState::Scanning;
+            ++memory_maintenance_stats.highTurns;
+            highReclaimPending = purgeOneRegion(ReclaimScope::High, poolRequests) != ReclaimProgress::Exhausted;
+            if (lowActive && maintenanceBudget.used != before) { ++memory_maintenance_stats.highWhileLow; }
+          }
+          break;
+      }
       observeWatermark();
     }
+    observeWatermark();
+    maintenanceBudget.finish();
     const u32 budget = readyCount();
     StepResult result = StepResult::NoDispatch;
     u32 attempts = 0;

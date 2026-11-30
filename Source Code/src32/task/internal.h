@@ -7,6 +7,7 @@
 #include "collections.h"
 #include "wait.h"
 #include "../terminal.h"
+#include "../mm/maintenance.h"
 
 namespace mm { struct VmaNode; }
 
@@ -125,7 +126,10 @@ struct Process {
   u32 desktop_owner;
   u32 pages_used;
   u32 lowUserPages;
-  u32 reclaimVersion;
+  u32 lowAnonPages;
+  mm::VmaNode* purgeFirst;
+  mm::VmaNode* purgeLast;
+  u32 purgeCount;
   mm::VmaNode* vma_root;
   i16 reclaim_priority;
   u16 anonFragments;
@@ -149,6 +153,19 @@ enum class ReclaimScope : u8 { Global, Low, High };
 enum class ReclaimProgress : u8 { Exhausted, ScanPending, Released };
 ReclaimProgress reclaimLowest(ReclaimScope scope);
 ReclaimProgress purgeOneRegion(ReclaimScope scope, u32 request = 0);
+extern mm::MaintenanceBudget maintenanceBudget;
+extern bool maintenanceCommitted;
+Process* findProcess(u32 pid);
+bool canPurge(const mm::VmaNode& region);
+void refreshReclaim(Process& process, mm::VmaNode& region);
+void forgetReclaim(Process& process, mm::VmaNode& region);
+void refreshLowReclaim(Process& process);
+void dropReclaim(Process& process);
+ReclaimProgress selectPurge(ReclaimScope scope, Process*& process, mm::VmaNode*& region);
+Process* lowReclaimFirst();
+u32 lowReclaimCount();
+u32 lowReclaimEpoch();
+void rotateLowReclaim(Process& process);
 void requestReclaim(bool urgent = false);
 void requestPoolReclaim();
 void initScheduler();

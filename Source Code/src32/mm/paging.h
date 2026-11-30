@@ -3,6 +3,7 @@
 
 #include "../types.h"
 #include "addr.h"
+#include "page.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -73,7 +74,7 @@ u32* paging_user_reserve_table(const u32* pd);
 /* Success transfers the data page to pd. Failure leaves it with the caller. */
 UserMapResult paging_user_map(u32* pd, u32 va, phys_t page, int write, u32** reservedTable = nullptr);
 
-enum class UserMigrationResult : u8 { Skipped, NoTable, Moved, NoDestination };
+enum class UserMigrationResult : u8 { Skipped, NoTable, Moved, NoDestination, RolledBack };
 // The scheduler must verify private anonymous ownership in the target VMA.
 UserMigrationResult paging_user_migrate_low(const u32* pd, u32 va);
 
@@ -81,11 +82,11 @@ struct PagingReleasePages {
   u32 low, high;
   u32 total() const { return low + high; }
 };
-// A page-aligned span within one user PDE. Includes the table if it becomes empty.
-PagingReleasePages paging_user_release_pages(const u32* pd, u32 start, u32 end);
 // Unmap a half-open range. The result counts data mappings, excluding page tables.
 PagingReleasePages paging_user_unmap(u32* pd, u32 base, u32 end);
 PagingReleasePages paging_user_destroy(u32* pd);
 u32 paging_user_table_count(const u32* pd);
+mm::PagingCounts paging_user_table_info(const u32* pd, u32 va);
+u32 paging_user_entry(const u32* pd, u32 va);
 #endif
 #endif

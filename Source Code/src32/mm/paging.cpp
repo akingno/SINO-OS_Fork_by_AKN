@@ -9,6 +9,7 @@
 #include "layout.h"
 #include "../lib/kstring.h"
 #include "../panic.h"
+#include "maintenance.h"
 
 #define USER_FLAGS (PAGE_PRESENT | PAGE_USER)
 #define USER_FIRST_PDE (USER_BASE / TABLE_BYTES)
@@ -274,6 +275,7 @@ u32* paging_user_create(void) {
     // 每个新建用户进程的页目录，最初都包含与内核页目录相同的 PDE
     // 未来给进程分配用户内存时，再创建它自己的用户页表
     memcpy(pd, kernel_pd, PAGE_SIZE);
+    mm::paging_page_claim(pd, true);
   }
   return pd;
 }
@@ -306,13 +308,16 @@ UserMapResult paging_user_map(u32* pd, u32 va, phys_t page, int write, u32** res
     if (!pt) {
       return UserMapResult::TableNoMemory;
     }
+    mm::paging_page_claim(pt, false);
     pd[pde_index(va)] = make_entry(virt_to_phys(pt), USER_FLAGS | PAGE_WRITE);
+    mm::paging_page_change(pd, 1, 0, true);
     if (reservedTable) { *reservedTable = nullptr; }
   } else if ((pt[pte_index(va)] & PAGE_PRESENT) ||
              (write && !(pd[pde_index(va)] & PAGE_WRITE))) {
     return UserMapResult::Invalid;
   }
   pt[pte_index(va)] = make_entry(page, USER_FLAGS | (write ? PAGE_WRITE : 0));
+  mm::paging_page_change(pt, 1, mm::isLowUserPage(page) ? 1 : 0);
   /* No TLB invalidation: both the new PTE and any new PDE are 0→1
    * transitions, and x86 never caches non-present entries (SDM 4.10.4.3). */
   return UserMapResult::Ok;
@@ -326,29 +331,6 @@ static u32 user_table_range_end(u32 base, u32 end) {
 static void count_user_page(PagingReleasePages& pages, phys_t page) {
   if (mm::isLowUserPage(page)) { ++pages.low; }
   else { ++pages.high; }
-}
-
-PagingReleasePages paging_user_release_pages(const u32* pd, u32 start, u32 end) {
-  if (start >= end || end > USER_END || !page_aligned(start | end) ||
-      end != user_table_range_end(start, end)) {
-    panic("Invalid release estimate span", start, end);
-  }
-  const u32* table = user_table(pd, start);
-  if (!table) { return {}; }
-  PagingReleasePages pages{};
-  const u32 first = pte_index(start), last = first + (end - start) / PAGE_SIZE;
-  bool keptMapping = false;
-  for (u32 i = 0; i < TABLE_ENTRIES; ++i) {
-    const u32 entry = table[i];
-    if (!(entry & PAGE_PRESENT)) { continue; }
-    if (i < first || i >= last) {
-      keptMapping = true;
-    } else {
-      count_user_page(pages, entry_address(entry));
-    }
-  }
-  if (!keptMapping && pages.total()) { ++pages.low; }
-  return pages;
 }
 
 UserMigrationResult paging_user_migrate_low(const u32* pd, u32 va) {
@@ -375,11 +357,12 @@ UserMigrationResult paging_user_migrate_low(const u32* pd, u32 va) {
   kunmap(from);
   if (pte != original) {
     if (!page_free(target)) { panic("Migration target release", target, va); }
-    return UserMigrationResult::Skipped;
+    return UserMigrationResult::RolledBack;
   }
   // The inactive directory has only non-global user translations. Its next
   // CR3 load picks up the new PFN with the original flags.
   pte = make_entry(target, original & ~PAGE_MASK);
+  mm::paging_page_change(table, 0, -1);
   if (!page_free(source)) { panic("Migration source release", source, va); }
   return UserMigrationResult::Moved;
 }
@@ -396,33 +379,39 @@ PagingReleasePages paging_user_unmap(u32* pd, u32 base, u32 end) {
     if (!table) { continue; }
     const u32 before = freed.total();
     for (u32 va = start; va < stop; va += PAGE_SIZE) {
+      if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPtes; }
       u32& entry = table[pte_index(va)];
       if (!(entry & PAGE_PRESENT)) { continue; }
       const phys_t page = entry_address(entry);
       entry = 0;
       if (active) { invlpg(va); }
       count_user_page(freed, page);
+      if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPages; }
+      mm::paging_page_change(table, -1, mm::isLowUserPage(page) ? -1 : 0);
       page_free(page);
     }
     if (freed.total() == before) { continue; }
-    u32 index = 0;
-    while (index < TABLE_ENTRIES && !(table[index] & PAGE_PRESENT)) { ++index; }
-    if (index == TABLE_ENTRIES) {
+    if (!mm::paging_page_counts(table).present) {
       pd[pde_index(start)] = 0;
+      mm::paging_page_change(pd, -1, 0, true);
       // Drop cached paging-structure references before recycling the table itself.
       if (active) { paging_activate(pd); }
+      mm::paging_page_release(table);
       kpage_free(table);
     }
   }
   return freed;
 }
 
-u32 paging_user_table_count(const u32* pd) {
-  u32 count = 0;
-  for (u32 slot = USER_FIRST_PDE; slot < USER_END_PDE; ++slot) {
-    if ((pd[slot] & USER_FLAGS) == USER_FLAGS) { ++count; }
-  }
-  return count;
+u32 paging_user_table_count(const u32* pd) { return mm::paging_page_counts(pd, true).present; }
+
+mm::PagingCounts paging_user_table_info(const u32* pd, u32 va) {
+  const auto* table = user_table(pd, va);
+  return table ? mm::paging_page_counts(table) : mm::PagingCounts{};
+}
+u32 paging_user_entry(const u32* pd, u32 va) {
+  const auto* table = user_table(pd, va);
+  return table ? table[pte_index(va)] : 0;
 }
 
 // 查询某个用户虚拟地址实际生效的分页权限标志
@@ -480,19 +469,54 @@ PagingReleasePages paging_user_destroy(u32* pd) {
     }
     pd[pde] = 0;
     for (u32 i = 0; i < TABLE_ENTRIES; i++) {
+      if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPtes; }
       if (pt[i] & PAGE_PRESENT) {
         const phys_t page = entry_address(pt[i]);
         count_user_page(freed, page);
+        if (mm::legacyMaintenanceDepth) { ++memory_maintenance_stats.legacyPages; }
+        mm::paging_page_change(pt, -1, mm::isLowUserPage(page) ? -1 : 0);
         page_free(page);
       }
     }
+    mm::paging_page_change(pd, -1, 0, true);
+    mm::paging_page_release(pt);
     kpage_free(pt);
   }
+  mm::paging_page_release(pd, true);
   kpage_free(pd);
   return freed;
 }
 
+static void user_table_count_selftest() {
+  const u32 before = free_pages;
+  u32* pd = paging_user_create();
+  if (!pd) { panic("Table count self-check directory", 0, 0); }
+  const u32 va = USER_DYNAMIC_BASE;
+  for (u32 i = 0; i < 3; ++i) {
+    const phys_t page = page_alloc();
+    const u32 address = i < 2 ? va + i * PAGE_SIZE : va + TABLE_BYTES;
+    if (!page || paging_user_map(pd, address, page, i != 0) != UserMapResult::Ok) {
+      panic("Table count self-check mapping", address, page);
+    }
+  }
+  const auto counts = paging_user_table_info(pd, va);
+  KernelGuard guard{};
+  if (counts.present != 2 || paging_user_table_count(pd) != 2 || kpage_free(pd) ||
+      paging_kernel_guard(pd, &guard) != S_INVALID ||
+      paging_user_unmap(pd, va, va + PAGE_SIZE).total() != 1 ||
+      paging_user_table_info(pd, va).present != 1 || paging_user_table_count(pd) != 2 ||
+      paging_user_unmap(pd, va + PAGE_SIZE, va + 2 * PAGE_SIZE).total() != 1 ||
+      paging_user_table_info(pd, va).present || paging_user_table_count(pd) != 1) {
+    panic("Table present/empty counts", counts.present, paging_user_table_count(pd));
+  }
+  if (paging_user_destroy(pd).total() != 1 || free_pages != before) {
+    panic("Table count self-check release", free_pages, before);
+  }
+  pr_debug("PAGING user table count self-check passed\n");
+}
+
 void paging_protect_selftest(void) {
+  user_table_count_selftest();
   u32 saved_free = free_pages;
   void* run = kpage_alloc_run(2);
   if (!run)
