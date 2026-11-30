@@ -37,17 +37,15 @@ int process_alive(u32);
 int process_kill(u32, i32);
 void process_step(void);
 int process_interrupt(Frame *);
-/* Populate a missing page in the current process's anonymous range. */
-int process_populate_anon_page(u32* pd, u32 page, bool write);
 void process_tests(void);
 #ifdef __cplusplus
 }
-namespace mm { struct VmaNode; }
+namespace mm { struct AddressSpace; }
 namespace task {
 void handleClosed(Handle* table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.
-const mm::VmaNode* userAccessVmas(const u32* pd);
-bool userAccessAllowed(const u32* pd);
+mm::AddressSpace* userAddressSpace(const u32* pd);
+int prepareUserPage(u32* pd, u32 page, bool write);
 void terminalForeground(u32 pid, bool foreground);
 int interactiveStart(Handle* owner, const InteractiveSpec* spec, int directory,
                      void* session, u32 shellPid, u32* pid);

@@ -47,11 +47,15 @@ UART LSR 读取有清除错误位的副作用，TX 就绪检查会保存错误�
 task_schedule_stats 是宿主观察符号，记录派发、重试阻塞、公共收尾、继续推进、实际休眠及违规休眠次数，不提供用户系统调用。
 启动自检覆盖空/睡眠/阻塞/期限回绕/待回收状态；现有 process 验收读取实际 idle_halt 的三个机器码并运行 probe.snx /schedule，覆盖竞争读重试、零 tick 让出、有限睡眠及空闲统计。
 
+## 地址空间归属
+
+Process 持有唯一 `mm::AddressSpace`，页目录、VMA、布局、驻留/候选计数和事务门禁均由它持有，不保留 Process 镜像字段。加载器和用户栈通过该所有者建图；普通匿名选址从首选区回退到参数区之前的空洞，整个参数和栈窗口始终保留。线程门禁队列属于调度状态，是否允许访问则只由 AddressSpace 判定。所有补页准备进入同一 inspect/prepare，MemoryRequest 同时核对完整 PID 与所有者寿命。详见 [内存契约](mm-access.md)。
+
 ## 内核入口栈
 
 内存维护由 `mm::MaintenanceBudget` 每轮共享 256 单位，清理、对象析构、活地址空间事务、显式恢复、迁移及 low/global/high 各借用最多 64 单位并轮转。`task/reclaim.cpp` 维护同一套候选索引；`memory_maintenance_stats` 为 164 字节私有观察布局。进程资源和对象后续析构均分批推进，不再保留旧同步 release。事务门禁在绑定/恢复、retryWait、uaccess 及 user_enter 前校验，冻结线程挂在所属进程门禁队列；事务与清理待办进入 hasWork，其他获准地址空间仍得到派发机会。
 
-内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID/pd、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审；对象桶和句柄索引中的内嵌观察节点负责关闭通知，不占用第二条调度队列。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
+内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID、AddressSpace 所有者指针/64 位寿命、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审；对象桶和句柄索引中的内嵌观察节点负责关闭通知，不占用第二条调度队列。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
 
 每进程一个 KernelStack，供进程内所有线程在系统调用、中断或异常进入内核时使用。
 当前内核不可抢占，不跨调度保留该 C++ 调用栈；此阶段不为每个线程另配入口栈。

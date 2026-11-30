@@ -149,7 +149,10 @@ void directMapping() {
   whole[0] = 0x3a;
   whole[maxPayload - 1] = 0x7b;
   require(whole[0] == 0x3a && whole[maxPayload - 1] == 0x7b &&
-          AnonMapStatus(AnonMap(1)) == S_LIMIT, "full-window heap uses distinct endpoints");
+          AnonQuery((void*)USER_DYNAMIC_BASE) == S_OK, "full-window heap uses distinct endpoints");
+  const u32 fallback = AnonMap(PageBytes);
+  require(AnonMapStatus(fallback) == S_OK && fallback < USER_ARGUMENTS &&
+          AnonUnmap((void*)fallback) == S_OK, "heap exhaustion of preferred region permits low fallback");
   free((void*)whole);
 
   auto* small = allocate(32);
@@ -167,6 +170,19 @@ void directMapping() {
   free(small);
 }
 
+u32 occupyFallback() {
+  u32 begin = 64, end = (USER_ARGUMENTS - USER_BASE) / PageBytes, largest = 0;
+  while (begin <= end) {
+    const u32 count = begin + (end - begin) / 2, probe = AnonMap(count * PageBytes);
+    if (AnonMapStatus(probe) == S_OK) {
+      require(probe < USER_ARGUMENTS && AnonUnmap((void*)probe) == S_OK, "sample fallback capacity");
+      largest = count; begin = count + 1;
+    } else { require(AnonMapStatus(probe) == S_LIMIT, "fallback capacity rejects oversized span"); end = count - 1; }
+  }
+  const u32 result = AnonMap(largest * PageBytes);
+  require(largest && AnonMapStatus(result) == S_OK && result < USER_ARGUMENTS, "occupy actual fallback hole");
+  return result;
+}
 void resize() {
   auto* small = static_cast<u8*>(realloc(nullptr, 20));
   require(small && malloc_size(small) == 32, "realloc null allocates a small slot");
@@ -177,9 +193,11 @@ void resize() {
   verifyBytes(large, 20, 0x7A);
 
   const u32 reservation = AnonMap(ANON_MAX_BYTES - 160 * 1024);
-  require(AnonMapStatus(reservation) == S_OK && !realloc(large, 256 * 1024), "new mapping fails without a large enough gap");
+  require(AnonMapStatus(reservation) == S_OK, "occupy preferred capacity");
+  const u32 fallback = occupyFallback();
+  require(!realloc(large, 256 * 1024), "new mapping fails without a large enough gap");
   verifyBytes(large, 20, 0x7A);
-  require(malloc_size(large) == 8193 && AnonUnmap((void*)reservation) == S_OK,
+  require(malloc_size(large) == 8193 && AnonUnmap((void*)reservation) == S_OK && AnonUnmap((void*)fallback) == S_OK,
           "failed realloc leaves the old allocation live");
   void* base = pageBase(large);
   require(!realloc(large, 0) && AnonQuery(base) == S_INVALID, "zero resize frees direct mapping");

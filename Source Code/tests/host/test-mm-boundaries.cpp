@@ -8,7 +8,9 @@
 #include "../../src32/mm/e820.h"
 #include "../../src32/mm/paging.h"
 #include "../../src32/mm/uaccess.h"
-#include "../../src32/mm/vma.h"
+#include "../../src32/mm/address_space.h"
+#include "../../src32/mm/page.h"
+#include <stdlib.h>
 using mm::VmaNode;
 using mm::VmaType;
 #define BASE 0x41000000u
@@ -16,10 +18,15 @@ static u32 directory, foreign;
 static int active = 1, budget, populated;
 static u32 flags[3];
 static VmaNode vmas[3];
+static mm::AddressSpace space;
 static u8* memory;
 namespace task {
-bool userAccessAllowed(const u32* pd) { return pd == &directory; }
-const VmaNode* userAccessVmas(const u32* pd) { return pd == &directory ? vmas : nullptr; }
+mm::AddressSpace* userAddressSpace(const u32* pd) { return pd == &directory ? &space : nullptr; }
+int prepareUserPage(u32* pd, u32 address, bool write) {
+  if (pd != &directory) { return S_INVALID; }
+  auto status = space.prepare(address, write, true);
+  return status == mm::UserPageStatus::Ok ? S_OK : status == mm::UserPageStatus::DataNoMemory ? S_NOMEM : S_INVALID;
+}
 }
 namespace mm {
 const VmaNode* vma_find(const VmaNode* root, u32 page) {
@@ -46,21 +53,33 @@ extern "C" u32 paging_user_flags(const u32* pd, u32 address) {
   if (pd != &directory || address < BASE || address >= BASE + 3 * PAGE_SIZE) return 0;
   return flags[(address - BASE) / PAGE_SIZE];
 }
-extern "C" int process_populate_anon_page(u32* pd, u32 address, bool write) {
-  if (pd != &directory || address < BASE || address >= BASE + 3 * PAGE_SIZE) return S_INVALID;
-  u32 i = (address - BASE) / PAGE_SIZE;
-  const auto* node = mm::vma_find(task::userAccessVmas(pd), address / PAGE_SIZE);
-  assert(node && node->type == VmaType::Anonymous && !(flags[i] & PAGE_PRESENT));
-  const bool writable = node->hasFlag(VmaNode::Flag::Write);
-  assert(!write || writable);
-  if (!budget) return S_NOMEM;
-  budget--; populated++;
-  flags[i] = PAGE_PRESENT | PAGE_USER | (writable ? PAGE_WRITE : 0);
-  memset(memory + i * PAGE_SIZE, 0, PAGE_SIZE);
-  return S_OK;
+// Host substitutes only physical allocation/page tables; validation uses the real AddressSpace.
+u32 direct_map_end;
+extern "C" phys_t page_alloc() { if (!budget) { return PHYS_NULL; } --budget; return BASE + populated * PAGE_SIZE; }
+extern "C" int page_free(phys_t) { return 1; }
+UserMapResult paging_user_map(u32* pd, u32 address, phys_t, int write, u32**) {
+  assert(pd == &directory && address >= BASE && address < BASE + 3 * PAGE_SIZE);
+  u32 i = (address - BASE) / PAGE_SIZE; assert(!(flags[i] & PAGE_PRESENT));
+  ++populated; flags[i] = PAGE_PRESENT | PAGE_USER | (write ? PAGE_WRITE : 0);
+  memset(memory + i * PAGE_SIZE, 0, PAGE_SIZE); return UserMapResult::Ok;
+}
+extern "C" u32* paging_user_create() { assert(false); return nullptr; }
+PagingReleasePages paging_user_destroy(u32*) { abort(); }
+extern "C" void pr_debug(const char*) {}
+extern "C" void panic(const char*, u32, u32) { abort(); }
+namespace mm {
+VmaNode* vma_at_or_after(VmaNode*, u32 page, u32* visits) {
+  for (auto& n : vmas) { if (visits) { ++*visits; } if (n.pageCount && page < n.startPage + n.pageCount) { return &n; } }
+  return nullptr;
+}
+bool vma_insert(VmaNode*&, VmaNode*) { abort(); }
+bool vma_remove(VmaNode*&, VmaNode*) { abort(); }
+bool vma_find_gap(VmaNode*,u32,u32,u32,u32&,u32,u32*) { abort(); }
+VmaCapacity vma_capacity(const VmaNode*,u32,u32) { abort(); }
 }
 static void reset(void) {
   active = 1; budget = 3; populated = 0;
+  space = {}; assert(space.initialize()); space.pd = &directory; space.vma_root = vmas;
   memset(flags, 0, sizeof(flags)); memset(vmas, 0, sizeof(vmas));
   memset(memory, 0x5a, 3 * PAGE_SIZE);
 }

@@ -99,9 +99,9 @@ namespace task {
         if (!p) { return; }
         if (accessClosed(*p)) { rotateLowReclaim(*p); --migrationRemaining; migrationCursor = {}; continue; }
         auto& cursor = migrationCursor;
-        if (cursor.pid != p->pid) { cursor.pid = p->pid; cursor.page = USER_BASE / PAGE_SIZE; }
+        if (cursor.pid != p->pid) { cursor.pid = p->pid; cursor.page = p->space.layout.begin / PAGE_SIZE; }
         u32 visits = 0;
-        auto* vma = mm::vma_at_or_after(p->vma_root, cursor.page, &visits);
+        auto* vma = mm::vma_at_or_after(p->space.vma_root, cursor.page, &visits);
         if (visits > 32 || !maintenanceBudget.take(Work::Vma, visits)) { panic("Migration lookup budget", visits, p->pid); }
         if (!vma) {
           rotateLowReclaim(*p); --migrationRemaining; cursor = {}; continue;
@@ -111,16 +111,16 @@ namespace task {
         if (cursor.page < vma->startPage) { cursor.page = vma->startPage; }
         const u32 va = cursor.page * PAGE_SIZE;
         maintenanceBudget.take(Work::Table);
-        if (!paging_user_table_info(p->pd, va).low) {
+        if (!paging_user_table_info(p->space.pd, va).low) {
           const u32 next = (pde_index(va) + 1) * (TABLE_BYTES / PAGE_SIZE);
           cursor.page = next < end ? next : end; continue;
         }
         maintenanceBudget.take(Work::Pte);
-        const u32 entry = paging_user_entry(p->pd, va);
+        const u32 entry = paging_user_entry(p->space.pd, va);
         if ((entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER) || entry_address(entry) >= direct_map_end) { ++cursor.page; continue; }
         if (!maintenanceBudget.available(34)) { return; }
         maintenanceBudget.take(Work::Reserve);
-        const auto result = paging_user_migrate_low(p->pd, va);
+        const auto result = paging_user_migrate_low(p->space.pd, va);
         if (result == UserMigrationResult::NoDestination) {
           migrationFailedAt = mm::highReleaseEpoch(); migrationState = MigrationState::DestinationFailed; return;
         }
@@ -131,10 +131,10 @@ namespace task {
         if (result == UserMigrationResult::Moved) {
           maintenanceBudget.take(Work::Copy);
           maintenanceBudget.take(Work::Index, 2);
-          if (!p->lowUserPages || !p->lowAnonPages) { panic("Migrated low anonymous count", p->pid, va); }
-          --p->lowUserPages; --p->lowAnonPages; refreshLowReclaim(*p); refreshReclaim(*p, *vma);
+          if (!p->space.lowUserPages || !p->space.lowAnonPages) { panic("Migrated low anonymous count", p->pid, va); }
+          --p->space.lowUserPages; --p->space.lowAnonPages; refreshLowReclaim(*p); refreshReclaim(*p, *vma);
           ++memory_maintenance_stats.releasedLow;
-          if (!p->lowAnonPages) { --migrationRemaining; cursor = {}; }
+          if (!p->space.lowAnonPages) { --migrationRemaining; cursor = {}; }
           if (!migrationAllowed(requested)) { migrationState = MigrationState::Idle; break; }
         }
       }
@@ -179,7 +179,7 @@ namespace task {
     }
 
     void logAnonOom(UserPageStatus status, u32 address) {
-      if (status == UserPageStatus::Invalid) { return; }
+      if (status != UserPageStatus::DataNoMemory && status != UserPageStatus::TableNoMemory) { return; }
       pr_debug(status == UserPageStatus::TableNoMemory ? "USER anonymous page table OOM address="
                                                        : "USER anonymous data page OOM address=");
       pr_debug_hex(address);
@@ -279,10 +279,10 @@ namespace task {
       panic("Orphan user frame", f->eip, 0);
     }
     if (f->vector < 32) {
-      if (f->vector == 14 && (f->error & ~2u) == 4u) {
+      if (f->vector == 14 && (f->error & ~3u) == 4u) {
         u32 address = read_cr2();
         const u32 page = page_floor(address);
-        const auto status = anonPage(current->pd, page, 1, (f->error & 2u) != 0);
+        const auto status = resolveUserPage(*current, page, (f->error & 2u) != 0, true);
         if (status == UserPageStatus::Ok) {
           return 1;
         }
@@ -369,7 +369,7 @@ namespace task {
       current = p;
       currentThread = (int)t->index;
       user_switch_out = 0;
-      paging_activate(p->pd);
+      paging_activate(p->space.pd);
       bool ready = true;
       if (t->memory.active()) {
         ready = resumeMemory(*t);

@@ -25,6 +25,7 @@ struct VmaNode {
   u64 identity, revision;
   VmaNode* purgePrevious;
   VmaNode* purgeNext;
+  u32 subtreeFirst, subtreeEnd, maxGap, mappedPages;
 
   bool hasFlag(Flag flag) const { return flags & static_cast<u8>(flag); }
   void setFlag(Flag flag, bool enabled) {
@@ -32,7 +33,7 @@ struct VmaNode {
     flags = enabled ? flags | bit : flags & ~bit;
   }
 };
-static_assert(sizeof(void*) != 4 || sizeof(VmaNode) <= 64, "VMA node must fit the i386 64-byte slab class");
+static_assert(sizeof(void*) != 4 || sizeof(VmaNode) <= 128, "VMA node must fit the i386 128-byte slab class");
 
 // Insert a zero-initialized or previously detached node with a valid range.
 // Intervals are half-open in page numbers. Keep the range fixed while linked.
@@ -50,7 +51,9 @@ VmaNode* vma_first(VmaNode* root);
 VmaNode* vma_next(VmaNode* node);
 const VmaNode* vma_next(const VmaNode* node);
 // Find the lowest free range of pageCount pages within [beginPage, endPage).
-bool vma_find_gap(VmaNode* root, u32 beginPage, u32 endPage, u32 pageCount, u32& startPage);
+bool vma_find_gap(VmaNode* root, u32 beginPage, u32 endPage, u32 pageCount, u32& startPage, u32 alignment = 1, u32* visits = nullptr);
+struct VmaCapacity { u32 freePages, largestPages; };
+VmaCapacity vma_capacity(const VmaNode* root, u32 beginPage, u32 endPage);
 
 // Every linked node must have been allocated by kmalloc. Clears root.
 u32 vma_destroy(VmaNode*& root);

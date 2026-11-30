@@ -111,6 +111,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 共享维护预算、候选索引与页表 present 计数 | task/reclaim.cpp、task/scheduler.cpp、mm/maintenance.h、mm/paging.cpp、mm/page.cpp | `test-maintenance.js <ShellBridge 目录>` 5 项（--list）；组合见 TESTING.md；准备/迁移/提交/清理及嵌套析构共用 256 单位，事务门禁保护普通访问 |
 | 进程组 | src32/task/process.cpp:SYS_PROCESS_GROUP / runStartBound / interactiveStart / reclaimLowest | `regression.ps1 -Suite 'process,cli,shell-waits'` 14 项、`reclaim` 5 项、普通启动 1 项；契约 docs/os-interface.md |
 | 可丢弃匿名内存 | src32/task/process.cpp:anon_purgeable / anon_lock / purgeOneRegion；src32/task/scheduler.cpp:step | `test-memory.js purgeable ` 5 项、anonymous 7、reclaim 5、process 8、shell-waits 5、普通启动 1；契约 docs/os-interface.md |
+| 地址空间所有权与增强空洞搜索 | mm/address_space.h/.cpp、mm/vma.cpp、task/process.cpp、mm/uaccess.cpp | C1 实际选测 50 项见 TESTING.md；同一所有者贯通加载/触页/恢复/回收，移除旧 Process 字段和高窗口资格检查 |
 | 统一分批清理与地址空间门禁 | task/process.cpp:serviceCleanup / serviceTransactions、object.cpp、task/wait.cpp | `test-cleanup.js <ShellBridge 目录>` 3 项（--list）；B2 组合 50 项见 TESTING.md，原完成发布与 PID 代数契约保留 |
 | 完成记录 | src32/task/process.cpp:serviceCleanup / SYS_SPAWN_TRACKED / SYS_PROCESS_RESULT | `regression.ps1 -Suite completion`；契约 docs/os-interface.md |
 | 进程完成阻塞等待 | src32/task/process.cpp:serviceCleanup / user_completion_result / retry_wait；tests/guest/completion_tests.cpp | `tests/host/test-completion-waits.js `（8 项）；契约 docs/os-interface.md |
@@ -143,9 +144,9 @@ task 提取契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)。C
 
 - 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。用户栈有 16 KiB 映射和紧邻下方的 16 KiB 无映射 Guard VMA。主栈顶为 `0x80010000`，工作栈及 Guard 在 `[0x80010000, 0x80030000)` first-fit。拒绝 v1 与资源回收由 process 专项覆盖
 - `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 GCC `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 30 项，映像边界变化加 images 7 项，详见 TESTING.md
-- 每进程最多 128 份匿名分配和 512 个 VMA 片段（含分配头）。匿名窗口为 `[0x80030000, 0xFF800000)`，字节上限取窗口长度，约 2040 MiB。高地址及页表边界变更按 TESTING.md 选 43 项
+- 每进程最多 128 份匿名分配和 512 个 VMA 片段（含分配头）。匿名选址优先 `[0x80030000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。整个参数/栈窗口永久布局保留，原约 2040 MiB 仅为单次请求上界。高地址及页表边界变更按 TESTING.md 选 43 项
 - `SYS_ANON_MAP=0x14e` 通过 EAX 返回非零页对齐地址或 `0xffffffe0..0xffffffff` 中的错误编码。SDK `AnonMap` 返回 `u32`，用 `AnonMapStatus` 解码。返回约定迁移选 heap 7 项、三类 waits 29 项及 thread-waits 8 项，共 44 项
-- 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 节点在 i386 仍为 32 字节。选测见 TESTING.md
+- 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
 - VFS 全局 128 节点，单文件 64 KiB（含磁盘 SNX）
 - 64 进程，每进程 4 线程，24 句柄

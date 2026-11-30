@@ -2,50 +2,30 @@
 #include "../task/task.h"
 #include "paging.h"
 #include "uaccess.h"
-#include "vma.h"
+#include "address_space.h"
 #include "../lib/kstring.h"
 
 int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
-  if (!task::userAccessAllowed(pd)) { return S_AGAIN; }
+  auto* space = task::userAddressSpace(pd);
+  if (!space || !paging_is_active(pd)) { return S_INVALID; }
+  if (space->closed()) { return S_AGAIN; }
   const bool write = access == UserAccess::WRITE;
-  if ((!write && access != UserAccess::READ) || address < USER_BASE || address >= USER_END ||
-      bytes > USER_END - address) {
-    return S_INVALID;
-  }
-  const auto* root = task::userAccessVmas(pd);
-  if (!root || !paging_is_active(pd)) { return S_INVALID; }
+  if ((!write && access != UserAccess::READ) || address < space->layout.begin || address >= space->layout.end ||
+      bytes > space->layout.end - address) { return S_INVALID; }
   if (!bytes) { return S_OK; }
-
-  using mm::VmaNode;
-  using mm::VmaType;
-  const u32 needed = PAGE_PRESENT | PAGE_USER | (write ? PAGE_WRITE : 0);
-  const u32 first = address / PAGE_SIZE;
-  const u32 end = (address + bytes - 1) / PAGE_SIZE + 1;
-  u32 page = first;
+  const u32 first = page_floor(address), last = page_floor(address + bytes - 1);
   bool missing = false;
-  for (auto* node = mm::vma_find(root, first); page < end; node = mm::vma_next(node)) {
-    if (!node || node->startPage > page || node->type == VmaType::Guard ||
-        !node->hasFlag(VmaNode::Flag::Read) || (write && !node->hasFlag(VmaNode::Flag::Write))) {
-      return S_INVALID;
-    }
-    const u32 nodeEnd = node->startPage + node->pageCount;
-    const u32 stop = nodeEnd < end ? nodeEnd : end;
-    for (; page < stop; ++page) {
-      const u32 flags = paging_user_flags(pd, page * PAGE_SIZE);
-      if ((flags & needed) == needed) { continue; }
-      if ((flags & PAGE_PRESENT) || node->type != VmaType::Anonymous) { return S_INVALID; }
-      missing = true;
-    }
+  for (u32 page = first;; page += PAGE_SIZE) {
+    const auto status = space->prepare(page, write, false);
+    if (status != mm::UserPageStatus::Ok) { return status == mm::UserPageStatus::Blocked ? S_AGAIN : S_INVALID; }
+    missing |= !(paging_user_flags(pd, page) & PAGE_PRESENT);
+    if (page == last) { break; }
   }
-  /* OOM may retain zeroed anonymous pages already populated. They remain owned
-   * by this process and are reclaimed by unmap/exit. No data copy or external
-   * I/O has happened; callers must prepare before consuming/mutating objects. */
+  // Validate the complete span before acquiring backing or touching external objects.
   if (missing) {
-    for (page = first; page < end; ++page) {
-      const u32 va = page * PAGE_SIZE;
-      if (!(paging_user_flags(pd, va) & PAGE_PRESENT)) {
-        UACCESS_TRY(process_populate_anon_page(pd, va, write));
-      }
+    for (u32 page = first;; page += PAGE_SIZE) {
+      if (!(paging_user_flags(pd, page) & PAGE_PRESENT)) { UACCESS_TRY(task::prepareUserPage(pd, page, write)); }
+      if (page == last) { break; }
     }
   }
   return S_OK;

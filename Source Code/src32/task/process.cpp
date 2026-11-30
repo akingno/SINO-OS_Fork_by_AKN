@@ -128,15 +128,15 @@ namespace task {
   void abandonProcess(Process& p) {
     const bool building = p.life == ProcessLife::Building;
     if (p.life == ProcessLife::Cleaning) { return; }
-    p.life = ProcessLife::Cleaning; p.state = 2;
+    p.life = ProcessLife::Cleaning; p.state = 2; p.space.closing = true;
     p.cleanup.phase = CleanupPhase::Threads;
-    p.cleanup.expectedLow = p.lowUserPages; p.cleanup.initialPages = p.pages_used;
-    p.cleanup.pages.address = USER_BASE;
+    p.cleanup.expectedLow = p.space.lowUserPages; p.cleanup.initialPages = p.space.pages_used;
+    p.cleanup.pages.address = p.space.layout.begin;
     p.cleanup.lowBefore = page_pool_low().free; p.cleanup.highBefore = page_pool_high().free;
     p.cleanup.freeBefore = free_pages;
-    memory_maintenance_stats.releasedLow += p.transaction.releasedLow;
-    memory_maintenance_stats.releasedHigh += p.transaction.releasedHigh;
-    p.transaction = {}; transactionIndex(p, false);
+    memory_maintenance_stats.releasedLow += p.space.transaction.releasedLow;
+    memory_maintenance_stats.releasedHigh += p.space.transaction.releasedHigh;
+    p.space.transaction = {}; transactionIndex(p, false);
     revokeReclaim(p); detachProcess(p); queueReap(p);
     if (building) {
       mm::MaintenanceStats stats{}; mm::MaintenanceBudget batch{}; batch.begin(stats);
@@ -197,7 +197,7 @@ namespace task {
           ++c.slot; break;
         case CleanupPhase::Interactive:
           if (p.interactive) { budget.take(Work::Unmap); kpage_free(p.interactive); p.interactive = nullptr; }
-          c.phase = CleanupPhase::Vmas; c.node = p.vma_root; break;
+          c.phase = CleanupPhase::Vmas; c.node = p.space.vma_root; break;
         case CleanupPhase::Vmas: {
           auto* n = c.node;
           if (!n) { c.phase = CleanupPhase::Paging; break; }
@@ -207,17 +207,17 @@ namespace task {
           budget.take(Work::Index); budget.take(Work::Unmap);
           forgetReclaim(p, *n);
           c.node = n->parent;
-          if (!c.node) { p.vma_root = nullptr; }
+          if (!c.node) { p.space.vma_root = nullptr; }
           else if (c.node->left == n) { c.node->left = nullptr; }
           else { c.node->right = nullptr; }
           kfree(n); break;
         }
         case CleanupPhase::Paging:
-          if (!paging_user_release_step(p.pd, c.pages, USER_END, true, budget)) { return false; }
+          if (!paging_user_release_step(p.space.pd, c.pages, p.space.layout.end, true, budget)) { return false; }
           if (c.expectedLow != c.pages.freed.low || c.initialPages > c.pages.freed.total()) {
             panic("Cleanup mapping ownership", c.expectedLow, c.pages.freed.low);
           }
-          p.lowUserPages = p.lowAnonPages = p.pages_used = 0;
+          p.space.lowUserPages = p.space.lowAnonPages = p.space.pages_used = 0;
           c.phase = CleanupPhase::Stack; break;
         case CleanupPhase::Stack:
           if (!budget.available(KernelStack::TotalPages + 1)) { return false; }
@@ -244,7 +244,7 @@ namespace task {
     if (selected && p->reapLink.owner) { p->reapLink.owner->erase(*p); }
     if (!p) { return; }
 #ifdef SINO_SHELL_BRIDGE
-    if (p->pd) { mmtest::clear(p->pd); }
+    if (p->space.pd) { mmtest::clear(p->space.pd); }
 #endif
     const u32 low = page_pool_low().free, high = page_pool_high().free;
     ++memory_maintenance_stats.cleanupRounds;
@@ -278,85 +278,53 @@ namespace task {
     else { ++memory_maintenance_stats.cleanupFinished; }
   }
   void serviceCleanup() { serviceCleanupBudget(maintenanceBudget); }
-  struct UserPageAllocation {
-    phys_t page;
-    UserPageStatus status;
-  };
-  static UserPageAllocation alloc_user_page(Process* p, u32 va, int write, bool anonymous = false) {
-    MemoryRequest* reservation = anonymous && p == current && currentThread >= 0
-      ? &current->thread[currentThread].memory : nullptr;
-    const bool reserved = reservation && reservation->active() && reservation->page == va;
-#ifdef SINO_SHELL_BRIDGE
-    if (mmtest::fail(p->pd, mmtest::Stage::Image)) {
-      return {PHYS_NULL, UserPageStatus::DataNoMemory};
-    }
-    if (anonymous && mmtest::fail(p->pd, mmtest::Stage::ReclaimData)) {
-      return {PHYS_NULL, UserPageStatus::DataNoMemory};
-    }
-    phys_t page = reserved && reservation->data ? reservation->data : anonymous && mmtest::fail(p->pd, mmtest::Stage::HighFallback)
-      ? mmtest::allocateFallbackPage() : page_alloc();
-#else
-    (void)anonymous;
-    phys_t page = reserved && reservation->data ? reservation->data : page_alloc();
-#endif
-    if (!page) {
-      return {PHYS_NULL, UserPageStatus::DataNoMemory};
-    }
-    // A scheduler reservation belongs to this exact fault page, never to the
-    // first page encountered while restarting an unrelated preparation span.
-    if (reserved) { reservation->data = 0; }
-    const auto mapped = paging_user_map(p->pd, va, page, write,
-      reserved ? &reservation->table : nullptr);
-    if (mapped == UserMapResult::Ok) {
-      if (page < direct_map_end) {
-        ++p->lowUserPages;
-        if (anonymous) { ++p->lowAnonPages; refreshLowReclaim(*p); }
-      }
-
-      return {page, UserPageStatus::Ok};
-    }
-    page_free(page);
-    return {PHYS_NULL, mapped == UserMapResult::TableNoMemory ? UserPageStatus::TableNoMemory
-                                                             : UserPageStatus::Invalid};
+  static mm::PageReservation* reservationFor(Process* p, u32 va) {
+    if (p != current || currentThread < 0) { return nullptr; }
+    auto& request = p->thread[currentThread].memory;
+    return request.active() && request.page == va && request.space == &p->space && request.lifetime == p->space.identity
+      ? static_cast<mm::PageReservation*>(&request) : nullptr;
+  }
+  static mm::UserPageAllocation allocateStartupPage(Process* p, u32 va, int write) {
+    return p->space.allocate(va, write);
   }
   using mm::VmaNode;
   using mm::VmaType;
 
   static u32 unmap_user_pages(Process* p, u32 base, u32 end, bool anonymous = false) {
-    const auto freed = paging_user_unmap(p->pd, base, end);
-    if (freed.low > p->lowUserPages) {
-      panic("Low user page count", freed.low, p->lowUserPages);
+    const auto freed = paging_user_unmap(p->space.pd, base, end);
+    if (freed.low > p->space.lowUserPages) {
+      panic("Low user page count", freed.low, p->space.lowUserPages);
     }
-    p->lowUserPages -= freed.low;
+    p->space.lowUserPages -= freed.low;
     if (anonymous) {
-      if (freed.low > p->lowAnonPages) { panic("Low anonymous page count", p->pid, freed.low); }
-      p->lowAnonPages -= freed.low;
+      if (freed.low > p->space.lowAnonPages) { panic("Low anonymous page count", p->pid, freed.low); }
+      p->space.lowAnonPages -= freed.low;
       if (freed.low) { refreshLowReclaim(*p); }
     }
     return freed.total();
   }
 
   static bool insertRegion(Process* p, VmaNode* n) {
-    if (!mm::vma_insert(p->vma_root, n)) { return false; }
+    if (!p->space.insert(n)) { return false; }
     refreshReclaim(*p, *n); return true;
   }
   static bool removeRegion(Process* p, VmaNode* n) {
     if (!n) { return false; }
     forgetReclaim(*p, *n);
-    return mm::vma_remove(p->vma_root, n);
+    return p->space.remove(n);
   }
   static VmaNode* anon_region(Process* p, u32 base) {
     if (!base || !page_aligned(base)) { return nullptr; }
-    VmaNode* region = mm::vma_find_exact(p->vma_root, base / PAGE_SIZE);
+    VmaNode* region = mm::vma_find_exact(p->space.vma_root, base / PAGE_SIZE);
     return region && region->type == VmaType::Anonymous && region->hasFlag(VmaNode::Flag::Head) ? region : nullptr;
   }
   static u32 free_anon_pages(Process* p, VmaNode& region) {
     const u32 base = region.startPage * PAGE_SIZE;
     const u32 freed = unmap_user_pages(p, base, base + region.pageCount * PAGE_SIZE, true);
-    if (freed != region.resident || freed > p->pages_used) {
+    if (freed != region.resident || freed > p->space.pages_used) {
       panic("Anonymous resident page count", freed, region.resident);
     }
-    p->pages_used -= freed;
+    p->space.pages_used -= freed;
     region.resident = 0;
     refreshReclaim(*p, region);
     return freed;
@@ -370,7 +338,7 @@ namespace task {
   }
   static u32 find_anon_id(const Process* p) {
     for (u32 word = 0; word < ANON_MAX_REGIONS / AnonIdWordBits; ++word) {
-      const u32 available = ~p->anonIds[word];
+      const u32 available = ~p->space.anonIds[word];
       if (available) { return word * AnonIdWordBits + (u32)__builtin_ctz(available); }
     }
     return ANON_MAX_REGIONS;
@@ -379,7 +347,7 @@ namespace task {
     if (!bytes || !page_ceil_checked(bytes, &bytes)) {
       return S_INVALID;
     }
-    if (p->anonFragments >= ANON_MAX_FRAGMENTS || bytes > ANON_MAX_BYTES) {
+    if (p->space.anonFragments >= ANON_MAX_FRAGMENTS || bytes > ANON_MAX_BYTES) {
       noteMemoryFailure(0, false, UserPageStatus::QuotaLimit);
       return S_LIMIT;
     }
@@ -390,7 +358,7 @@ namespace task {
     }
     const u32 pages = bytes / PAGE_SIZE;
     u32 basePage;
-    if (!mm::vma_find_gap(p->vma_root, USER_DYNAMIC_BASE / PAGE_SIZE, USER_DYNAMIC_END / PAGE_SIZE, pages, basePage)) {
+    if (!p->space.findAnonymous(pages, basePage)) {
       noteMemoryFailure(0, false, UserPageStatus::AddressLimit);
       return S_LIMIT;
     }
@@ -413,8 +381,8 @@ namespace task {
       kfree(region);
       return S_LIMIT;
     }
-    p->anonIds[id / AnonIdWordBits] |= 1u << (id % AnonIdWordBits);
-    ++p->anonFragments;
+    p->space.anonIds[id / AnonIdWordBits] |= 1u << (id % AnonIdWordBits);
+    ++p->space.anonFragments;
     return basePage * PAGE_SIZE;
   }
   static bool belongs(const VmaNode* n, u8 id) {
@@ -440,14 +408,14 @@ namespace task {
     if (remaining > node.pageCount) { panic("VMA resident exceeds range", start, remaining); }
     for (unsigned i = 0; i < 3; ++i) {
       if (i == largest || !pages[i]) { continue; }
-      const u32 resident = paging_user_count(p->pd, boundary[i] * PAGE_SIZE, boundary[i + 1] * PAGE_SIZE);
+      const u32 resident = paging_user_count(p->space.pd, boundary[i] * PAGE_SIZE, boundary[i + 1] * PAGE_SIZE);
       if (resident > remaining) { panic("VMA resident split underflow", start, resident); }
       counts[i] += resident;
       remaining -= resident;
     }
     if (remaining > pages[largest]) { panic("VMA resident split exceeds range", start, remaining); }
 #ifdef SINO_SHELL_BRIDGE
-    const u32 actual = paging_user_count(p->pd, boundary[largest] * PAGE_SIZE, boundary[largest + 1] * PAGE_SIZE);
+    const u32 actual = paging_user_count(p->space.pd, boundary[largest] * PAGE_SIZE, boundary[largest + 1] * PAGE_SIZE);
     if (remaining != actual) { panic("VMA resident split mismatch", remaining, actual); }
 #endif
     counts[largest] += remaining;
@@ -456,10 +424,9 @@ namespace task {
   static int protect_anon(Process* p, u32 base, u32 bytes, u32 protection) {
     const bool write = protection == (u32)MemoryProtection::ReadWrite;
     if ((!write && protection != (u32)MemoryProtection::Read) ||
-        !bytes || !page_aligned(bytes) || !page_aligned(base) || base < USER_DYNAMIC_BASE ||
-        base >= USER_DYNAMIC_END || bytes > USER_DYNAMIC_END - base) { return S_INVALID; }
+        !bytes || !page_aligned(bytes) || !page_aligned(base) || !p->space.layout.anonymousRange(base, bytes)) { return S_INVALID; }
     const u32 begin = base / PAGE_SIZE, end = (base + bytes) / PAGE_SIZE;
-    auto* first = mm::vma_find(p->vma_root, begin);
+    auto* first = mm::vma_find(p->space.vma_root, begin);
     if (!first) { return S_INVALID; }
     const u8 id = first->allocId;
     auto* last = first;
@@ -474,11 +441,11 @@ namespace task {
     }
     if (!changed) { return S_OK; }
     if (first->startPage == begin) {
-      auto* prev = mm::vma_find(p->vma_root, begin - 1);
+      auto* prev = mm::vma_find(p->space.vma_root, begin - 1);
       if (ordinary(prev, id) && prev->hasFlag(VmaNode::Flag::Write) == write) { first = prev; }
     }
     if (last->startPage + last->pageCount == end) {
-      auto* next = mm::vma_find_exact(p->vma_root, end);
+      auto* next = mm::vma_find_exact(p->space.vma_root, end);
       if (ordinary(next, id) && next->hasFlag(VmaNode::Flag::Write) == write) { last = next; }
     }
 
@@ -505,11 +472,11 @@ namespace task {
       nodes[inputs++] = n;
       if (n == last) { break; }
     }
-    if (p->anonFragments - inputs + outputs > ANON_MAX_FRAGMENTS) { return S_LIMIT; }
+    if (p->space.anonFragments - inputs + outputs > ANON_MAX_FRAGMENTS) { return S_LIMIT; }
     for (unsigned i = inputs; i < outputs; ++i) {
       nodes[i] = nullptr;
 #ifdef SINO_SHELL_BRIDGE
-      if (!mmtest::fail(p->pd, mmtest::Stage::Fragment))
+      if (!mmtest::fail(p->space.pd, mmtest::Stage::Fragment))
 #endif
       { nodes[i] = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode))); }
       if (!nodes[i]) {
@@ -538,8 +505,8 @@ namespace task {
       if (!insertRegion(p, n)) { panic("Fragment overlap", p->pid, base); }
     }
     for (unsigned i = outputs; i < inputs; ++i) { kfree(nodes[i]); }
-    p->anonFragments = p->anonFragments - inputs + outputs;
-    paging_user_protect(p->pd, base, base + bytes, write);
+    p->space.anonFragments = p->space.anonFragments - inputs + outputs;
+    paging_user_protect(p->space.pd, base, base + bytes, write);
     return S_OK;
   }
   static int anon_unmap(Process* p, u32 base) {
@@ -555,22 +522,21 @@ namespace task {
       if (belongs(n, id)) {
         if (!removeRegion(p, n)) { panic("Anonymous VMA ownership", p->pid, base); }
         released += free_anon_pages(p, *n);
-        --p->anonFragments;
+        --p->space.anonFragments;
         kfree(n);
       }
       n = next;
     }
-    p->anonIds[id / AnonIdWordBits] &= ~(1u << (id % AnonIdWordBits));
+    p->space.anonIds[id / AnonIdWordBits] &= ~(1u << (id % AnonIdWordBits));
     if (released) { requestPoolReclaim(); }
     return S_OK;
   }
 
   static int anon_unmap_range(Process* p, u32 base, u32 bytes) {
     if (!bytes || !page_aligned(bytes) || !page_aligned(base) ||
-        base < USER_DYNAMIC_BASE || base >= USER_DYNAMIC_END ||
-        bytes > USER_DYNAMIC_END - base) { return S_INVALID; }
+        !p->space.layout.anonymousRange(base, bytes)) { return S_INVALID; }
     const u32 begin = base / PAGE_SIZE, end = (base + bytes) / PAGE_SIZE;
-    auto* first = mm::vma_find(p->vma_root, begin);
+    auto* first = mm::vma_find(p->space.vma_root, begin);
     if (!first) { return S_INVALID; }
     const u8 id = first->allocId;
     auto* last = first;
@@ -594,11 +560,11 @@ namespace task {
       nodes[inputs++] = n;
       if (n == last) { break; }
     }
-    if (p->anonFragments - inputs + outputs > ANON_MAX_FRAGMENTS) { return S_LIMIT; }
+    if (p->space.anonFragments - inputs + outputs > ANON_MAX_FRAGMENTS) { return S_LIMIT; }
     for (unsigned i = inputs; i < outputs; ++i) {
       nodes[i] = nullptr;
 #ifdef SINO_SHELL_BRIDGE
-      if (!mmtest::fail(p->pd, mmtest::Stage::Fragment))
+      if (!mmtest::fail(p->space.pd, mmtest::Stage::Fragment))
 #endif
       { nodes[i] = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode))); }
       if (!nodes[i]) {
@@ -618,10 +584,10 @@ namespace task {
       if (!removeRegion(p, nodes[i])) { panic("Unmap range detach", p->pid, base); }
     }
     const u32 freed = unmap_user_pages(p, base, base + bytes, true);
-    if (freed != resident[1] || freed > p->pages_used) {
+    if (freed != resident[1] || freed > p->space.pages_used) {
       panic("Unmap range resident", freed, resident[1]);
     }
-    p->pages_used -= freed;
+    p->space.pages_used -= freed;
     if (freed) {
       requestPoolReclaim();
     }
@@ -646,7 +612,7 @@ namespace task {
       ++slot;
     }
     for (unsigned i = slot; i < inputs; ++i) { kfree(nodes[i]); }
-    p->anonFragments = p->anonFragments - inputs + outputs;
+    p->space.anonFragments = p->space.anonFragments - inputs + outputs;
     return S_OK;
   }
   static int anon_purgeable(Process* p, u32 base, AnonPurgeableOp operation) {
@@ -699,52 +665,34 @@ namespace task {
     return S_OK;
   }
 
-  UserPageStatus anonPage(u32* pd, u32 page, int populate, bool write) {
-    if (!current || accessClosed(*current) || current->pd != pd || !page_aligned(page) ||
-      page < USER_DYNAMIC_BASE || page >= USER_DYNAMIC_END) {
-      return UserPageStatus::Invalid;
-    }
-    VmaNode* region = mm::vma_find(current->vma_root, page / PAGE_SIZE);
-    if (!region || region->type != VmaType::Anonymous || !region->hasFlag(VmaNode::Flag::Read) ||
-        (write && !region->hasFlag(VmaNode::Flag::Write))) {
-      return UserPageStatus::Invalid;
-    }
-    if (!populate) {
-      return UserPageStatus::Ok;
-    }
-    if (paging_user_flags(pd, page) & PAGE_PRESENT) {
-      return UserPageStatus::Invalid;
-    }
-#ifdef SINO_SHELL_BRIDGE
-    if (mmtest::fail(current->pd, mmtest::Stage::Anonymous)) {
-      return UserPageStatus::DataNoMemory;
-    }
-#endif
-    const auto status = alloc_user_page(current, page, region->hasFlag(VmaNode::Flag::Write), true).status;
-    if (status == UserPageStatus::Ok) {
-      if (region->resident >= region->pageCount || current->pages_used >= ANON_MAX_BYTES / PAGE_SIZE) {
-        panic("Anonymous resident count overflow", current->pages_used, region->resident);
-      }
-      current->pages_used++;
-      region->resident++;
-      refreshReclaim(*current, *region);
+  UserPageStatus resolveUserPage(Process& p, u32 page, bool write, bool populate) {
+    const auto low = p.space.lowAnonPages, pages = p.space.pages_used;
+    const auto result = p.space.prepare(page, write, populate, reservationFor(&p, page));
+    if (low != p.space.lowAnonPages) { refreshLowReclaim(p); }
+    if (pages != p.space.pages_used) {
+      auto* region = mm::vma_find(p.space.vma_root, page / PAGE_SIZE);
+      refreshReclaim(p, *region);
       if (can_purge(*region)) { requestPoolReclaim(); }
       const auto watermark = page_watermark();
-      if (watermark == PageWatermark::Critical ||
-          (watermark == PageWatermark::Low && can_purge(*region))) {
-        requestReclaim();
-      }
+      if (watermark == PageWatermark::Critical || (watermark == PageWatermark::Low && can_purge(*region))) { requestReclaim(); }
     }
-    return status;
+    return result;
   }
-
-  bool userAccessAllowed(const u32* pd) { return current && current->pd == pd && !accessClosed(*current); }
-  const VmaNode* userAccessVmas(const u32* pd) {
-    return current && current->pd == pd ? current->vma_root : nullptr;
+  mm::AddressSpace* userAddressSpace(const u32* pd) {
+    return current && current->space.pd == pd ? &current->space : nullptr;
+  }
+  int prepareUserPage(u32* pd, u32 page, bool write) {
+    auto* space = userAddressSpace(pd);
+    if (!space) { return S_INVALID; }
+    const auto status = resolveUserPage(*current, page, write);
+    noteMemoryFailure(page, write, status);
+    if (status == UserPageStatus::Ok) { return S_OK; }
+    if (status == UserPageStatus::Blocked) { return S_AGAIN; }
+    return status == UserPageStatus::DataNoMemory || status == UserPageStatus::TableNoMemory ? S_NOMEM : S_INVALID;
   }
   static int register_mapping(Process* p, u32 base, u32 bytes, VmaType type, bool writable, bool code = false) {
 #ifdef SINO_SHELL_BRIDGE
-    if (mmtest::fail(p->pd, mmtest::Stage::Vma)) { return S_NOMEM; }
+    if (mmtest::fail(p->space.pd, mmtest::Stage::Vma)) { return S_NOMEM; }
 #endif
     auto* node = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode)));
     if (!node) { return S_NOMEM; }
@@ -759,7 +707,7 @@ namespace task {
     return S_OK;
   }
   static void remove_stack_vma(Process* p, u32 base, VmaType type) {
-    VmaNode* node = mm::vma_find_exact(p->vma_root, base / PAGE_SIZE);
+    VmaNode* node = mm::vma_find_exact(p->space.vma_root, base / PAGE_SIZE);
     if (!node || node->type != type || !removeRegion(p, node)) {
       panic("User stack VMA ownership", p->pid, base);
     }
@@ -784,7 +732,7 @@ namespace task {
       return stackStatus;
     }
     for (u32 va = start; va < top; va += PAGE_SIZE) {
-      const auto allocation = alloc_user_page(p, va, 1);
+      const auto allocation = allocateStartupPage(p, va, 1);
       if (!allocation.page) {
         unmap_user_pages(p, start, va);
         remove_stack_vma(p, start, VmaType::Stack);
@@ -797,17 +745,17 @@ namespace task {
 #ifdef SINO_SHELL_BRIDGE
   static void check_launch_mappings(Process* p) {
     u32 count = 0;
-    for (auto* node = mm::vma_first(p->vma_root); node; node = mm::vma_next(node)) {
+    for (auto* node = mm::vma_first(p->space.vma_root); node; node = mm::vma_next(node)) {
       const bool guard = node->type == VmaType::Guard;
       if (guard && node->flags) { panic("Launch Guard VMA permissions", node->startPage, node->flags); }
       const u32 flags = guard ? 0 : PAGE_PRESENT | PAGE_USER | (node->hasFlag(VmaNode::Flag::Write) ? PAGE_WRITE : 0);
       for (u32 i = 0; i < node->pageCount; ++i) {
         const u32 va = (node->startPage + i) * PAGE_SIZE;
-        if (paging_user_flags(p->pd, va) != flags) { panic("Launch VMA permissions", va, flags); }
+        if (paging_user_flags(p->space.pd, va) != flags) { panic("Launch VMA permissions", va, flags); }
       }
       if (!guard) { count += node->pageCount; }
     }
-    if (count != paging_user_count(p->pd, USER_BASE, USER_END)) { panic("Launch VMA coverage", count, p->pid); }
+    if (count != paging_user_count(p->space.pd, USER_BASE, USER_END)) { panic("Launch VMA coverage", count, p->pid); }
     pr_debug("Launch VMA coverage passed\n");
   }
   /* Test-only mappings for the strict paging probe on the read-only boot disk. */
@@ -815,15 +763,15 @@ namespace task {
     const u32 boundary = (pde_index(USER_DYNAMIC_BASE) + 1) * TABLE_BYTES;
     const u32 cross = boundary - PAGE_SIZE;
     const u32 high = USER_DYNAMIC_END - PAGE_SIZE;
-    if (!alloc_user_page(p, cross, 1).page || !alloc_user_page(p, boundary, 1).page) {
+    if (!allocateStartupPage(p, cross, 1).page || !allocateStartupPage(p, boundary, 1).page) {
       return S_NOMEM;
     }
 
     u32 before = free_pages;
-    if (alloc_user_page(p, cross, 0).status != UserPageStatus::Invalid || free_pages != before) {
+    if (allocateStartupPage(p, cross, 0).status != UserPageStatus::Invalid || free_pages != before) {
       return S_INVALID;
     }
-    if (!alloc_user_page(p, high, 0).page) {
+    if (!allocateStartupPage(p, high, 0).page) {
       return S_NOMEM;
     }
     unmap_user_pages(p, high, high + PAGE_SIZE);
@@ -831,7 +779,7 @@ namespace task {
       return S_INVALID;
     }
     if (!exhaust) {
-      if (!alloc_user_page(p, high, 0).page) { return S_NOMEM; }
+      if (!allocateStartupPage(p, high, 0).page) { return S_NOMEM; }
       int status = register_mapping(p, cross, PAGE_SIZE, VmaType::Probe, true);
       if (status != S_OK) { return status; }
       status = register_mapping(p, boundary, PAGE_SIZE, VmaType::Probe, true);
@@ -840,9 +788,9 @@ namespace task {
     }
 
     // 数据页实际分配成功，仅使此页目录的下一次页表分配失败，检查回滚。
-    mmtest::arm(p->pd, mmtest::Stage::Table, 0);
-    const bool failed_cleanly = alloc_user_page(p, high, 0).status == UserPageStatus::TableNoMemory &&
-                                !paging_user_flags(p->pd, high);
+    mmtest::arm(p->space.pd, mmtest::Stage::Table, 0);
+    const bool failed_cleanly = allocateStartupPage(p, high, 0).status == UserPageStatus::TableNoMemory &&
+                                !paging_user_flags(p->space.pd, high);
     if (!failed_cleanly || free_pages != before) {
       return S_INVALID;
     }
@@ -960,8 +908,9 @@ namespace task {
     p->reclaim_priority = (i16)(policy == PROCESS_STRICT ? ReclaimClass::Background
                                                        : ReclaimClass::InteractiveBackground);
     if (console) { p->reclaim_priority = (i16)ReclaimClass::Service; }
-    p->pd = paging_user_create();
-    if (!p->pd || p->kernelStack.allocate() != S_OK) {
+    if (!p->space.initialize()) { abandonProcess(*p); return S_LIMIT; }
+    p->space.pd = paging_user_create();
+    if (!p->space.pd || p->kernelStack.allocate() != S_OK) {
       abandonProcess(*p);
       return S_NOMEM;
     }
@@ -983,19 +932,19 @@ namespace task {
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx") &&
       streq(probe_mode, "oom-image")) {
-      mmtest::arm(p->pd, mmtest::Stage::Image, 8);
+      mmtest::arm(p->space.pd, mmtest::Stage::Image, 8);
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx") &&
         streq(probe_mode, "oom-vma-image")) {
-      mmtest::arm(p->pd, mmtest::Stage::Vma, 1);
+      mmtest::arm(p->space.pd, mmtest::Stage::Vma, 1);
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/fstest.snx") &&
       (streq(probe_mode, "anon-oom") || streq(probe_mode, "anon-fault-oom"))) {
-      mmtest::arm(p->pd, mmtest::Stage::Anonymous, 1, true);
+      mmtest::arm(p->space.pd, mmtest::Stage::Anonymous, 1, true);
     }
 #endif
     for (u32 offset = 0; offset < h->memory_bytes; offset += PAGE_SIZE) {
-      phys_t page = alloc_user_page(p, USER_BASE + offset, offset >= h->data_offset).page;
+      phys_t page = allocateStartupPage(p, USER_BASE + offset, offset >= h->data_offset).page;
       if (!page) {
         abandonProcess(*p);
         return S_NOMEM;
@@ -1017,7 +966,7 @@ namespace task {
       status = register_mapping(p, USER_BASE + h->data_offset, imageBytes - h->data_offset, VmaType::Image, true);
     }
     if (status != S_OK) { abandonProcess(*p); return status; }
-    phys_t params_page = alloc_user_page(p, USER_ARGUMENTS, 0).page;
+    phys_t params_page = allocateStartupPage(p, USER_ARGUMENTS, 0).page;
     if (!params_page) {
       abandonProcess(*p);
       return S_NOMEM;
@@ -1042,7 +991,7 @@ namespace task {
         n == vfs_lookup("/boot/reclaim.snx")) {
       const bool copy = streq(probe_mode, "copy");
       if (streq(probe_mode, "cleanup-gate") || streq(probe_mode, "cleanup-timeout")) {
-        pr_debug("MM CLEANUP pd="); pr_debug_hex(virt_to_phys(p->pd)); pr_debug("\n");
+        pr_debug("MM CLEANUP pd="); pr_debug_hex(virt_to_phys(p->space.pd)); pr_debug("\n");
       }
       const bool repeat = streq(probe_mode, "fault");
       if (copy || repeat || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read") ||
@@ -1054,41 +1003,41 @@ namespace task {
       p->poolProbeProtected = streq(probe_mode, "pool-populate") || streq(probe_mode, "pool-denied");
       if (streq(probe_mode, "budget-fair")) {
         p->reclaim_priority = (i16)ReclaimClass::Service;
-        mmtest::arm(p->pd, mmtest::Stage::HighFallback, 512, true);
+        mmtest::arm(p->space.pd, mmtest::Stage::HighFallback, 512, true);
       } else if (streq(probe_mode, "wait-pipe") || streq(probe_mode, "wait-retry") ||
           streq(probe_mode, "wait-timeout") || streq(probe_mode, "wait-close") ||
           streq(probe_mode, "wait-cancel") || streq(probe_mode, "wait-unmap") || streq(probe_mode, "wait-completion") ||
           streq(probe_mode, "wait-join") || streq(probe_mode, "wait-join-timeout") ||
           streq(probe_mode, "wait-peer-close") || streq(probe_mode, "wait-terminal") ||
           streq(probe_mode, "wait-terminal-hard")) {
-        mmtest::arm(p->pd, mmtest::Stage::Anonymous,
+        mmtest::arm(p->space.pd, mmtest::Stage::Anonymous,
           streq(probe_mode, "wait-retry") || streq(probe_mode, "wait-timeout") ? 1 : 0,
           streq(probe_mode, "wait-close") || streq(probe_mode, "wait-peer-close") ||
           streq(probe_mode, "wait-unmap") || streq(probe_mode, "wait-cancel") ||
           streq(probe_mode, "wait-terminal-hard"));
       } else if (streq(probe_mode, "wait-table")) {
-        mmtest::arm(p->pd, mmtest::Stage::Table, 0);
+        mmtest::arm(p->space.pd, mmtest::Stage::Table, 0);
       } else if (copy || repeat || streq(probe_mode, "retry") || streq(probe_mode, "mp-retry-read") || streq(probe_mode, "mp-retry-write")) {
-        mmtest::arm(p->pd, mmtest::Stage::ReclaimData, 0, repeat);
+        mmtest::arm(p->space.pd, mmtest::Stage::ReclaimData, 0, repeat);
       } else if (streq(probe_mode, "e1-oom")) {
-        mmtest::arm(p->pd, mmtest::Stage::Fragment, 1);
+        mmtest::arm(p->space.pd, mmtest::Stage::Fragment, 1);
       } else if (streq(probe_mode, "e2-oom")) {
-        mmtest::arm(p->pd, mmtest::Stage::Fragment, 0);
+        mmtest::arm(p->space.pd, mmtest::Stage::Fragment, 0);
       } else if (streq(probe_mode, "table-copy") || streq(probe_mode, "table-fault") ||
                  streq(probe_mode, "table-fault-hard") || streq(probe_mode, "table-peers") ||
                  streq(probe_mode, "table-cancel")) {
-        mmtest::arm(p->pd, mmtest::Stage::Table, 0, streq(probe_mode, "table-fault-hard"));
+        mmtest::arm(p->space.pd, mmtest::Stage::Table, 0, streq(probe_mode, "table-fault-hard"));
       } else if (streq(probe_mode, "table-pressure")) {
-        mmtest::arm(p->pd, mmtest::Stage::TablePressure, 0);
+        mmtest::arm(p->space.pd, mmtest::Stage::TablePressure, 0);
       } else if (streq(probe_mode, "pool-recovery") || streq(probe_mode, "pool-recovery-fail")) {
         const auto next = streq(probe_mode, "pool-recovery-fail") ? mmtest::Stage::MigrationHigh
                                                                 : mmtest::Stage::HighFallback;
-        mmtest::arm(p->pd, mmtest::Stage::HighFallback, 0, false, next);
+        mmtest::arm(p->space.pd, mmtest::Stage::HighFallback, 0, false, next);
         pr_debug("MM POOL OWNER pd=");
-        pr_debug_hex(virt_to_phys(p->pd));
+        pr_debug_hex(virt_to_phys(p->space.pd));
         pr_debug("\n");
       } else if (streq(probe_mode, "pool-hold-low")) {
-        mmtest::arm(p->pd, mmtest::Stage::HighFallback, 0, false, mmtest::Stage::HighFallback);
+        mmtest::arm(p->space.pd, mmtest::Stage::HighFallback, 0, false, mmtest::Stage::HighFallback);
       }
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/poltest.snx") &&
@@ -1104,10 +1053,10 @@ namespace task {
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx")) {
       if (streq(probe_mode, "wide")) { check_launch_mappings(p); }
       // Each worker failure probe first creates and joins one worker to sample its address.
-      if (streq(probe_mode, "oom-vma-guard")) { mmtest::arm(p->pd, mmtest::Stage::Vma, 2); }
-      else if (streq(probe_mode, "oom-vma-stack")) { mmtest::arm(p->pd, mmtest::Stage::Vma, 3); }
-      else if (streq(probe_mode, "oom-stack-data")) { mmtest::arm(p->pd, mmtest::Stage::Image, UserStackBytes / PAGE_SIZE + 2); }
-      else if (streq(probe_mode, "oom-stack-object")) { mmtest::arm(p->pd, mmtest::Stage::ThreadObject, 1); }
+      if (streq(probe_mode, "oom-vma-guard")) { mmtest::arm(p->space.pd, mmtest::Stage::Vma, 2); }
+      else if (streq(probe_mode, "oom-vma-stack")) { mmtest::arm(p->space.pd, mmtest::Stage::Vma, 3); }
+      else if (streq(probe_mode, "oom-stack-data")) { mmtest::arm(p->space.pd, mmtest::Stage::Image, UserStackBytes / PAGE_SIZE + 2); }
+      else if (streq(probe_mode, "oom-stack-object")) { mmtest::arm(p->space.pd, mmtest::Stage::ThreadObject, 1); }
     }
 #endif
     if (run) {
@@ -1528,7 +1477,7 @@ namespace task {
   }
   static int homepath(u32 address, char* path, int writing) {
     char raw[VFS_PATH];
-    u32* user_pd = current->pd;
+    u32* user_pd = current->space.pd;
     UACCESS_TRY(copy_string_from_user(user_pd, raw, address, sizeof(raw)));
     if (raw[0] != '/') {
       return S_INVALID;
@@ -1565,7 +1514,7 @@ namespace task {
       return S_INVALID;
     }
     if (bytes) {
-      UACCESS_TRY(uaccess_prepare(current->pd, buffer, bytes, reading ? UserAccess::WRITE : UserAccess::READ));
+      UACCESS_TRY(uaccess_prepare(current->space.pd, buffer, bytes, reading ? UserAccess::WRITE : UserAccess::READ));
     }
     int result = pipe_transfer(endpoint, reading, (void*)buffer, bytes);
     if (result > 0) {
@@ -1584,7 +1533,7 @@ namespace task {
     if (f->edx == RESULT_BLOCK_FLAG ? f->esi > STREAM_WAIT_MAX : f->edx < bytes) {
       return S_INVALID;
     }
-    UACCESS_TRY(uaccess_prepare(current->pd, f->ecx, bytes, UserAccess::WRITE));
+    UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
     if (!object) {
       return S_BADHANDLE;
     }
@@ -1605,9 +1554,9 @@ namespace task {
   static ids::Counter<0x0fffffffu> threadGeneration;
   static bool threadCode(u32 address) {
     if (address < USER_BASE + sizeof(NativeHeader)) { return false; }
-    const VmaNode* node = mm::vma_find(current->vma_root, address / PAGE_SIZE);
+    const VmaNode* node = mm::vma_find(current->space.vma_root, address / PAGE_SIZE);
     return node && node->type == VmaType::Image && node->hasFlag(VmaNode::Flag::Execute) &&
-           paging_user_flags(current->pd, address) == (PAGE_PRESENT | PAGE_USER);
+           paging_user_flags(current->space.pd, address) == (PAGE_PRESENT | PAGE_USER);
   }
   static Thread* threadTarget(u32 tid) {
     u32 slot = (tid & 7u) - 1;
@@ -1618,7 +1567,7 @@ namespace task {
   static int createThread(u32 address, u32 bytes, u32 reserved) {
     if (bytes != sizeof(ThreadCreateSpec) || reserved) { return S_INVALID; }
     ThreadCreateSpec spec;
-    UACCESS_TRY(copy_from_user(current->pd, &spec, address, sizeof(spec)));
+    UACCESS_TRY(copy_from_user(current->space.pd, &spec, address, sizeof(spec)));
     if (spec.size != sizeof(spec) || spec.version != 1 || spec.flags > 1 ||
         !threadCode(spec.entry) || !threadCode(spec.trampoline)) { return S_INVALID; }
     // 28 位全局代数 + 3 位槽号；不回绕。提交前的失败不消耗 TID。
@@ -1628,17 +1577,17 @@ namespace task {
       if (t.state != ThreadState::UNUSED) { continue; }
       constexpr u32 stackPages = (UserStackBytes + UserStackGuardBytes) / PAGE_SIZE;
       u32 guardPage;
-      if (!mm::vma_find_gap(current->vma_root, USER_MAIN_STACK_TOP / PAGE_SIZE,
+      if (!mm::vma_find_gap(current->space.vma_root, USER_MAIN_STACK_TOP / PAGE_SIZE,
                            USER_STACK_END / PAGE_SIZE, stackPages, guardPage)) { return S_LIMIT; }
       const u32 top = (guardPage + stackPages) * PAGE_SIZE;
       int result = alloc_user_stack(current, top);
       if (result != S_OK) { return result; }
       const u32 initial[] = {0, spec.entry, spec.argument};
-      result = copy_to_user(current->pd, top - sizeof(initial), initial, sizeof(initial));
+      result = copy_to_user(current->space.pd, top - sizeof(initial), initial, sizeof(initial));
       int object = -1;
       if (result == S_OK && spec.flags == (u32)ThreadCreateFlags::Joinable) {
 #ifdef SINO_SHELL_BRIDGE
-        if (mmtest::fail(current->pd, mmtest::Stage::ThreadObject)) { object = S_LIMIT; }
+        if (mmtest::fail(current->space.pd, mmtest::Stage::ThreadObject)) { object = S_LIMIT; }
         else
 #endif
         { object = object_new(ObjType::THREAD, (int)&t); }
@@ -1666,10 +1615,10 @@ namespace task {
       target->joiner = &caller;
       caller.joinTarget = target;
     }
-    UACCESS_TRY(uaccess_prepare(current->pd, f.ecx, sizeof(ThreadResult), UserAccess::WRITE));
+    UACCESS_TRY(uaccess_prepare(current->space.pd, f.ecx, sizeof(ThreadResult), UserAccess::WRITE));
     if (target->state != ThreadState::EXITED) { return S_AGAIN; }
     ThreadResult result{sizeof(result), 1, target->tid, target->exitCode};
-    UACCESS_TRY(copy_to_user(current->pd, f.ecx, &result, sizeof(result)));
+    UACCESS_TRY(copy_to_user(current->space.pd, f.ecx, &result, sizeof(result)));
     // 结果完整写入后才消费记录；通知或超时都不会提前领取结果。
     caller.releaseJoinClaim();
     target->dropJoinRecord();
@@ -1799,11 +1748,11 @@ namespace task {
           TerminalRequest query{TERM_READY, t->waitTerminal.handle, 0, 0, 0, 0};
           const int ready = t->memory.recheck &&
             (t->waitOp == WaitReason::TERM_READ || t->waitOp == WaitReason::TERM_WRITE)
-            ? terminal_call(current->handles, current->pid, current->policy, &query, current->pd) : 0;
+            ? terminal_call(current->handles, current->pid, current->policy, &query, current->space.pd) : 0;
           // A terminal condition requiring no transfer needs no output page.
           result = ready >= 0 && (ready & STREAM_HANGUP) &&
             (t->waitOp == WaitReason::TERM_WRITE || !(ready & STREAM_READABLE)) ? S_CLOSED :
-            terminal_call(current->handles, current->pid, current->policy, &t->waitTerminal, current->pd);
+            terminal_call(current->handles, current->pid, current->policy, &t->waitTerminal, current->space.pd);
         } else {
           int reading = t->waitOp == WaitReason::PIPE_READ;
           Object* endpoint = pipe_handle(f->ebx, reading);
@@ -1850,7 +1799,7 @@ namespace task {
   }
   u32 dispatchSyscall(Frame* f) {
     u32 a = f->ebx, b = f->ecx, c = f->edx;
-    u32* user_pd = current->pd;
+    u32* user_pd = current->space.pd;
     char path[VFS_PATH];
     int n, r;
     Object* o;
@@ -2676,7 +2625,7 @@ namespace task {
             v->threads++;
           }
         }
-        v->pages = p->pages_used;
+        v->pages = p->space.pages_used;
       }
     }
     return (int)count;
@@ -2690,7 +2639,7 @@ namespace task {
   void reapAndExpireRuns() { expireTimers(ticks, &maintenanceBudget); }
 
   static bool reclaimEligible(const Process& process) {
-    if (process.state != 1 || accessClosed(process) || !process.pd || process.reclaim_priority < 0) { return false; }
+    if (process.state != 1 || accessClosed(process) || !process.space.pd || process.reclaim_priority < 0) { return false; }
     for (const auto& thread : process.thread) {
       if (thread.memory.active()) { return false; }
     }
@@ -2704,7 +2653,7 @@ namespace task {
     if (selected != ReclaimProgress::Released) { return selected; }
     if (!p || !n || accessClosed(*p)) { return ReclaimProgress::ScanPending; }
     if (!maintenanceBudget.take(mm::MaintenanceWork::Index)) { return ReclaimProgress::ScanPending; }
-    auto& tx = p->transaction;
+    auto& tx = p->space.transaction;
     tx = {}; tx.phase = TransactionPhase::Prepare;
     tx.base = tx.validate = tx.pages.address = n->startPage * PAGE_SIZE;
     tx.end = tx.base + n->pageCount * PAGE_SIZE;
@@ -2726,11 +2675,11 @@ namespace task {
     }
     if (!p) { transactionNext = 0; return; }
     transactionNext = ((u32)(p - processes) + 1) % MaxProcesses;
-    auto& tx = p->transaction;
+    auto& tx = p->space.transaction;
     if (p->state != 1 || tx.phase == TransactionPhase::None) { transactionIndex(*p, false); return; }
     if (!maintenanceBudget.available(36)) { return; }
     u32 visits = 0;
-    auto* n = mm::vma_find_exact(p->vma_root, tx.base / PAGE_SIZE, &visits);
+    auto* n = mm::vma_find_exact(p->space.vma_root, tx.base / PAGE_SIZE, &visits);
     if (visits > 32 || !maintenanceBudget.take(Work::Vma, visits)) { panic("Transaction VMA budget", p->pid, visits); }
     if (!n || n->identity != tx.identity || n->revision != tx.revision) {
       if (tx.phase != TransactionPhase::Prepare) { panic("Changed committed transaction", p->pid, tx.base); }
@@ -2739,12 +2688,12 @@ namespace task {
     if (tx.phase == TransactionPhase::Prepare) {
       while (tx.validate < tx.end && maintenanceBudget.available(2)) {
         maintenanceBudget.take(Work::Table);
-        if (!paging_user_table_info(p->pd, tx.validate).present) {
+        if (!paging_user_table_info(p->space.pd, tx.validate).present) {
           const u32 next = (pde_index(tx.validate) + 1) * TABLE_BYTES;
           tx.validate = next < tx.end ? next : tx.end; continue;
         }
         maintenanceBudget.take(Work::Pte);
-        const u32 entry = paging_user_entry(p->pd, tx.validate);
+        const u32 entry = paging_user_entry(p->space.pd, tx.validate);
         if (entry & PAGE_PRESENT) { ++tx.seen; }
         tx.validate += PAGE_SIZE;
       }
@@ -2758,12 +2707,12 @@ namespace task {
     if (tx.phase == TransactionPhase::Commit) {
       const auto before = tx.pages.freed;
       const u32 low = page_pool_low().free, high = page_pool_high().free;
-      const bool done = paging_user_release_step(p->pd, tx.pages, tx.end, false, maintenanceBudget);
+      const bool done = paging_user_release_step(p->space.pd, tx.pages, tx.end, false, maintenanceBudget);
       const u32 pages = tx.pages.freed.total() - before.total(), lowPages = tx.pages.freed.low - before.low;
-      if (pages > p->pages_used || pages > n->resident || lowPages > p->lowAnonPages || lowPages > p->lowUserPages) {
+      if (pages > p->space.pages_used || pages > n->resident || lowPages > p->space.lowAnonPages || lowPages > p->space.lowUserPages) {
         panic("Transaction resident ownership", p->pid, pages);
       }
-      p->pages_used -= pages; n->resident -= pages; p->lowUserPages -= lowPages; p->lowAnonPages -= lowPages;
+      p->space.pages_used -= pages; n->resident -= pages; p->space.lowUserPages -= lowPages; p->space.lowAnonPages -= lowPages;
       tx.releasedLow += page_pool_low().free - low; tx.releasedHigh += page_pool_high().free - high;
       if (!done) { return; }
       tx.phase = TransactionPhase::Complete;
@@ -2794,7 +2743,7 @@ namespace task {
       if (low && p.poolProbeProtected) { eligible = false; }
 #endif
       if (!eligible) { continue; }
-      const u32 pages = low ? p.lowUserPages + paging_user_table_count(p.pd) + 1 + p.kernelStack.pageCount() : p.pages_used;
+      const u32 pages = low ? p.space.lowUserPages + paging_user_table_count(p.space.pd) + 1 + p.kernelStack.pageCount() : p.space.pages_used;
       if (!scan.pid || p.reclaim_priority > scan.priority ||
           (p.reclaim_priority == scan.priority && pages > scan.pages)) {
         scan.pid = p.pid; scan.pages = pages; scan.priority = p.reclaim_priority;

@@ -11,14 +11,14 @@ u64 candidateEpoch;
 void indexOwner(Process& p) {
   const u32 slot = (u32)(&p - processes), bit = 1u << (slot % 32);
   const bool live = p.state == 1 && p.pid;
-  purgeOwners[slot / 32] = (purgeOwners[slot / 32] & ~bit) | (live && p.purgeCount ? bit : 0);
-  lowOwners[slot / 32] = (lowOwners[slot / 32] & ~bit) | (live && p.lowAnonPages ? bit : 0);
+  purgeOwners[slot / 32] = (purgeOwners[slot / 32] & ~bit) | (live && p.space.purgeCount ? bit : 0);
+  lowOwners[slot / 32] = (lowOwners[slot / 32] & ~bit) | (live && p.space.lowAnonPages ? bit : 0);
 }
-bool linked(const Process& p, const VmaNode& n) { return p.purgeFirst == &n || n.purgePrevious || n.purgeNext; }
+bool linked(const Process& p, const VmaNode& n) { return p.space.purgeFirst == &n || n.purgePrevious || n.purgeNext; }
 void append(Process& p, VmaNode& n) {
-  n.purgePrevious = p.purgeLast; n.purgeNext = nullptr;
-  if (p.purgeLast) { p.purgeLast->purgeNext = &n; } else { p.purgeFirst = &n; }
-  p.purgeLast = &n; ++p.purgeCount;
+  n.purgePrevious = p.space.purgeLast; n.purgeNext = nullptr;
+  if (p.space.purgeLast) { p.space.purgeLast->purgeNext = &n; } else { p.space.purgeFirst = &n; }
+  p.space.purgeLast = &n; ++p.space.purgeCount;
 }
 struct Key {
   u32 pid, base, end, pages;
@@ -43,13 +43,13 @@ VmaNode* lookup(Process& p, u32 base) {
   // has height below 32. Reserve that bound, charge only the actual visits.
   if (!maintenanceBudget.available(32)) { lookupDeferred = true; return nullptr; }
   u32 visits = 0;
-  auto* n = mm::vma_find_exact(p.vma_root, base, &visits);
+  auto* n = mm::vma_find_exact(p.space.vma_root, base, &visits);
   if (visits > 32 || !maintenanceBudget.take(Work::Vma, visits)) { panic("VMA lookup budget bound", visits, p.pid); }
   return n;
 }
 VmaNode* resolve(const Key& key, Process*& p) {
   p = findProcess(key.pid);
-  if (!p || p->state != 1 || accessClosed(*p) || !p->pd || p->reclaim_priority != key.priority) { return nullptr; }
+  if (!p || p->state != 1 || accessClosed(*p) || !p->space.pd || p->reclaim_priority != key.priority) { return nullptr; }
   auto* n = lookup(*p, key.base / PAGE_SIZE);
   return n && canPurge(*n) && n->identity == key.identity && n->revision == key.revision &&
     (n->startPage + n->pageCount) * PAGE_SIZE == key.end ? n : nullptr;
@@ -67,7 +67,7 @@ void advance(Scan& s, Process* p, VmaNode* n) {
 bool validateSample(ReclaimScope scope, const Key& key, Sample& sample, u32& pages) {
   Process* p = findProcess(key.pid);
   if (!p || !maintenanceBudget.take(Work::Table)) { return false; }
-  const auto info = paging_user_table_info(p->pd, sample.address);
+  const auto info = paging_user_table_info(p->space.pd, sample.address);
   const bool table = sample.inside && sample.inside == info.present;
   if (scope == ReclaimScope::Low && table != sample.table) { pages = table ? pages + 1 : pages - 1; }
   sample.table = table;
@@ -79,11 +79,11 @@ bool canPurge(const mm::VmaNode& n) {
 }
 void forgetReclaim(Process& p, mm::VmaNode& n) {
   if (!linked(p, n)) { return; }
-  if (n.purgePrevious) { n.purgePrevious->purgeNext = n.purgeNext; } else { p.purgeFirst = n.purgeNext; }
-  if (n.purgeNext) { n.purgeNext->purgePrevious = n.purgePrevious; } else { p.purgeLast = n.purgePrevious; }
+  if (n.purgePrevious) { n.purgePrevious->purgeNext = n.purgeNext; } else { p.space.purgeFirst = n.purgeNext; }
+  if (n.purgeNext) { n.purgeNext->purgePrevious = n.purgePrevious; } else { p.space.purgeLast = n.purgePrevious; }
   n.purgePrevious = n.purgeNext = nullptr;
-  if (!p.purgeCount) { panic("Purge index underflow", p.pid, n.startPage); }
-  --p.purgeCount; indexOwner(p);
+  if (!p.space.purgeCount) { panic("Purge index underflow", p.pid, n.startPage); }
+  --p.space.purgeCount; indexOwner(p);
 }
 void refreshReclaim(Process& p, mm::VmaNode& n) {
   // Revoking a locked candidate is an invalidation even if a scanner has not
@@ -165,18 +165,18 @@ ReclaimProgress selectPurge(ReclaimScope scope, Process*& owner, mm::VmaNode*& r
       if (!bits) { s.slot = (word + 1) * 32 < MaxProcesses ? (word + 1) * 32 : MaxProcesses; continue; }
       s.slot = word * 32 + (u32)__builtin_ctz(bits);
       auto& p = processes[s.slot];
-      s.pid = p.pid; s.remaining = p.purgeCount; s.nextBase = p.purgeFirst->startPage;
+      s.pid = p.pid; s.remaining = p.space.purgeCount; s.nextBase = p.space.purgeFirst->startPage;
       s.owner = true;
     }
     Process& p = processes[s.slot];
-    if (p.state != 1 || accessClosed(p) || p.pid != s.pid || !p.purgeCount || !s.remaining) {
+    if (p.state != 1 || accessClosed(p) || p.pid != s.pid || !p.space.purgeCount || !s.remaining) {
       ++s.slot; s.owner = false; s.candidate = {}; s.estimating = false; continue;
     }
     if (!s.estimating) {
       auto* n = lookup(p, s.nextBase);
       if (lookupDeferred) { break; }
-      if (!n || !canPurge(*n)) { n = p.purgeFirst; }
-      s.nextBase = n->purgeNext ? n->purgeNext->startPage : p.purgeFirst->startPage;
+      if (!n || !canPurge(*n)) { n = p.space.purgeFirst; }
+      s.nextBase = n->purgeNext ? n->purgeNext->startPage : p.space.purgeFirst->startPage;
       s.candidate = {p.pid, n->startPage * PAGE_SIZE, (n->startPage + n->pageCount) * PAGE_SIZE,
         scope == ReclaimScope::Global ? n->resident : 0, n->identity, n->revision, p.reclaim_priority};
       s.estimating = true; s.address = s.candidate.base; s.sampleCount = s.validate = s.tableEnd = 0;
@@ -202,12 +202,12 @@ ReclaimProgress selectPurge(ReclaimScope scope, Process*& owner, mm::VmaNode*& r
         if (!maintenanceBudget.take(Work::Table)) { break; }
         const u32 boundary = (pde_index(s.address) + 1) * TABLE_BYTES;
         s.tableEnd = boundary < s.candidate.end ? boundary : s.candidate.end;
-        if (!paging_user_table_info(p.pd, s.address).present) { s.address = s.tableEnd; s.tableEnd = 0; continue; }
+        if (!paging_user_table_info(p.space.pd, s.address).present) { s.address = s.tableEnd; s.tableEnd = 0; continue; }
         buffers[s.currentBuffer][s.sampleCount] = {s.address, 0, false};
       }
       if (!maintenanceBudget.available(2)) { break; }
       if (!maintenanceBudget.take(Work::Pte)) { break; }
-      const u32 entry = paging_user_entry(p.pd, s.address);
+      const u32 entry = paging_user_entry(p.space.pd, s.address);
       if (entry & PAGE_PRESENT) {
         ++buffers[s.currentBuffer][s.sampleCount].inside;
         const bool low = entry_address(entry) < direct_map_end;

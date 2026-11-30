@@ -437,7 +437,7 @@ u32 paging_user_flags(const u32* pd, u32 va) {
 
 // 统计一个进程当前有多少个有效的用户虚拟页映射
 void paging_user_protect(u32* pd, u32 base, u32 end, bool write) {
-  if (!pd || base < USER_DYNAMIC_BASE || end > USER_DYNAMIC_END || base >= end ||
+  if (!pd || base < USER_BASE || end > USER_END || base >= end ||
       !page_aligned(base | end)) { panic("Invalid protection range", base, end); }
   const bool active = paging_is_active(pd);
   for (u32 start = base, stop; start < end; start = stop) {

@@ -76,7 +76,7 @@ Thread* takeReady() {
   return t;
 }
 u32 readyCount() { sync::IrqGuard guard; return ready.size(); }
-bool accessClosed(const Process& p) { return p.life == ProcessLife::Cleaning || p.transaction.phase != TransactionPhase::None; }
+bool accessClosed(const Process& p) { return p.space.closed(); }
 void parkAccess(Thread& t) {
   sync::IrqGuard guard;
   unlink(t); dropTicket(t); t.state = ThreadState::READY;

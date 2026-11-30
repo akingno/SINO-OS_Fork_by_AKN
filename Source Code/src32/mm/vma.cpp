@@ -26,6 +26,22 @@ void replace_child(VmaNode*& root, VmaNode* node, VmaNode* replacement) {
   }
 }
 
+u32 maximum(u32 a, u32 b) { return a > b ? a : b; }
+void summarize(VmaNode* n) {
+  n->subtreeFirst = n->left ? n->left->subtreeFirst : n->startPage;
+  n->subtreeEnd = n->right ? n->right->subtreeEnd : n->startPage + n->pageCount;
+  n->mappedPages = n->pageCount;
+  n->maxGap = 0;
+  if (n->left) {
+    n->mappedPages += n->left->mappedPages;
+    n->maxGap = maximum(n->left->maxGap, n->startPage - n->left->subtreeEnd);
+  }
+  if (n->right) {
+    n->mappedPages += n->right->mappedPages;
+    n->maxGap = maximum(n->maxGap, maximum(n->right->maxGap, n->right->subtreeFirst - n->startPage - n->pageCount));
+  }
+}
+void summarize_up(VmaNode* n) { for (; n; n = n->parent) { summarize(n); } }
 // Balance is right height minus left height, including the transient +/-2.
 VmaNode* rotate_left(VmaNode*& root, VmaNode* node) {
   VmaNode* pivot = node->right;
@@ -38,6 +54,7 @@ VmaNode* rotate_left(VmaNode*& root, VmaNode* node) {
   node->parent = pivot;
   node->balance -= 1 + (pivot->balance > 0 ? pivot->balance : 0);
   pivot->balance += (node->balance < 0 ? node->balance : 0) - 1;
+  summarize(node); summarize(pivot);
   return pivot;
 }
 
@@ -52,6 +69,7 @@ VmaNode* rotate_right(VmaNode*& root, VmaNode* node) {
   node->parent = pivot;
   node->balance += 1 - (pivot->balance < 0 ? pivot->balance : 0);
   pivot->balance += 1 + (node->balance > 0 ? node->balance : 0);
+  summarize(node); summarize(pivot);
   return pivot;
 }
 
@@ -101,6 +119,9 @@ int checked_height(const VmaNode* node, const VmaNode* parent, u32 first, u32 en
   if (left < 0 || right < 0 || balance < -1 || balance > 1 || balance != node->balance) {
     return -1;
   }
+  VmaNode expected = *node; summarize(&expected);
+  if (node->subtreeFirst != expected.subtreeFirst || node->subtreeEnd != expected.subtreeEnd ||
+      node->maxGap != expected.maxGap || node->mappedPages != expected.mappedPages) { return -1; }
   return 1 + (left > right ? left : right);
 }
 
@@ -145,6 +166,35 @@ void check_intervals() {
   }
 }
 
+void check_gaps(VmaNode* root) {
+  constexpr u32 lengths[] = {1u, 7u, 97u, 530u}, counts[] = {1u, 2u, 4u, 9u}, alignments[] = {1u, 2u, 4u, 16u};
+  for (u32 begin = 99; begin < 620; begin += 47) {
+    for (u32 length : lengths) {
+      const u32 end = begin + length;
+      for (u32 count : counts) {
+        for (u32 alignment : alignments) {
+          u32 actual = 0, expected = 0; bool found = false;
+          for (u32 page = begin; page + count <= end; ++page) {
+            if (page & (alignment - 1)) { continue; }
+            bool empty = true;
+            for (u32 i = 0; i < count; ++i) { if (vma_find(root, page + i)) { empty = false; break; } }
+            if (empty) { expected = page; found = true; break; }
+          }
+          if (vma_find_gap(root, begin, end, count, actual, alignment) != found || (found && expected != actual)) {
+            panic("VMA augmented gap", begin, alignment);
+          }
+        }
+      }
+      u32 free = 0, largest = 0, run = 0;
+      for (u32 page = begin; page < end; ++page) {
+        if (vma_find(root, page)) { run = 0; }
+        else { ++free; ++run; if (run > largest) { largest = run; } }
+      }
+      const auto capacity = vma_capacity(root, begin, end);
+      if (capacity.freePages != free || capacity.largestPages != largest) { panic("VMA clipped capacity", begin, end); }
+    }
+  }
+}
 void check_mutations(bool shuffled) {
   constexpr u32 Count = 128;  // More nodes than one 32-byte slab page can hold.
   constexpr u32 First = 100;
@@ -163,6 +213,9 @@ void check_mutations(bool shuffled) {
       panic("VMA self-check insert", i, slot);
     }
   }
+  check_gaps(root);
+  u32 start = 0, visits = 0;
+  if (vma_find_gap(root, First, First + Count * 4, 2, start, 1, &visits) || visits > 2) { panic("VMA subtree gap pruning", visits, 0); }
   for (u32 i = 0; i < Count; ++i) {
     const u32 start = First + i * 4;
     if (vma_find_exact(root, start) != nodes[i] || vma_find(root, start) != nodes[i] ||
@@ -185,6 +238,7 @@ void check_mutations(bool shuffled) {
       }
     }
   }
+  check_gaps(root);
   if (vma_destroy(root) != Count / 2 || root || free_pages != before) {
     panic("VMA self-check teardown", free_pages, before);
   }
@@ -220,6 +274,7 @@ bool vma_insert(VmaNode*& root, VmaNode* node) {
   node->parent = parent;
   node->balance = 0;
   node->linked = true;
+  summarize_up(node);
   for (VmaNode* child = node; parent; child = parent, parent = parent->parent) {
     parent->balance += parent->left == child ? -1 : 1;
     if (!parent->balance) {
@@ -258,6 +313,7 @@ bool vma_remove(VmaNode*& root, VmaNode* node) {
     successor->left->parent = successor;
     successor->balance = node->balance;
   }
+  summarize_up(parent);
   node->left = node->right = node->parent = nullptr;
   node->balance = 0;
   node->linked = false;
@@ -336,30 +392,55 @@ const VmaNode* vma_next(const VmaNode* node) {
   return node ? next_node(node) : nullptr;
 }
 
-bool vma_find_gap(VmaNode* root, u32 beginPage, u32 endPage, u32 pageCount, u32& startPage) {
-  if (beginPage >= endPage || endPage > PageLimit || !pageCount || pageCount > endPage - beginPage) {
+namespace {
+bool fit_gap(u32 begin, u32 end, u32 pages, u32 alignment, u32& out) {
+  const u32 aligned = (begin + alignment - 1) & ~(alignment - 1);
+  if (aligned > end || pages > end - aligned) { return false; }
+  out = aligned; return true;
+}
+bool search_gap(const VmaNode* n, u32 begin, u32 end, u32 pages, u32 alignment,
+                u32& cursor, u32& out, u32* visits) {
+  if (!n) { return false; }
+  if (visits) { ++*visits; }
+  if (n->subtreeEnd <= begin || n->subtreeFirst >= end) { return false; }
+  if (n->subtreeFirst >= begin && n->subtreeEnd <= end && n->maxGap < pages) {
+    if (fit_gap(cursor, n->subtreeFirst, pages, alignment, out)) { return true; }
+    if (cursor < n->subtreeEnd) { cursor = n->subtreeEnd; }
     return false;
   }
-  VmaNode* node = vma_find(root, beginPage);
-  if (!node) {
-    node = vma_lower_bound(root, beginPage);
+  if (search_gap(n->left, begin, end, pages, alignment, cursor, out, visits)) { return true; }
+  if (n->startPage < end && n->startPage + n->pageCount > begin) {
+    if (n->startPage > cursor && fit_gap(cursor, n->startPage, pages, alignment, out)) { return true; }
+    if (cursor < n->startPage + n->pageCount) { cursor = n->startPage + n->pageCount; }
   }
-  u32 candidate = beginPage;
-  for (; node && node->startPage < endPage; node = vma_next(node)) {
-    if (node->startPage > candidate && pageCount <= node->startPage - candidate) {
-      startPage = candidate;
-      return true;
-    }
-    candidate = node->startPage + node->pageCount;
-    if (candidate >= endPage) {
-      return false;
-    }
-  }
-  if (pageCount > endPage - candidate) {
-    return false;
-  }
-  startPage = candidate;
-  return true;
+  return search_gap(n->right, begin, end, pages, alignment, cursor, out, visits);
+}
+struct Summary { u32 first, end, gap, used; };
+Summary combine(Summary a, Summary b) {
+  if (!a.used) { return b; } if (!b.used) { return a; }
+  return {a.first, b.end, maximum(maximum(a.gap, b.gap), b.first - a.end), a.used + b.used};
+}
+Summary clipped(const VmaNode* n, u32 begin, u32 end) {
+  if (!n || n->subtreeEnd <= begin || n->subtreeFirst >= end) { return {}; }
+  if (n->subtreeFirst >= begin && n->subtreeEnd <= end) { return {n->subtreeFirst, n->subtreeEnd, n->maxGap, n->mappedPages}; }
+  auto result = clipped(n->left, begin, end);
+  const u32 first = maximum(n->startPage, begin), stop = n->startPage + n->pageCount < end ? n->startPage + n->pageCount : end;
+  if (first < stop) { result = combine(result, {first, stop, 0, stop - first}); }
+  return combine(result, clipped(n->right, begin, end));
+}
+}
+bool vma_find_gap(VmaNode* root, u32 beginPage, u32 endPage, u32 pageCount, u32& startPage,
+                  u32 alignment, u32* visits) {
+  if (beginPage >= endPage || endPage > PageLimit || !pageCount || pageCount > endPage - beginPage ||
+      !alignment || alignment > PageLimit || (alignment & (alignment - 1))) { return false; }
+  u32 cursor = beginPage;
+  return search_gap(root, beginPage, endPage, pageCount, alignment, cursor, startPage, visits) ||
+    fit_gap(cursor, endPage, pageCount, alignment, startPage);
+}
+VmaCapacity vma_capacity(const VmaNode* root, u32 begin, u32 end) {
+  if (begin >= end || end > PageLimit) { return {}; }
+  const auto summary = clipped(root, begin, end);
+  return {end - begin - summary.used, summary.used ? maximum(summary.gap, maximum(summary.first - begin, end - summary.end)) : end - begin};
 }
 
 u32 vma_destroy(VmaNode*& root) {

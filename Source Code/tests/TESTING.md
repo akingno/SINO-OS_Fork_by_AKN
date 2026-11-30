@@ -113,3 +113,5 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 临时测试放在 `tests/development/<模块>/<功能>/`，先在 [INDEX.md](development/INDEX.md) 登记模块、命令、用例数和启用条件；AI 仅查看当前功能对应条目。只有当前功能开发或明确的缺陷调查才执行，不自动加入稳定注册表。阶段/功能完成时必须逐项决定：提升为稳定契约、合并重复、迁入压力专项或删除临时验证，并清理登记。具体规则见 [README.md](development/README.md)。
 
 B2 统一清理及访问门禁选 `test-cleanup.js <ShellBridge 构建目录>`，3 项（先 `--list`）：密集和稀疏 PTE、暂存文件及管道资源归还后才发布完成；门禁内通知/绝对超时不传输用户缓冲区；准备取消与提交中退出接管。只读 QMP 核对门禁内输出字节，普通命令触发压力、输入和取消；另一地址空间持续派发。当前组合 process 8、completion-waits 8、files 2、network 1、images 7、vma 2、PID 8、reclaim 5、purgeable 5、cleanup 3、普通启动 1，共 50 项；覆盖实际修改的析构调用链，不自动追加其他全部等待专项。
+
+C1 地址空间所有权、增强空洞搜索和统一页准备：anonymous 7、images 7、vma 2、heap 7、e2 6、reclaim 5、memory-waits 12、cleanup 3、普通启动 1，共 50 项。先逐模式 --list 及专项 --list 预览，共用同一次 ShellBridge。匿名整窗用例耗尽首选区后经正常 AnonMap 回退，验证低地址触页、跨页 uaccess、改权、部分/整份解除、丢弃重建及全部 worker 槽的重建。heap 保留真实无足够连续洞时的 realloc 失败核对，同时验证高区耗尽可回退；e2 覆盖跨权限与等待输出重验，故本步未追加完整 e1。VMA 启动自检核对增强摘要和对齐搜索，并由普通启动/现有镜像用例断言；边界宿主适配器已同步使用实际 AddressSpace 并独立编译，未将其 10 项执行计入本步。

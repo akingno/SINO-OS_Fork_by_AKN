@@ -8,6 +8,7 @@
 #include "wait.h"
 #include "../terminal.h"
 #include "../mm/maintenance.h"
+#include "../mm/address_space.h"
 
 namespace mm { struct VmaNode; }
 
@@ -31,22 +32,19 @@ static_assert(__builtin_offsetof(Frame, cs) == 44, "interrupt_common CS offset")
 
 enum class ThreadState : int { UNUSED, READY, RUNNING, SLEEPING, BLOCKED, EXITED };
 struct Process;
-enum class UserPageStatus : u8 {
-  Ok, Invalid, DataNoMemory, TableNoMemory, AddressLimit, QuotaLimit, MetadataNoMemory, Admission
-};
+using UserPageStatus = mm::UserPageStatus;
 enum class MemoryKind : u8 { None, Fault, Syscall, Wait };
 // Only Low/Data have recovery queues. Non-page failures never enter reclaim.
 enum class MemoryDomain : u8 { Low, Data, Address, Quota, Metadata, Admission };
-struct MemoryRequest {
+struct MemoryRequest : mm::PageReservation {
   MemoryKind kind;
   MemoryDomain domain;
   UserPageStatus failure;
   bool write, failed, recovering, recheck;
   u32 page, pid;
-  u32* pd;
+  mm::AddressSpace* space;
+  u64 lifetime;
   u32 attempts, work, lowEpoch, highEpoch;
-  phys_t data;
-  u32* table;
   bool active() const { return kind != MemoryKind::None; }
 };
 
@@ -109,7 +107,7 @@ enum class ReclaimClass : i16 {
 };
 enum class ProcessLife : u8 { Empty, Building, Live, Cleaning };
 enum class CleanupPhase : u8 { None, Group, Threads, Handles, Interactive, Vmas, Paging, Stack, Leases, Objects, Publish, Final };
-enum class TransactionPhase : u8 { None, Prepare, Commit, Complete };
+using TransactionPhase = mm::TransactionPhase;
 struct DeferredReservation { phys_t data; u32* table; };
 struct CleanupCursor {
   CleanupPhase phase;
@@ -122,24 +120,15 @@ struct CleanupCursor {
   u32 lowBefore, highBefore, freeBefore;
   u32 releasedLow, releasedHigh;
 };
-struct AddressTransaction {
-  TransactionPhase phase;
-  u32 base, end, validate, expected, seen;
-  u64 identity, revision;
-  PagingReleaseCursor pages;
-  u32 lowBefore, highBefore;
-  u32 releasedLow, releasedHigh;
-};
 struct Process {
   terminal::ControlIdentity consoleCompletion;
   u32 pid, state, caps;
   ProcessLife life;
   CleanupCursor cleanup;
-  AddressTransaction transaction;
+  mm::AddressSpace space;
   IntrusiveQueue<Thread> gated;
   u32 group_id;
   int code;
-  u32* pd;
   KernelStack kernelStack;
   Thread thread[MaxThreads];
   Handle handles[HANDLES];
@@ -151,20 +140,11 @@ struct Process {
   u32 directory;
   u32 boot_directory;
   u32 desktop_owner;
-  u32 pages_used;
-  u32 lowUserPages;
-  u32 lowAnonPages;
-  mm::VmaNode* purgeFirst;
-  mm::VmaNode* purgeLast;
-  u32 purgeCount;
-  mm::VmaNode* vma_root;
   i16 reclaim_priority;
-  u16 anonFragments;
   bool reclaimPeer;
 #ifdef SINO_SHELL_BRIDGE
   bool poolProbeProtected;
 #endif
-  u32 anonIds[ANON_MAX_REGIONS / AnonIdWordBits];
   QueueLink<Process> reapLink;
   TimerNode timer;
   QueueLink<Process>& queueLink() { return reapLink; }
@@ -262,7 +242,7 @@ int list(ProcessInfo * a0, u32 a1);
 int alive(u32 a0);
 int kill(u32 a0, i32 a1);
 int interrupt(Frame * a0);
-UserPageStatus anonPage(u32* pd, u32 page, int populate, bool write);
+UserPageStatus resolveUserPage(Process& process, u32 page, bool write, bool populate = true);
 void tests();
 }
 #endif

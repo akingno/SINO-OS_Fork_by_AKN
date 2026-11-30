@@ -221,7 +221,10 @@ only `FEATURE_ANON_MEMORY` allocate and zero the entire mapping up front.
 
 - `SYS_ANON_MAP` (`0x14e`) takes the requested byte count in EBX. The kernel
   rounds up to 4096 bytes and chooses a page-aligned base in
-  `[0x80030000, 0xFF800000)`. EAX contains that nonzero base on success. EAX
+  `[0x80030000, 0xFF800000)` first, then in `[0x40000000, 0x80000000)`
+  while avoiding the loaded image. `[0x80000000, 0x80030000)` stays reserved
+  for arguments and all potential thread stacks even when slots are unused.
+  EAX contains that nonzero base on success. EAX
   values `0xffffffe0` through `0xffffffff` encode errors `-32` through `-1`.
   A successful address may use bit 31. Keep user space below the reserved
   encodings when changing the address layout.
@@ -231,9 +234,9 @@ only `FEATURE_ANON_MEMORY` allocate and zero the entire mapping up front.
 - Both calls require ECX and EDX to be zero. Invalid inputs, including zero
   map size, rounding overflow, and unknown or interior unmap addresses, return
   `S_INVALID`. Each process can hold up to 128 live allocations, 512 anonymous
-  fragments including allocation heads. The anonymous window holds up to
-  2,138,898,432 bytes of reservations. A request must fit in one available
-  gap. Slot, address-space or VMA metadata exhaustion returns `S_LIMIT`.
+  fragments including allocation heads. The single-request upper bound remains
+  2,138,898,432 bytes. This is independent of total free virtual space and
+  physical residency. A request must fit in one allowed contiguous gap. Slot, address-space or VMA metadata exhaustion returns `S_LIMIT`.
 
 SDK `AnonMap` returns raw `u32` bits. `AnonMapStatus` returns `S_OK` for a
 successful result or the decoded error, including reserved encodings. When it
@@ -356,8 +359,10 @@ SNX v2 uses the magic `0x31584e53`, a 32-byte header and link base
 
 The loader places the read-only argument and executable strings at
 `0x80000000` and the main stack top at `0x80010000`. Worker stacks and their
-adjacent guards use first-fit in `[0x80010000, 0x80030000)`. The anonymous window
-begins after the stacks and ends at the shared supervisor KMAP PDE. The repository linker script emits
+adjacent guards use first-fit in `[0x80010000, 0x80030000)`. Anonymous allocation
+prefers the region after the stacks through the supervisor KMAP boundary, and
+falls back below the fixed argument address. The entire argument/stack window
+stays reserved independently of which thread stacks currently exist. The repository linker script emits
 version 2 for each application and probe.
 
 The kernel publishes E820 RAM above 64 MiB after switching to its formal

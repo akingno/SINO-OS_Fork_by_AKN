@@ -1,5 +1,6 @@
 /* Stage D regression client for the text gate and cold-boot byte checks. */
 #include "sdk.h"
+#include "thread_probe.h"
 static_assert(SYS_DIR_GRANT == 0x13b && SYS_FILE_COMMIT == 0x146, "Stage D wire IDs");
 static_assert(sizeof(RunSpec) == 48 && sizeof(RunSpecV2) == 64, "launch versions");
 static_assert(sizeof(FileStat) == 32 && sizeof(CommitInfo) == 32, "file query ABI");
@@ -151,9 +152,80 @@ static int anon_mapping_test(void) {
   return 0;
 }
 
+static volatile bool fallbackWorkersRelease;
+static int fallback_worker(void* argument) {
+  auto* sample = static_cast<threadprobe::StackSample*>(argument);
+  require(sample->top() > USER_MAIN_STACK_TOP && sample->top() <= USER_STACK_END, "reserved worker stack layout");
+  StartInfo info;
+  require(QueryStartInfo(&info) == S_OK, "worker uaccess after fallback");
+  while (!fallbackWorkersRelease) { Yield(1); }
+  return 0;
+}
+static void fallback_space_test() {
+  constexpr u32 Page = 4096;
+  const u32 low = AnonMap(8 * Page);
+  require(AnonMapStatus(low) == S_OK && low >= USER_BASE && low + 8 * Page <= USER_ARGUMENTS,
+          "first-fit falls back below reserved argument and stack window");
+  auto* bytes = (volatile u8*)low;
+  require(bytes[0] == 0 && bytes[7 * Page] == 0, "fallback CPU first touch");
+  bytes[0] = 0x42; bytes[7 * Page] = 0x75;
+  auto* result = (StartInfo*)(low + Page - 8);
+  require(QueryStartInfo(result) == S_OK && result->policy == PROCESS_STRICT, "fallback cross-page syscall preparation");
+  require(sino::mprotect((void*)low, 2 * Page, MemoryProtection::Read) == S_OK &&
+          QueryStartInfo(result) == S_INVALID &&
+          sino::mprotect((void*)low, 2 * Page, MemoryProtection::ReadWrite) == S_OK,
+          "fallback range protection and restoration");
+  require(AnonUnmapRange((void*)(low + 2 * Page), 2 * Page) == S_OK, "fallback partial unmap");
+  const u32 hole = AnonMap(2 * Page);
+  require(hole == low + 2 * Page && *(volatile u8*)hole == 0, "fallback reuses a split hole");
+  require(AnonUnmap((void*)low) == S_OK && QueryStartInfo((StartInfo*)hole) == S_OK &&
+          AnonUnmap((void*)hole) == S_OK, "whole allocation unmap preserves independent hole owner");
+  const u32 cache = AnonMap(8 * Page);
+  require(cache == low, "fallback range is available again");
+  *(volatile u8*)cache = 0x91;
+  require(AnonSetPurgeable((void*)cache, true) == S_OK, "fallback cache participates in reclaim");
+  Log("ANON FALLBACK CACHE READY\n");
+  while (AnonQuery((void*)cache) != S_CHANGED) { Yield(1); }
+  require(AnonLock((void*)cache) == S_OK && *(volatile u8*)cache == 0, "fallback purge and zero rebuild");
+  Log("ANON FALLBACK PURGED\n");
+  for (;;) {
+    const u32 poll = AnonMap(Page);
+    if (AnonMapStatus(poll) == S_NOMEM) { Yield(1); continue; }
+    require(AnonMapStatus(poll) == S_OK && poll < USER_ARGUMENTS && AnonUnmap((void*)poll) == S_OK,
+            "pressure reset leaves stack reserve unavailable");
+    break;
+  }
+  require(AnonUnlock((void*)cache) == S_OK && AnonUnmap((void*)cache) == S_OK, "release rebuilt fallback cache");
+  u32 originalTops[3]{};
+  for (u32 round = 0; round < 2; ++round) {
+    fallbackWorkersRelease = false;
+    threadprobe::StackSample samples[3]{}; int tids[3]{};
+    for (u32 i = 0; i < 3; ++i) {
+      tids[i] = threadprobe::createCaptured(fallback_worker, samples[i]);
+      require(tids[i] > 0, "create all workers after exhausting preferred region");
+    }
+    for (u32 i = 0; i < 3; ++i) {
+      while (!samples[i].esp) { Yield(1); }
+      if (!round) { originalTops[i] = samples[i].top(); }
+      require(originalTops[i] == samples[i].top(), "worker slots keep identical ABI addresses after exit");
+    }
+    fallbackWorkersRelease = true;
+    for (u32 i = 0; i < 3; ++i) {
+      ThreadResult result;
+      require(sino::thread::join(tids[i], &result, 200) == S_OK && result.code == 0 &&
+              QueryStartInfo((StartInfo*)(originalTops[i] - 16)) == S_INVALID,
+              "joined worker returns its stack mapping");
+    }
+    const u32 next = AnonMap(Page);
+    require(next == low && AnonUnmap((void*)next) == S_OK, "unused and released worker slots remain reserved from anonymous search");
+  }
+  Log("ANON FALLBACK PASS\n");
+}
 static int anon_window_test() {
   const u32 base = AnonMap(ANON_MAX_BYTES);
-  require(base == USER_DYNAMIC_BASE && AnonMapStatus(AnonMap(1)) == S_LIMIT &&
+  const u32 fallback = AnonMap(1);
+  require(base == USER_DYNAMIC_BASE && AnonMapStatus(fallback) == S_OK && fallback < USER_ARGUMENTS &&
+          AnonUnmap((void*)fallback) == S_OK &&
           AnonMapStatus(AnonMap(ANON_MAX_BYTES + 1)) == S_LIMIT, "full window and one-byte excess");
   require(AnonUnmap((void*)(base + 1)) == S_INVALID &&
           AnonUnmap((void*)USER_ARGUMENTS) == S_INVALID &&
@@ -174,6 +246,7 @@ static int anon_window_test() {
 
   Log("ANON WINDOW RESIDENT\n");
   Yield(50);
+  fallback_space_test();
   const u32 start = (u32)api(SYS_TICKS, 0, 0, 0);
   const int releaseStatus = AnonUnmap((void*)base);
   const u32 ticks = (u32)api(SYS_TICKS, 0, 0, 0) - start;

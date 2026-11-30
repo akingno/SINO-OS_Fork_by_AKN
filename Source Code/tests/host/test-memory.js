@@ -210,7 +210,7 @@ async function imageContracts(source) {
 }
 
 async function anonymousContracts(source) {
-    await boot(source, 'anonymous', vm.memoryMiB, async ({check, probe, command, free, baseline, report}) => {
+    await boot(source, 'anonymous', vm.memoryMiB, async ({check, probe, command, free, baseline, report, until}) => {
         await check('memory.anonymous.strict-feature-discovery', ['strict feature discovery', 'zero, overflow and reserved map arguments',
             'rounded aligned independent regions', 'zero-filled pages and independent writes',
             'malformed and interior unmap leave data intact', 'released address and double-unmap rejected',
@@ -223,9 +223,15 @@ async function anonymousContracts(source) {
             await probe('run -s /boot/fstest.snx anon-d-quota', /ANON WINDOW RESIDENT/, 0, async ({pid, log}) => {
                 assert.match(await command('ps'), new RegExp('^' + pid + '\\s+1\\s+4\\s+', 'm'));
                 observedLog = log;
+                await until(() => log().includes("ANON FALLBACK CACHE READY"));
+                const before = free(await command("mem"));
+                try {
+                    assert.equal(await command(`mmtest-watermark 0 ${before + 1}`), "1\n");
+                    await until(() => log().includes("ANON FALLBACK PURGED"));
+                } finally { await command("mmtest-watermark reset"); }
             });
             const output = observedLog();
-            assert.match(output, /ANON D QUOTA PASS/);
+            assert.match(output, /ANON FALLBACK PASS[\s\S]*ANON D QUOTA PASS/);
             const ticks = output.match(/ANON WINDOW UNMAP TICKS (\d+)/);
             assert(ticks, 'sparse unmap timing');
             report.sparseUnmap = {ticks: Number(ticks[1]), tickHz: 100, residentPages: 4};

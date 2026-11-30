@@ -50,7 +50,8 @@ bool park(Frame* frame, MemoryKind kind, bool fromUser) {
   if (!request.active()) {
     request.kind = kind;
     request.pid = current->pid;
-    request.pd = current->pd;
+    request.space = &current->space;
+    request.lifetime = current->space.identity;
   }
   releaseReservation(request);
   request.domain = status == UserPageStatus::TableNoMemory ? MemoryDomain::Low : MemoryDomain::Data;
@@ -89,24 +90,24 @@ void wake(Thread& thread, UserPageStatus failure = UserPageStatus::Ok) {
   enqueueReady(thread);
 }
 
-bool validPage(const Thread& thread, u32* visits = nullptr) {
+bool validPage(const Thread& thread, u32* visits = nullptr, mm::PageResolution* result = nullptr) {
   const auto& r = thread.memory;
   const auto& p = *thread.process;
-  if (p.pid != r.pid || p.pd != r.pd || p.state != 1) { return false; }
-  const u32 page = r.page / PAGE_SIZE;
-  const auto* vma = mm::vma_at_or_after(p.vma_root, page, visits);
-  return vma && vma->startPage <= page && vma->type == mm::VmaType::Anonymous &&
-    vma->hasFlag(mm::VmaNode::Flag::Read) && (!r.write || vma->hasFlag(mm::VmaNode::Flag::Write));
+  if (p.pid != r.pid || &p.space != r.space || p.space.identity != r.lifetime || p.state != 1) { return false; }
+  const auto resolution = p.space.inspect(r.page, r.write, visits);
+  if (result) { *result = resolution; }
+  return resolution.region && resolution.region->type == mm::VmaType::Anonymous &&
+    (resolution.action == mm::PageAction::Ready || resolution.action == mm::PageAction::ZeroAnonymous);
 }
 
 bool reserve(MemoryRequest& r) {
-  const u32 cost = (!(r.pd[pde_index(r.page)] & PAGE_PRESENT) && !r.table ? 16 : 0) + (!r.data ? 16 : 0);
+  const u32 cost = (!(r.space->pd[pde_index(r.page)] & PAGE_PRESENT) && !r.table ? 16 : 0) + (!r.data ? 16 : 0);
   if (!maintenanceBudget.available(cost)) { return false; }
   // Reserve the low-only resource first. A data page must never consume the
   // single remaining low page that this request needs for its page table.
-  if (!(r.pd[pde_index(r.page)] & PAGE_PRESENT) && !r.table) {
+  if (!(r.space->pd[pde_index(r.page)] & PAGE_PRESENT) && !r.table) {
     maintenanceBudget.take(mm::MaintenanceWork::Reserve);
-    r.table = paging_user_reserve_table(r.pd);
+    r.table = paging_user_reserve_table(r.space->pd);
     if (!r.table) { r.domain = MemoryDomain::Low; r.failure = UserPageStatus::TableNoMemory; return false; }
   }
   if (!r.data) { maintenanceBudget.take(mm::MaintenanceWork::Reserve); r.data = page_alloc(); }
@@ -196,13 +197,11 @@ void serviceMemory() {
     maintenanceBudget.take(mm::MaintenanceWork::Pte);
     auto& r = thread->memory;
     u32 visits = 0;
-    const bool valid = validPage(*thread, &visits);
+    mm::PageResolution resolution{};
+    const bool valid = validPage(*thread, &visits, &resolution);
     if (visits > 32 || !maintenanceBudget.take(mm::MaintenanceWork::Vma, visits)) { panic("Memory lookup budget", visits, r.pid); }
     if (!valid) { releaseReservation(r); wake(*thread, UserPageStatus::Invalid); continue; }
-    const u32 flags = paging_user_flags(r.pd, r.page);
-    const u32 needed = PAGE_PRESENT | PAGE_USER | (r.write ? PAGE_WRITE : 0);
-    if ((flags & needed) == needed) { releaseReservation(r); wake(*thread); continue; }
-    if (flags & PAGE_PRESENT) { releaseReservation(r); wake(*thread, UserPageStatus::Invalid); continue; }
+    if (resolution.action == mm::PageAction::Ready) { releaseReservation(r); wake(*thread); continue; }
     if (r.failed || ++r.work > RecoveryWorkLimit) {
       releaseReservation(r); wake(*thread, r.failure); continue;
     }
@@ -262,9 +261,7 @@ bool resumeMemory(Thread& thread) {
   if (fault) {
     const u32 page = r.page;
     const bool write = r.write;
-    const u32 needed = PAGE_PRESENT | PAGE_USER | (write ? PAGE_WRITE : 0);
-    auto status = UserPageStatus::Ok;
-    if ((paging_user_flags(current->pd, page) & needed) != needed) { status = anonPage(current->pd, page, 1, write); }
+    const auto status = resolveUserPage(*current, page, write);
     if (status == UserPageStatus::Ok) { cancelMemory(thread); return true; }
     if (parkMemoryFault(&thread.saved.frame, page, write, status, false)) { return false; }
     r.failed = true; r.failure = status;

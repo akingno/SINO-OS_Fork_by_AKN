@@ -274,8 +274,11 @@ int unmapRangeTest(const char* mode) {
             "disjoint free ranges cannot satisfy a larger contiguous allocation");
     const u32 tail = AnonMap(tailCapacity);
     const u32 middle = AnonMap(2 * PageBytes);
-    require(tail == (u32)addr(6) && middle == (u32)addr(2) && AnonMapStatus(AnonMap(PageBytes)) == S_LIMIT,
+    require(tail == (u32)addr(6) && middle == (u32)addr(2),
             "new reservations fill the tail and middle hole exactly");
+    const u32 fallback = AnonMap(PageBytes);
+    require(AnonMapStatus(fallback) == S_OK && fallback < USER_ARGUMENTS && AnonUnmap((void*)fallback) == S_OK,
+            "filled preferred region falls back without joining disjoint holes");
     require(AnonUnmap((void*)tail) == S_OK && AnonUnmap((void*)middle) == S_OK, "release both independent allocations");
     require(AnonUnmap(addr(0)) == S_OK && reserve(8) == page, "cleanup shrink");
   } else if (streq(mode, "e2-cross")) {
