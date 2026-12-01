@@ -21,7 +21,7 @@ read rights.
 
 ## Command contracts
 
-| Command | First-version behavior |
+| Command | Behavior |
 | --- | --- |
 | `ls [-a\|-l\|-la\|-al] [path]` | List a directory, hide dot names unless -a; -l prints kind, byte length and name |
 | `stat path` | Print kind, byte length and current boot-local revision of a file or directory |
@@ -30,7 +30,7 @@ read rights.
 
 ls appends `/` to directory names and follows VFS enumeration order; it does not
 sort or synthesize `.`/`..` entries. Enumeration uses batches of eight entries
-and the D version/cursor contract. Changes between batches report S_CHANGED;
+and the directory version/cursor contract. Changes between batches report S_CHANGED;
 already displayed rows are not rolled back. Unsupported options and wrong
 argument counts return code2, ordinary file errors code1, normal finish or
 pager quit/EOF code0. The Shell retains these through `status`.
@@ -60,9 +60,9 @@ but the tool does not continue by splicing in new-version chunks. EOF before
 the original expected length also fails. Output uses partial-write/backpressure
 helpers; errors are not silently treated as successful truncation.
 
-The maximum file remains 64KiB. Interactive output is not the C 4KiB finite
-capture backend. These tools require atomic interactive terminal startup and do
-use the host `run.ps1` protocol. See [workspace writes](workspace-shell.md)
+The maximum file remains 64KiB. Interactive output uses terminal backpressure
+rather than the 4 KiB finite capture backend. These tools use the session broker;
+the host `run.ps1` entry does not bind an interactive terminal. See [workspace writes](workspace-shell.md)
 for file modification commands.
 
 ## Tests

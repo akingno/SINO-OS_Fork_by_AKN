@@ -55,7 +55,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 构建带命令通道的专用 ISO，在私有无窗口 VM 中运行自测。参数：
 
 - `-Command 'echo hello'`：执行单条命令
-- `-SelfTest -Suite commands -Full`：112 项命令与语法检查
+- `-SelfTest -Suite commands -Full`：103 项命令与语法检查
 - `-ExpectedExitCode 1`：断言预期失败
 - `-TimeoutSeconds 5`：单命令超时
 
@@ -69,7 +69,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\regression.ps1 -Suite core -Full
 ```
 
-`core` 由 23 个功能组、258 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
+`core` 由 23 个功能组、249 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
 
 独立验证持久化：
 
@@ -79,11 +79,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 
 共 4 项：通过无界面探针和命令通道提交二进制、文本数据，宿主核对 CRC 有效快照中的精确字节，再用同一 ISO 和私有盘副本冷启动读取。
 
-两种选择都会构建带 ShellBridge 的新 ISO，保存同次构建的符号。报告位于 `Build Output/dev/runs/regression-.../regression-report.json`；查看摘要不重跑：
+两种选择都会构建带 ShellBridge 的新 ISO，保存同次构建的符号。报告位于 `Build Output/dev/runs/regression-.../regression-report.json`。
+
+## 读取结果
+
+统一回归查看摘要，不重跑：
 
 ```powershell
 .\test-summary.ps1 -RunDirectory 'Build Output/dev/runs/<本轮编号>'
 ```
+
+独立专项显式指定本次报告文件，不在构建目录中自动猜测“最新报告”：
+
+```powershell
+.\test-summary.ps1 -ReportFile 'Build Output/dev/runs/<构建编号>/memory-anonymous-report.json'
+.\test-summary.ps1 -ReportFile 'Build Output/dev/runs/<构建编号>/<专项目录>/shell-report.json'
+```
+
+成功只读取摘要；失败只查看列出的失败用例和对应日志片段。脚本不展开通过项的输出；最多展示三条失败用例详情，每条文本截断到 360 字符。不存在、损坏、空列表、重复 ID 或未完成/失败状态均返回非零。统一回归模式同时检查注册表选择、用例身份和报告中的构建标识；独立模式只核对已保存的状态与数量，不替代专项的计划或构建身份验证。两种模式都不重新验证当前源码/ISO；旧报告不能用作当前改动的验收证据。
 
 ## 独立功能套件与组合
 
@@ -102,7 +115,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 - `tests/support/regression-suites.js`、`regression-catalog.js`：组合关系、业务入口、显式冷启动种子。
 - `tests/host/test-core.js`、`tests/support/regression-vm.js`：调度、私有 VM 生命周期、构建身份及结果检查。
 
-报告按独立业务组展示；格式版本为 4，包含计划总数和实际执行的固定用例 ID。`test-report-summary.js --group contracts|selections|io` 分别验证 18/4/4 项报告契约，默认全部 26 项。
+报告按独立业务组展示；格式版本为 4，包含计划总数和实际执行的固定用例 ID。`test-report-summary.js --group contracts|selections|io` 分别验证 18/4/12 项报告契约，默认全部 34 项；日常按修改范围选组。
 
 ## 用例计划、数量限制与压力测试
 
@@ -111,7 +124,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\regression.ps1 -Suite stress
 ```
 
-`-List` 只显示去重后的组、固定 ID 和用例数。默认总计最多 50 项、单组最多 20 项；超过时在构建前拒绝。用户显式手动全量运行可用 `-Full`，开发步骤自动验收仍遵守约定上限。`core`、50 项基础设施、25 项 Shell 通道和 112 项 Shell 命令都需要这个显式全量参数。普通单命令 `test.ps1 -Command ...` 不受整套自测影响；`test.ps1 -SelfTest` 同样先检查数量。
+`-List` 只显示去重后的组、固定 ID 和用例数。默认总计最多 50 项、单组最多 20 项；超过时在构建前拒绝。用户显式手动全量运行可用 `-Full`，开发步骤自动验收仍遵守约定上限。`core`、47 项基础设施、25 项 Shell 通道和 103 项 Shell 命令都需要这个显式全量参数。普通单命令 `test.ps1 -Command ...` 不受整套自测影响；`test.ps1 -SelfTest` 同样先检查数量。
 
 `stress` 有 9 项，包括一次基线准备和八次恢复。默认场景为 4 GiB 单核。OOM 检查使用测试镜像中的定向失败注入。
 
@@ -143,18 +156,9 @@ node 'Source Code/tests/host/test-src32-refactor.js'
 
 ## 内存与阻塞等待专项
 
-对显式指定的同次 ShellBridge 构建运行，均使用私有盘：
+独立系统专项的完整分类、命令、数量见 [测试目录](test-catalog.md#独立系统专项qemu)，选测条件见 [模块指南](../tests/TESTING.md)。它们使用显式指定的同次 ShellBridge 构建和私有盘，按提示记录本次报告路径。
 
-| 入口（位于 tests/host/） | 范围 | 用例数 |
-| --- | --- | --- |
-| `test-memory.js images <构建目录>` | 4 GiB 和 2 GiB 的 E820 与高页、SNX v2 启动与参数、定向 OOM、线程栈复用 | 7 |
-| `test-memory.js anonymous <构建目录>` | 匿名映射、配额、I/O、定向 OOM/故障与注入隔离 | 7 |
-| `test-pipe-waits.js <构建目录>` | 管道阻塞与回收 | 10 |
-| `test-completion-waits.js <构建目录>` | 完成记录阻塞等待 | 8 |
-| `test-terminal-waits.js <构建目录>` | 终端阻塞读取 | 11 |
-| `test-shell-waits.js <构建目录>` | SDK 与 Shell 等待集成 | 5 |
-
-Shell 等待测试需要同次构建目录内的 `kernel-normal.exe`。没有匹配构建时先运行 `regression.ps1 -BuildOnly`，准备 ShellBridge ISO 和同次符号而不连带运行其他测试；再将输出目录传给专项。此开关单独使用，不与 `-Suite`、`-List` 或 `-Full` 混用。普通启动仍使用 `dev.ps1 -BuildOnly` 的非桥接镜像。
+Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构建时先运行 `regression.ps1 -BuildOnly`，准备 ISO 和符号而不连带运行其他测试。此开关单独使用，不与 `-Suite`、`-List` 或 `-Full` 混用。普通启动仍使用 `dev.ps1 -BuildOnly` 的非桥接镜像。
 
 ## 测试约定
 

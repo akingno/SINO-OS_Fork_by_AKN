@@ -131,7 +131,7 @@ attempt; it is not an infinite wait. Unsigned elapsed differences handle tick
 wrap within this bound. Persistent errors and closure return immediately.
 Readiness is a hint. Another reader or writer
 can consume the opportunity before the next syscall. Helpers do not reserve it.
-The older CliWriteAll remains a finite-backend helper and may return S_AGAIN on
+CliWriteAll is a finite-backend helper and may return S_AGAIN on
 pipes; use stream.h when waiting is intended.
 
 ### Opt-in blocking pipe calls

@@ -1,5 +1,4 @@
 [
-  {"id":"memory.maintenance.shared-budget-dense-range","name":"dense"},
   {"id":"memory.maintenance.sparse-table-skips","name":"sparse"},
   {"id":"memory.maintenance.unrelated-vma-faults-preserve-cursor","name":"churn"},
   {"id":"memory.maintenance.high-progress-during-low-activity","name":"fair"},

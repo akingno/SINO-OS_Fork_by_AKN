@@ -27,9 +27,9 @@ The Shell also holds a directory reference while its cwd is below the grant root
 ## Session protocol
 
 Operations append to SYS_TERMINAL without changing TerminalRequest's 24-byte ABI.
-Definitions are shared in src32/interactive.h and user/interactive.h. Older
-kernels reject the new operation numbers. FEATURE_TERMINALS remains the coarse
-session feature flag.
+Definitions are shared in src32/interactive.h and user/interactive.h. Unsupported
+operation numbers are rejected. FEATURE_TERMINALS is the coarse session feature
+flag.
 
 InteractiveSpec is 1116 bytes. Its fields are size, version=1, program, id, argc,
 bytes, directory rights, sixteen contiguous string offsets, and 1024 argv bytes.
@@ -81,7 +81,7 @@ requests. Results are consumed once and replayed ids are rejected.
 
 ## I/O and cleanup
 
-The primary terminal client retains F's bidirectional terminal API. Its stdin
+The primary terminal client retains the bidirectional terminal API. Its stdin
 stream has read rights and stdout/stderr have write rights. Role handles cannot
 change terminal mode, submit requests or read results. Readiness masks respect
 their directions. Closing or duplicating handles follows existing reference
@@ -103,7 +103,7 @@ the session when the root exits.
 
 The native suite checks atomic first-instruction CliInfo/terminal/directory
 visibility, role rights and attenuation, empty and UTF-8 argv, denied strict
-spawn, two sessions, request tampering/replay, C quota independence, full process
+spawn, two sessions, request tampering/replay, finite-run quota independence, full process
 and controller handle tables, result delivery after startup failure, controller
 duplication and cancellation on last control close. The host compares page and
 object baselines after cleanup. Run `regression.ps1 -Suite interactive` and

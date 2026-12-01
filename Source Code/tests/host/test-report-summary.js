@@ -63,6 +63,38 @@ try {
     fs.unlinkSync(path.join(folder, 'files/shell-report.json'));
     fs.rmdirSync(path.join(folder, 'files'));
     fs.unlinkSync(file);
+    const specialty = path.join(folder, 'specialty-report.json');
+    const invokeFile = () => spawnSync(process.execPath,
+        [path.join(__dirname, 'test-summary.js'), '--report', specialty], {encoding:'utf8', windowsHide:true});
+    const save = value => fs.writeFileSync(specialty, '\uFEFF' + JSON.stringify(value));
+    const one = () => ({result:'PASS', checks:1, cases:[{id:'specialty.one', result:'PASS', output:'PRIVATE_SUCCESS_OUTPUT'}]});
+    save(one()); run = invokeFile();
+    check(run.status === 0 && run.stdout.includes('1/1 cases') && !run.stdout.includes('PRIVATE_SUCCESS_OUTPUT'));
+    const failedCases = one();
+    failedCases.cases = Array.from({length:5}, (_, i) => ({id:'failed.' + i, result:'FAIL', error:'x'.repeat(1000)}));
+    failedCases.checks = 5; save(failedCases); run = invokeFile();
+    check(run.status === 1 && (run.stdout.match(/  CASE /g) || []).length === 3 && !run.stdout.includes('x'.repeat(361)));
+    check([{}, {result:'PASS', cases:[]}, {result:'PASS', cases:[null]}].every(value => {
+        save(value); return invokeFile().status === 1;
+    }));
+    check([['same','same'], ['']].every(ids => {
+        save({result:'PASS', cases:ids.map(id => ({id, result:'PASS'}))}); return invokeFile().status === 1;
+    }));
+    check(['FAIL', 'RUNNING', undefined].every(result => {
+        save({...one(), result}); return invokeFile().status === 1;
+    }));
+    save({...one(), checks:2}); run = invokeFile();
+    check(run.status === 1 && run.stdout.includes('count mismatch'));
+    const contract = {goalSatisfied:true, checks:[{id:'contract.one', result:'PASS'}]};
+    save(contract); const validContract = invokeFile();
+    save({...contract, goalSatisfied:false});
+    check(validContract.status === 0 && invokeFile().status === 1);
+    fs.writeFileSync(specialty, '{invalid'); const invalidFile = invokeFile();
+    fs.unlinkSync(specialty);
+    // A missing exact report must not fall back to another successful report.
+    fs.writeFileSync(file, JSON.stringify(fixture()));
+    check(invalidFile.status === 1 && invokeFile().status === 1);
+    fs.unlinkSync(file);
 } finally { fs.rmdirSync(folder); }
 }
 console.log(`SUMMARY TEST PASS: ${checks} checks`);

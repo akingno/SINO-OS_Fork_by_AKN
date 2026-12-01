@@ -139,6 +139,8 @@ bool range_step(AddressSpace& as, MaintenanceBudget& budget, const RangeHooks& h
         if (tx.kind == TransactionKind::UnmapAllocation) {
           budget.take(Work::Validate); ++tx.inputsCount; ++tx.inputAnon; tx.piece = tx.sourceSeen = 0; tx.stage = RangeStage::Piece; break;
         }
+        // TODO(8.7审查)：每个输入片段 kmalloc 一个 RangeInput，未合并的输出片段再各新建一个 VmaNode。
+        // 旧的同步实现原地复用输入节点，只为两端拆分新建最多 2 个。片段多时低内存下更容易 S_LIMIT。
         if (!budget.take(Work::Reserve)) { return false; }
         auto* input = static_cast<RangeInput*>(kmalloc(sizeof(RangeInput)));
         if (!input) { fail(tx, S_LIMIT); break; }

@@ -178,7 +178,8 @@ and nonblocking join consume a completed result exactly once, only after the
 entire output has been validated and copied. Live nonblocking join returns
 S_AGAIN without changing output or claiming the target. Blocking timeout
 is 0..60000 ticks, zero indefinite; timeout returns S_TIMEOUT without consuming
-the result. The existing timeout-before-retry rule and its review TODO remain.
+the result. Expiry takes precedence over retry, including for a thread that was
+notified before its deadline but has not yet retried the operation.
 
 Only one blocked join consumer may claim a target. Other join attempts or
 detach return S_BUSY while that claim exists. A timed-out, canceled or failed
@@ -204,7 +205,7 @@ TIDs are positive `(generation << 3) | (slot + 1)`, with a global nonwrapping
 main thread; the three worker slots are reusable after join/detach. Generation
 is assigned only at publication, and exhaustion returns S_LIMIT. The token
 is resolved only in the current process; this does not promise unlimited
-generation reuse or enlarge the 8-process / 4-thread limits.
+generation reuse or enlarge the 64-process / 4-thread limits.
 
 SDK namespace `sino::thread` provides `create`, `query`, `join`, `detach`, `exit`
 and `available`. `query` is a nonblocking join and consumes success, not a peek.
@@ -285,7 +286,7 @@ substage, relinquish notification tickets, and recheck conditions after recovery
 Reaching the anonymous resident-page policy limit returns `S_LIMIT` immediately
 and does not enter physical-memory recovery. Preparation failure does not
 consume input, modify the file or write output.
-See [memory recovery admission](mm-access.md#a1-系统调用恢复准入).
+See [memory recovery admission](mm-access.md#系统调用恢复准入).
 Any pages already prepared remain owned by the mapping and are reclaimed on
 unmap or exit. If first touch still cannot be satisfied after any eligible
 reclaim retry, the process exits with `PROCESS_FAULTED`, vector 14. Protection violations
@@ -387,8 +388,8 @@ for their own page directories; ordinary kernels contain no injection backend.
 
 ## Trusted selection and old application compatibility
 
-PROCESS_COMPAT=0 retains existing behavior. All existing launch paths continue
-to use it. Existing caps=0 applications retain their old public read APIs;
+PROCESS_COMPAT=0 retains existing behavior. ShellBridge `run` without `-s` selects compatibility policy; the boot Shell and
+interactive tools use strict policy. Compatibility caps=0 applications retain their old public read APIs;
 caps=0 alone must not be described as a confidentiality sandbox.
 
 PROCESS_STRICT=1 is selected only by trusted kernel launch code through
@@ -418,8 +419,8 @@ Directory access depends on explicitly granted handles.
 
 ## Completion objects
 
-New IDs: SYS_SPAWN_TRACKED=0x131, SYS_PROCESS_RESULT=0x132,
-SYS_PROCESS_CANCEL=0x133. All prior IDs and v1 query sizes remain unchanged.
+IDs: SYS_SPAWN_TRACKED=0x131, SYS_PROCESS_RESULT=0x132,
+SYS_PROCESS_CANCEL=0x133. Query structures use the fixed v1 sizes below.
 The global completion pool is PROCESS_COMPLETIONS=64; it shares the existing
 256-object and 24-local-handle budgets. S_LIMIT reports full records, objects,
 handles or execution slots; S_NOMEM reports page allocation failure.
@@ -477,7 +478,7 @@ Reserved flags return S_INVALID. Cancellation marks only the bound running
 child for termination; cleanup happens in process_step. Repeated cancellation
 and cancellation after completion return 0. The first terminal event wins:
 neither late cancellation nor old Kill overwrites a prior exit/fault/kill.
-PIDs remain opaque positive integers, now `(generation << 7) | (slot + 1)`:
+PIDs are opaque positive integers, `(generation << 7) | (slot + 1)`:
 64 slots, a persistent nonwrapping 24-bit generation per slot, and zero reserved.
 A failed launch reservation does not consume a PID. A slot becomes reusable only
 after execution resources, wait nodes and ownership are released. Historical
@@ -508,19 +509,21 @@ observers cannot be silently evicted: a full pool rejects new tracked launches.
 Untracked old launches do not consume completion records. Job supervision and
 disconnect cancellation are part of managed runs.
 
-The API is nonblocking: use S_AGAIN and bounded Yield polling. Kernel C stacks
-and user pointers are not suspended. ShellBridge `run` reports creation.
+Nonblocking result queries return S_AGAIN while pending. The SDK uses explicit
+blocking waits; the kernel retains saved user registers and wait metadata rather
+than suspending a C++ call stack or retaining unchecked user pointers.
+ShellBridge `run` reports creation.
 The v2 managed protocol reports the final result and captures.
 
 ## Verification
 
-Run repository-root `regression.ps1 -Suite policy`. The new poltest.snx executes in actual
+Run repository-root `regression.ps1 -Suite policy`. The poltest.snx probe executes in actual
 CPL3, checks fixed wire layouts, output canaries, invalid capacities/flags,
 readonly/guard-page output, every denied legacy entry, meaningful private-file
 and deputy requests, spawn downgrade routes, local events/rights/threads and
 immutable policy. The host checks actual completion/fault counters, PID cleanup,
-resource recovery and a subsequent compatibility launch. Existing application,
-Shell, storage, recovery and network checks remain in the same gate.
+resource recovery and a subsequent compatibility launch. Select other affected
+interfaces according to the [module guide](../tests/TESTING.md).
 
 SYS_CALENDAR=0x14b provides a versioned 32-byte read-only RTC calendar query in both policies. See [shell-tools.md](shell-tools.md) for the ABI and failure rules.
 

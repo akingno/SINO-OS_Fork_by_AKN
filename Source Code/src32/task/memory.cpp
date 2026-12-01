@@ -12,6 +12,8 @@ u32 nextDomain;
 constexpr u32 RetryLimit = 4;
 // A slice is now smaller than a table. Keep a finite guard without mistaking
 // a valid dense/sparse scan of all indexed address spaces for exhaustion.
+// TODO(8.7审查)：这个上限约 2×10^8 次服务访问，实际碰不到；请求能结束靠 RetryLimit 和候选穷尽。
+// 要成为有效的有限保护，改为按连续无进展的服务轮数计。
 constexpr u32 RecoveryWorkLimit = MaxProcesses *
   (2u * ((USER_END - USER_BASE) / PAGE_SIZE)) * 2u;
 
@@ -55,6 +57,8 @@ bool park(Frame* frame, MemoryKind kind, bool fromUser) {
   }
   releaseReservation(request);
   request.domain = status == UserPageStatus::TableNoMemory ? MemoryDomain::Low : MemoryDomain::Data;
+  // TODO(8.7审查)：同一 syscall 重放时 attempts 跨页累计，推进到新页也不清零；持续低内存下，
+  // 大缓冲推进 4 页就以 S_NOMEM 失败。计划要求重试次数跟随进度，可在失败页前进时清零（需另记上次的页）。
   request.failed = request.attempts >= RetryLimit;
   request.recovering = request.domain == MemoryDomain::Data && page_watermark() == PageWatermark::Critical;
   request.lowEpoch = mm::lowReleaseEpoch();

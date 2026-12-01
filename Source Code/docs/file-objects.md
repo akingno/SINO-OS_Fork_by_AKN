@@ -105,8 +105,8 @@ RemoveAt uses LOOKUP|REMOVE; its is_directory argument must be 0 or 1. RenameAt
 requires source LOOKUP|REMOVE and destination LOOKUP|CREATE. Destination is an
 exact missing name, rather than the old mv convention of moving inside an
 existing directory. Existing destinations return S_EXISTS; directory cycles and
-invalid moves are rejected. Busy/protected objects remain unchanged. First
-version maps other failed remove conditions (such as a nonempty directory) to
+invalid moves are rejected. Busy/protected objects remain unchanged. Other
+failed remove conditions (such as a nonempty directory) map to
 S_BUSY and other failed rename conditions to S_INVALID.
 
 ## Private staging, publication and durability
@@ -180,22 +180,16 @@ OpenRequest: path, rights, flags. FileIo: offset, buffer, bytes. RenameSpec:
 source_dir, source_path, target_dir, target_path. StageSpec: path,
 expected_revision. No kernel pointer or node index crosses the API.
 
-## Validation and remaining boundaries
+## Verification
 
-`fstest.snx suite` runs in the `files` group. It exercises real
-CPL3 grants/attenuation, path escape rejection, EOF/holes/cross-page/64 KiB I/O,
-old/new reference protection, enumeration versions, private stages, Busy and
-revision conflicts, handle exhaustion, child launch rollback and child fault
-cleanup. The host compares object/page baselines and expects one intentional
-child #UD. It publishes a distinct new 257-byte contracts-file-save.bin; the host
-checks exact bytes in the CRC-valid snapshot, and fstest.snx reboot reads them
-after a cold guest boot. Only that new file's one page may remain above the
-previous resource baseline. Existing persistence fixtures remain unchanged.
+`regression.ps1 -Suite files` exercises CPL3 grants and attenuation, path
+containment, range I/O, revision conflicts, private staging, reference protection,
+handle exhaustion and launch/fault cleanup. The host compares page and object
+baselines and validates committed bytes after a cold boot. Persistence and
+storage fault checks are selected by the affected interface through the
+[module guide](../tests/TESTING.md); a passing group establishes only the
+conditions it exercises.
 
-Additional validation must cover allocation-point
-failure injection, node/counter exhaustion, forged headers/pointers and output
-canaries, cancellation/timeout while holding file objects, all commit failure
-points and private-stage invisibility across a forced reboot. The core regression alone does not prove every such failure case or unchanged old binaries.
-
-See the [Shell workspace contract](workspace-shell.md) for write commands,
-directory rights and when changes reach the data disk.
+The dual-bank snapshot contract does not provide a general hardware power-loss
+guarantee. See the [Shell workspace contract](workspace-shell.md) for write
+commands, directory rights and when changes reach the data disk.

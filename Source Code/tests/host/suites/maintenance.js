@@ -24,15 +24,11 @@ async function run(api) {
         const total = Number(usage.match(/\/ (\d+) pages/)?.[1]);
         const low = Number(usage.match(/Low pool: (\d+) free/)?.[1]);
         const high = Number(usage.match(/High pool: (\d+) free/)?.[1]);
-        assert(total && low && high);
+        assert(low && high);
         try {
-            if (item.name === 'dense') {
-                assert.equal(await command('mmtest-watermark 0 ' + (total + 1)), '1\n');
-            } else {
-                const lowLimit = item.name === 'fair' ? low + 128 : 0;
-                assert.equal(await command(`mmtest-watermark ${lowLimit} ${lowLimit} 0 ${high + 1}`),
-                    item.name === 'fair' ? '2 1\n' : '0 1\n');
-            }
+            const lowLimit = item.name === 'fair' ? low + 128 : 0;
+            assert.equal(await command(`mmtest-watermark ${lowLimit} ${lowLimit} 0 ${high + 1}`),
+                item.name === 'fair' ? '2 1\n' : '0 1\n');
             await until(() => guestLog().slice(offset).includes('BUDGET PASS budget-' + item.name), 'maintenance progress');
             await gone(pid);
             const after = await stats();

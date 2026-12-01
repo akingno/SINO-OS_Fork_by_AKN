@@ -38,6 +38,9 @@ struct VmaNode {
     flags = enabled ? flags | bit : flags & ~bit;
   }
 };
+// TODO(8.7审查)：节点从 32 字节涨到 88 字节，进入 128 字节 slab 类，每个 VMA 的元数据是原来的 4 倍；
+// anon_map 另需一份 48 字节的 VmAllocation。低内存下 S_LIMIT 来得更早；要缩小时先看 identity/revision
+// 和子树摘要字段。
 static_assert(sizeof(void*) != 4 || sizeof(VmaNode) <= 128, "VMA node must fit the i386 128-byte slab class");
 
 // Insert a zero-initialized or previously detached node with a valid range.

@@ -1,6 +1,6 @@
 # Bounded CLI execution
 
-This is a finite-input, finite-capture runtime for real SNX1 Ring 3 programs.
+This is a finite-input, finite-capture runtime for SNX v2 Ring 3 programs.
 The finite backend preserves legacy run/Spawn and ABI-1 startup strings.
 Separate contracts cover [directory grants](file-objects.md),
 [pipe-backed streams](stream-pipes.md) and [interactive launches](interactive-runs.md).
@@ -115,7 +115,7 @@ The first terminal event still wins; a late cancel cannot erase exit/fault statu
 
 GetRunResult requires WAIT rights and returns S_AGAIN, without output changes,
 until execution resources have been reclaimed. It is repeatable. The kernel also
-allows the raw SYS_RUN_RESULT call to opt into [blocking](os-interface.md#stage-b-completion-objects)
+allows the raw SYS_RUN_RESULT call to opt into [blocking](os-interface.md#completion-objects)
 with the fixed 48-byte RunResult. ReadRunOutput
 also requires WAIT rights and completion; it never drains a running program.
 RunRead is four words: role (1 stdout, 2 stderr), offset, buffer, capacity.

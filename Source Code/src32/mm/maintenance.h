@@ -15,6 +15,10 @@ struct MaintenanceStats {
 static_assert(sizeof(MaintenanceStats) == 164, "host maintenance inspection layout");
 // Visits cost one unit; copying/zeroing a page costs 16. A turn borrows from
 // this same round allowance. It never creates or refills a private quota.
+// TODO(8.7审查)：维护吞吐受调度节拍限制。每个 step 每条工作线最多借 64 单位，释放一页约 3 单位，
+// 一个 step 约推进 20 页；有 CPU 密集线程时 step 间隔 10–20 ms，大区解除或进程退出约 4 MiB/s，
+// 1 GiB 要几分钟。以后可在有积压时按 tick 追加额度，或让发起者用自己的时间片分批推进
+// （参考 Linux 解除映射路径里的 cond_resched）。
 struct MaintenanceBudget {
   static constexpr u32 Limit = 256, Turn = 64;
   u32 used, stop;

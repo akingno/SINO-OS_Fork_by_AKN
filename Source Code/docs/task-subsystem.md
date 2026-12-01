@@ -1,14 +1,14 @@
 # task 子系统与单核同步边界
 
 `src32/task/` 持有进程、线程和调度实现；`task.h` 是其他内核子系统使用的接口。
-用户系统调用编号、SDK 数据结构和实际 C 链接符号不因目录迁移而改变。
+用户 ABI 由系统调用编号、SDK 数据结构和 C 链接边界定义，内部实现通过这些接口与其他模块交互。
 
 | 文件 | 职责 |
 | --- | --- |
 | task/task.h | 内核跨模块接口及必要 C ABI 声明，不暴露 Thread/Process 布局 |
-| task/entry.cpp | 32 个旧入口的薄 C ABI 桥接；汇编/宿主观察所需的切出标志与统计符号 |
+| task/entry.cpp | C ABI 入口桥接；汇编/宿主观察所需的切出标志与统计符号 |
 | task/internal.h | 仅 task 内部共享的类型、状态声明及服务接口 |
-| task/process.cpp | 创建/回收、映像加载、权限与系统调用；耦合的完成记录和有限 CLI 暂留此处 |
+| task/process.cpp | 创建/回收、映像加载、权限与系统调用、完成记录和有限 CLI |
 | task/thread.cpp | Thread 初始化、等待期限判断、join 占用和结果 Object 释放 |
 | task/collections.h | 不分配内存的侵入式 FIFO 与可撤销定时小根堆，内核/宿主检查共用 |
 | task/wait.h/.cpp | 就绪/对象等待/回收队列、通知交接、定时到期与 Thread/Process 状态转换 |
@@ -20,7 +20,7 @@
 
 内部实现使用 namespace task / sync；必要 C ABI 由 entry.cpp 转接，不维护第二份状态。
 UserFrame 保持 60 字节，用户 ESP 位于偏移 52，Frame.cs 位于偏移 44，编译时核对汇编依赖。
-当前每次至多派发一个用户线程；线程数、2 tick 时间片和等待重试语义保持。
+每次至多派发一个用户线程，用户时间片为 2 tick；线程容量和等待语义由相应接口契约定义。
 
 ## 调度与空闲
 
@@ -55,12 +55,12 @@ Process 持有唯一 `mm::AddressSpace`，页目录、VMA、布局、驻留/候�
 
 ## 内核入口栈
 
-内存维护由 `mm::MaintenanceBudget` 每轮共享 256 单位，清理、对象析构、活地址空间事务、显式恢复、迁移及 low/global/high 通常各借用最多 64 单位并轮转。单次不可分割 AVL 更新按树高从同一共享额度预留 `8 * height + 16` 单位后立即让出当前工作类型；允许超过 64，整轮仍不得超过 256。`task/reclaim.cpp` 维护同一套候选索引；`memory_maintenance_stats` 为 164 字节私有观察布局。进程资源和对象后续析构均分批推进，不再保留旧同步 release。事务门禁在绑定/恢复、retryWait、uaccess 及 user_enter 前校验，冻结线程挂在所属进程门禁队列；事务与清理待办进入 hasWork，其他获准地址空间仍得到派发机会。
+内存维护由 `mm::MaintenanceBudget` 每轮共享 256 单位，清理、对象析构、活地址空间事务、显式恢复、迁移及 low/global/high 通常各借用最多 64 单位并轮转。单次不可分割 AVL 更新按树高从同一共享额度预留 `8 * height + 16` 单位后立即让出当前工作类型；允许超过 64，整轮仍不得超过 256。`task/reclaim.cpp` 维护同一套候选索引；`memory_maintenance_stats` 为 164 字节私有观察布局。进程资源和对象析构均由同一预算分批推进。事务门禁在绑定/恢复、retryWait、uaccess 及 user_enter 前校验，冻结线程挂在所属进程门禁队列；事务与清理待办进入 hasWork，其他获准地址空间仍得到派发机会。
 
 内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID、AddressSpace 所有者指针/64 位寿命、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审；对象桶和句柄索引中的内嵌观察节点负责关闭通知，不占用第二条调度队列。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
 
 每进程一个 KernelStack，供进程内所有线程在系统调用、中断或异常进入内核时使用。
-当前内核不可抢占，不跨调度保留该 C++ 调用栈；此阶段不为每个线程另配入口栈。
+内核不可抢占，进程内线程共用入口栈；跨调度只保存显式续跑状态，不保留该 C++ 调用栈。
 
 | 范围 | 大小与用途 |
 | --- | --- |
@@ -69,7 +69,7 @@ Process 持有唯一 `mm::AddressSpace`，页目录、VMA、布局、驻留/候�
 | TSS.esp0 | 基址 + 36 KiB，即可用栈的上界，首个压栈写入其下方 |
 
 当前连续分配 9 页，每进程 36 KiB，64 个槽全占用共 2304 KiB，按实际创建分配。
-KernelStack 单独记录 allocationPages，释放使用实际分配描述；未来 buddy 若返回更大有序块，必须同步修改分配描述，不能按可用页数推断释放大小。
+KernelStack 单独记录 allocationPages，释放使用实际分配描述；分配描述必须与实际取得的块一致，不能按可用页数推断释放大小。
 对象必须先零初始化，活动时地址稳定且不可复制/移动；KernelGuard 以 token 地址校验所有权。
 分配失败保持空状态；保护失败立即回收分配；进程退出或后续创建失败时先恢复保护页，再释放实际分配。
 release 可重复调用，但必须在切回主循环栈后释放，禁止在入口栈上回收自身。
@@ -78,36 +78,14 @@ release 可重复调用，但必须在切回主循环栈后释放，禁止在入
 保护页能触发越界异常；当前没有独立的溢出异常栈，不能保证溢出后安全恢复。
 内核构建生成 build32/*-normal.su 逐函数栈用量，供系统调用、文件与终端路径审计；它不包含完整调用链和汇编入口开销，不能单独证明最坏栈深度。
 
-### 入口栈审计（GCC 15.2.0，i386，-Os）
-
-普通与 ShellBridge 构建的以下逐函数报告一致，单位为字节：
-
-| 函数 | 栈用量 |
-| --- | ---: |
-| irq_dispatch / task::interrupt / task::dispatchSyscall | 56 / 40 / 520 |
-| task::launch_policy | 232 |
-| filesys_call / vfs_canonical / vfs_path | 668 / 324 / 532 |
-| terminal_call / feed | 128 / 1092 |
-| storage_sync | 744 |
-| net_send / tcp_emit / ip_output | 552 / 580 / 1556 |
-
-审查了系统调用入口至 filesys_call → vfs_move / vfs_canonical / vfs_path、terminal_call → feed、storage_sync → vfs_path / 磁盘写入，以及进程创建 → launch_policy 的路径。
-这些文件/终端路径没有递归遍历：vfs_path 使用有界的 128 项祖先数组，目录操作使用循环；feed 的行、提交和回显缓冲合计 1024 B，受输入长度限制。
-SNX 的 64 KiB 加载缓冲和持久化的 64 KiB 文件缓冲均为模块静态存储，不在入口栈上。
-较大的网络帧仍需叠加 net_send、tcp_emit、ip_output 等调用帧；回环 transmit 进入有界收包队列，不同步递归处理整个协议栈。
-
-Ring 3 入口另有 CPU 的 20 B 保存区、向量/错误码 8 B、pushad 32 B，共 60 B；随后还有传给 irq_dispatch 的参数与 call 返回地址及 C++ 调用链。
-当前中断门关闭 IF，审查的系统调用路径不主动开启中断；未来增加内核抢占、修改中断门或引入嵌套中断时必须重新预算。
-报告全部为 static 或 dynamic,bounded，后者不能简单解读为无界 VLA；仍须结合生成代码与调用关系。
-本次未发现需要把整文件数组搬出入口栈或移除递归的上述路径；32 KiB 留有余量，但此审计不是所有间接调用、异常和未来代码的最坏深度证明。
-ShellBridge 命令执行函数另有 9528 B 报告，运行在启动/主循环栈，未纳入每进程入口栈预算。
+入口栈审计使用对应普通及 ShellBridge 构建的 `.su` 报告，结合文件/终端/存储/加载/网络的实际调用链计算，不沿用历史逐函数字节数。Ring 3 入口还需叠加 CPU 保存区、向量/错误码、pushad、参数和返回地址。ShellBridge 命令执行位于启动/主循环栈，单独核算。编译器、优化参数或调用链改变后重新审计。
 
 ## 加载工作区
 
 `image_scratch[MAX_FILE]` 是 task/process.cpp 私有的 64 KiB 静态加载缓冲。
 它依赖单核、内核不可抢占、装载不挂起且不递归进入来保证串行，IRQ/回调不得重入。
 从读取、头部校验到全部映像复制结束前，该工作区都不能被其他加载覆盖。
-未来若加入可挂起或异步加载，应先改成每次加载独占的资源并处理失败回收；不能用长时间关中断或自旋锁包住整个装载。
+共享工作区只适用于同步且不重入的加载。可挂起或异步加载必须持有独占工作区并负责失败回收，不能用长时间关中断或自旋锁覆盖整个装载。
 
 ## 就绪、等待、定时与回收队列
 
@@ -123,7 +101,7 @@ Process 单独内嵌回收链和运行期限节点；retire 是唯一进入待�
 完成、超时、关闭或取消会统一撤销节点、定时条目和通知资格；释放一个通知机会后，若仍有数据/空间则交接下一等待者，保证没有新外部事件时仍能推进。
 少量管道数据/空间和终端字节采用 FIFO 有限通知；进程完成、交互结果、EOF、控制器断开、前台变更和对象销毁按语义广播。
 
-队列和堆的关键更新使用 IrqGuard，仅包含登记、撤销和状态修改，不分配、不等待硬件、不切入用户态。普通非抢占内核路径仍负责序列化实际 I/O；未来将 I/O 状态更新移入 IRQ 时必须一起满足条件检查与登记的同步契约。
+队列和堆的关键更新使用 IrqGuard，仅包含登记、撤销和状态修改，不分配、不等待硬件、不切入用户态。普通非抢占内核路径仍负责序列化实际 I/O；IRQ 中的 I/O 状态更新也必须满足条件检查与登记的同步契约。
 生产 FIFO/堆由独立宿主检查使用 96 个合成节点验证。运行时容量为 64 个进程，每个进程最多 4 个线程。所有入队对象地址必须稳定，不可复制/移动，清零或复用槽位前先撤销所有成员资格。
 
 ### Event 阻塞等待
@@ -133,15 +111,15 @@ SYS_EVENT_WAIT_BLOCK=0x151 显式阻塞；旧 SYS_EVENT_WAIT=0x115 继续只查�
 SYS_CLOSE 通过保存现场的 EBX 匹配精确等待句柄，因此通知后关闭也返回 S_BADHANDLE，关闭其他重复句柄不误取消。取消、故障和退出沿用统一撤销路径。
 SDK 使用 sino::event::{create,set,query,wait,available}，FEATURE_EVENT_WAIT 独立标识该能力；严格策略只授权当前进程持有的本地事件句柄。
 
-### 新线程、退出记录与 join
+### 线程创建、退出记录与 join
 
-新 create 接收 worker、argument、SDK trampoline 和 flags，校验并准备完整的 T-12 cdecl 栈帧后才发布 TID/进入就绪队列。SDK trampoline 是独立 C ABI 入口，调用 int worker(void*)，把返回值提交给 THREAD_EXIT_CODE；意外返回时调用进程 Exit 错误路径，不从伪返回地址 ret。
+线程 create 接收 worker、argument、SDK trampoline 和 flags，校验并准备完整的 T-12 cdecl 栈帧后才发布 TID/进入就绪队列。SDK trampoline 是独立 C ABI 入口，调用 int worker(void*)，把返回值提交给 THREAD_EXIT_CODE；意外返回时调用进程 Exit 错误路径，不从伪返回地址 ret。
 TID 使用不回绕的全局 28 位代数及 3 位 slot+1，只在当前进程查找。主槽保留，三个 worker 槽含未领取退出记录。
 
 主栈和工作栈均登记相邻的 Guard 与 Stack VMA，只映射 16 KiB 栈空间。工作栈在专用窗口内 first-fit，线程保存实际栈顶。退出时立即归还栈页和两个 VMA。joinable 线程使用一个私有 THREAD Object 维持 EXITED/exitCode/TID，引用保留到成功领取、detach 或进程回收。detached 线程退出后槽位即可复用。
 只有一个阻塞 joiner 可以占用目标，目标保存 joiner，调用线程保存 joinTarget。该反向联系在统一 clearWait 中撤销，覆盖超时、无效输出、取消和退出；通知仍只允许在原地址空间重试。结果先校验并写入用户输出，成功后再清除占用、释放 Object 并使槽位可用。非阻塞 query 是 try-join，成功也消费结果。
 detach 在目标被其他 joiner 占用时返回 S_BUSY；活目标 detach 丢弃未来结果义务，已退出目标 detach 释放记录。退出记录不算活线程，最后一个活动线程退出即结束进程；主循环回收先取消全部节点/占用，再释放所有结果 Object 和进程资源。
-THREAD_EXIT_CODE 接收 signed int 结果。join 拒绝等待自身；相互 join 由调用者避免。wait.cpp 记录了超时优先级的复审事项。
+THREAD_EXIT_CODE 接收 signed int 结果。join 拒绝等待自身；相互 join 由调用者避免。等待采用到期优先：已通知但尚未重试的线程在期限到达后仍返回 S_TIMEOUT，通知不等于结果已经提交。
 
 ## 同步接口
 
@@ -150,16 +128,13 @@ IrqGuard 保存原 IF、关闭可屏蔽中断，在析构时恢复原 IF，并�
 启动在设备初始化完成、IF 开启后自检嵌套保护：外层关闭、内层保持关闭、退出外层恢复开启。
 
 AtomicU32、单核 SpinLock 后端、Mutex 状态机及其使用上下文见 [sync/README.md](../src32/sync/README.md)。
-尚未提供可在任意内核 C++ 调用栈上睡眠的 mutex、futex 或 POSIX 用户库。
+这些同步原语不提供任意内核 C++ 调用栈的睡眠续体，也不构成 futex 或 POSIX 用户库接口。
 
 ## 验证
 
-按 [模块指南](../tests/TESTING.md) 选测：提取的进程/权限入口使用 process / policy；Thread 等待成员迁移使用 shell-waits 代表实际阻塞调用；普通镜像另做启动检查。
-IRQ 自检并入原有启动/进程用例，不新增独立固定 ID。不因仅移动共享实现就运行全部等待专项。
-入口栈变更选择 process、内存 images 及普通启动。启动自检验证精确页数、保护/可用 PTE 在内核及用户页目录中的权限、首尾读写、重复操作、保护记录耗尽回滚及重试；不以真实触发内核栈溢出来测试恢复。
-队列共同迁移选择 process 8、completion-waits 8、pipe-waits 10、terminal-waits 11、shell-waits 5，加普通启动 1、集合宿主 4，共 47 项。新增 4 个独立宿主用例，不改变统一注册表 ID；原有启动/抢占用例追加重复通知、旧对象代数、到期优先、竞争重试和剩余字节交接断言。
-Event 接入选择独立 test-event-waits.js 8、process 8、policy 2、普通启动 1，共 19 项；Event 专项使用同次 ShellBridge 构建、共享 VM/内存观察工具和私有盘，固定行为 ID 见 tests/support/event-cases.json，不自动加入 core。
-线程参数和 join 选独立 test-thread-waits.js，关联改动按 [模块选测指南](../tests/TESTING.md) 追加。probe.snx（SNX v2）读取初始栈帧、验证正常返回和负数退出码、立即栈回收、一次领取、超时/解除映射后的再领取、单消费者/自身/外进程拒绝、detach/复用、参数/配额回滚和取消/故障/最后线程清理。需要创建严格子进程的两项使用兼容父进程，不扩大严格委托权限。
+按 [模块指南](../tests/TESTING.md) 选择进程、策略、Shell 等待、线程、Event 和调度队列专项；用例数量集中在 [测试目录](test-catalog.md)。
+
+启动自检覆盖 IRQ 嵌套恢复及入口栈的页数、权限、首尾访问、重复操作、保护失败回滚和重试。调度验证覆盖重复通知、对象代数复用、到期优先、竞争重试和剩余数据交接；线程专项覆盖参数、退出记录、栈回收与 join/detach。入口栈检查不以真实触发内核栈溢出来证明可恢复性。
 
 ## PID 生命周期
 
@@ -170,4 +145,4 @@ launch_policy 提交前失败统一移交 abandonProcess/serviceCleanup；最多
 退出则先完成资源与归属清理、发布历史完成结果、清空 Process，最后释放编号槽。
 alive/kill、终端取消/交互句柄和启动者归属通过完整 token 查找，不接受裸槽号。
 完成对象取消、前台绑定和交互启动通过完整 PID 找到活动进程，再核对进程持有的完成对象。终端会话记录根 Shell 的客户端槽号及对象代数，前台交给命令后仍可向根 Shell 通知结果。通知时核对对象类型、代数、所属会话和根 Shell 的完整 PID。
-内部 Object 32 位每槽代数、句柄全局每槽 cookie、TID 全局 28 位代数互相独立；参见 [寿命与实测](identifier-lifetime.md)。
+内部 Object 32 位每槽代数、句柄全局每槽 cookie、TID 全局 28 位代数互相独立；参见 [寿命与容量预算](identifier-lifetime.md)。

@@ -27,6 +27,7 @@ int main(const char* mode) {
   const bool sparse = streq(mode, "budget-sparse"), changing = streq(mode, "budget-churn");
   const bool fair = streq(mode, "budget-fair");
   const bool invalid = streq(mode, "budget-invalid");
+  require(sparse || changing || fair || invalid, "known maintenance probe mode");
   const u32 pages = sparse ? 65536 : changing ? 1536 : 512;
   volatile u8* cache = reserve(pages);
   if (sparse) {

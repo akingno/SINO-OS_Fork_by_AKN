@@ -83,6 +83,9 @@ void parkAccess(Thread& t) {
   if (!t.process->gated.push(t)) { panic("Gate queue ownership", t.process->pid, t.index); }
   handoff(t.waitKey());
 }
+// TODO(8.7审查)：门禁冻结整个进程，不看线程访问的地址是否落在事务范围内；每个地址空间同时只有一个事务。
+// 每次 mprotect/unmap 至少停几个 step，大区按 maintenance.h 的维护吞吐计；purge 也会冻结受害进程。
+// 单核下可以接受；引入共享内存或多核时参考 Linux 的 per-VMA lock，改成按范围阻塞。
 void closeAccess(Process& p) {
   sync::IrqGuard guard;
   for (auto& t : p.thread) {

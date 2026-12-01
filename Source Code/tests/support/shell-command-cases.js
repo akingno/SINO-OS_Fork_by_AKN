@@ -8,13 +8,13 @@ if (!commandTableMatch) throw Error('Cannot locate the Shell public command tabl
 const commandTable = commandTableMatch[1];
 const publicCommands = Array.from(commandTable.matchAll(/"([^"]+)"/g), match => match[1]);
 const helpCoverage = publicCommands.map(name => '(?=[\\s\\S]*\\b' + name + '\\b)').join('');
+// Check the same response once, retaining every help-text assertion.
+const includesAll = texts => texts.map(text => '(?=[\\s\\S]*' +
+    text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')').join('');
 
 module.exports = [
-    {id:'shell.commands.529a61b9453e', command:'help', status:0, pattern:helpCoverage},
-    {id:'shell.commands.c809b038df52', command:'help', status:0, contains:'ls [-l|-a|-la]'},
-    {id:'shell.commands.01554dd0fe7a', command:'help', status:0, contains:'run file.snx [argument]'},
-    {id:'shell.commands.4113ca20e128', command:'help', status:0, contains:'not the program exit status'},
-    {id:'shell.commands.81d0c1a89b78', command:'help', status:0, contains:'. file.sh = source file.sh'},
+    {id:'shell.commands.529a61b9453e', command:'help', status:0, pattern:helpCoverage + includesAll([
+        'ls [-l|-a|-la]', 'run file.snx [argument]', 'not the program exit status', '. file.sh = source file.sh'])},
     {id:'shell.commands.ba2baee51840', command:'pwd', status:0, output:'/home/user\n'},
     {id:'shell.commands.841f2d41878e', command:'whoami', status:0, output:'user\n'},
     {id:'shell.commands.ae13b3a5b859', command:'uname', status:0, output:'SINO\n'},
@@ -69,8 +69,8 @@ module.exports = [
     {id:'shell.commands.938a38a58dc3', command:'echo -n AB > hex.txt; hexdump hex.txt', status:0, contains:'41 42'},
     {id:'shell.commands.c296d41b164e', command:'write written.txt first line; append written.txt second line; cat written.txt', status:0, output:'first line\nsecond line\n'},
     {id:'shell.commands.17f6562e0bdb', command:'cp notes.txt copied.txt; mv copied.txt renamed.txt; cat renamed.txt', status:0, output:'alpha beta\ngamma\n'},
-    {id:'shell.commands.7ce96655cef4', command:'stat notes.txt', status:0, contains:'Size: 17 bytes'},
-    {id:'shell.commands.c464fcc4a9d0', command:'stat notes.txt', status:0, contains:'Storage: RAM\nPersistence: user snapshot\nData disk: ready'},
+    {id:'shell.commands.7ce96655cef4', command:'stat notes.txt', status:0, pattern:includesAll([
+        'Size: 17 bytes', 'Storage: RAM\nPersistence: user snapshot\nData disk: ready'])},
     {id:'shell.commands.16adcf75f073', command:'stat .', status:0, contains:'Type: directory\nSize: 0 bytes\nStorage: RAM\nPersistence: user snapshot'},
     {id:'shell.commands.81193544d6d5', command:'stat /home/user', status:0, contains:'directory recreated at boot; descendants use user snapshots'},
     {id:'shell.commands.b8f5c1add565', command:'stat /boot/readme.txt', status:0, contains:'Storage: FAT12 boot image (read-only)'},

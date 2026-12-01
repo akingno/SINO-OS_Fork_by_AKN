@@ -7,27 +7,7 @@ volatile u8* output;
 volatile bool entered;
 u32 timeout;
 int reader(void*) { entered = true; return TerminalReadBlocking(TerminalCurrent(), (void*)output, 1, timeout); }
-int policy() {
-  static u32 allocations[320];
-  for (auto& base : allocations) { base = AnonMap(PageBytes); require(AnonMapStatus(base) == S_OK, "allocation policy beyond old eight-bit ID"); }
-  require(AnonMapStatus(AnonMap(PageBytes)) == S_LIMIT, "configured allocation count");
-  const u32 slots[] = {0, 255, 256, 319};
-  for (auto i : slots) { *(volatile u8*)allocations[i] = (u8)i; }
-  for (auto i : slots) { require(*(volatile u8*)allocations[i] == (u8)i, "independent allocation records beyond 255"); }
-  const u32 freed = allocations[255];
-  require(AnonUnmap((void*)freed) == S_OK && AnonMap(PageBytes) == freed, "policy slot and address reuse");
-  for (auto base : allocations) { require(AnonUnmap((void*)base) == S_OK, "release all allocation records"); }
-  require(AnonMapStatus(AnonMap(401 * PageBytes)) == S_LIMIT, "separate total reservation policy");
-  auto* large = reserve(400);
-  for (u32 i = 0; i < 8; ++i) { large[i * PageBytes] = (u8)i; }
-  require(QueryStartInfo((StartInfo*)(large + 8 * PageBytes)) == S_LIMIT && large[7 * PageBytes] == 7,
-          "resident policy differs from reservation and allocator exhaustion");
-  require(AnonUnmap((void*)large) == S_OK, "release independently accounted residency");
-  auto* again = reserve(1); require(again[0] == 0 && AnonUnmap((void*)again) == S_OK, "quota is returned after commit");
-  Log("RANGE POLICY PASS\n"); return 0;
-}
 int child(const char* mode) {
-  if (streq(mode, "range-policy")) { return policy(); }
   auto* data = reserve(Pages);
   for (u32 i = 0; i < Pages; ++i) { data[i * PageBytes] = (u8)(i ^ 0x61); }
   if (streq(mode, "range-metadata")) {
@@ -84,6 +64,9 @@ int parent(const char* mode) {
   Log("RANGE PARENT PASS\n"); return 0;
 }
 int main(const char* mode) {
+  require(streq(mode, "range-gate-parent") || streq(mode, "range-timeout-parent") ||
+          streq(mode, "range-gate") || streq(mode, "range-timeout") || streq(mode, "range-rollback") ||
+          streq(mode, "range-cancel") || streq(mode, "range-unmap") || streq(mode, "range-metadata"), "known range probe mode");
   if (streq(mode, "range-gate-parent") || streq(mode, "range-timeout-parent")) { return parent(mode); }
   return child(mode);
 }

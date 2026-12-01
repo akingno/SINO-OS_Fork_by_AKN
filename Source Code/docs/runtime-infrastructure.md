@@ -12,6 +12,6 @@ Use `locale_text(key)` at the UI boundary; `locale_text_for(language,key)` selec
 
 The console outputs supplied text directly. Only cataloged messages use language keys. VFS records a typed message key, an English `vfs_error` string and a `-1` error return. Storage records diagnostics and a text key through `storage_set_error`. Repeated failures with the same cause are suppressed until recovery or a change in cause.
 
-The default welcome/readme files remain as before. `notice` remains a modal presentation function and does not add log output. Existing `user/` applications continue to use `UiLanguage` for their own text; kernel resources are not pointers accessible to Ring 3.
+The text console and Shell provide the current welcome presentation. Existing `user/` applications use `UiLanguage` for their own text; kernel resources are not pointers accessible to Ring 3.
 
 `tests/host/test-src32-refactor.js` checks logging, language resources and storage. See [testing.md](testing.md) for the full test workflow.

@@ -107,22 +107,6 @@
       "name": "help"
     },
     {
-      "id": "shell.commands.c809b038df52",
-      "name": "help"
-    },
-    {
-      "id": "shell.commands.01554dd0fe7a",
-      "name": "help"
-    },
-    {
-      "id": "shell.commands.4113ca20e128",
-      "name": "help"
-    },
-    {
-      "id": "shell.commands.81d0c1a89b78",
-      "name": "help"
-    },
-    {
       "id": "shell.commands.ba2baee51840",
       "name": "pwd"
     },
@@ -340,10 +324,6 @@
     },
     {
       "id": "shell.commands.7ce96655cef4",
-      "name": "stat notes.txt"
-    },
-    {
-      "id": "shell.commands.c464fcc4a9d0",
       "name": "stat notes.txt"
     },
     {

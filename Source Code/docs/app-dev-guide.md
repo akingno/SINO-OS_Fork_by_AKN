@@ -62,7 +62,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 ### 进程
 
 - `SpawnTracked(path)`：兼容启动者可用，启动严格孩子并获得 WAIT/CANCEL 句柄
-- `GetProcessResult(handle)`：非阻塞查询进程结果（正常退出/故障/取消/外部终止）
+- `GetProcessResult(handle, out)`：非阻塞查询进程结果（正常退出/故障/取消/外部终止）
 - `CancelProcess(handle)`：取消子进程
 
 ### 文件
@@ -70,13 +70,13 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 严格进程使用显式目录授权。
 
 - `GrantDirectory(path, rights)`：兼容启动者获取目录句柄
-- `OpenAt(dir, name)`：相对打开文件
+- `OpenAt(dir, name, rights, flags)`：相对打开文件
 - `FileReadAt(file, offset, buf, len)` / `FileWriteAt(...)`：区间读写
-- `FileStage(dir, name)` / `Publish(staged)` / `Commit(dir)`：暂存、发布、提交
+- `FileStage(dir, name, expected_revision)` / `FilePublish(stage, out)` / `FileCommit(stage, out)`：暂存、发布、提交单文件；`DirectoryCommit(dir, out)` 提交 home 快照
 
 ### 管道
 
-- `PipeCreate(capacity)`：创建管道（1–4096 字节）
+- `PipeCreate(capacity, out)`：创建管道（1–4096 字节）
 - `StreamRead(handle, buf, len)` / `StreamWrite(...)`：读写管道端点
 - `StreamReady(handle)`：查询就绪状态
 

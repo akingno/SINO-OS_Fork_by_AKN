@@ -750,9 +750,8 @@ namespace task {
       if (streq(probe_mode, "cleanup-gate") || streq(probe_mode, "cleanup-timeout")) {
         pr_debug("MM CLEANUP pd="); pr_debug_hex(virt_to_phys(p->space.pd)); pr_debug("\n");
       }
-      if (streq(probe_mode, "range-policy")) { p->space.policy = {320, 1024, 400, 8}; }
       if (streq(probe_mode, "range-rollback")) { mmtest::arm(p->space.pd, mmtest::Stage::Fragment, 1); }
-      p->space.traceRange = streq(probe_mode, "mp-retry-write") || streq(probe_mode, "range-budget") || streq(probe_mode, "range-metadata") || streq(probe_mode, "range-cancel") ||
+      p->space.traceRange = streq(probe_mode, "mp-retry-write") || streq(probe_mode, "range-metadata") || streq(probe_mode, "range-cancel") ||
         streq(probe_mode, "range-unmap") || streq(probe_mode, "range-rollback") ||
         streq(probe_mode, "range-gate") || streq(probe_mode, "range-timeout");
       if (p->space.traceRange) { pr_debug("MM RANGE pd="); pr_debug_hex(virt_to_phys(p->space.pd)); pr_debug("\n"); }
@@ -1340,6 +1339,8 @@ namespace task {
       if (t.state != ThreadState::UNUSED) { continue; }
       constexpr u32 stackPages = (UserStackBytes + UserStackGuardBytes) / PAGE_SIZE;
       u32 guardPage;
+      // TODO(8.7审查)：栈槽窗口直接用常量，不经 space.layout（layout 只记录整个保留窗口）；
+      // 布局要按进程变化时，先把工作栈窗口并入 AddressLayout。
       if (!mm::vma_find_gap(current->space.vma_root, USER_MAIN_STACK_TOP / PAGE_SIZE,
                            USER_STACK_END / PAGE_SIZE, stackPages, guardPage)) { return S_LIMIT; }
       const u32 top = (guardPage + stackPages) * PAGE_SIZE;
@@ -2481,6 +2482,8 @@ namespace task {
       if (tx.phase != TransactionPhase::Prepare) { panic("Changed committed transaction", p->pid, tx.base); }
       maintenanceBudget.take(Work::Rollback); tx = {}; transactionIndex(*p, false); openAccess(*p); return;
     }
+    // TODO(8.7审查)：Prepare 逐个 PTE 重数驻留页，再和精确维护的 n->resident 比对；identity/revision 已能发现变化，
+    // 这次扫描多余，还拉长受害进程的门禁冻结。purge 也仍有自己的一套 prepare/commit，只和范围事务共用 AddressTransaction。
     if (tx.phase == TransactionPhase::Prepare) {
       while (tx.validate < tx.end && maintenanceBudget.available(2)) {
         maintenanceBudget.take(Work::Table);

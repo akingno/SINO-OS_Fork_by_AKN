@@ -12,8 +12,8 @@ an owned WAIT|CANCEL completion handle for a live strict task may be selected as
 foreground; the argument is a handle, never an arbitrary PID. Selection grants
 a new child-local client handle, obtained by TerminalCurrent. An opt-in program
 must wait with a bounded deadline for attachment after StartRun: this is a
-separate operation, not atomic RunSpec startup inheritance. Old programs keep
-their existing stdio; no startup structure is changed.
+separate operation, not atomic RunSpec startup inheritance. Selection leaves
+the task's existing stdio and startup structures unchanged.
 
 Controllers can feed text/events, resize, drain output and cancel only that
 session's foreground task. Strict tasks cannot create controls. Client handles
