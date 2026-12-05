@@ -47,6 +47,9 @@ struct BackendOps {
   // Publication is namespace visibility. Commit separately confirms durability
   // of the requested key/change and must never silently succeed if unsupported.
   Status (*commit)(void*, u64 key, u64 change);
+  // Actual directory parent in this volume, not VFS mount traversal. Directory
+  // hard links are unsupported. Never reparse a full path to obtain this key.
+  Status (*parent)(void*, u64 directory, u64& parent_key);
 };
 constexpr u32 MountCapacity = 16;
 // Operations/context must outlive registration; a mount owns the registry ref.
@@ -54,5 +57,9 @@ constexpr u32 MountCapacity = 16;
 // and isolated backend tests, and rejects every other live reference.
 Status register_backend(const BackendOps&, void* context, bool readonly, MountRef&);
 Status unregister_backend(MountRef&);
+Status attach_root(const MountRef&);
+Status attach_mount(const MountRef&, const PathRef& covered_directory);
+// Boot rollback only: no live paths, nodes or child mounts may remain.
+Status detach_mount(const MountRef&);
 }
 #endif

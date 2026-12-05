@@ -14,7 +14,9 @@
 
 ## 模块 → 默认命令 → 追加条件
 
-新 VFS 节点、挂载、后端操作表及观察引用（`src32/vfs/mount.cpp / node.cpp / observation.cpp`）选 `node 'Source Code/tests/development/vfs/references/test-references.js'`，6 项，先 `--list`；GCC 配置及收尾见 [专项说明](development/vfs/references/README.md)。直接编译正式实现，覆盖别名、保活/重载、失败回滚、耗尽、观察转交和冲突；不运行 legacy files/persistence。新增内核编译单元时做 `dev.ps1 -BuildOnly`；仅进入初始化/启动路径时追加普通启动 1 项。路径与范围 I/O 在其各自实现步骤补充覆盖，不提前当作本组已验证。
+新 VFS 节点、挂载、后端操作表及观察引用（`src32/vfs/mount.cpp / node.cpp / observation.cpp`）选 `node 'Source Code/tests/development/vfs/references/test-references.js'`，6 项，先 `--list`；GCC 配置及收尾见 [专项说明](development/vfs/references/README.md)。直接编译正式实现，覆盖别名、保活/重载、失败回滚、耗尽、观察转交和冲突；不运行 legacy files/persistence。新增内核编译单元时做 `dev.ps1 -BuildOnly`；仅进入初始化/启动路径时追加普通启动 1 项。范围 I/O 在其实现步骤补充覆盖，不提前当作本组已验证。
+
+新 VFS 路径、固定挂载拓扑及目录修改前检查（`src32/vfs/path.cpp / mount.cpp`）选 `node 'Source Code/tests/development/vfs/paths/test-paths.js'`，4 项，先 `--list`，见 [专项说明](development/vfs/paths/README.md)。挂载/引用生命周期或 BackendOps 同时变化时追加 reference 6 项；只改 walker 不默认追加。新增内核单元做 BuildOnly，实际初始化变化才追加普通启动 1 项；不通过旧 files/persistence 验证新核心。
 
 统一分批清理与访问门禁（`serviceCleanup / serviceTransactions`）选 `node 'Source Code/tests/host/test-cleanup.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖密集/稀疏 PTE 与嵌套对象先于完成发布、门禁内通知/原绝对期限、丢弃准备取消及提交中退出。其他地址空间持续派发，QMP 只读核对门禁内输出字节。范围事务（`mm/range.cpp`）另选 `test-ranges.js` 2 项，覆盖真实改权中的门禁通知/原期限、准备失败回滚，以及 PTE/VMA 替换中退出接管；修改范围 syscall 时按表追加 mprotect/e1/e2。
 

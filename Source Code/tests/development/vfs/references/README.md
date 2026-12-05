@@ -1,6 +1,6 @@
 # VFS 引用与观察专项
 
-模块为 `src32/vfs/{mount,node,observation}.cpp`，契约见 [vfs-core.md](../../../../docs/vfs-core.md)。在新核心引用、计数器、后端操作表或观察逻辑变化时执行；不用于验证 legacy 文件 syscall、实际磁盘 publish 或 ext2。
+模块为 `src32/vfs/{mount,node,observation}.cpp`，构建时同时链接 mount 所依赖的 path.cpp；契约见 [vfs-core.md](../../../../docs/vfs-core.md)。在新核心引用、计数器、后端操作表或观察逻辑变化时执行；不用于验证 legacy 文件 syscall、实际磁盘 publish 或 ext2。
 
 共 6 个用例：aliases、lifetime、failure、exhaustion、observation、guard-change，ID 前缀为 `vfs.reference.`。内部断言包含 160 个同时活节点、64 位 key/大小、挂载登记/节点获取失败归还、引用及身份/版本耗尽、目录版本、readonly/可选操作，以及 stage 观察引用保活与名称绑定复核。
 

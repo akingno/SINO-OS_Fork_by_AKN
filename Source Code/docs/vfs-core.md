@@ -38,10 +38,28 @@ create 使用已解析父节点和最终名称并排他创建；rename 不覆盖
 
 `Status` 使用显式 i32，与 `api.h` 的 -1..-24 映射一致；原 -1..-13 数值不变，新值先声明，legacy 现有行为不切换。全部负值仍落在 SYS_ANON_MAP 的 -32..-1 预留区，SDK 原有按预留区解码的实现无需修改。这里不引用 legacy 的 MAX_FILE/VFS_NODES，也不通过 storage_tracks_node 决定能力或只读属性。
 
+## 路径与固定挂载设计
+
+路径分量与最终名称分开处理，参考 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的 component walk、mount 跳转和 lookup-parent 边界。Linux 为并发 rename/RCU-walk 维护复杂的重验和缓存；这里使用当前单核不可抢占、同步后端的串行约束，解析请求自己持有有界位置栈，不给每个目录永久保存祖先引用。若将来 I/O 等待可挂起，必须增加拓扑重验，不能把该串行假设当成异步安全性。
+
+新核心路径策略为 4096 字节缓冲（含 NUL），单名称仍为 255 字节。公共内核入口显式区分 KernelAbsolute 与 Beneath，使用带长度的内核字节视图，不隐含 cwd；ABI 层在 9.2/10.1 先复制并准备用户路径。路径解析、父目录结果和挂载管理不新增 syscall、用户结构或磁盘格式，后续 9.3/10.1/10.2 沿用这些边界。对目录句柄的解析以本次起点为边界，祖先移动也不授予新位置的父级权限。
+
+固定挂载表记录被覆盖目录的位置，命名空间根单独登记；挂载只允许接入已经可达的父挂载，阻止循环、重复覆盖和挂载根叠加。取消挂载仅作为没有活引用/子挂载时的初始化回滚接口，不提供用户动态挂载能力。挂载记录保活被覆盖目录，不保留普通打开目录的整条祖先链。目录移动的父链检查带固定步数预算，损坏或循环有界失败；根、挂载点及额外直接持有引用的目录自身保持 Busy。
+
+`PathView.length` 不包含结尾 NUL；空路径、空指针或路径内部 NUL 返回 Invalid，长度达到 4096 返回 NameTooLong。KernelAbsolute 必须以 `/` 开始且不传 anchor；Beneath 必须传目录位置且路径不以 `/` 开始。重复 `/` 和 `.` 被接受；根的 `..` 留在根，Beneath 在本次起点遇到 `..` 立即 Denied，即使后面会重新进入也拒绝。非目录上的后续分量或末尾 `/` 返回 NotDirectory，缺少任意分量保持 NotFound，后端 I/O/格式错误原样返回。符号链接暂时返回 NotSupported，不跟随或伪装成缺失。
+
+`resolve` 返回持有引用的最终位置。`resolve_parent` 只解析已存在的中间目录，并复制最终普通名称到 `ParentPath`，不查询或创建最终目标；末尾 `/` 记录为 require_directory，9.1 C 的创建/修改入口必须据此检查目标类型。根没有可修改的最终名称，返回 Busy；最终 `.`/`..` 返回 Invalid。请求内一次分配按实际分量数计算的引用栈，最多容纳 4095 字节路径的全部分量；不在 32 KiB 入口栈上放置长路径副本或大数组。所有失败释放已走过的位置，输出所有权保持为空，成功位置转移所有权后清理其他帧。
+
+`attach_root/attach_mount` 在后端登记后建立固定拓扑；后者记录被覆盖目录的引用，拒绝重复覆盖、隐藏旧子树中的接入及挂载根叠加。正常遍历进入被覆盖目录时跳入新挂载；`..` 退回本次记录的可见父位置。通用父链检查从挂载根上行时，使用挂载记录取得被覆盖目录的真实父目录，而不调用该挂载根 inode 的普通 `..`。`BackendOps.parent` 仅返回卷内实际目录父 key；目录硬链接不受支持。挂载/回滚接口只供初始化使用，必须在向用户授予目录引用之前完成固定布局。
+
+`namespace_change_status` 接收操作自身持有的唯一临时节点引用：根/挂载点总是 Busy，普通目录有额外直接引用才 Busy，文件读引用不阻止替换。持有后代不额外引用或锁定其全部祖先。`directory_move_status` 同时检查挂载、类型、直接引用和目标父链；移动到自己/自己的后代返回 Invalid，跨挂载返回 CrossDevice。父链最多前进 2048 次，循环、过深或自指链返回 Loop，无效父 key/非目录父节点返回 Corrupt；后台错误保持原值，不执行 rename。9.1 C 在分派实际 remove/rename 前调用这些检查，9.2 另外接入目录权利与清理。
+
+正式加载/读取路径在 10.1、OpenAt/目录授权/Shell 在 10.2 接入；届时删除旧路径，不把 legacy 适配为新后端。测试脚本只验证新核心，不变更旧调用者。
+
 ## 设计取舍与接入
 
 参考 [Linux VFS 的 inode/file 分离及硬链接模型](https://docs.kernel.org/filesystems/vfs.html)：共享节点保存对象状态，打开对象另外保存游标和权利。完整 Linux 缓存、RCU 与可睡眠销毁机制不适合直接搬入当前内核；这里用显式引用与最后引用即释放，后端清理受上述非阻塞契约约束。版本不使用磁盘 ctime 或 ext2 i_generation，因为它们不能替代内核实例身份和持续有效的观察引用。
 
-内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。路径 walker 属于 9.1 B，范围/修改分派属于 9.1 C，授权与分批清理接入属于 9.2。
+内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。范围/修改分派属于 9.1 C，授权与分批清理接入属于 9.2。
 
-验证使用 [VFS 引用专项](../tests/development/vfs/references/README.md)，直接编译正式 mount/node/observation 实现；后端脚本与分配失败注入只在宿主测试中。启用条件和后续整理条件见 [模块选测指南](../tests/TESTING.md)。
+验证使用 [VFS 引用专项](../tests/development/vfs/references/README.md) 和 [VFS 路径专项](../tests/development/vfs/paths/README.md)，直接编译正式 mount/node/path/observation 实现；后端脚本与分配失败注入只在宿主测试中。启用条件和后续整理条件见 [模块选测指南](../tests/TESTING.md)。

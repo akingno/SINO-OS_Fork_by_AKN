@@ -29,7 +29,8 @@ struct Mount {
   ReferenceCount refs;
   Node* nodes;
   u32 slot;
-  bool readonly;
+  bool readonly, attached;
+  PathRef covered;
 };
 struct Node {
   Mount* mount;
@@ -43,6 +44,7 @@ struct Node {
 struct Registry {
   Mount* slots[MountCapacity];
   Sequence mounts, instances;
+  Mount* namespace_root;
 };
 extern Registry registry;
 struct Access {
@@ -68,5 +70,13 @@ struct Access {
 Status acquire(Mount&, u64 key, NodeRef&);
 Status valid_name(Name);
 bool valid_kind(NodeKind);
+Status inspect_path(const PathRef&, bool require_attached = true);
+Status path_for(Mount&, u64 key, PathRef&);
+void take_path(PathRef& source, PathRef& empty_output);
+bool same_path(const PathRef&, const PathRef&);
+Mount* covering_mount(const PathRef&);
+Status follow_mounts(PathRef&);
+Status parent_path(const PathRef&, PathRef&);
+Status visible_path(const PathRef&);
 }
 #endif

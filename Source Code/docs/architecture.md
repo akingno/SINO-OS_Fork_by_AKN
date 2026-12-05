@@ -14,6 +14,8 @@
 
 现有文件系统位于 `src32/vfs/legacy.cpp/h`，负责 RAM 节点、路径查找和 FAT12 启动文件读取。`src32/filesys.cpp/h` 保留文件对象、目录授权和用户 ABI，`src32/storage.cpp/h` 负责用户目录快照。调用者显式包含 `vfs/legacy.h`。
 
+独立新核心的节点引用、固定挂载、路径解析与观察接口位于 `src32/vfs/vfs.h`，后端操作表在 `backend.h`，实现为 mount/node/path/observation.cpp。它不依赖旧节点表，也尚未接入正式启动与文件 syscall；所有权、解析边界及后续接入契约见 [vfs-core.md](vfs-core.md)。
+
 ## 内存管理（mm/）
 
 内核内存子系统独立为 `src32/mm/` 模块：

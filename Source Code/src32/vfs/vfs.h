@@ -58,6 +58,30 @@ Status root(const MountRef&, NodeRef&);
 Status lookup(const NodeRef& parent, Name, NodeRef&);
 Status stat(const NodeRef&, NodeStat&);
 
+// Length excludes NUL. ABI callers copy the complete path before entering VFS.
+constexpr u32 PathBytes = 4096, ParentWalkLimit = PathBytes / 2;
+struct PathView { const char* bytes; u32 length; };
+enum class ResolveMode : u32 { KernelAbsolute, Beneath };
+struct ParentPath {
+  PathRef parent;
+  char final_name[NameMax];
+  u32 name_length = 0;
+  bool require_directory = false;
+  Name name() const { return {final_name, name_length}; }
+};
+Status namespace_root(PathRef&);
+// KernelAbsolute requires a leading slash and null anchor. Beneath requires a
+// directory anchor and a relative path; trying to leave that anchor is Denied.
+Status resolve(ResolveMode, const PathRef* anchor, PathView, PathRef&);
+// Resolve only existing intermediate directories. The final ordinary name may
+// be absent; the mutation dispatcher enforces require_directory on that target.
+Status resolve_parent(ResolveMode, const PathRef* anchor, PathView, ParentPath&);
+void release(ParentPath&);
+// The target has exactly one transient operation reference. Any additional
+// direct directory reference protects that directory, not all its ancestors.
+Status namespace_change_status(const NodeRef& target);
+Status directory_move_status(const PathRef& source, const PathRef& target_parent);
+
 enum class Operation : u32 {
   Root, Lookup, Stat, Iterate, ReadAt, Create, Remove, Rename,
   WriteAt, Truncate, Stage, Publish, Commit

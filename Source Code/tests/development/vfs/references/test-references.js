@@ -15,7 +15,7 @@ if (process.argv.length === 3 && process.argv[2] === '--list') {
     const report = {result:'FAIL', cases:[]};
     try {
         // Link the production implementations, not a host-side behavioral copy.
-        const sources = ['mount', 'node', 'observation'].map(name =>
+        const sources = ['mount', 'node', 'path', 'observation'].map(name =>
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));
         const build = execFileSync(tool('g++'), ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
             '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
