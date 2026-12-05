@@ -15,7 +15,7 @@
 #include "task/schedule.h"
 #include "work.h"
 #include "sync/irq.h"
-#include "vfs.h"
+#include "vfs/legacy.h"
 #include "net.h"
 #include "keyboard.h"
 #include "fs/boot_fat12.h"

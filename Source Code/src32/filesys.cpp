@@ -2,7 +2,7 @@
    All operations run synchronously in the non-preemptible kernel. */
 #include "filesys.h"
 #include "mm/uaccess.h"
-#include "vfs.h"
+#include "vfs/legacy.h"
 #include "storage.h"
 #include "lib/kstring.h"
 #include "mm/kmalloc.h"

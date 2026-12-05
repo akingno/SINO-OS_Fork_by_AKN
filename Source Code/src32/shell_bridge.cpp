@@ -5,7 +5,7 @@
 #include "run_bridge.h"
 #include "rtc.h"
 /* SINO SH: project-specific shell, separate from the SINO32 kernel. */
-#include "vfs.h"
+#include "vfs/legacy.h"
 #include "task/task.h"
 #include "storage.h"
 #include "lib/kstring.h"

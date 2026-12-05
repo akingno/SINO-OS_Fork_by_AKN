@@ -1,7 +1,7 @@
-#ifndef SINO_VFS_H
-#define SINO_VFS_H
-#include "types.h"
-#include "locale.h"
+#ifndef SINO_VFS_LEGACY_H
+#define SINO_VFS_LEGACY_H
+#include "../types.h"
+#include "../locale.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

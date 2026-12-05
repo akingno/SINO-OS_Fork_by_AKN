@@ -6,7 +6,8 @@ SINO is an independently maintained fork of [SkysoftStudio-Felix/SINO-OS](https:
 | --- | --- |
 | BIOS boot and FAT12 layout | `src32/boot.asm`, `src32/loader.asm`, `src32/boot-layout.h` |
 | Kernel and memory management | `src32/kernel.cpp`, `src32/mm/`, `src32/task/` |
-| Files and snapshot storage | `src32/fs/`, `src32/vfs.cpp`, `src32/storage.cpp` |
+| Files and snapshot storage | `src32/fs/`, `src32/vfs/legacy.cpp`, `src32/storage.cpp` |
+| Backend-independent VFS core | `src32/vfs/vfs.h`, `backend.h`, `mount.cpp`, `node.cpp`, `observation.cpp` |
 | Text console and Shell | `src32/console.cpp`, `user/console_host.cpp`, `user/gsh.cpp` |
 | Loopback networking | `src32/net.cpp`, `user/netlib.cpp` |
 

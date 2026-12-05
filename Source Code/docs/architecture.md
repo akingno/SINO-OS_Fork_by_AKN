@@ -10,6 +10,10 @@
 
 快照存储使用 CRC 与交替提交持久化 `/home/user`。
 
+## 文件系统（vfs/）
+
+现有文件系统位于 `src32/vfs/legacy.cpp/h`，负责 RAM 节点、路径查找和 FAT12 启动文件读取。`src32/filesys.cpp/h` 保留文件对象、目录授权和用户 ABI，`src32/storage.cpp/h` 负责用户目录快照。调用者显式包含 `vfs/legacy.h`。
+
 ## 内存管理（mm/）
 
 内核内存子系统独立为 `src32/mm/` 模块：

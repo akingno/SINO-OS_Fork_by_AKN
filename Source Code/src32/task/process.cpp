@@ -9,7 +9,7 @@
 #include "../mm/vma.h"
 #include "../mm/range.h"
 #include "../object.h"
-#include "../vfs.h"
+#include "../vfs/legacy.h"
 #include "../storage.h"
 #include "../net.h"
 #include "../rtc.h"

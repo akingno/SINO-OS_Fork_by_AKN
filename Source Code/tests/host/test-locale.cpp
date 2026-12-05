@@ -3,7 +3,7 @@
 #include <string.h>
 #define SINO_KERNEL_H
 #include "../../src32/locale.h"
-#include "../../src32/vfs.h"
+#include "../../src32/vfs/legacy.h"
 static void check(const char* id, int ok) {
   printf("CHECK\t%s\t%d\n", id, !!ok);
 }

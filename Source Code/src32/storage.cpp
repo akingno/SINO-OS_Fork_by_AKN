@@ -2,7 +2,7 @@
 /* ATA PIO user volume. Two checksummed snapshots; commit header is written
  * last. */
 #include "storage.h"
-#include "vfs.h"
+#include "vfs/legacy.h"
 #include "disk.h"
 #include "api.h"
 #include "kernel.h"

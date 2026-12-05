@@ -4,6 +4,10 @@
 Strict processes use granted handles for file access. A feature bit does not
 grant authority. `S_CHANGED=-11` reports a conflicting file or directory revision.
 
+The object and ABI layer is implemented in `src32/filesys.cpp/h`. It uses
+`src32/vfs/legacy.cpp/h` for RAM nodes, path lookup and boot-file reads, and
+`src32/storage.cpp/h` for user-directory snapshot persistence.
+
 ## Directory authority and startup
 
 `GrantDirectory(absolute_path, rights)` is compatibility-only. Read grants use
