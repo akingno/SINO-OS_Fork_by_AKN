@@ -118,5 +118,45 @@ Status observe(const NodeRef& parent, Name, Expectation, const NodeRef* file,
                u64 expected_change, Observation&);
 Status check_observation(const Observation&);
 void release(Observation&);
+
+constexpr u32 IoMax = 65536;
+// An owned, preallocated result node. No backend state exists until create or
+// stage adopts a successful load-equivalent result. Cancel explicitly.
+class NodeReservation {
+  detail::Node* node_ = nullptr;
+  friend struct detail::Access;
+public:
+  constexpr NodeReservation() = default;
+  NodeReservation(const NodeReservation&) = delete;
+  NodeReservation& operator=(const NodeReservation&) = delete;
+};
+Status reserve_node(const NodeRef& parent, NodeKind, NodeReservation&);
+void release(NodeReservation&);
+IoResult read_at(const NodeRef&, u64 offset, void*, u32 bytes);
+IoResult write_at(const NodeRef&, u64 offset, const void*, u32 bytes);
+IoResult append(const NodeRef&, const void*, u32 bytes);
+// The object/handle layer must reserve its open result before create/truncate.
+// create also requires a same-mount NodeReservation and an empty NodeRef.
+Status create(const ParentPath&, NodeKind, NodeReservation&, NodeRef&);
+Status truncate(const NodeRef& opened_file, u64 length);
+Status remove(const ParentPath&, NodeKind expected_kind);
+Status rename(const ParentPath& source, const ParentPath& destination);
+
+class Stage {
+  Observation observation_;
+  NodeRef data_;
+  u64 published_change_ = 0;
+  bool published_ = false, durable_ = false;
+  friend struct detail::Access;
+};
+struct StageInfo { FileIdentity identity; u64 published_change; bool published, durable; };
+Status stage(const ParentPath&, Expectation, const NodeRef* observed_file,
+             u64 expected_change, Stage&);
+IoResult read_at(const Stage&, u64 offset, void*, u32 bytes);
+IoResult write_at(Stage&, u64 offset, const void*, u32 bytes);
+Status publish(Stage&);
+Status commit(Stage&);
+Status stage_info(const Stage&, StageInfo&);
+void release(Stage&);
 }
 #endif

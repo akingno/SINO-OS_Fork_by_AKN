@@ -84,6 +84,7 @@
 | `test-user-heap.js` → `test-user-heap.cpp` | 20 | 编译同名 C++，验证大小类、对齐、复用、realloc、hot/cold 缓存、解除提交后的重建及调试涂抹 |
 | `test-mm-boundaries.js` → `test-mm-boundaries.cpp` | 10 | 编译同名 C++，验证地址溢出、E820、活动页目录、权限、准备先于分配、部分落页 OOM 和用户复制 |
 | `test-identifiers.js` → `test-identifiers.cpp` | 6 | 编译生产编号算法，验证缩小代数耗尽、预留撤销、陈旧/畸形标识、cookie 均衡与不回绕 |
+| `test-vfs.js reference / path / range` → `vfs/test-*.cpp` | 6 / 4 / 6 | 编译正式新 VFS 核心；引用/观察、路径/挂载、范围/修改/发布；显式选组，均支持 --list；不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
 | `test-task-queues.js` → `test-task-queues.cpp` | 4 | 编译生产 FIFO/定时堆，验证 96 节点、撤销、容量、tick 回绕和同期限次序 |
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
@@ -91,7 +92,7 @@
 | infrastructure 中的 C++ 模型 | 6 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-file-text.cpp`、`test-text-scan.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
 | rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样与缓存 |
 
-前五个入口支持 `--list`，报告分别为 `Build Output/dev/runs/user-heap-*`、`mm-boundaries-*`、`identifiers-*`、`task-queues-*` 下的 JSON，以及 `Build Output/phase00a/vm-config-report.json`。这些独立宿主项不计入统一注册表。C++ 文件由对应驱动编译，不另算一次测试；内部断言也不另计数。
+前六个入口支持 `--list`（VFS 先指定组名），报告分别为 `Build Output/dev/runs/user-heap-*`、`mm-boundaries-*`、`identifiers-*`、`vfs-<group>-*`、`task-queues-*` 下的 JSON，以及 `Build Output/phase00a/vm-config-report.json`。这些独立宿主项不计入统一注册表。C++ 文件由对应驱动编译，不另算一次测试；内部断言也不另计数。
 
 ## 客户机探针与辅助模块
 

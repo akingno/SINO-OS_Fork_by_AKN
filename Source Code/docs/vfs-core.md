@@ -1,4 +1,4 @@
-# VFS 节点、挂载与观察引用
+# VFS 引用、路径与文件操作
 
 公共内核接口在 `src32/vfs/vfs.h`，后端操作表和注册接口在 `backend.h`；挂载表、活节点链表、引用计数与序列属于 `internal.h`。公共引用隐藏实现指针，不暴露 legacy Node、RAM 页数组或 ext2 结构。这里不定义用户 ABI，现有文件接口仍遵守 [file-objects.md](file-objects.md)。
 
@@ -28,13 +28,13 @@
 
 `observe` 是保存观察引用的内核辅助接口，供后续 FileStageV2 接入。对于已有目标，ABI 层先验证当前 FILE 句柄、类型和权利，再传入该对象持有的 NodeRef 与期望 change。辅助接口检查名称当前仍绑定同一活节点且 change 一致，随后取得自己的父目录和目标引用。成功后原 FILE 句柄可以关闭；不能只提交一个已失去保活条件的整数 token。空/已释放的观察引用返回 `BadHandle`，目录返回 `IsDirectory`，其他未支持类型返回 `NotSupported`。
 
-缺目标使用显式 `Expectation::Absent`，不接受 FILE 引用或非零 expected_change。`check_observation` 再核对当前名称和版本：原地修改、名称替换、删除或删除重建均产生 `Changed`；后端 I/O/格式错误保持原错误。`release(Observation&)` 在发布结束或取消时归还观察引用，单纯复核不消费它。实际 stage 数据、publish 和 commit 分派由范围 I/O 层接入，不把本辅助接口称为已经实现用户 FileStageV2。
+缺目标使用显式 `Expectation::Absent`，不接受 FILE 引用或非零 expected_change。`check_observation` 再核对当前名称和版本：原地修改、名称替换、删除或删除重建均产生 `Changed`；后端 I/O/格式错误保持原错误。`release(Observation&)` 在发布结束或取消时归还观察引用，单纯复核不消费它。io.cpp 的 Stage 使用同一观察辅助接口；用户 FileStageV2 的句柄/权利验证仍由后续 ABI 层接入。
 
 ## 后端操作与调用边界
 
-`BackendOps` 定义 root/load/forget/stat、单名称 lookup、u64 cookie 目录迭代、u64 offset 范围读，以及 create/remove/rename/write_at/truncate/stage/publish/commit 的内部函数形状。root/load/forget/stat 是登记必需项，其余可选。`operation_status` 不执行后端操作；修改操作先返回只读错误，再判断可选操作是否存在。缺失操作返回 `NotSupported`，不默认成功。真正的范围检查、输出对象预留和变更分派由后续 I/O 层完成。
+`BackendOps` 定义 root/load/forget/stat、单名称 lookup、u64 cookie 目录迭代、u64 offset 范围读，以及 create/remove/rename/write_at/truncate/stage/publish/commit 的内部函数形状。root/load/forget/stat 是登记必需项，其余可选。`operation_status` 不执行后端操作；修改操作先返回只读错误，再判断可选操作是否存在。缺失操作返回 `NotSupported`，不默认成功。范围检查、VFS 结果节点预留与变更分派由 io.cpp 完成；用户 Object/Handle 和用户输出区准备属于上层执行器。
 
-create 使用已解析父节点和最终名称并排他创建；rename 不覆盖；stage 提供未链接私有对象；publish 替换目录项使其引用新 inode，旧链接和读句柄继续引用旧 inode；commit 单独确认所请求版本的持久化。可写半边目前只是内部边界，可随真实 ext2 后端细化，不能据此放宽观察协议、替换语义或失败状态。没有为了未实现写操作新增状态机。所有获取/后端调用遵守当前单核串行、同步返回模型；不得在同一挂载回调中重入 VFS 修改。将来设备等待可挂起时必须重验拓扑和观察，不能直接保留当前串行假设。
+create 使用已解析父节点和最终名称并排他创建；rename 不覆盖；stage 提供未链接私有对象；publish 替换目录项使其引用新 inode，旧链接和读句柄继续引用旧 inode；commit 单独确认所请求版本的持久化。写接口已由脚本后端驱动正式核心实现，内部后端函数形状仍可随真实 ext2 细化，但不能放宽观察协议、替换语义或错误/实际效果的区别。所有获取/后端调用遵守当前单核串行、同步返回模型；不得在同一挂载回调中重入 VFS 修改。将来设备等待可挂起时必须重验拓扑和观察，不能直接保留当前串行假设。
 
 `Status` 使用显式 i32，与 `api.h` 的 -1..-24 映射一致；原 -1..-13 数值不变，新值先声明，legacy 现有行为不切换。全部负值仍落在 SYS_ANON_MAP 的 -32..-1 预留区，SDK 原有按预留区解码的实现无需修改。这里不引用 legacy 的 MAX_FILE/VFS_NODES，也不通过 storage_tracks_node 决定能力或只读属性。
 
@@ -56,10 +56,32 @@ create 使用已解析父节点和最终名称并排他创建；rename 不覆盖
 
 正式加载/读取路径在 10.1、OpenAt/目录授权/Shell 在 10.2 接入；届时删除旧路径，不把 legacy 适配为新后端。测试脚本只验证新核心，不变更旧调用者。
 
+## 范围与修改分派
+
+定位 I/O 采用 u64 文件位置和有界 u32 单次传输，64 KiB 仅限制一次调用。请求超过 IoMax 返回 Limit，非零传输的空指针返回 Invalid，offset+bytes 的 u64 溢出返回 FileTooLarge，均在后端 stat/读写前拒绝；有效零长度允许空缓冲，不查询大小或传输数据。内核数据区的有效性与容量由上层准备阶段保证。
+
+读先检查范围，再按实际大小裁剪 EOF；成功、短读、洞内容与设备错误分开。EOF 返回 Ok/0，不调用 read_at；洞由后端提供零内容，错误不会转成零填充成功。后端不得报告超过请求/EOF 裁剪后上限的字节数，超量返回 Corrupt/0。读取失败后的数据区不可依赖。append 在当前串行操作内读取 EOF 后执行一次有界定位写，不建立隐式共享游标；truncate 接受 u64 长度，不受单次 I/O 大小限制，格式上限由后端返回 FileTooLarge。
+
+参考 [Linux VFS 的独立 inode/file 和 rename 语义](https://docs.kernel.org/filesystems/vfs.html)，替换发布改变目录项关联，已打开节点和其他硬链接继续保留旧 inode。发布可见性与持久化确认分开；不把原子命名空间替换解读为同步磁盘失败时可以回滚。后端 `MutationResult` 报告 status/changed，`WriteResult` 另有实际 bytes；包括零传输字节但已有属性效果的错误，也通过 changed 推进版本。成功传输字节与 changed 矛盾或超量报告返回 Corrupt，并保守失效旧观察。成功的结构修改必须报告 changed=true，不能用空成功冒充实现。
+
+创建结果预留使用持有挂载资源的 `NodeReservation`，`reserve_node` 在调用后端前分配节点及实例/change 序列。create 要求同挂载、同类型的预留和空 NodeRef；未预留返回 Invalid，跨挂载预留返回 CrossDevice。后端调用前的检查失败保留该预留供调用者取消/调整；调用后消耗预留。`release(NodeReservation&)` 可重复取消，不访问设备。
+
+create/stage 的成功 `CreatedNode` 带已保活的新 key 和元数据，这份保活等价于 load 的成功结果；VFS 直接接管，不在可见创建后重新 load/分配。后端失败不转交保活资源，若失败已经产生可见修改则明确报告并推进父目录版本。backend 必须保证新 key 不与活节点冲突；违约类型/key 返回 Corrupt，而不是继续用错对象。上层 Object/Handle 与用户结果区仍须在 9.2 准备阶段预留，VFS 不代替对象系统。对已有打开节点的 truncate 不分配结果对象，其调用者也须先完成打开结果预留。
+
+remove/rename 接受 ParentPath，复用已解析父目录与最终名称，不在后端重新拼接路径。末尾斜杠要求目录，类型错误分别返回 IsDirectory/NotDirectory；目录非空由后端返回 NotEmpty。rename 的父挂载不同返回 CrossDevice，目标存在返回 Exists；结构保护与父链检查在修改票据增加引用前完成。票据为修改的目录、原节点和新节点预留版本；成功或错误中实际发生的效果统一推进，纯失败保持旧值。
+
+`Stage` 自持旧目标观察与私有节点。stage 成功后原 FILE 观察引用可关闭，私有数据可范围读写；目标存在时继承 UID/GID/mode，缺目标默认 UID/GID=0、mode=0644。初始数据为空且 links=0；具体时间由后端按系统 RTC 语义设置。扩展元数据支持通过 observed_key 由后端检查，不支持时拒绝 stage，不能只复制几个属性就悄悄丢弃其他属性。
+
+publish 预留所有版本后再次核对名称和旧 change，仅把该私有 inode 绑定到目标；旧 inode 的链接属性版本也更新，旧读句柄继续读取旧数据。后端 publish 的 changed=true 必须表示新 inode 确已绑定，即使随后返回 I/O 错误；此时 stage_info 仍报告 published=true/durable=false，不谎报回滚。changed=false 的失败保持私有 stage，可在目标仍匹配时重试。发布完成归还旧观察，stage 持有新 inode 供提交确认，之后 Stage 数据读写返回 Busy；重复 publish 只检查所发布版本，不再次执行替换。
+
+commit 在发布前返回 Again，可选后端缺失返回 NotSupported，I/O 失败保留 published 状态；成功设置历史 durable 确认，可重复查询且不再重复同步。同一 inode 后来定位写、append、改名或删除等使版本改变时，publish/commit 返回 Changed，历史 durable 仍保持。`stage_info` 不做设备 I/O，其身份属于新 inode，published_change 指向被发布版本。release(Stage) 可重复调用，取消私有对象或归还已发布引用，不撤销发布、不隐式 commit；后端 forget 按已准备任务移交清理。
+
+这些是内部接口，不新增 syscall 或磁盘格式；后续 9.2/9.3 的执行器与 v2 ABI、10.1 读取和 10.2 写后端将调用同一核心。引用/路径/范围覆盖已为稳定独立专项，保留 ID 并移除临时入口和活动登记。旧文件对象/快照和应用仍按 10.2 全量迁移并删除，不新增旧后端适配。
+
 ## 设计取舍与接入
 
 参考 [Linux VFS 的 inode/file 分离及硬链接模型](https://docs.kernel.org/filesystems/vfs.html)：共享节点保存对象状态，打开对象另外保存游标和权利。完整 Linux 缓存、RCU 与可睡眠销毁机制不适合直接搬入当前内核；这里用显式引用与最后引用即释放，后端清理受上述非阻塞契约约束。版本不使用磁盘 ctime 或 ext2 i_generation，因为它们不能替代内核实例身份和持续有效的观察引用。
 
-内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。范围/修改分派属于 9.1 C，授权与分批清理接入属于 9.2。
+内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。io.cpp 提供范围与修改分派，授权与分批清理接入属于 9.2。
 
-验证使用 [VFS 引用专项](../tests/development/vfs/references/README.md) 和 [VFS 路径专项](../tests/development/vfs/paths/README.md)，直接编译正式 mount/node/path/observation 实现；后端脚本与分配失败注入只在宿主测试中。启用条件和后续整理条件见 [模块选测指南](../tests/TESTING.md)。
+验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md) 的 reference/path/range 三组，直接编译正式 mount/node/path/observation/io 实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。

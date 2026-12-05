@@ -162,4 +162,48 @@ void finish_change(ChangeTicket& ticket, bool changed) {
   node->changing = false; release(Access::node(ticket));
   Access::change(ticket) = 0; Access::directory(ticket) = 0;
 }
+Status reserve_node(const NodeRef& parent, NodeKind kind, NodeReservation& out) {
+  if (Access::reserved(out)) { return Status::Invalid; }
+  Node* directory = Access::get(parent);
+  if (!directory) { return Status::BadHandle; }
+  if (directory->kind != NodeKind::Directory) { return Status::NotDirectory; }
+  if (kind != NodeKind::Regular && kind != NodeKind::Directory) { return Status::NotSupported; }
+  Mount& mount = *directory->mount;
+  if (mount.readonly) { return Status::ReadOnly; }
+  const u32 tokens = kind == NodeKind::Directory ? 2 : 1;
+  if (!registry.instances.available(1) || !mount.changes.available(tokens)) { return Status::Limit; }
+  Status status = mount.refs.retain();
+  if (status != Status::Ok) { return status; }
+  auto* node = static_cast<Node*>(kzalloc(sizeof(Node)));
+  if (!node) { --mount.refs.value; return Status::NoMemory; }
+  registry.instances.take(1, node->instance); mount.changes.take(tokens, node->change);
+  node->directory_change = tokens == 2 ? node->change + 1 : 0;
+  node->mount = &mount; node->kind = kind;
+  Access::reserved(out) = node; return Status::Ok;
+}
+void release(NodeReservation& reservation) {
+  Node* node = Access::reserved(reservation);
+  if (!node) { return; }
+  Access::reserved(reservation) = nullptr;
+  --node->mount->refs.value; kfree(node);
+}
+namespace detail {
+Status adopt_node(NodeReservation& reservation, const CreatedNode& created, NodeRef& out) {
+  Node* node = Access::reserved(reservation);
+  if (!node || out.valid()) { return Status::Invalid; }
+  Mount& mount = *node->mount;
+  bool valid = created.key && created.stat.kind == node->kind;
+  for (Node* live = mount.nodes; live; live = live->next) {
+    if (live->key == created.key) { valid = false; break; }
+  }
+  if (!valid) {
+    if (created.key) { mount.ops->forget(mount.context, created.key); }
+    return Status::Corrupt;
+  }
+  node->key = created.key; node->refs.value = 1; node->next = mount.nodes;
+  if (node->next) { node->next->previous = node; }
+  mount.nodes = node; Access::set(out, node); Access::reserved(reservation) = nullptr;
+  return Status::Ok;
+}
+}
 }

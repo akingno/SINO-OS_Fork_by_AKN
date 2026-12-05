@@ -5,8 +5,8 @@
 #include <initializer_list>
 #include <string>
 #include <vector>
-#include "../../../../src32/vfs/internal.h"
-#include "../../../../src32/mm/kmalloc.h"
+#include "../../../src32/vfs/internal.h"
+#include "../../../src32/mm/kmalloc.h"
 
 using namespace vfs;
 using namespace vfs::detail;

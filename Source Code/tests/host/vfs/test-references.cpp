@@ -3,9 +3,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
-#include "../../../../src32/vfs/internal.h"
-#include "../../../../src32/mm/kmalloc.h"
-#include "../../../../src32/api.h"
+#include "../../../src32/vfs/internal.h"
+#include "../../../src32/mm/kmalloc.h"
+#include "../../../src32/api.h"
 
 using namespace vfs;
 using namespace vfs::detail;

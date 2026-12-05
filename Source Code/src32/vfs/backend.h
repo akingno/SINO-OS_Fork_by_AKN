@@ -16,6 +16,16 @@ struct BackendEntry {
   u32 name_length;
   char name[NameMax];
 };
+// Errors and effects are independent. In particular an I/O error after a
+// visible mutation must not pretend the old RAM state was restored.
+struct MutationResult { Status status; bool changed; };
+// changed also covers effects before an error with zero delivered bytes (for
+// example a partially completed metadata update). It is not inferred from EOF.
+struct WriteResult { Status status; u32 bytes; bool changed; };
+// Success transfers one backend pin, equivalent to load(), without another
+// allocation/read. Failure transfers no pin. A fresh key cannot alias a live
+// inode, and forget() must already have storage for any deferred cleanup.
+struct CreatedNode { u64 key; BackendStat stat; };
 struct BackendOps {
   // Keys are volume-local, nonzero, and never names or memory addresses.
   Status (*root)(void*, u64& key);
@@ -34,16 +44,19 @@ struct BackendOps {
   // Provisional backend shapes, not a wire ABI. All names have resolved parents.
   // Caller reserves output objects and change tickets before any side effect.
   // create is exclusive; rename never overwrites. remove's kind is explicit.
-  Status (*create)(void*, u64 parent, Name, NodeKind, u64& key);
-  Status (*remove)(void*, u64 parent, Name, NodeKind);
-  Status (*rename)(void*, u64 source_parent, Name, u64 target_parent, Name);
-  IoResult (*write_at)(void*, u64 key, u64 offset, const void*, u32 bytes);
-  Status (*truncate)(void*, u64 key, u64 length);
-  // stage supplies an unlinked key; it inherits target metadata or defaults.
-  Status (*stage)(void*, u64 parent, const BackendStat* inherit, u64& private_key);
+  MutationResult (*create)(void*, u64 parent, Name, NodeKind, CreatedNode&);
+  MutationResult (*remove)(void*, u64 parent, Name, NodeKind);
+  MutationResult (*rename)(void*, u64 source_parent, Name, u64 target_parent, Name);
+  WriteResult (*write_at)(void*, u64 key, u64 offset, const void*, u32 bytes);
+  MutationResult (*truncate)(void*, u64 key, u64 length);
+  // observed_key=0 means absent. Check unsupported extended metadata through
+  // this key before creating an empty unlinked inode with the supplied attrs.
+  Status (*stage)(void*, u64 parent, u64 observed_key, const BackendStat& attrs, CreatedNode&);
   // VFS rechecks the observation immediately before this synchronous call.
   // Replace the name with the staged inode; retain old inodes for links/readers.
-  Status (*publish)(void*, u64 parent, Name, u64 private_key, u64& published_key);
+  // changed=true means the staged inode IS now bound to the name, even if a
+  // subsequent I/O error is reported. It never means an indeterminate binding.
+  MutationResult (*publish)(void*, u64 parent, Name, u64 private_key);
   // Publication is namespace visibility. Commit separately confirms durability
   // of the requested key/change and must never silently succeed if unsupported.
   Status (*commit)(void*, u64 key, u64 change);

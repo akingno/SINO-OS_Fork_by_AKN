@@ -66,6 +66,16 @@ struct Access {
   static u64 change(const Observation& o) { return o.change_; }
   static Expectation& expectation(Observation& o) { return o.expectation_; }
   static Expectation expectation(const Observation& o) { return o.expectation_; }
+  static Node*& reserved(NodeReservation& r) { return r.node_; }
+  static Observation& observation(Stage& s) { return s.observation_; }
+  static NodeRef& data(Stage& s) { return s.data_; }
+  static const NodeRef& data(const Stage& s) { return s.data_; }
+  static u64& published_change(Stage& s) { return s.published_change_; }
+  static u64 published_change(const Stage& s) { return s.published_change_; }
+  static bool& published(Stage& s) { return s.published_; }
+  static bool published(const Stage& s) { return s.published_; }
+  static bool& durable(Stage& s) { return s.durable_; }
+  static bool durable(const Stage& s) { return s.durable_; }
 };
 Status acquire(Mount&, u64 key, NodeRef&);
 Status valid_name(Name);
@@ -78,5 +88,6 @@ Mount* covering_mount(const PathRef&);
 Status follow_mounts(PathRef&);
 Status parent_path(const PathRef&, PathRef&);
 Status visible_path(const PathRef&);
+Status adopt_node(NodeReservation&, const CreatedNode&, NodeRef&);
 }
 #endif
