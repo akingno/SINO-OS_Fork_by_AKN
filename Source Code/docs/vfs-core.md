@@ -56,6 +56,47 @@ create 使用已解析父节点和最终名称并排他创建；rename 不覆盖
 
 正式加载/读取路径在 10.1、OpenAt/目录授权/Shell 在 10.2 接入；届时删除旧路径，不把 legacy 适配为新后端。测试脚本只验证新核心，不变更旧调用者。
 
+## 目录授权
+
+授权沿用现有 FS_* 句柄权利，目录边界采用 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的显式相对起点/受限遍历思路。Linux 完整权限与并发 rename 模型不直接搬入：SINO 不检查 UID/GID/rwx/ACL，当前同步遍历复用现有 Beneath，未来可挂起 I/O 仍需重验拓扑。
+
+DirectoryAuthority 是未来目录 Object 的私有内容，持有唯一的目录位置与可授予权利上限；AuthorityContext 是该对象及当前句柄权利的借用视图。复制/委派只收缩视图，分享同一对象，不重新绑定目录或增加整条祖先引用；持有视图期间必须由对象层保持 Object 存活，不能跨关闭/重放保存借用。子目录 open 才建立独立对象，以子目录自身为边界。9.2 C/10.2 将对象所有权接入原 Object 清理模型，不另建对象池、引用计数或句柄代数。
+
+CAP_HOME 只在受信任代码取得已配置工作区根时使用，后续已授予目录/文件操作只看 FS_*。UID/GID/mode 是保存的数据，不赋予目录范围外访问、内核执行或控制台权限。权限检查先于路径读取/后端访问；只读与后端支持仍由现有操作预检/分派分别判断。普通文件打开后按固定 READ/WRITE 操作，不沿其硬链接名称重新扩大目录授权。
+
+可信启动由内核配置的 SystemSource 持有系统目录和预先解析的控制台程序节点/版本；专用解析从该目录开始，拒绝其他挂载与错误节点，普通 AuthorityContext 不产生 SystemSource。初始化配置是内核调用，不接受用户提供的挂载、目录对象或“可信”标志；相同路径、UID 或可执行 mode 不替代该来源。真正 conhost/gsh 启动接入在 10.2，不新增特权 syscall 或 ABI 位。
+
+本阶段只新增内部授权接口与统一的纯权利委派判定；已有 filesys_acquire_directory 复用该判定，其 RunSpec/交互启动调用者自动沿同一路径检查。旧节点、旧 grant 路径、启动程序选择与 syscall 分派不迁移，9.2 B 建立统一准备/执行顺序，10.2 再替换旧字段和正式后端。这样不在同一阶段维护两个用户产品入口。
+
+接口在 `authority.h`，实现只依赖公共 FS_* 常量和新核心。bind_directory_authority 只供内核用已解析位置创建对象；authority_context 的 current_handle_rights 必须来自已经验证 cookie/类型/代数的真实 Handle，不能由用户伪造。视图本身不拥有引用、不另记句柄身份；当前对象的关闭会使其借用失效，重放必须重新取得对象和视图，不能在复用对象存储后继续使用旧借用。对象/句柄保活继续由现有 Object 层负责。
+
+directory_rights 对空/未知请求位返回 Invalid；不足的句柄权利或缺少 DELEGATE 返回 BadHandle，越过目录边界返回 Denied；后续只读返回 ReadOnly、缺少后端操作返回 NotSupported。authorize 只判权、不读取 metadata 或调用后端，因此不把只读/格式支持混为账户权限。常用请求对应关系如下：
+
+| 操作 | 目录视图所需权利 |
+| --- | --- |
+| Lookup / Stat / Iterate | LOOKUP / 无内容权利 / ENUM |
+| ReadAt / WriteAt、Truncate | READ / WRITE |
+| Create / Remove | LOOKUP+CREATE / LOOKUP+REMOVE |
+| Stage / Publish | LOOKUP+CREATE+WRITE |
+| Commit | COMMIT |
+| Rename | 源 LOOKUP+REMOVE；目标 LOOKUP+CREATE，调用 authorize_rename |
+| 显式委派 | DELEGATE，加所有请求位；只传实际请求位，不自动附带 DELEGATE |
+
+Root 是内核配置，不经目录操作 authorize；Rename 必须使用双侧检查。authority_resolve 要求 LOOKUP 和请求位后调用同一 Beneath walker；authority_parent 在所选操作检查后解析父目录。open_directory_authority 只为显式子目录 open 建新对象，并把其上限缩为请求权利；attenuate_authority/delegate_authority 只是同一对象的新视图，不分配、读盘或增加目录 NodeRef。文件对象使用 file_authority 检查固定 READ/WRITE 和 Stat，不再向其父授权查询权限；Stage 的对象状态与创建时授权交接在 9.2 C 接入。
+
+grant_workspace_root 先检查 CAP_HOME，再绑定内核配置好的工作区根，不接收用户绝对路径，也不调用 storage_tracks_node。readonly 不会被 CAP_HOME 或 FS_WRITE 吞掉，继承了写权的严格子进程也无需重新持有 CAP_HOME。普通账户信息仍只作 metadata 保存。
+
+configure_system_source 在可信初始化中解析控制台程序并保活节点/change；resolve_system_program 从该系统目录解析，返回普通程序或显式 ConsoleHost 用途。不同挂载的同名文件被拒绝，ConsoleHost 必须匹配预配置活节点且 change 未变；变更后返回 Changed。此对象不由普通目录 open/dup/委派产生，不表示任意普通启动同一文件就获得控制台权限。10.2 的可信内核启动分支才使用 ConsoleHost 用途，普通加载仍不授予 SYS_CONSOLE。
+
+| 正式入口 | 当前检查与本阶段接入 | 新目录字段的切换 |
+| --- | --- | --- |
+| filesys_acquire_directory | 校验原句柄/旧节点后调用同一 directory_rights/delegation_rights，再复用原 Object 引用 | 10.2 换为新目录内容和 AuthorityContext，不再读旧节点字段 |
+| runStartBound / RunSpecV2、V3 | 继续经 acquire，按请求位传递，不隐式增加 DELEGATE | 10.2 把已保活 Object 接到新内容；失败/退出继续原清理 |
+| interactiveStart | 继续经 acquire；现有交互协议仍禁止请求 DELEGATE，并保留程序白名单 | 10.2 改用 SystemSource 与新目录内容，现有 session 所有权不变 |
+| SYS_START_DIRECTORY | 继续查询原始 handed-in 句柄，关闭后返回 BadHandle，不重造/重新授权 | 10.2 保持编号和返回语义，仅切换对象内容 |
+
+宿主 authority 专项验证新对象/视图/来源，files、policy、interactive 的真实 Ring 3 用例验证本次共用委派判定的既有调用链；不把这两种证据互相替代。用户缓冲准备、对象关闭与预算清理分别在 9.2 B/C 实施。
+
 ## 范围与修改分派
 
 定位 I/O 采用 u64 文件位置和有界 u32 单次传输，64 KiB 仅限制一次调用。请求超过 IoMax 返回 Limit，非零传输的空指针返回 Invalid，offset+bytes 的 u64 溢出返回 FileTooLarge，均在后端 stat/读写前拒绝；有效零长度允许空缓冲，不查询大小或传输数据。内核数据区的有效性与容量由上层准备阶段保证。
@@ -84,4 +125,4 @@ commit 在发布前返回 Again，可选后端缺失返回 NotSupported，I/O �
 
 内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。io.cpp 提供范围与修改分派，授权与分批清理接入属于 9.2。
 
-验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md) 的 reference/path/range 三组，直接编译正式 mount/node/path/observation/io 实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。
+引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，9.2 授权开发使用 [authority 专项](../tests/development/vfs/authority/README.md)，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。

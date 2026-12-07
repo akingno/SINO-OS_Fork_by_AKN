@@ -3,6 +3,7 @@
 #include "filesys.h"
 #include "mm/uaccess.h"
 #include "vfs/legacy.h"
+#include "vfs/authority.h"
 #include "storage.h"
 #include "lib/kstring.h"
 #include "mm/kmalloc.h"
@@ -65,9 +66,13 @@ static void bind(FileObject* f, int n) {
   f->node = n; f->generation = vfs_generation[n]; vfs_refs[n]++;
 }
 int filesys_acquire_directory(Handle* owner, u32 h, u32 rights) {
-  if (!rights || (rights & ~FS_RIGHTS)) return S_INVALID;
-  if (!get(owner, h, ObjType::DIRECTORY, rights | FS_DELEGATE)) return S_BADHANDLE;
-  Object* o = handle_get(owner, h, ObjType::DIRECTORY, rights | FS_DELEGATE);
+  vfs::Status status = vfs::directory_rights(rights);
+  if (status != vfs::Status::Ok) { return (int)status; }
+  if (!get(owner, h, ObjType::DIRECTORY, 0)) { return S_BADHANDLE; }
+  // get validated this exact slot/cookie/type/lifetime; kernel work is serial.
+  status = vfs::delegation_rights(owner[(h & 255) - 1].rights, rights);
+  if (status != vfs::Status::Ok) { return (int)status; }
+  Object* o = handle_get(owner, h, ObjType::DIRECTORY, 0);
   o->refs++;
   return (int)(o - objects);
 }

@@ -20,6 +20,8 @@
 
 新 VFS 范围 I/O、create/remove/rename/truncate、stage/publish/commit（`src32/vfs/io.cpp`）选 `node 'Source Code/tests/host/test-vfs.js' range`，6 项，先加 `--list`。后端/节点保活/观察契约变化加 reference 6，目录修改检查或路径接入变化加 path 4；按实际修改选，不默认全跑。组 ID、构建与报告见同一专项说明，新增编译单元/启动的追加规则同上。
 
+新 VFS 目录授权、FS_* 委派与可信来源（`src32/vfs/authority.h/cpp`）选 `node 'Source Code/tests/development/vfs/authority/test-authority.js'`，3 项，先 `--list`；见 [专项说明](development/vfs/authority/README.md)。现有 handle/object 授权接入变化加 `files,policy` 共 4 项；交互委派变化再加 interactive 1 项。沿用统一入口先 -List，不因新头文件全跑旧模块。新增内核单元用本轮系统专项的构建验证；无系统专项时做 BuildOnly。对象生命周期/完成发布实际变化才追加 cleanup/process，不因借用视图新增而追加。
+
 统一分批清理与访问门禁（`serviceCleanup / serviceTransactions`）选 `node 'Source Code/tests/host/test-cleanup.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖密集/稀疏 PTE 与嵌套对象先于完成发布、门禁内通知/原绝对期限、丢弃准备取消及提交中退出。其他地址空间持续派发，QMP 只读核对门禁内输出字节。范围事务（`mm/range.cpp`）另选 `test-ranges.js` 2 项，覆盖真实改权中的门禁通知/原期限、准备失败回滚，以及 PTE/VMA 替换中退出接管；修改范围 syscall 时按表追加 mprotect/e1/e2。
 
 地址空间所有权与空洞搜索（`AddressSpace / vma_find_gap`）变更选 anonymous 7、e2 6 及普通启动 1。anonymous 覆盖首选区耗尽后的正常回退、触页/uaccess、改权/解除、丢弃重建和全部 worker 栈槽重建；e2 验证空洞复用。映像布局变化再加 images 7，SDK 堆边界变化加 heap 7。

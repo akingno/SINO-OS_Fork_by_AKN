@@ -8,6 +8,11 @@ The object and ABI layer is implemented in `src32/filesys.cpp/h`. It uses
 `src32/vfs/legacy.cpp/h` for RAM nodes, path lookup and boot-file reads, and
 `src32/storage.cpp/h` for user-directory snapshot persistence.
 
+Directory acquisition reuses the FS_* mask/delegation checks in
+`src32/vfs/authority.cpp`; its legacy node fields and syscall behavior remain
+as described here. The new directory-object/view and trusted-source interfaces
+are specified separately in [vfs-core.md](vfs-core.md).
+
 ## Directory authority and startup
 
 `GrantDirectory(absolute_path, rights)` is compatibility-only. Read grants use

@@ -1,11 +1,15 @@
 bits 16
 org 0x7c00
+; The loader at 0x10000 uses 0x70000 as its full-image bounce buffer.
+%if (0x10000 + (BOOT_RESERVED_SECTORS - 1) * 512) > 0x70000
+    %error "Reserved boot payload overlaps loader bounce buffer"
+%endif
 jmp short boot
 nop
 db 'SINO    '
 dw 512
 db BOOT_CLUSTER_SECTORS
-dw BOOT_RESERVED_SECTORS                        ; 4 KB loader + up to 156 KB native kernel
+dw BOOT_RESERVED_SECTORS                        ; 4 KiB loader + up to 380 KiB native kernel
 db 2
 dw BOOT_ROOT_ENTRIES
 dw BOOT_SECTORS

@@ -2,4 +2,8 @@
 
 仅登记仍在开发或调查的功能。AI 根据本次模块读取相应条目，不扫描或执行其他目录；完整规则见 [README.md](README.md)。
 
-当前没有活动临时测试。VFS 引用、路径与范围覆盖已整理为稳定 [VFS 宿主专项](../host/vfs/README.md)，不再保留开发转发入口。
+VFS 引用、路径与范围覆盖已整理为稳定 [VFS 宿主专项](../host/vfs/README.md)，不再保留开发转发入口。
+
+| 模块 / 功能 | 命令（仓库根目录） | 数量 | 启用与收尾 |
+| --- | --- | --- | --- |
+| [VFS 目录授权](vfs/authority/README.md) | `node 'Source Code/tests/development/vfs/authority/test-authority.js'`（加 `--list` 预览） | 3 | 9.2 授权开发、委派或可信来源判定变化时启用；整个 9.2 完成后与 prepare/cleanup 一起整理到稳定 VFS 专项，保留 ID 并删除临时入口和登记 |

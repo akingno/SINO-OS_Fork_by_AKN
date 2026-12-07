@@ -16,7 +16,7 @@
 | 内核与 ABI | [task-subsystem.md](task-subsystem.md) | 调度、清理、内核栈及同步边界 |
 | 内核与 ABI | [identifier-lifetime.md](identifier-lifetime.md) | PID/TID/Object/Handle 编码与寿命 |
 | 文件与 IPC | [file-objects.md](file-objects.md) | 目录授权、文件对象、发布与提交 |
-| 文件与 IPC | [vfs-core.md](vfs-core.md) | 新 VFS 引用、路径、范围 I/O、修改/发布与后端边界 |
+| 文件与 IPC | [vfs-core.md](vfs-core.md) | 新 VFS 引用、路径、目录授权、范围 I/O、修改/发布与后端边界 |
 | 文件与 IPC | [bounded-cli.md](bounded-cli.md) | 有限 CLI、捕获与宿主协议 |
 | 文件与 IPC | [stream-pipes.md](stream-pipes.md) | 管道端点、标准流和阻塞传输 |
 | 文件与 IPC | [terminal-sessions.md](terminal-sessions.md) | 文本会话、前后台及等待 |

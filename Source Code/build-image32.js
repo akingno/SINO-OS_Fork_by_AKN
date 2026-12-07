@@ -4,7 +4,13 @@ const layout=require('./tools/boot-layout');
 const sectors=layout.BOOT_SECTORS,clusterBytes=layout.BOOT_CLUSTER_SECTORS*512;
 const image=Buffer.alloc(sectors*512),reserved=layout.BOOT_RESERVED_SECTORS,rootSector=reserved+2*layout.BOOT_FAT_SECTORS,dataSector=rootSector+layout.BOOT_ROOT_ENTRIES/16;
 const boot=fs.readFileSync(path.join(build,'boot.bin')),loader=fs.readFileSync(path.join(build,'loader.bin')),kernel=fs.readFileSync(path.join(build,`kernel-${variant}.bin`));
-if(boot.length!==512||boot.readUInt16LE(510)!==0xaa55||loader.length!==4096||kernel.length>159744)throw Error('Boot / loader / kernel size validation failed');
+const kernelOffset=512+loader.length,kernelCapacity=reserved*512-kernelOffset;
+// The first stage loads sectors 1..reserved-1 at 0x10000; the second stage
+// uses 0x70000 as its bounce buffer. Never let the reserved payload overlap it.
+if(boot.length!==512||boot.readUInt16LE(510)!==0xaa55||loader.length!==4096||
+   !Number.isSafeInteger(reserved)||reserved<=9||0x10000+(reserved-1)*512>0x70000)
+    throw Error('Boot / loader / reserved load range validation failed');
+if(kernel.length>kernelCapacity)throw Error(`Kernel ${kernel.length} bytes exceeds reserved capacity ${kernelCapacity}`);
 const map=fs.readFileSync(path.join(build,`kernel-${variant}.map`),'utf8');
 const bss=map.match(/0x([0-9a-f]+)\s+___bss_end/);if(!bss||parseInt(bss[1],16)<0x100000||parseInt(bss[1],16)>=0x1d0000)throw Error('Kernel BSS must stay below the page-table reserve at 0x1e0000');
 boot.copy(image);loader.copy(image,512);kernel.copy(image,512+4096);
