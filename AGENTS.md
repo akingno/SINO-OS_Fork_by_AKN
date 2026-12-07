@@ -11,7 +11,7 @@
 | `Source Code/src32/task/` | 进程、线程、调度；task.h 为跨模块接口，internal.h 不向其他子系统暴露 |
 | `Source Code/src32/sync/` | 单核短临界区与同步边界；IrqGuard 保存/恢复原 IF |
 | `Source Code/src32/mm/` | 独立内存管理子系统（page.cpp、slab.cpp、kmalloc.cpp、paging.cpp、uaccess.cpp） |
-| `Source Code/src32/vfs/` | 新 VFS 引用/挂载/路径/范围/发布与目录授权核心（vfs.h、backend.h、authority.h；契约 docs/vfs-core.md）；现有 RAM 节点与启动文件服务仍在 legacy.cpp/h |
+| `Source Code/src32/vfs/` | 新 VFS 引用/挂载/路径/范围/发布、目录授权与请求执行器（vfs.h、backend.h、authority.h、request.h；契约 docs/vfs-core.md）；现有 RAM 节点与启动文件服务仍在 legacy.cpp/h |
 | `Source Code/user/` | Ring 3 CLI 程序（gsh、gcmd、tview、writer 等） |
 | `Source Code/tools/` | 构建、发布与共享开发工具 |
 | `Source Code/tests/` | 稳定套件、Ring 3 探针、共享工具；TESTING.md 为 AI 选测入口 |
@@ -130,6 +130,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 新 VFS 路径、固定挂载与目录修改检查 | src32/vfs/path.cpp、mount.cpp、BackendOps.parent | `node 'Source Code/tests/host/test-vfs.js' path`，4 项，先 --list；挂载/引用生命周期或后端操作表变化加 reference 6 项；构建及启动追加规则同上 |
 | 新 VFS 范围与修改/发布 | src32/vfs/io.cpp、NodeReservation、Stage | `node 'Source Code/tests/host/test-vfs.js' range`，6 项，先 --list；后端/引用/观察变化加 reference 6，命名空间检查变化加 path 4；专项说明 tests/host/vfs/README.md |
 | 新 VFS 目录授权与可信来源 | src32/vfs/authority.h/cpp、filesys_acquire_directory 的纯权利判定 | `node 'Source Code/tests/development/vfs/authority/test-authority.js'`，3 项，先 --list；现有授权接入变化加 files/policy 4，交互委派变化加 interactive 1；对象生命周期变化另按 TESTING 追加 |
+| 新 VFS 请求准备与执行 | src32/vfs/request.h/cpp、PreparedRequest、RequestAdapter | `node 'Source Code/tests/development/vfs/prepare/test-prepare.js'`，3 项，先 --list；新增单元做 BuildOnly；真实 Object/syscall/uaccess 接入才按 TESTING 追加；不把宿主故障注入当作页表 OOM 验收 |
 | 键盘解码 | src32/keyboard.cpp | tests/host/test-keyboard.js（宿主逻辑） |
 | 时钟与 RTC | src32/rtc.cpp、src32/task/process.cpp:SYS_TIME | `regression.ps1 -Suite rtc-driver` |
 | 网络 | src32/net.h、src32/net.cpp:net_poll、user/netlib.cpp | `regression.ps1 -Suite network`（仅回环） |

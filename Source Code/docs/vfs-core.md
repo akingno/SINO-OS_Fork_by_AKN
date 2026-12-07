@@ -62,7 +62,7 @@ create 使用已解析父节点和最终名称并排他创建；rename 不覆盖
 
 DirectoryAuthority 是未来目录 Object 的私有内容，持有唯一的目录位置与可授予权利上限；AuthorityContext 是该对象及当前句柄权利的借用视图。复制/委派只收缩视图，分享同一对象，不重新绑定目录或增加整条祖先引用；持有视图期间必须由对象层保持 Object 存活，不能跨关闭/重放保存借用。子目录 open 才建立独立对象，以子目录自身为边界。9.2 C/10.2 将对象所有权接入原 Object 清理模型，不另建对象池、引用计数或句柄代数。
 
-CAP_HOME 只在受信任代码取得已配置工作区根时使用，后续已授予目录/文件操作只看 FS_*。UID/GID/mode 是保存的数据，不赋予目录范围外访问、内核执行或控制台权限。权限检查先于路径读取/后端访问；只读与后端支持仍由现有操作预检/分派分别判断。普通文件打开后按固定 READ/WRITE 操作，不沿其硬链接名称重新扩大目录授权。
+CAP_HOME 只在受信任代码取得已配置工作区根时使用，后续已授予目录/文件操作只看 FS_*。UID/GID/mode 是保存的数据，不赋予目录范围外访问、内核执行或控制台权限。权限检查先于路径解析/后端访问；用户路径副本在准备阶段复制。只读与后端支持仍由现有操作预检/分派分别判断。普通文件打开后按固定 READ/WRITE 操作，不沿其硬链接名称重新扩大目录授权。
 
 可信启动由内核配置的 SystemSource 持有系统目录和预先解析的控制台程序节点/版本；专用解析从该目录开始，拒绝其他挂载与错误节点，普通 AuthorityContext 不产生 SystemSource。初始化配置是内核调用，不接受用户提供的挂载、目录对象或“可信”标志；相同路径、UID 或可执行 mode 不替代该来源。真正 conhost/gsh 启动接入在 10.2，不新增特权 syscall 或 ABI 位。
 
@@ -119,10 +119,34 @@ commit 在发布前返回 Again，可选后端缺失返回 NotSupported，I/O �
 
 这些是内部接口，不新增 syscall 或磁盘格式；后续 9.2/9.3 的执行器与 v2 ABI、10.1 读取和 10.2 写后端将调用同一核心。引用/路径/范围覆盖已为稳定独立专项，保留 ID 并移除临时入口和活动登记。旧文件对象/快照和应用仍按 10.2 全量迁移并删除，不新增旧后端适配。
 
+## 请求准备与执行
+
+参考 [Linux 用户内存访问 API](https://docs.kernel.org/core-api/mm-api.html#user-space-memory-access) 的先检查/复制用户输入、再使用内核副本，以及不可缺页复制前必须确保映射的边界。Linux 的用户复制可失败、可睡眠，并不承诺设备读或修改可以回滚。这里适配现有 SINO 的同步 syscall 重放：一次执行先准备所有用户区，再取得对象借用、预留结果资源、访问后端；只有用户准备返回 NoMemory 可以请求恢复后整段重入。准备后元数据/后端 NoMemory 是普通失败，不能进入重放。设备错误可能已经改变读缓冲或文件内容。
+
+`request.h/cpp` 提供唯一内部 `execute_request`，不是新 syscall 或 v2 线格式。输入头先复制到有界内核副本，再由 codec 解成内部 RequestSpec；路径完整复制，数据区和结果头检查范围/重叠并全部准备后，才校验真实句柄 cookie/类型/代数/当前权利。PreparedRequest 只活在本次同步调用，返回前归还借用、取消未发布预留和释放路径副本；没有跨恢复保存的用户地址、对象借用、kmap、IRQ guard、后端锁或块缓冲。适配层不得在准备回调中保存这些资源；后续若允许后端挂起，必须重新设计映射和拓扑重验。
+
+| 请求 | 统一执行器准备 | 准备后执行 |
+| --- | --- | --- |
+| Open / mkdir | 输入头、路径；验证请求权利；预留打开对象/句柄及空内容 | lookup，必要时预留节点再 create/truncate；无失败点的对象发布 |
+| Read / Write | FileIo 内核副本、完整数据区和 u64 范围 | 新取 FILE/Stage 借用并检查权利，范围 I/O |
+| DirectoryRead | 读写头、完整数据区且不重叠 | 新取目录借用、ENUM 检查、调用统一记录编码器；仅成功发布续读头 |
+| Remove / Rename | 请求、全部路径 | 新取双侧目录授权、解析父位置、挂载/结构检查和修改 |
+| Stage / Publish / Commit | 输入、路径/观察参数、完整结果区 | 新取授权/观察节点；Stage 先预留打开结果；版本核对、发布/持久化及状态输出 |
+
+UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead 允许结果头恰好复用整个输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。数据和结果指针只是本轮已准备映射，在当前单核同步执行中有效；重试重新复制头/路径并新取所有借用。
+
+打开结果通过适配器预留原 Object/Handle 的空存储，不建立平行对象池；reserve 在任何后端 lookup 前完成，publish 不分配、不访问用户内存且不能失败。新目录持有的挂载引用也在 create 前取得，成功后只转交所有权，不能在可见创建/截断后为返回句柄再分配或 retain。取消通过既有对象清理所有权，9.2 C 定义可接管的内容，10.2 连接原 Object 引擎。
+
+decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 的 read_directory 接缝接收已准备数据和活目录节点，9.3 A 接入同一正式记录构造器；当前没有此回调时返回 NotSupported，不伪装为空目录。目录中途错误可能写入部分记录，但不发布成功头/cookie。Publish/Commit 对已授权的有效 Stage 即使失败也输出其实际 published/durable 状态；不因此重复修改。其他错误不写成功结果头。
+
+Stage 的 READ/WRITE 用于本次创建的私有数据，COMMIT 只从来源目录当前权利继承；创建时不持有 COMMIT 的 Stage 不能在以后提交。输出准备或重入不扩大这些权利。
+
+这些均为可调整内部接口；没有新增用户结构、返回编码或磁盘格式。9.3 确定 codec 和目录记录，10.1 把读取 syscall 的真实 uaccess/OOM 恢复接到同一入口，10.2 全量迁移旧分派并删除旧路径。本步不复制 legacy filesys_call。宿主 prepare 专项直接编译该执行器和正式 VFS，注入准备/后端错误；它只证明顺序契约，真实页表 OOM 与进程重入仍须由 10.1/10.2 正式 syscall 验证。
+
 ## 设计取舍与接入
 
 参考 [Linux VFS 的 inode/file 分离及硬链接模型](https://docs.kernel.org/filesystems/vfs.html)：共享节点保存对象状态，打开对象另外保存游标和权利。完整 Linux 缓存、RCU 与可睡眠销毁机制不适合直接搬入当前内核；这里用显式引用与最后引用即释放，后端清理受上述非阻塞契约约束。版本不使用磁盘 ctime 或 ext2 i_generation，因为它们不能替代内核实例身份和持续有效的观察引用。
 
 内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。io.cpp 提供范围与修改分派，授权与分批清理接入属于 9.2。
 
-引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，9.2 授权开发使用 [authority 专项](../tests/development/vfs/authority/README.md)，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。
+引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，9.2 使用 [authority 专项](../tests/development/vfs/authority/README.md) 与 [prepare 专项](../tests/development/vfs/prepare/README.md)，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。

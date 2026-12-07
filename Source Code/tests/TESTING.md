@@ -14,6 +14,8 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+新 VFS 请求准备/执行、重放准入及输出发布（`src32/vfs/request.h/cpp`）选 `node 'Source Code/tests/development/vfs/prepare/test-prepare.js'`，3 项，先 `--list`；见 [专项说明](development/vfs/prepare/README.md)。覆盖全部内部请求类别及其准备故障点，不声称验证真实页表 OOM。新增内核单元做 BuildOnly；纯执行器不追加 legacy files/persistence。只有实际改动原 Object、syscall 或 uaccess 接入时，按对应模块追加；授权转交的新辅助接口由本专项覆盖，已有委派/可信来源逻辑变化再加 authority 3 项。
+
 新 VFS 节点、挂载、后端操作表及观察引用（`src32/vfs/mount.cpp / node.cpp / observation.cpp`）选 `node 'Source Code/tests/host/test-vfs.js' reference`，6 项，先加 `--list`；见 [专项说明](host/vfs/README.md)。直接编译正式实现，覆盖别名、保活/重载、失败回滚、耗尽、观察转交和冲突；不运行 legacy files/persistence。新增内核编译单元做 `dev.ps1 -BuildOnly`；仅进入初始化/启动路径时追加普通启动 1 项。
 
 新 VFS 路径、固定挂载拓扑及目录修改前检查（`src32/vfs/path.cpp / mount.cpp`）选 `node 'Source Code/tests/host/test-vfs.js' path`，4 项，先加 `--list`。挂载/引用生命周期或 BackendOps 同时变化时追加 reference 6 项；只改 walker 不默认追加。新增内核单元做 BuildOnly，实际初始化变化才追加普通启动 1 项；不通过旧 files/persistence 验证新核心。

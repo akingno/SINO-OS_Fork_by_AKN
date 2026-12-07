@@ -79,6 +79,24 @@ Status grant_workspace_root(const PathRef& root, u32 caps, u32 requested, Direct
   if (!(caps & CAP_HOME)) { return Status::Denied; }
   return bind_directory_authority(root, requested, out);
 }
+bool directory_authority_empty(const DirectoryAuthority& object) {
+  const PathRef& path = AuthorityAccess::path(object);
+  return !path.node.valid() && !path.mount.valid() && !AuthorityAccess::maximum(object);
+}
+Status adopt_directory_authority(PathRef& path, u32 maximum, DirectoryAuthority& out) {
+  if (!directory_authority_empty(out)) { return Status::Invalid; }
+  Status status = directory_rights(maximum);
+  if (status == Status::Ok) { status = inspect_path(path); }
+  if (status != Status::Ok) { return status; }
+  if (Access::get(path.node)->kind != NodeKind::Directory) { return Status::NotDirectory; }
+  take_path(path, AuthorityAccess::path(out)); AuthorityAccess::maximum(out) = maximum;
+  return Status::Ok;
+}
+Status authority_node(const AuthorityContext& context, Operation operation, const NodeRef*& out) {
+  Status status = authorize(context, operation);
+  if (status == Status::Ok) { out = &AuthorityAccess::path(*AuthorityAccess::object(context)).node; }
+  return status;
+}
 Status authority_context(const DirectoryAuthority& object, u32 rights, AuthorityContext& out) {
   Status status = directory_rights(rights);
   if (status == Status::Ok) { status = object_status(object); }

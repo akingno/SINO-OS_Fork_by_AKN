@@ -120,7 +120,7 @@
 | tests/host/suites/ | 按进程、文件、IPC、内存维护等模块组织的业务实现，业务套件不相互调用 |
 | tests/guest/ | Ring 3 探针、组件和夹具 |
 | tests/support/ | ID 清单、选择/计划/记录器、VM 与观察工具 |
-| tests/development/ | 仅当前开发专项，显式登记和收尾；当前无活动项 |
+| tests/development/ | 仅当前开发专项，显式登记和收尾；当前 VFS authority/prepare 各 3 项，入口见 [INDEX](../tests/development/INDEX.md)；不加入统一 core |
 
 同一个阻塞等待从独立入口与统一入口运行，执行的是同一份用例，不是两套覆盖。宿主模型验证算法边界，真实 VM 验证 ABI、权限、调度与资源回收，不能按同名功能互删。Shell 通道中的 echo/pwd/解析错误用于协议、状态与恢复序列；Shell 命令测试用于命令语义，保留两者。
 

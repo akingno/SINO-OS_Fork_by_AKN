@@ -30,6 +30,11 @@ Status delegation_rights(u32 held, u32 requested);
 // Kernel configuration only: location is a trusted resolved directory, not a
 // user-supplied path/NodeRef. Rights ceilings are not ambient capabilities.
 Status bind_directory_authority(const PathRef& location, u32 maximum, DirectoryAuthority&);
+// Result preparation uses empty storage, then transfers an already owned path.
+// Adoption validates invariants but does not allocate or retain after create.
+bool directory_authority_empty(const DirectoryAuthority&);
+Status adopt_directory_authority(PathRef& owned_location, u32 maximum, DirectoryAuthority&);
+Status authority_node(const AuthorityContext&, Operation, const NodeRef*& borrowed);
 Status grant_workspace_root(const PathRef& configured_root, u32 process_caps,
                             u32 requested, DirectoryAuthority&);
 Status authority_context(const DirectoryAuthority&, u32 current_handle_rights, AuthorityContext&);
