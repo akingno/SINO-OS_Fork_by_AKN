@@ -3,13 +3,14 @@
 #include "vfs.h"
 
 namespace vfs {
-namespace detail { struct AuthorityAccess; }
+namespace detail { struct AuthorityAccess; struct OpenFileAccess; }
 // The directory Object owns this value. Paths and maximum rights are immutable
 // until logical close. No ancestor chain or separate Object pool is introduced.
 class DirectoryAuthority {
   PathRef directory_;
   u32 maximum_ = 0;
   friend struct detail::AuthorityAccess;
+  friend struct detail::OpenFileAccess;
 };
 // A synchronous borrowed view: the adapter must first validate the real handle
 // cookie/type/generation and keep its Object alive. Never save across replay.

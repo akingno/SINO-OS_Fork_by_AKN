@@ -4,10 +4,10 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#include "../../../../src32/vfs/authority.h"
-#include "../../../../src32/vfs/internal.h"
-#include "../../../../src32/mm/kmalloc.h"
-#include "../../../../src32/api.h"
+#include "../../../src32/vfs/authority.h"
+#include "../../../src32/vfs/internal.h"
+#include "../../../src32/mm/kmalloc.h"
+#include "../../../src32/api.h"
 using namespace vfs;
 using namespace vfs::detail;
 static u32 allocations, allocation_calls;

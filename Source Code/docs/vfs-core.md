@@ -60,13 +60,13 @@ create 使用已解析父节点和最终名称并排他创建；rename 不覆盖
 
 授权沿用现有 FS_* 句柄权利，目录边界采用 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的显式相对起点/受限遍历思路。Linux 完整权限与并发 rename 模型不直接搬入：SINO 不检查 UID/GID/rwx/ACL，当前同步遍历复用现有 Beneath，未来可挂起 I/O 仍需重验拓扑。
 
-DirectoryAuthority 是未来目录 Object 的私有内容，持有唯一的目录位置与可授予权利上限；AuthorityContext 是该对象及当前句柄权利的借用视图。复制/委派只收缩视图，分享同一对象，不重新绑定目录或增加整条祖先引用；持有视图期间必须由对象层保持 Object 存活，不能跨关闭/重放保存借用。子目录 open 才建立独立对象，以子目录自身为边界。9.2 C/10.2 将对象所有权接入原 Object 清理模型，不另建对象池、引用计数或句柄代数。
+DirectoryAuthority 是未来目录 Object 的私有内容，持有唯一的目录位置与可授予权利上限；AuthorityContext 是该对象及当前句柄权利的借用视图。复制/委派只收缩视图，分享同一对象，不重新绑定目录或增加整条祖先引用；持有视图期间必须由对象层保持 Object 存活，不能跨关闭/重放保存借用。子目录 open 才建立独立对象，以子目录自身为边界。OpenFile 已按两段边界持有其所有权，10.2 接到原 Object 清理模型，不另建对象池、引用计数或句柄代数。
 
 CAP_HOME 只在受信任代码取得已配置工作区根时使用，后续已授予目录/文件操作只看 FS_*。UID/GID/mode 是保存的数据，不赋予目录范围外访问、内核执行或控制台权限。权限检查先于路径解析/后端访问；用户路径副本在准备阶段复制。只读与后端支持仍由现有操作预检/分派分别判断。普通文件打开后按固定 READ/WRITE 操作，不沿其硬链接名称重新扩大目录授权。
 
 可信启动由内核配置的 SystemSource 持有系统目录和预先解析的控制台程序节点/版本；专用解析从该目录开始，拒绝其他挂载与错误节点，普通 AuthorityContext 不产生 SystemSource。初始化配置是内核调用，不接受用户提供的挂载、目录对象或“可信”标志；相同路径、UID 或可执行 mode 不替代该来源。真正 conhost/gsh 启动接入在 10.2，不新增特权 syscall 或 ABI 位。
 
-本阶段只新增内部授权接口与统一的纯权利委派判定；已有 filesys_acquire_directory 复用该判定，其 RunSpec/交互启动调用者自动沿同一路径检查。旧节点、旧 grant 路径、启动程序选择与 syscall 分派不迁移，9.2 B 建立统一准备/执行顺序，10.2 再替换旧字段和正式后端。这样不在同一阶段维护两个用户产品入口。
+本阶段只新增内部授权接口与统一的纯权利委派判定；已有 filesys_acquire_directory 复用该判定，其 RunSpec/交互启动调用者自动沿同一路径检查。旧节点、旧 grant 路径、启动程序选择与 syscall 分派不迁移，request 执行器统一准备/执行顺序，10.2 再替换旧字段和正式后端。这样不在同一阶段维护两个用户产品入口。
 
 接口在 `authority.h`，实现只依赖公共 FS_* 常量和新核心。bind_directory_authority 只供内核用已解析位置创建对象；authority_context 的 current_handle_rights 必须来自已经验证 cookie/类型/代数的真实 Handle，不能由用户伪造。视图本身不拥有引用、不另记句柄身份；当前对象的关闭会使其借用失效，重放必须重新取得对象和视图，不能在复用对象存储后继续使用旧借用。对象/句柄保活继续由现有 Object 层负责。
 
@@ -82,7 +82,7 @@ directory_rights 对空/未知请求位返回 Invalid；不足的句柄权利或
 | Rename | 源 LOOKUP+REMOVE；目标 LOOKUP+CREATE，调用 authorize_rename |
 | 显式委派 | DELEGATE，加所有请求位；只传实际请求位，不自动附带 DELEGATE |
 
-Root 是内核配置，不经目录操作 authorize；Rename 必须使用双侧检查。authority_resolve 要求 LOOKUP 和请求位后调用同一 Beneath walker；authority_parent 在所选操作检查后解析父目录。open_directory_authority 只为显式子目录 open 建新对象，并把其上限缩为请求权利；attenuate_authority/delegate_authority 只是同一对象的新视图，不分配、读盘或增加目录 NodeRef。文件对象使用 file_authority 检查固定 READ/WRITE 和 Stat，不再向其父授权查询权限；Stage 的对象状态与创建时授权交接在 9.2 C 接入。
+Root 是内核配置，不经目录操作 authorize；Rename 必须使用双侧检查。authority_resolve 要求 LOOKUP 和请求位后调用同一 Beneath walker；authority_parent 在所选操作检查后解析父目录。open_directory_authority 只为显式子目录 open 建新对象，并把其上限缩为请求权利；attenuate_authority/delegate_authority 只是同一对象的新视图，不分配、读盘或增加目录 NodeRef。文件对象使用 file_authority 检查固定 READ/WRITE 和 Stat，不再向其父授权查询权限；Stage 的对象状态与创建时授权由 OpenFile 持有。
 
 grant_workspace_root 先检查 CAP_HOME，再绑定内核配置好的工作区根，不接收用户绝对路径，也不调用 storage_tracks_node。readonly 不会被 CAP_HOME 或 FS_WRITE 吞掉，继承了写权的严格子进程也无需重新持有 CAP_HOME。普通账户信息仍只作 metadata 保存。
 
@@ -95,7 +95,7 @@ configure_system_source 在可信初始化中解析控制台程序并保活节�
 | interactiveStart | 继续经 acquire；现有交互协议仍禁止请求 DELEGATE，并保留程序白名单 | 10.2 改用 SystemSource 与新目录内容，现有 session 所有权不变 |
 | SYS_START_DIRECTORY | 继续查询原始 handed-in 句柄，关闭后返回 BadHandle，不重造/重新授权 | 10.2 保持编号和返回语义，仅切换对象内容 |
 
-宿主 authority 专项验证新对象/视图/来源，files、policy、interactive 的真实 Ring 3 用例验证本次共用委派判定的既有调用链；不把这两种证据互相替代。用户缓冲准备、对象关闭与预算清理分别在 9.2 B/C 实施。
+宿主 authority 专项验证新对象/视图/来源，files、policy、interactive 的真实 Ring 3 用例验证本次共用委派判定的既有调用链；不把这两种证据互相替代。用户缓冲准备、对象关闭与预算清理的内部契约见下文。
 
 ## 范围与修改分派
 
@@ -135,7 +135,7 @@ commit 在发布前返回 Again，可选后端缺失返回 NotSupported，I/O �
 
 UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead 允许结果头恰好复用整个输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。数据和结果指针只是本轮已准备映射，在当前单核同步执行中有效；重试重新复制头/路径并新取所有借用。
 
-打开结果通过适配器预留原 Object/Handle 的空存储，不建立平行对象池；reserve 在任何后端 lookup 前完成，publish 不分配、不访问用户内存且不能失败。新目录持有的挂载引用也在 create 前取得，成功后只转交所有权，不能在可见创建/截断后为返回句柄再分配或 retain。取消通过既有对象清理所有权，9.2 C 定义可接管的内容，10.2 连接原 Object 引擎。
+打开结果通过适配器预留原 Object/Handle 的空存储，不建立平行对象池；reserve 在任何后端 lookup 前完成，publish 不分配、不访问用户内存且不能失败。新目录持有的挂载引用也在 create 前取得，成功后只转交所有权，不能在可见创建/截断后为返回句柄再分配或 retain。取消通过既有对象清理所有权，OpenFile 提供可接管的内容，10.2 连接原 Object 引擎。
 
 decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 的 read_directory 接缝接收已准备数据和活目录节点，9.3 A 接入同一正式记录构造器；当前没有此回调时返回 NotSupported，不伪装为空目录。目录中途错误可能写入部分记录，但不发布成功头/cookie。Publish/Commit 对已授权的有效 Stage 即使失败也输出其实际 published/durable 状态；不因此重复修改。其他错误不写成功结果头。
 
@@ -143,10 +143,24 @@ Stage 的 READ/WRITE 用于本次创建的私有数据，COMMIT 只从来源目�
 
 这些均为可调整内部接口；没有新增用户结构、返回编码或磁盘格式。9.3 确定 codec 和目录记录，10.1 把读取 syscall 的真实 uaccess/OOM 恢复接到同一入口，10.2 全量迁移旧分派并删除旧路径。本步不复制 legacy filesys_call。宿主 prepare 专项直接编译该执行器和正式 VFS，注入准备/后端错误；它只证明顺序契约，真实页表 OOM 与进程重入仍须由 10.1/10.2 正式 syscall 验证。
 
+## 打开状态与两段释放
+
+参考 [Linux VFS](https://docs.kernel.org/filesystems/vfs.html) 的独立打开 file 与共享 inode、最后打开引用的 release 和 inode evict 分工。Linux 的部分释放允许阻塞，[workqueue](https://docs.kernel.org/core-api/workqueue.html) 也有独立工作线程；SINO 采用已有 Object 最后引用通知、filesys_close 与 filesys_release_step 的两段边界，重资源在 MaintenanceBudget 下接续，不引入另一套引用计数、句柄身份、队列或工作线程。
+
+`open_file.h/cpp` 定义原 Object.value 将持有的 OpenFile 内容：类型/权利上限、节点或目录授权或 Stage、观察 change 和释放阶段。allocate_open_file 先分配完整内容并接管预留清理附件，open_file_reservation 对接 request.h 的空结果容器；publish_open_file 只转为 Live 并记录活节点版本，不分配/读盘。对象复制由原 Object 引用计数分享同一内容，独立 open 的内容分开而 NodeRef 仍指向同一 inode；没有隐式文件位置，APPEND 仍为一次显式操作。
+
+状态为 Reserved → Live → Closing → 释放存储，未发布失败直接 Reserved → Closing。close_open_file 幂等且先撤销可见性，Live 的可选私有通知只执行一次，Reserved 取消不通知尚不存在的使用者。Object 引擎已有 task::objectClosed 通知，10.2 适配时该私有通知留空，不能重复通知同一等待者。目录权利同时撤销；节点/挂载引用为后续清理保活，不在 close 中遍历或访问设备。借用只在原 Object 的活引用保护下有效，不能跨最后关闭保存。
+
+release_open_file_step 直接接收原清理 job 的 u32 cursor 和共享 MaintenanceBudget，自动逻辑关闭未发布结果；先分批清理附件，再逐项归还固定引用，最后释放内容。每次回调检查/实际资源工作/引用归还/固定存储释放分别按 Validate、附件实际种类、Reference、Unmap 收费；不生成或重置私人预算。附件每步必须推进 cursor 并实际收费，或明确返回装不下的下一步原子费用（至多 Turn−1），无进度假成功作为 Corrupt 有限终结。游标、附件和引用均由清理所有者持有，禁止借用用户地址或旧 syscall 栈。
+
+附件的 step/finish/failed 及上下文在任何可见创建前预留，失败分配不接管它们。成功 finish 只作固定大小销毁；step 的首个错误停止重试，failed 以不分配/不读盘的固定步骤把剩余附件移交后端预留的待检查记录。该记录必须已经持有其所需的独立节点/挂载保活条件；交接完成之前 OpenFile 的引用不会归还，之后记录继续防止 key/挂载提前复用。原 Object 清理可以有限完成并取得错误状态，不把永久设备故障变成进程完成等待。这里不定义 ext2 孤儿格式或自动修复调度。
+
+这些都是内部内容和适配接口，不改变 syscall、用户结构或磁盘格式。9.2 的 request 执行器通过同一 ReservedOpen/RequestBinding 接缝使用这些内容；10.1 读取与 10.2 正式文件对象切换时接入原 filesys/Object，删除旧 FileObject 路径，失败创建、Stage 取消、最后 close 和退出共用该释放所有权。本步不改变当前 legacy filesys/object 的正式字段或完成队列。
+
 ## 设计取舍与接入
 
 参考 [Linux VFS 的 inode/file 分离及硬链接模型](https://docs.kernel.org/filesystems/vfs.html)：共享节点保存对象状态，打开对象另外保存游标和权利。完整 Linux 缓存、RCU 与可睡眠销毁机制不适合直接搬入当前内核；这里用显式引用与最后引用即释放，后端清理受上述非阻塞契约约束。版本不使用磁盘 ctime 或 ext2 i_generation，因为它们不能替代内核实例身份和持续有效的观察引用。
 
-内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。io.cpp 提供范围与修改分派，授权与分批清理接入属于 9.2。
+内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。io.cpp 提供范围与修改分派，authority/request/OpenFile 分别承担授权、准备与分批释放，原 Object 适配在 10.2 切换。
 
-引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，9.2 使用 [authority 专项](../tests/development/vfs/authority/README.md) 与 [prepare 专项](../tests/development/vfs/prepare/README.md)，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。
+引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，authority/prepare/cleanup 也统一到上述专项，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。

@@ -4,10 +4,13 @@ const {tool} = require('../../tools/host-tools');
 const groups = {
     reference: ['aliases', 'lifetime', 'failure', 'exhaustion', 'observation', 'guard-change'],
     path: ['components', 'mounts', 'names', 'failure'],
-    range: ['large-offset', 'bounds', 'errors', 'mutations', 'publish-identity', 'publish-open-target']
+    range: ['large-offset', 'bounds', 'errors', 'mutations', 'publish-identity', 'publish-open-target'],
+    authority: ['superuser', 'delegation', 'layers'],
+    prepare: ['before-effects', 'revalidate', 'output-contract'],
+    cleanup: ['logical-close', 'budget', 'failure']
 };
 const group = process.argv[2];
-assert(Object.hasOwn(groups, group), 'Select reference, path or range');
+assert(Object.hasOwn(groups, group), 'Select reference, path, range, authority, prepare or cleanup');
 const names = groups[group].map(name => `vfs.${group}.${name}`);
 if (process.argv.length === 4 && process.argv[3] === '--list') {
     console.log(names.join('\n') + `\n${names.length} cases`);
@@ -20,8 +23,12 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
     const exe = path.join(directory, 'vfs.exe');
     const report = {result:'FAIL', group, cases:[]};
     try {
-        const sourceName = {reference:'references', path:'paths', range:'ranges'}[group];
-        const sources = ['mount', 'node', 'path', 'observation', 'io'].map(name =>
+        const sourceName = {reference:'references', path:'paths', range:'ranges'}[group] || group;
+        const units = ['mount', 'node', 'path', 'observation', 'io'];
+        if (['authority', 'prepare', 'cleanup'].includes(group)) { units.push('authority'); }
+        if (['prepare', 'cleanup'].includes(group)) { units.push('request'); }
+        if (group === 'cleanup') { units.push('open_file'); }
+        const sources = units.map(name =>
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));
         const output = execFileSync(tool('g++'), ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
             '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
