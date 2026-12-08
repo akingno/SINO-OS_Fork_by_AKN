@@ -64,8 +64,11 @@ Status validate(PathView path, u32& components) {
   if (!path.bytes || !path.length) { return Status::Invalid; }
   if (path.length >= PathBytes) { return Status::NameTooLong; }
   components = 0;
+  u32 component_bytes = 0;
   for (u32 i = 0; i < path.length; ++i) {
     if (!path.bytes[i]) { return Status::Invalid; }
+    if (path.bytes[i] == '/') { component_bytes = 0; }
+    else if (++component_bytes > NameMax) { return Status::NameTooLong; }
     if (path.bytes[i] != '/' && (!i || path.bytes[i - 1] == '/')) { ++components; }
   }
   return Status::Ok;
@@ -169,6 +172,7 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
   clear(walk); return status;
 }
 }
+Status validate_path(PathView path) { u32 components = 0; return validate(path, components); }
 Status resolve(ResolveMode mode, const PathRef* anchor, PathView path, PathRef& out) {
   if (out.mount.valid() || out.node.valid()) { return Status::Invalid; }
   return walk_path(mode, anchor, path, &out, nullptr);

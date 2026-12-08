@@ -133,7 +133,7 @@ commit 在发布前返回 Again，可选后端缺失返回 NotSupported，I/O �
 | Remove / Rename | 请求、全部路径 | 新取双侧目录授权、解析父位置、挂载/结构检查和修改 |
 | Stage / Publish / Commit | 输入、路径/观察参数、完整结果区 | 新取授权/观察节点；Stage 先预留打开结果；版本核对、发布/持久化及状态输出 |
 
-UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead 允许结果头恰好复用整个输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。数据和结果指针只是本轮已准备映射，在当前单核同步执行中有效；重试重新复制头/路径并新取所有借用。
+UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead/Stat/Publish/Commit 允许结果头恰好复用整个读写输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。数据和结果指针只是本轮已准备映射，在当前单核同步执行中有效；重试重新复制头/路径并新取所有借用。
 
 打开结果通过适配器预留原 Object/Handle 的空存储，不建立平行对象池；reserve 在任何后端 lookup 前完成，publish 不分配、不访问用户内存且不能失败。新目录持有的挂载引用也在 create 前取得，成功后只转交所有权，不能在可见创建/截断后为返回句柄再分配或 retain。取消通过既有对象清理所有权，OpenFile 提供可接管的内容，10.2 连接原 Object 引擎。
 
@@ -141,7 +141,7 @@ decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分
 
 Stage 的 READ/WRITE 用于本次创建的私有数据，COMMIT 只从来源目录当前权利继承；创建时不持有 COMMIT 的 Stage 不能在以后提交。输出准备或重入不扩大这些权利。
 
-请求执行器及适配接口仍可调整；目录 v2 的公开布局另见下节，其他文件 v2 在 9.3 B 固定，不新增 syscall 编号或磁盘格式，10.1 把读取 syscall 的真实 uaccess/OOM 恢复接到同一入口，10.2 全量迁移旧分派并删除旧路径。本步不复制 legacy filesys_call。宿主 prepare 专项直接编译该执行器和正式 VFS，注入准备/后端错误；它只证明顺序契约，真实页表 OOM 与进程重入仍须由 10.1/10.2 正式 syscall 验证。
+请求执行器及适配接口仍可调整；目录 v2 的公开布局另见下节，文件 v2 布局与 codec 见下节，不新增 syscall 编号或磁盘格式，10.1 把读取 syscall 的真实 uaccess/OOM 恢复接到同一入口，10.2 全量迁移旧分派并删除旧路径。本步不复制 legacy filesys_call。宿主 prepare 专项直接编译该执行器和正式 VFS，注入准备/后端错误；它只证明顺序契约，真实页表 OOM 与进程重入仍须由 10.1/10.2 正式 syscall 验证。
 
 ## 目录 v2 与弱一致续读
 
@@ -155,7 +155,21 @@ BackendOps.iterate 接收共享扫描预算，返回 Entry/Skip/End/Yield。每�
 
 DirPageV2 的 size/version/reserved 是输入校验，buffer/capacity/cursor 是请求，used/count/done 是输出（忽略其输入旧值）；成功只更新输出和 cursor。SDK 的纯字节助手检查容量、对齐长度、名称/NUL/补零/类型、记录数和前进关系，支持未对齐缓冲，不把 object_key 当作持久观察 token。回调式 read_page 保留原请求，仅对 Again 自动重试至多两次；失败头保持原值，读取失败后的数据不保证回滚。
 
-这是 9.3 A 的固定 ABI 单向门，api.h 与 SDK 共用同一声明并有 sizeof/offsetof 和 i386 编译断言；不改 v1 的 24/44 字节布局、不新增能力位。B 添加 syscall 包装及其余 64 位文件 ABI，C 统一 ls/补全助手，10.1 读取探针和 10.2 正式调用者沿用本编码器，并在 10.2 删除 legacy/v1，不增加新核心的 v1 兼容分支。
+这是 9.3 A 的固定 ABI 单向门，api.h 与 SDK 共用同一声明并有 sizeof/offsetof 和 i386 编译断言；不改 v1 的 24/44 字节布局、不新增能力位。文件 SDK 已添加 syscall 包装及其余 64 位文件 ABI，C 统一 ls/补全助手，10.1 读取探针和 10.2 正式调用者沿用本编码器，并在 10.2 删除 legacy/v1，不增加新核心的 v1 兼容分支。
+
+## 文件 v2、名称与 SDK
+
+参考 [Linux 定位读写及 O_APPEND](https://man7.org/linux/man-pages/man2/open.2.html)、[stat 的逻辑长度/分配量区分](https://man7.org/linux/man-pages/man2/stat.2.html) 和 [fsync 的持久化边界](https://man7.org/linux/man-pages/man2/fsync.2.html)。保留显式 u64 位置、共享 inode 身份、追加时在同一修改边界选择 EOF；不采用隐式 file position 或 Linux 的全套 errno/libc。SINO 继续直接返回 S_* 负值，ReadOnly/NoSpace/Corrupt/FileTooLarge 不折叠成 Denied/Io，不设置全局 errno。发布可见性与持久化确认仍独立，关闭不隐式 commit。
+
+api.h 固定 FileIoV2=32、FileStatV2=56、StageSpecV2=32、CommitInfoV2=56，均 size/version=实际大小/2；全部偏移有静态断言。用户地址/句柄/单次容量是 u32；位置、长度、allocated_bytes、mount_id/object_key、change、commit_sequence 是 u64。追加只允许 WriteAt 且 offset=0，普通文件和未发布 Stage 均适用。名称 255、路径缓冲 4096（含 NUL），整个路径先校验分量长度再解析，不裁剪也不消除 a/../b，非法请求不将截断名称交给后端。
+
+BackendStat 明确报告实际 allocated_bytes（允许稀疏文件分配量小于长度，不能从 length 猜测）；只读取自挂载属性。BackendOps.commit 返回状态及非零 u64 确认序号，成功零序号为 Corrupt。序号在本挂载生命周期内由后端实际确认后推进，不要求增加磁盘格式；不能在未确认 I/O 时用 VFS change 或临时计数冒充成功。Stage 保存成功确认的历史序号，重复确认不再次同步，之后 Changed 仍保留其历史 durable/sequence。实际 ext2 的分配量及确认序号来源在 Stage 10 后端实现。
+
+abi.h/cpp 的 file_request 仅将原文件 syscall 参数规范化并按参数大小分类 Shared/Legacy/V2，不执行业务；在读取用户结构前即可选路。OpenRequest/RenameSpec 和 Remove 参数布局保持共用；新核心 codec 拒绝 Legacy，绝不按 v2 读取短旧结构。decode_file_request/encode_file_result 接到同一 execute_request，不新增 syscall switch 业务实现。Stat/Publish/Commit 与 DirectoryRead 一样是完整准备后的读写头，只允许恰好复用整个输入头；数据/头重叠仍拒绝。Stat 失败不写输出，合法授权 Stage 的 Publish/Commit 错误仍写实际状态。
+
+SDK 的 `file_v2.h` Client 共用这些结构，通过无所有权传输层发起原 syscall；sdk.h 的本机包装直接调用同一 Client。定位 I/O 不收窄 u64，Stat/Commit 响应校验后才交给调用者；目录包装复用已交付的安全迭代与最多两次 Again 重试。身份比较只比较两个同时保活 FILE Stat 的 mount_id/object_key，供 C 的 cp 拒绝同文件，不把关闭后的值当永久 token。Stage 明确用 expected_file+expected_change 或 EXPECT_ABSENT，绝不把整数 change 当作保活引用。
+
+这是后续 2–3 阶段使用的公共 ABI 单向门；内部 codec/后端细节仍可调整。不改当前 legacy 分派、SystemInfo 或能力位，max_file 不参与新文件上限判断，10.2 才把该旧字段退役为零。10.1 读取探针、10.2 Shell/工具/写入及仍有效探针全部接到本 codec/SDK 后删除 v1/旧包装；不建立新核心的 v1 兼容分支。本步的宿主传输与 sparse 后端只证明相同代码和宽度契约，不替代 Stage 10 真实 syscall/uaccess/磁盘跨 4 GiB 验收。
 
 ## 打开状态与两段释放
 
@@ -177,4 +191,4 @@ release_open_file_step 直接接收原清理 job 的 u32 cursor 和共享 Mainte
 
 内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。io.cpp 提供范围与修改分派，authority/request/OpenFile 分别承担授权、准备与分批释放，原 Object 适配在 10.2 切换。
 
-引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，authority/prepare/cleanup 也统一到上述专项，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。
+引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，authority/prepare/cleanup 也统一到上述专项，dirabi/SDK 开发验证见 tests/development/INDEX.md，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。

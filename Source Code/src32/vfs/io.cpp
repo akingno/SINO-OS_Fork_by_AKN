@@ -229,6 +229,10 @@ IoResult write_at(Stage& stage, u64 offset, const void* buffer, u32 bytes) {
   if (Access::published(stage)) { return {Status::Busy, 0}; }
   return write_at(Access::data(stage), offset, buffer, bytes);
 }
+IoResult append(Stage& stage, const void* buffer, u32 bytes) {
+  if (Access::published(stage)) { return {Status::Busy, 0}; }
+  return append(Access::data(stage), buffer, bytes);
+}
 Status publish(Stage& stage) {
   const NodeRef& data = Access::data(stage);
   if (!data.valid()) { return Status::BadHandle; }
@@ -264,18 +268,22 @@ Status commit(Stage& stage) {
   if (status != Status::Ok) { return status; }
   if (Access::durable(stage)) { return Status::Ok; }
   Node* node = Access::get(Access::data(stage));
-  status = node->mount->ops->commit(node->mount->context, node->key, Access::published_change(stage));
-  if (status == Status::Ok) { Access::durable(stage) = true; }
-  return status;
+  CommitResult result = node->mount->ops->commit(node->mount->context, node->key, Access::published_change(stage));
+  if (result.status == Status::Ok) {
+    if (!result.sequence) { return Status::Corrupt; }
+    Access::commit_sequence(stage) = result.sequence; Access::durable(stage) = true;
+  }
+  return result.status;
 }
 Status stage_info(const Stage& stage, StageInfo& out) {
   Node* node = Access::get(Access::data(stage));
   if (!node) { return Status::BadHandle; }
-  out = {{node->mount->id, node->key}, Access::published_change(stage), Access::published(stage), Access::durable(stage)};
+  out = {{node->mount->id, node->key}, Access::published_change(stage), Access::published(stage), Access::durable(stage), Access::commit_sequence(stage)};
   return Status::Ok;
 }
 void release(Stage& stage) {
   release(Access::observation(stage)); release(Access::data(stage));
   Access::published_change(stage) = 0; Access::published(stage) = false; Access::durable(stage) = false;
+  Access::commit_sequence(stage) = 0;
 }
 }

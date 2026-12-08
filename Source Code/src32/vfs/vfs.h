@@ -26,6 +26,8 @@ struct NodeStat {
   NodeKind kind;
   u32 uid, gid, mode, links;
   u64 access_time, modify_time, change_time;
+  u64 allocated_bytes;
+  bool readonly;
 };
 // Byte count is separate from errors and is always bounded by the u32 request.
 struct IoResult { Status status; u32 bytes; };
@@ -62,6 +64,8 @@ Status stat(const NodeRef&, NodeStat&);
 // Length excludes NUL. ABI callers copy the complete path before entering VFS.
 constexpr u32 PathBytes = 4096, ParentWalkLimit = PathBytes / 2;
 struct PathView { const char* bytes; u32 length; };
+// Pure lexical bounds check, before any path/backend work. No normalization.
+Status validate_path(PathView);
 enum class ResolveMode : u32 { KernelAbsolute, Beneath };
 struct ParentPath {
   PathRef parent;
@@ -147,14 +151,16 @@ class Stage {
   Observation observation_;
   NodeRef data_;
   u64 published_change_ = 0;
+  u64 commit_sequence_ = 0;
   bool published_ = false, durable_ = false;
   friend struct detail::Access;
 };
-struct StageInfo { FileIdentity identity; u64 published_change; bool published, durable; };
+struct StageInfo { FileIdentity identity; u64 published_change; bool published, durable; u64 commit_sequence; };
 Status stage(const ParentPath&, Expectation, const NodeRef* observed_file,
              u64 expected_change, Stage&);
 IoResult read_at(const Stage&, u64 offset, void*, u32 bytes);
 IoResult write_at(Stage&, u64 offset, const void*, u32 bytes);
+IoResult append(Stage&, const void*, u32 bytes);
 Status publish(Stage&);
 Status commit(Stage&);
 Status stage_info(const Stage&, StageInfo&);

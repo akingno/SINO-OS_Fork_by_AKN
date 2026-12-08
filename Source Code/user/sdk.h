@@ -2,6 +2,7 @@
 #define SINO_SDK_H
 #include "../src32/api.h"
 #include "directory_v2.h"
+#include "file_v2.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -307,9 +308,46 @@ __attribute__((cdecl,noreturn)) void sino_thread_start(int (*entry)(void*), void
 #ifdef __cplusplus
 }
 namespace sino {
+namespace file_v2 {
+struct NativeTransport {
+  u32 address(const void* pointer, u32) { return (u32)pointer; }
+  int call(u32 syscall, u32 a, u32 b, u32 c) { return api(syscall, a, b, c); }
+};
+}
 static inline int mprotect(void* base, u32 bytes, MemoryProtection protection) {
   return api(SYS_MPROTECT, (u32)base, bytes, (u32)protection);
 }
+}
+
+static inline int OpenAtV2(int directory, const char* path, u32 rights, u32 flags = 0) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).open(directory, path, rights, flags);
+}
+static inline int FileReadAtV2(int file, u64 offset, void* buffer, u32 bytes) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).read(file, offset, buffer, bytes);
+}
+static inline int FileWriteAtV2(int file, u64 offset, const void* buffer, u32 bytes, u32 flags = 0) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).write(file, offset, buffer, bytes, flags);
+}
+static inline int FileAppendV2(int file, const void* buffer, u32 bytes) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).append(file, buffer, bytes);
+}
+static inline int FileGetStatV2(int file, FileStatV2* output) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).stat(file, output);
+}
+static inline int DirectoryReadV2(int directory, DirPageV2* page) {
+  if (!page) { return S_INVALID; }
+  sino::file_v2::NativeTransport transport;
+  return sino::file_v2::Client(transport).directory(directory, *page, (void*)page->buffer, page->capacity);
+}
+static inline int FileStageV2(int directory, const char* path, int expected_file, u64 expected_change, u32 flags = 0) {
+  sino::file_v2::NativeTransport transport;
+  return sino::file_v2::Client(transport).stage(directory, path, expected_file, expected_change, flags);
+}
+static inline int FilePublishV2(int stage, CommitInfoV2* output) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).publish(stage, output);
+}
+static inline int FileCommitV2(int stage, CommitInfoV2* output) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).commit(stage, output);
 }
 
 namespace sino::event {

@@ -72,6 +72,8 @@ struct Access {
   static const NodeRef& data(const Stage& s) { return s.data_; }
   static u64& published_change(Stage& s) { return s.published_change_; }
   static u64 published_change(const Stage& s) { return s.published_change_; }
+  static u64& commit_sequence(Stage& s) { return s.commit_sequence_; }
+  static u64 commit_sequence(const Stage& s) { return s.commit_sequence_; }
   static bool& published(Stage& s) { return s.published_; }
   static bool published(const Stage& s) { return s.published_; }
   static bool& durable(Stage& s) { return s.durable_; }

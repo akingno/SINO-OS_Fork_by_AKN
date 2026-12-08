@@ -76,7 +76,9 @@ struct Fixture {
     auto& f = self(p); Status status = f.segment(); if (status != Status::Ok) { return status; }
     if ((u64)r.address + r.bytes > f.memory.size()) { return Status::Invalid; }
     if (r.address == Header) {
-      assert(access == (f.input.kind == RequestKind::DirectoryRead ? UserAccess::ReadWrite : UserAccess::Read));
+      bool inout = f.input.kind == RequestKind::DirectoryRead || f.input.kind == RequestKind::Stat ||
+          f.input.kind == RequestKind::Publish || f.input.kind == RequestKind::Commit;
+      assert(access == (inout ? UserAccess::ReadWrite : UserAccess::Read));
     } else if (r.address == Data) { assert(access == (f.input.kind == RequestKind::Write ? UserAccess::Read : UserAccess::Write)); }
     else { assert(access == UserAccess::Write); }
     out = &f.memory[r.address]; return Status::Ok;

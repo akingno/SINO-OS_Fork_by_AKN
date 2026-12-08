@@ -9,6 +9,7 @@ struct BackendStat {
   u64 size;
   u32 uid, gid, mode, links;
   u64 access_time, modify_time, change_time;
+  u64 allocated_bytes; // Actual backend allocation, independent of logical size.
 };
 struct BackendEntry {
   u64 object_key, next_cookie;
@@ -31,6 +32,7 @@ struct MutationResult { Status status; bool changed; };
 // changed also covers effects before an error with zero delivered bytes (for
 // example a partially completed metadata update). It is not inferred from EOF.
 struct WriteResult { Status status; u32 bytes; bool changed; };
+struct CommitResult { Status status; u64 sequence; };
 // Success transfers one backend pin, equivalent to load(), without another
 // allocation/read. Failure transfers no pin. A fresh key cannot alias a live
 // inode, and forget() must already have storage for any deferred cleanup.
@@ -73,7 +75,8 @@ struct BackendOps {
   MutationResult (*publish)(void*, u64 parent, Name, u64 private_key);
   // Publication is namespace visibility. Commit separately confirms durability
   // of the requested key/change and must never silently succeed if unsupported.
-  Status (*commit)(void*, u64 key, u64 change);
+  // Success supplies the backend's nonzero durable confirmation sequence.
+  CommitResult (*commit)(void*, u64 key, u64 change);
   // Actual directory parent in this volume, not VFS mount traversal. Directory
   // hard links are unsupported. Never reparse a full path to obtain this key.
   Status (*parent)(void*, u64 directory, u64& parent_key);

@@ -14,6 +14,8 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+新 VFS 文件 v2/SDK、大小选路和宽字段 codec（`vfs/abi.h/cpp`、api.h、user/file_v2.h、sdk.h）选 `node 'Source Code/tests/development/vfs/sdk/test-sdk.js'`，5 项，先 `--list`；见 [专项说明](development/vfs/sdk/README.md)。含真实 sdk.h 的 i386 编译及正式 codec/执行器/SDK 的宿主传输。后端元数据/commit 契约变化加 reference 6，范围或 stage 分派变化加 range 6，准备/输出规则变化加 prepare 3，路径界限检查变化加 path 4。新增内核单元做 BuildOnly；原 legacy 分派/调用者未切换时不追加 files/policy 或启动，真实 syscall/uaccess/磁盘验证留在 Stage 10。
+
 新 VFS 目录 v2 ABI/编码/解码/有界续读（`vfs/directory.h/cpp`、api.h、user/directory_v2.h）选 `node 'Source Code/tests/development/vfs/directory/test-directory.js'`，3 项，先 `--list`；见 [专项说明](development/vfs/directory/README.md)。含生产声明/SDK 的 i386 编译断言，不验证真实 ext2。BackendOps/引用契约变化加 reference 6，请求分派/输出准备接入变化加 prepare 3，打开内容/适配夹具变化加 cleanup 3；不改旧 syscall/用户调用者时不追加 legacy files/policy。新增内核单元做 BuildOnly；实际初始化变化才加普通启动。
 
 新 VFS 打开内容、逻辑关闭与预算释放（`src32/vfs/open_file.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。实际修改原 filesys/Object 的通知/清理/完成发布时才追加 files/policy 4、cleanup 系统专项 3 和 process 8；本内部接口不触发这些追加。结果预留/借用适配变化加 prepare 3，既有授权逻辑变化加 authority 3。新增内核单元做 BuildOnly，实际启动初始化变化才加普通启动。

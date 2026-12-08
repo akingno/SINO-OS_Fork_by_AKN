@@ -48,7 +48,10 @@ struct Script {
     return nullptr;
   }
   static Status root(void* p, u64& out) { auto& s = *static_cast<Script*>(p); s.touch(); out = 1; return Status::Ok; }
-  static Status stat(void* p, u64 key, BackendStat& out) { auto& s = *static_cast<Script*>(p); s.touch(); out = s.node(key).stat; return Status::Ok; }
+  static Status stat(void* p, u64 key, BackendStat& out) {
+    auto& s = *static_cast<Script*>(p); s.touch(); out = s.node(key).stat;
+    out.allocated_bytes = s.node(key).data.size(); return Status::Ok;
+  }
   static Status load(void* p, u64 key, BackendStat& out) {
     auto& s = *static_cast<Script*>(p); ++s.node(key).pins; return stat(p, key, out);
   }
@@ -105,7 +108,10 @@ struct Script {
     else { s.entries.push_back({parent, key, std::string(name.bytes, name.length)}); }
     ++s.node(key).stat.links; s.effect(); return {s.error_publish ? Status::Io : Status::Ok, true};
   }
-  static Status commit(void* p, u64, u64) { auto& s = *static_cast<Script*>(p); s.touch(); ++s.commits; return s.commit_error; }
+  static CommitResult commit(void* p, u64, u64) {
+    auto& s = *static_cast<Script*>(p); s.touch(); ++s.commits;
+    return {s.commit_error, s.commit_error == Status::Ok ? 0x100000000ull + s.commits : 0};
+  }
   static Status iterate(void* p, u64 parent, u64 cursor, BackendEntry& out, DirectoryStep& step, DirectoryScanBudget& budget) {
     auto& s = *static_cast<Script*>(p); s.touch();
     if (s.error_directory && cursor) { return Status::Io; }

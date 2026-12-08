@@ -11,7 +11,7 @@
 | `Source Code/src32/task/` | 进程、线程、调度；task.h 为跨模块接口，internal.h 不向其他子系统暴露 |
 | `Source Code/src32/sync/` | 单核短临界区与同步边界；IrqGuard 保存/恢复原 IF |
 | `Source Code/src32/mm/` | 独立内存管理子系统（page.cpp、slab.cpp、kmalloc.cpp、paging.cpp、uaccess.cpp） |
-| `Source Code/src32/vfs/` | 新 VFS 引用/挂载/路径/范围/发布、授权、请求执行器、打开内容与目录 v2（vfs.h、backend.h、authority.h、request.h、open_file.h、directory.h；契约 docs/vfs-core.md）；现有 RAM 节点与启动文件服务仍在 legacy.cpp/h |
+| `Source Code/src32/vfs/` | 新 VFS 引用/挂载/路径/范围/发布、授权、请求执行器、打开内容与文件/目录 v2（vfs.h、backend.h、authority.h、request.h、open_file.h、directory.h、abi.h；契约 docs/vfs-core.md）；现有 RAM 节点与启动文件服务仍在 legacy.cpp/h |
 | `Source Code/user/` | Ring 3 CLI 程序（gsh、gcmd、tview、writer 等） |
 | `Source Code/tools/` | 构建、发布与共享开发工具 |
 | `Source Code/tests/` | 稳定套件、Ring 3 探针、共享工具；TESTING.md 为 AI 选测入口 |
@@ -133,6 +133,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 新 VFS 请求准备与执行 | src32/vfs/request.h/cpp、PreparedRequest、RequestAdapter | `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 --list；新增单元做 BuildOnly；真实 Object/syscall/uaccess 接入才按 TESTING 追加；不把宿主故障注入当作页表 OOM 验收 |
 | 新 VFS 打开状态与两段释放 | src32/vfs/open_file.h/cpp、close_open_file / release_open_file_step | `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 --list；新增单元做 BuildOnly；只有实际原 Object/filesys/完成发布变化才追加系统清理/进程，按 TESTING 选测 |
 | 新 VFS 目录 v2 | src32/vfs/directory.h/cpp、BackendOps.iterate、user/directory_v2.h、DirPageV2/DirEntryV2 | `node 'Source Code/tests/development/vfs/directory/test-directory.js'`，3 项，先 --list，含 i386 布局/SDK 编译；后端、请求、打开适配变化分别按 TESTING 加 reference/prepare/cleanup；不验证真实 ext2 |
+| 新 VFS 文件 v2 与 SDK | src32/vfs/abi.h/cpp、BackendStat/CommitResult、user/file_v2.h、sdk.h | `node 'Source Code/tests/development/vfs/sdk/test-sdk.js'`，5 项，先 --list，含真实 SDK 的 i386 编译；元数据/范围/准备/路径变化按 TESTING 加 reference/range/prepare/path；不代替 Stage 10 集成 |
 | 键盘解码 | src32/keyboard.cpp | tests/host/test-keyboard.js（宿主逻辑） |
 | 时钟与 RTC | src32/rtc.cpp、src32/task/process.cpp:SYS_TIME | `regression.ps1 -Suite rtc-driver` |
 | 网络 | src32/net.h、src32/net.cpp:net_poll、user/netlib.cpp | `regression.ps1 -Suite network`（仅回环） |
@@ -153,6 +154,7 @@ task 提取契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)。C
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
 - 当前正式 legacy VFS 全局 128 节点，单文件 64 KiB（含磁盘 SNX）；独立新核心按需分配活节点，固定挂载表 16 项，名称最多 255 字节、路径缓冲 4096 字节（含 NUL），解析无全局 cwd，父链检查最多 2048 步；文件位置/长度 u64，64 KiB 只限单次 I/O，create/stage 先预留节点，publish 替换 inode，commit 独立确认所发布版本
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节；普通枚举不隐含逐项 stat/load。每页共享 4096 扫描单位，Entry/Skip 的内部位置严格前进，Yield 只返回已完成安全前缀；SDK 对 Again 最多自动重试两次。v1 与当前正式调用者在 Stage 10 切换。
+- 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。allocated_bytes 来自后端，commit 成功必须给出非零后端序号；重复/Changed 保留历史确认。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit 的整个头先准备为可读写，错误报告遵守 v2 契约。
 - 64 进程，每进程 4 线程，24 句柄
 - 每进程内核入口栈 32 KiB 可用 + 4 KiB 未映射保护页，当前分配 9 个连续页；KernelStack 统一管理生命周期。大小/回收变更选 process 8 项 + images 7 项 + 普通启动 1 项；布局/保护失败回滚自检并入原用例，不新增 ID。
 - task::step 按就绪 FIFO 长度快照限制候选，至多派发一个线程；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 5 + 普通启动 1，网络/RTC 待办变化各加 1；三类等待共同迁移选 process 8 + 三类 waits 29 + shell-waits 5 + 普通启动 1 + test-task-queues.js 4（--list），合计 47。task_schedule_stats 为 60 字节宿主观察布局，不是用户 ABI。

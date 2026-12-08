@@ -58,7 +58,8 @@ struct Script {
   }
   static Status root(void* p, u64& out) { ++static_cast<Script*>(p)->calls; out = 1; return Status::Ok; }
   static Status stat(void* p, u64 value, BackendStat& out) {
-    auto& s = *static_cast<Script*>(p); ++s.calls; out = s.inode(value).attrs; return Status::Ok;
+    auto& s = *static_cast<Script*>(p); ++s.calls; out = s.inode(value).attrs;
+    out.allocated_bytes = s.inode(value).data.size(); return Status::Ok;
   }
   static Status load(void* p, u64 value, BackendStat& out) {
     auto& s = *static_cast<Script*>(p); ++s.inode(value).pins; return stat(p, value, out);

@@ -106,7 +106,7 @@ Status stat(const NodeRef& ref, NodeStat& out) {
   if (data.kind != node->kind) { return Status::Corrupt; }
   out = {{mount.id, node->key}, node->instance, node->change, node->directory_change,
          data.size, data.kind, data.uid, data.gid, data.mode, data.links,
-         data.access_time, data.modify_time, data.change_time};
+         data.access_time, data.modify_time, data.change_time, data.allocated_bytes, mount.readonly};
   return Status::Ok;
 }
 Status operation_status(const NodeRef& ref, Operation operation) {

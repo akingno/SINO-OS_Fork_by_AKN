@@ -17,6 +17,7 @@ struct RequestInput {
   u32 arguments[3]; // Register-only inputs; codec interprets these, never user memory.
 };
 struct RequestSpec {
+  u32 source_handle = 0; // Rename's primary handle is carried in its copied header.
   u32 second_handle = 0, observed_handle = 0;
   u32 path = 0, second_path = 0, rights = 0, flags = 0;
   UserRegion data, output;
@@ -28,6 +29,7 @@ struct RequestOutcome {
   RetryPoint retry = RetryPoint::None;
   bool execution_started = false;
   u32 opened_handle = 0, bytes = 0;
+  BindingKind binding_kind = BindingKind::File;
   NodeStat metadata{};
   DirectoryProgress directory;
   StageInfo publication{};
