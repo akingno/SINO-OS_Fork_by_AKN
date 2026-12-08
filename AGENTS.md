@@ -132,8 +132,9 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 新 VFS 目录授权与可信来源 | src32/vfs/authority.h/cpp、filesys_acquire_directory 的纯权利判定 | `node 'Source Code/tests/host/test-vfs.js' authority`，3 项，先 --list；现有授权接入变化加 files/policy 4，交互委派变化加 interactive 1；对象生命周期变化另按 TESTING 追加 |
 | 新 VFS 请求准备与执行 | src32/vfs/request.h/cpp、PreparedRequest、RequestAdapter | `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 --list；新增单元做 BuildOnly；真实 Object/syscall/uaccess 接入才按 TESTING 追加；不把宿主故障注入当作页表 OOM 验收 |
 | 新 VFS 打开状态与两段释放 | src32/vfs/open_file.h/cpp、close_open_file / release_open_file_step | `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 --list；新增单元做 BuildOnly；只有实际原 Object/filesys/完成发布变化才追加系统清理/进程，按 TESTING 选测 |
-| 新 VFS 目录 v2 | src32/vfs/directory.h/cpp、BackendOps.iterate、user/directory_v2.h、DirPageV2/DirEntryV2 | `node 'Source Code/tests/development/vfs/directory/test-directory.js'`，3 项，先 --list，含 i386 布局/SDK 编译；后端、请求、打开适配变化分别按 TESTING 加 reference/prepare/cleanup；不验证真实 ext2 |
-| 新 VFS 文件 v2 与 SDK | src32/vfs/abi.h/cpp、BackendStat/CommitResult、user/file_v2.h、sdk.h | `node 'Source Code/tests/development/vfs/sdk/test-sdk.js'`，5 项，先 --list，含真实 SDK 的 i386 编译；元数据/范围/准备/路径变化按 TESTING 加 reference/range/prepare/path；不代替 Stage 10 集成 |
+| 新 VFS 目录 v2 | src32/vfs/directory.h/cpp、BackendOps.iterate、user/directory_v2.h、DirPageV2/DirEntryV2 | `node 'Source Code/tests/host/test-vfs.js' dirabi`，3 项，先 --list，含 i386 布局/SDK 编译；后端、请求、打开适配变化分别按 TESTING 加 reference/prepare/cleanup；不验证真实 ext2 |
+| 新 VFS 文件 v2 与 SDK | src32/vfs/abi.h/cpp、BackendStat/CommitResult、user/file_v2.h、sdk.h | `node 'Source Code/tests/host/test-vfs.js' sdk`，5 项，先 --list，含真实 SDK 的 i386 编译；元数据/范围/准备/路径变化按 TESTING 加 reference/range/prepare/path；不代替 Stage 10 集成 |
+| 新 VFS 用户态路径/目录/补全助手 | user/fs_client.h；契约 docs/fs-client.md | `node 'Source Code/tests/host/test-vfs.js' client`，3 项，先 --list；SDK/共享夹具变化加 sdk 5，目录格式变化加 dirabi 3；原始路径不先归一，完整匹配前缀及预算显式；普通 Shell 于10.2接入 |
 | 键盘解码 | src32/keyboard.cpp | tests/host/test-keyboard.js（宿主逻辑） |
 | 时钟与 RTC | src32/rtc.cpp、src32/task/process.cpp:SYS_TIME | `regression.ps1 -Suite rtc-driver` |
 | 网络 | src32/net.h、src32/net.cpp:net_poll、user/netlib.cpp | `regression.ps1 -Suite network`（仅回环） |
@@ -155,6 +156,7 @@ task 提取契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)。C
 - 当前正式 legacy VFS 全局 128 节点，单文件 64 KiB（含磁盘 SNX）；独立新核心按需分配活节点，固定挂载表 16 项，名称最多 255 字节、路径缓冲 4096 字节（含 NUL），解析无全局 cwd，父链检查最多 2048 步；文件位置/长度 u64，64 KiB 只限单次 I/O，create/stage 先预留节点，publish 替换 inode，commit 独立确认所发布版本
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节；普通枚举不隐含逐项 stat/load。每页共享 4096 扫描单位，Entry/Skip 的内部位置严格前进，Yield 只返回已完成安全前缀；SDK 对 Again 最多自动重试两次。v1 与当前正式调用者在 Stage 10 切换。
 - 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。allocated_bytes 来自后端，commit 成功必须给出非零后端序号；重复/Changed 保留历史确认。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit 的整个头先准备为可读写，错误报告遵守 v2 契约。
+- 用户文件助手采用根句柄+路径式 cwd；只拼接原始输入，成功 open 后才更新 cwd。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。普通 Shell 的1024行、3072 argv及相关版本/单页存储成组迁移在10.2实施，详见 docs/fs-client.md；当前正式容量未变。
 - 64 进程，每进程 4 线程，24 句柄
 - 每进程内核入口栈 32 KiB 可用 + 4 KiB 未映射保护页，当前分配 9 个连续页；KernelStack 统一管理生命周期。大小/回收变更选 process 8 项 + images 7 项 + 普通启动 1 项；布局/保护失败回滚自检并入原用例，不新增 ID。
 - task::step 按就绪 FIFO 长度快照限制候选，至多派发一个线程；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 5 + 普通启动 1，网络/RTC 待办变化各加 1；三类等待共同迁移选 process 8 + 三类 waits 29 + shell-waits 5 + 普通启动 1 + test-task-queues.js 4（--list），合计 47。task_schedule_stats 为 60 字节宿主观察布局，不是用户 ABI。

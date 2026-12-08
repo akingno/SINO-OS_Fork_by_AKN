@@ -42,6 +42,12 @@ template<typename Transport> class Client {
   }
 public:
   explicit Client(Transport& transport) : transport_(transport) {}
+  int close(int handle) { return transport_.call(SYS_CLOSE, (u32)handle, 0, 0); }
+  DirPageV2 directory_page(void* data, u32 bytes, u64 cursor = 0) {
+    DirPageV2 page{sizeof(DirPageV2), DIRECTORY_V2_VERSION};
+    page.buffer = bytes ? transport_.address(data, bytes) : 0;
+    page.capacity = bytes; page.cursor = cursor; return page;
+  }
   int open(int directory, const char* path, u32 rights, u32 flags = 0) {
     OpenRequest request{transport_.address(path, 0), rights, flags};
     return invoke(SYS_OPEN_AT, (u32)directory, &request, sizeof(request));

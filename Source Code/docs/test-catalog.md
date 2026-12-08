@@ -84,7 +84,7 @@
 | `test-user-heap.js` → `test-user-heap.cpp` | 20 | 编译同名 C++，验证大小类、对齐、复用、realloc、hot/cold 缓存、解除提交后的重建及调试涂抹 |
 | `test-mm-boundaries.js` → `test-mm-boundaries.cpp` | 10 | 编译同名 C++，验证地址溢出、E820、活动页目录、权限、准备先于分配、部分落页 OOM 和用户复制 |
 | `test-identifiers.js` → `test-identifiers.cpp` | 6 | 编译生产编号算法，验证缩小代数耗尽、预留撤销、陈旧/畸形标识、cookie 均衡与不回绕 |
-| `test-vfs.js reference / path / range / authority / prepare / cleanup` → `vfs/test-*.cpp` | 6 / 4 / 6 / 3 / 3 / 3 | 编译正式新 VFS 核心；引用/观察、路径/挂载、范围/修改/发布、目录授权、准备重验、打开状态/预算释放；共 25 项，显式选组并支持 --list；不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
+| `test-vfs.js reference / path / range / authority / prepare / cleanup / dirabi / sdk / client` → `vfs/test-*.cpp` | 6 / 4 / 6 / 3 / 3 / 3 / 3 / 5 / 3 | 编译正式 VFS/SDK/文件助手；引用、路径、范围、授权、准备、释放、目录/文件 v2 及用户路径/补全；共36项；后三组另含 i386 编译；显式选组并支持 --list，不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
 | `test-task-queues.js` → `test-task-queues.cpp` | 4 | 编译生产 FIFO/定时堆，验证 96 节点、撤销、容量、tick 回绕和同期限次序 |
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
@@ -120,7 +120,7 @@
 | tests/host/suites/ | 按进程、文件、IPC、内存维护等模块组织的业务实现，业务套件不相互调用 |
 | tests/guest/ | Ring 3 探针、组件和夹具 |
 | tests/support/ | ID 清单、选择/计划/记录器、VM 与观察工具 |
-| tests/development/ | 仅当前开发专项，显式登记和收尾；当前 VFS dirabi 3 项、sdk 5 项（均含 i386 编译），入口见 [INDEX](../tests/development/INDEX.md)；不加入统一 core |
+| tests/development/ | 仅当前开发专项，显式登记和收尾；当前无活动专项，入口见 [INDEX](../tests/development/INDEX.md)；VFS dirabi/sdk/client 已并入稳定 VFS，不保留开发转发入口 |
 
 同一个阻塞等待从独立入口与统一入口运行，执行的是同一份用例，不是两套覆盖。宿主模型验证算法边界，真实 VM 验证 ABI、权限、调度与资源回收，不能按同名功能互删。Shell 通道中的 echo/pwd/解析错误用于协议、状态与恢复序列；Shell 命令测试用于命令语义，保留两者。
 

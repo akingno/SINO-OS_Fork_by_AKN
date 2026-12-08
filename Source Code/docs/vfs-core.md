@@ -191,4 +191,6 @@ release_open_file_step 直接接收原清理 job 的 u32 cursor 和共享 Mainte
 
 内部 key、大小、偏移、cookie 和 token 按 u64 保留后续大文件和 ext2 边界；挂载容量、链表查找与 BackendOps 写接口仍是可替换的内部实现。新核心独立于 legacy，不提供旧 RAM/FAT 适配器。正式只读调用者在 10.1 为 ext2 探针和加载/读取路径，可写文件对象、writer 的观察转 stage 与 Shell 在 10.2 全量接入并删除旧路径。io.cpp 提供范围与修改分派，authority/request/OpenFile 分别承担授权、准备与分批释放，原 Object 适配在 10.2 切换。
 
-引用/路径/范围验证使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，authority/prepare/cleanup 也统一到上述专项，dirabi/SDK 开发验证见 tests/development/INDEX.md，均直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。
+用户态工作区路径、目录扫描、补全及原子行替换共用 `user/fs_client.h`，具体契约和 10.2 的逐调用点/容量迁移见 [fs-client.md](fs-client.md)，普通 Shell 切换时删除旧算法。
+
+引用/路径/范围、authority/prepare/cleanup 及 dirabi/sdk/client 验证统一使用稳定 [VFS 宿主专项](../tests/host/vfs/README.md)，直接编译正式实现；后端脚本与分配失败注入只在宿主测试中。按 [模块选测指南](../tests/TESTING.md) 选择，不自动执行全部组。

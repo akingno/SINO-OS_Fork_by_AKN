@@ -7,10 +7,13 @@ const groups = {
     range: ['large-offset', 'bounds', 'errors', 'mutations', 'publish-identity', 'publish-open-target'],
     authority: ['superuser', 'delegation', 'layers'],
     prepare: ['before-effects', 'revalidate', 'output-contract'],
-    cleanup: ['logical-close', 'budget', 'failure']
+    cleanup: ['logical-close', 'budget', 'failure'],
+    dirabi: ['layout', 'paging', 'mutations'],
+    sdk: ['versions', 'names', 'ranges', 'identity', 'stage-token'],
+    client: ['longnames', 'completion', 'failure']
 };
 const group = process.argv[2];
-assert(Object.hasOwn(groups, group), 'Select reference, path, range, authority, prepare or cleanup');
+assert(Object.hasOwn(groups, group), 'Select one VFS group: ' + Object.keys(groups).join(', '));
 const names = groups[group].map(name => `vfs.${group}.${name}`);
 if (process.argv.length === 4 && process.argv[3] === '--list') {
     console.log(names.join('\n') + `\n${names.length} cases`);
@@ -25,10 +28,18 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
     try {
         const sourceName = {reference:'references', path:'paths', range:'ranges'}[group] || group;
         const units = ['mount', 'node', 'path', 'observation', 'io'];
-        if (['authority', 'prepare', 'cleanup'].includes(group)) { units.push('authority'); }
-        if (['prepare', 'cleanup'].includes(group)) { units.push('request'); }
-        if (['prepare', 'cleanup'].includes(group)) { units.push('directory'); }
-        if (group === 'cleanup') { units.push('open_file'); }
+        if (['authority', 'prepare', 'cleanup', 'dirabi', 'sdk', 'client'].includes(group)) { units.push('authority'); }
+        if (['prepare', 'cleanup', 'dirabi', 'sdk', 'client'].includes(group)) { units.push('request', 'directory'); }
+        if (['cleanup', 'sdk', 'client'].includes(group)) { units.push('open_file'); }
+        if (['sdk', 'client'].includes(group)) { units.push('abi'); }
+        if (['dirabi', 'sdk', 'client'].includes(group)) {
+            const layout = execFileSync(tool('g++'), ['-std=c++17', '-Wall', '-Wextra', '-Werror',
+                '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
+                '-m32', '-march=i386', '-ffreestanding', '-fno-builtin', '-c',
+                path.join(__dirname, 'vfs/test-' + group + '-layout.cpp'), '-o', path.join(directory, 'layout-i386.o')],
+                {encoding:'utf8', windowsHide:true, timeout:30000});
+            fs.writeFileSync(path.join(directory, 'layout-build.log'), layout);
+        }
         const sources = units.map(name =>
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));
         const output = execFileSync(tool('g++'), ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',

@@ -1,5 +1,5 @@
-#include "../../../../src32/api.h"
-#include "../../../../user/directory_v2.h"
+#include "../../../src32/api.h"
+#include "../../../user/directory_v2.h"
 static_assert(sizeof(void*) == 4, "layout probe must compile for i386");
 static_assert(sizeof(DirPage) == 24 && sizeof(DirEntry) == 44, "legacy ABI unchanged");
 static_assert(sizeof(DirPageV2) == 40 && sizeof(DirEntryV2) == 24, "v2 ABI on i386");
