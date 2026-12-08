@@ -37,7 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }
-$kernelSources = @('kernel','lib/kstring','panic','fs/boot_fat12','mm/page','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','locale','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/scheduler','task/entry','sync/irq','filesys','pipe','terminal','run_bridge','net','console','vfs/legacy','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/authority','vfs/request','vfs/open_file','shell_bridge','storage','disk')
+$kernelSources = @('kernel','lib/kstring','panic','fs/boot_fat12','mm/page','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','locale','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/scheduler','task/entry','sync/irq','filesys','pipe','terminal','run_bridge','net','console','vfs/legacy','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/authority','vfs/request','vfs/open_file','vfs/directory','shell_bridge','storage','disk')
 foreach ($variant in $variants) {
     # The kernel owns its mapped stack; Windows stack-guard probing is inapplicable.
     # Emit per-function stack reports beside objects for entry-stack audits.

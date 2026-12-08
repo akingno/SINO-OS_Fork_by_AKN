@@ -11,7 +11,8 @@ enum class Status : i32 {
   NotDirectory = -18, IsDirectory = -19, NotEmpty = -20,
   NameTooLong = -21, Corrupt = -22, FileTooLarge = -23, Loop = -24
 };
-enum class NodeKind : u32 { Regular = 1, Directory = 2, Symlink = 3, Other = 4 };
+// Unknown is an enumeration hint only; load/stat cannot create an Unknown inode.
+enum class NodeKind : u32 { Unknown = 0, Regular = 1, Directory = 2, Symlink = 3, Other = 4 };
 struct FileIdentity { u64 mount_id, object_key; };
 constexpr bool operator==(FileIdentity a, FileIdentity b) {
   return a.mount_id == b.mount_id && a.object_key == b.object_key;

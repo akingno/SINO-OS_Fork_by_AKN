@@ -14,6 +14,8 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+新 VFS 目录 v2 ABI/编码/解码/有界续读（`vfs/directory.h/cpp`、api.h、user/directory_v2.h）选 `node 'Source Code/tests/development/vfs/directory/test-directory.js'`，3 项，先 `--list`；见 [专项说明](development/vfs/directory/README.md)。含生产声明/SDK 的 i386 编译断言，不验证真实 ext2。BackendOps/引用契约变化加 reference 6，请求分派/输出准备接入变化加 prepare 3，打开内容/适配夹具变化加 cleanup 3；不改旧 syscall/用户调用者时不追加 legacy files/policy。新增内核单元做 BuildOnly；实际初始化变化才加普通启动。
+
 新 VFS 打开内容、逻辑关闭与预算释放（`src32/vfs/open_file.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。实际修改原 filesys/Object 的通知/清理/完成发布时才追加 files/policy 4、cleanup 系统专项 3 和 process 8；本内部接口不触发这些追加。结果预留/借用适配变化加 prepare 3，既有授权逻辑变化加 authority 3。新增内核单元做 BuildOnly，实际启动初始化变化才加普通启动。
 
 新 VFS 请求准备/执行、重放准入及输出发布（`src32/vfs/request.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。覆盖全部内部请求类别及其准备故障点，不声称验证真实页表 OOM。新增内核单元做 BuildOnly；纯执行器不追加 legacy files/persistence。只有实际改动原 Object、syscall 或 uaccess 接入时，按对应模块追加；授权转交的新辅助接口由本专项覆盖，已有委派/可信来源逻辑变化再加 authority 3 项。

@@ -24,7 +24,7 @@ struct Fixture {
   std::vector<u8> memory = std::vector<u8>(16384, 0xa5);
   RequestInput input{RequestKind::Read, 258, {Header, sizeof(RequestSpec)}, {}};
   RequestSpec spec;
-  RequestAdapter adapter{this, prepare, copy_path, decode, encode, acquire, drop, reserve, cancel, publish, directory};
+  RequestAdapter adapter{this, prepare, copy_path, decode, encode, acquire, drop, reserve, cancel, publish};
   u32 next_handle = 257, prep_calls = 0, fail_segment = 0, acquire_calls = 0, reserve_calls = 0;
   u32 active_leases = 0, active_reservations = 0, output_calls = 0, baseline_calls = 0;
   bool reserve_failure = false, decode_nomem = false, metadata_failure = false;
@@ -139,20 +139,6 @@ struct Fixture {
     auto& f = self(p); auto& slot = *static_cast<Slot*>(r.token); assert(slot.reserved && !slot.active);
     slot.active = true; slot.reserved = false; --f.active_reservations; r = {};
   }
-  static Status directory(void* p, const NodeRef& ref, u64 cursor, void* data, u32 cap, DirectoryProgress& out) {
-    auto& f = self(p); assert(f.script.allowed); auto* node = Access::get(ref);
-    // Tiny test encoding, not DirectoryReadV2. The future common encoder uses
-    // this same production execution seam; backend errors must not publish out.
-    out = {}; out.cursor = cursor;
-    while (out.used < cap) {
-      BackendEntry e{}; bool done = false;
-      Status status = node->mount->ops->iterate(node->mount->context, node->key, out.cursor, e, done);
-      if (status != Status::Ok) { return status; }
-      if (done) { out.done = true; break; }
-      static_cast<u8*>(data)[out.used++] = (u8)e.object_key; ++out.count; out.cursor = e.next_cookie;
-    }
-    return Status::Ok;
-  }
 };
 enum class Scenario {
   Open, Create, Mkdir, Truncate, Read, Write, Append, StageRead, StageWrite,
@@ -182,7 +168,7 @@ static void configure(Fixture& f, Scenario scenario) {
       if (scenario == Scenario::StatDirectory) { f.input.handle = 257; }
       if (scenario == Scenario::StatStage) { f.input.handle = f.stage_slot().handle; } break;
     case Scenario::Directory: case Scenario::DirectoryInOut:
-      f.input.kind = RequestKind::DirectoryRead; f.input.handle = 257; f.spec.data = {Fixture::Data, 8};
+      f.input.kind = RequestKind::DirectoryRead; f.input.handle = 257; f.spec.data = {Fixture::Data, 128};
       if (scenario == Scenario::DirectoryInOut) { f.spec.output = f.input.header; } break;
     case Scenario::Remove: case Scenario::Rmdir:
       f.input.kind = RequestKind::Remove; f.input.handle = 257; f.spec.path = Fixture::Path;
@@ -317,7 +303,7 @@ static void output_contract() {
   { Fixture f; configure(f, Scenario::Commit); f.script.commit_error = Status::Io; auto r = f.run(); EXPECT(r.status, Status::Io);
     auto out = encoded(f); assert(r.retry == RetryPoint::None && f.script.commits == 1 && out.published && !out.durable);
     f.script.commit_error = Status::Ok; r = f.run(); OK(r.status); assert(encoded(f).durable); }
-  { Fixture f; configure(f, Scenario::Directory); f.adapter.read_directory = nullptr; auto r = f.run(); EXPECT(r.status, Status::NotSupported); assert(!f.output_calls); }
+  { Fixture f; configure(f, Scenario::Directory); f.ops.iterate = nullptr; auto r = f.run(); EXPECT(r.status, Status::NotSupported); assert(!f.output_calls); }
   { Fixture f; configure(f, Scenario::Open); f.text(Fixture::Path, "file");
     // A copied path can alias output; it is no longer consulted at publication.
     f.spec.output = {Fixture::Path, sizeof(Encoded)}; auto r = f.run(); OK(r.status); assert(encoded(f, Fixture::Path).handle == r.opened_handle); }

@@ -16,6 +16,15 @@ struct BackendEntry {
   u32 name_length;
   char name[NameMax];
 };
+enum class DirectoryStep : u32 { Entry, Skip, End, Yield };
+constexpr u32 DirectoryScanLimit = 4096;
+struct DirectoryScanBudget {
+  u32 remaining = DirectoryScanLimit;
+  bool take(u32 units = 1) {
+    if (!units || units > remaining) { return false; }
+    remaining -= units; return true;
+  }
+};
 // Errors and effects are independent. In particular an I/O error after a
 // visible mutation must not pretend the old RAM state was restored.
 struct MutationResult { Status status; bool changed; };
@@ -38,7 +47,12 @@ struct BackendOps {
   Status (*stat)(void*, u64 key, BackendStat&);
   // lookup returns a borrowed key; VFS acquires/shares the live node.
   Status (*lookup)(void*, u64 parent, Name, u64& key);
-  Status (*iterate)(void*, u64 directory, u64 cookie, BackendEntry&, bool& done);
+  // Each examined record/hole/block consumes scan units. Entry/Skip must return
+  // a strictly forward next_cookie; Skip carries only that safe continuation.
+  // End is EOF. Yield is a spent scan budget with next_cookie == input cookie:
+  // the already encoded prefix is safe, but this unfinished step emits nothing.
+  // Mutation recovery is backend-local; unsafe recovery is Again.
+  Status (*iterate)(void*, u64 directory, u64 cookie, BackendEntry&, DirectoryStep&, DirectoryScanBudget&);
   IoResult (*read_at)(void*, u64 key, u64 offset, void*, u32 bytes);
 
   // Provisional backend shapes, not a wire ABI. All names have resolved parents.

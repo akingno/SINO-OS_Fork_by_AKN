@@ -27,6 +27,7 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
         const units = ['mount', 'node', 'path', 'observation', 'io'];
         if (['authority', 'prepare', 'cleanup'].includes(group)) { units.push('authority'); }
         if (['prepare', 'cleanup'].includes(group)) { units.push('request'); }
+        if (['prepare', 'cleanup'].includes(group)) { units.push('directory'); }
         if (group === 'cleanup') { units.push('open_file'); }
         const sources = units.map(name =>
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));

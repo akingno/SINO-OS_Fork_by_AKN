@@ -1,6 +1,7 @@
 #ifndef SINO_SDK_H
 #define SINO_SDK_H
 #include "../src32/api.h"
+#include "directory_v2.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

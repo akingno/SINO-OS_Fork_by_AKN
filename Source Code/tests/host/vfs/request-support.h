@@ -106,15 +106,17 @@ struct Script {
     ++s.node(key).stat.links; s.effect(); return {s.error_publish ? Status::Io : Status::Ok, true};
   }
   static Status commit(void* p, u64, u64) { auto& s = *static_cast<Script*>(p); s.touch(); ++s.commits; return s.commit_error; }
-  static Status iterate(void* p, u64 parent, u64 cursor, BackendEntry& out, bool& done) {
+  static Status iterate(void* p, u64 parent, u64 cursor, BackendEntry& out, DirectoryStep& step, DirectoryScanBudget& budget) {
     auto& s = *static_cast<Script*>(p); s.touch();
     if (s.error_directory && cursor) { return Status::Io; }
     for (u32 i = (u32)cursor; i < s.entries.size(); ++i) {
+      if (!budget.take()) { return Status::Again; }
       const auto& e = s.entries[i]; if (e.parent != parent) { continue; }
       out = {}; out.object_key = e.key; out.next_cookie = i + 1; out.kind = s.node(e.key).stat.kind;
-      out.name_length = (u32)e.name.size(); std::memcpy(out.name, e.name.data(), out.name_length); done = false; return Status::Ok;
+      out.name_length = (u32)e.name.size(); std::memcpy(out.name, e.name.data(), out.name_length); step = DirectoryStep::Entry; return Status::Ok;
     }
-    done = true; return Status::Ok;
+    if (!budget.take()) { return Status::Again; }
+    step = DirectoryStep::End; return Status::Ok;
   }
 };
 static BackendOps operations() {

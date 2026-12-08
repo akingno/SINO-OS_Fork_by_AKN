@@ -70,9 +70,6 @@ struct RequestAdapter {
   Status (*reserve)(void*, BindingKind, u32 rights, ReservedOpen&);
   void (*cancel)(void*, ReservedOpen&);
   void (*publish)(void*, ReservedOpen&);
-  // 9.3's common directory encoder, operating only on prepared output. Failure
-  // may change data but never publishes a successful continuation header.
-  Status (*read_directory)(void*, const NodeRef&, u64 cursor, void* data, u32 capacity, DirectoryProgress&);
 };
 // Every return destroys the per-call PreparedRequest. Retry is an instruction
 // to unwind and invoke afresh, not an internal loop or a saved user pointer.

@@ -1,4 +1,5 @@
 #include "request.h"
+#include "directory.h"
 #include "internal.h"
 #include "../api.h"
 #include "../mm/kmalloc.h"
@@ -250,14 +251,7 @@ class PreparedRequest {
       status = authority_node(context, kind == RequestKind::Stat ? Operation::Stat : Operation::Iterate, node);
       if (status != Status::Ok) { return status; }
       if (kind == RequestKind::Stat) { return stat(*node, result.metadata); }
-      status = operation_status(*node, Operation::Iterate);
-      if (status != Status::Ok) { return status; }
-      if (!adapter.read_directory) { return Status::NotSupported; }
-      status = adapter.read_directory(adapter.context, *node, spec.cursor, data, spec.data.bytes, result.directory);
-      if (status == Status::Ok && (result.directory.used > spec.data.bytes || result.directory.count > result.directory.used)) {
-        status = Status::Corrupt;
-      }
-      return status;
+      return read_directory(*node, spec.cursor, data, spec.data.bytes, result.directory);
     }
     if (kind == RequestKind::Stage) {
       status = authorize(context, Operation::Stage);

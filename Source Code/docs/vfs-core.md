@@ -137,11 +137,25 @@ UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单
 
 打开结果通过适配器预留原 Object/Handle 的空存储，不建立平行对象池；reserve 在任何后端 lookup 前完成，publish 不分配、不访问用户内存且不能失败。新目录持有的挂载引用也在 create 前取得，成功后只转交所有权，不能在可见创建/截断后为返回句柄再分配或 retain。取消通过既有对象清理所有权，OpenFile 提供可接管的内容，10.2 连接原 Object 引擎。
 
-decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 的 read_directory 接缝接收已准备数据和活目录节点，9.3 A 接入同一正式记录构造器；当前没有此回调时返回 NotSupported，不伪装为空目录。目录中途错误可能写入部分记录，但不发布成功头/cookie。Publish/Commit 对已授权的有效 Stage 即使失败也输出其实际 published/durable 状态；不因此重复修改。其他错误不写成功结果头。
+decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 直接把已准备数据和活目录节点交给统一 read_directory 记录构造器；BackendOps.iterate 缺失时返回 NotSupported，不伪装为空目录。目录中途错误可能写入部分记录，但不发布成功头/cookie。Publish/Commit 对已授权的有效 Stage 即使失败也输出其实际 published/durable 状态；不因此重复修改。其他错误不写成功结果头。
 
 Stage 的 READ/WRITE 用于本次创建的私有数据，COMMIT 只从来源目录当前权利继承；创建时不持有 COMMIT 的 Stage 不能在以后提交。输出准备或重入不扩大这些权利。
 
-这些均为可调整内部接口；没有新增用户结构、返回编码或磁盘格式。9.3 确定 codec 和目录记录，10.1 把读取 syscall 的真实 uaccess/OOM 恢复接到同一入口，10.2 全量迁移旧分派并删除旧路径。本步不复制 legacy filesys_call。宿主 prepare 专项直接编译该执行器和正式 VFS，注入准备/后端错误；它只证明顺序契约，真实页表 OOM 与进程重入仍须由 10.1/10.2 正式 syscall 验证。
+请求执行器及适配接口仍可调整；目录 v2 的公开布局另见下节，其他文件 v2 在 9.3 B 固定，不新增 syscall 编号或磁盘格式，10.1 把读取 syscall 的真实 uaccess/OOM 恢复接到同一入口，10.2 全量迁移旧分派并删除旧路径。本步不复制 legacy filesys_call。宿主 prepare 专项直接编译该执行器和正式 VFS，注入准备/后端错误；它只证明顺序契约，真实页表 OOM 与进程重入仍须由 10.1/10.2 正式 syscall 验证。
+
+## 目录 v2 与弱一致续读
+
+采用 [Linux getdents64](https://man7.org/linux/man-pages/man2/getdents.2.html) 的变长完整记录、64 位身份/续读位置、类型 UNKNOWN 思路。其文件系统相关 cookie 不供用户解释；这里固定 40 字节 DirPageV2 与 24 字节 DirEntryV2 头，名称加 NUL 后补零至 8 字节，最长记录 280 字节，不返回每项大小/change，也不逐项 load/stat。Linux 的完整类型编码和隐式 file position 不照搬，调用者显式回传本目录的 u64 cookie。
+
+后端枚举参考 [Linux ext2 目录遍历和位置校正](https://codebrowser.dev/linux/linux/fs/ext2/dir.c.html)，内部修改版本可用于重新扫描当前块，但不把任意目录修订变成用户必须重启的 S_CHANGED。采用弱一致性：稳定目录不漏不重，修改期间允许新旧项重复/遗漏，记录仍必须合法且续读有进展。未来 ext2 在 10.1 负责块内位置校正和真实格式检查，本阶段脚本验证相同后端边界，不假装已有磁盘 ext2。
+
+BackendOps.iterate 接收共享扫描预算，返回 Entry/Skip/End/Yield。每个检查的记录、空槽或块边界均在后端消费预算；Entry/Skip 的 next_cookie 必须严格大于输入位置。此为内部前进规则，ext2 字节位置满足，用户仍不得计算/跨目录复用 cookie。Skip 表示已检查无项区域的安全续读点；Yield 只在预算已耗尽且本步保留输入 cookie 时停止扫描，返回之前已完成的安全前缀，避免大页在预算边界反复失败。预算耗尽可返回零记录但前进的 cookie，无法保证安全则 Again；回退/不前进、未收费的成功和非法记录为 Corrupt。一页最多 4096 个扫描单位，后端不能在一次回调中藏无界扫描。
+
+统一 read_directory 编码器不分配、不额外取得节点/版本引用，完整记录装下才推进。首条装不下返回 Limit；部分已编码时下一条装不下则成功返回已完成前缀。后端/记录构造失败不发布成功头或 cookie，数据区不可依赖。请求执行器直接调用该编码器，删除可注入的第二种目录编码入口；decode_directory_request/encode_directory_result 只处理已复制/准备的 v2 头，旧 legacy 分派不接入。
+
+DirPageV2 的 size/version/reserved 是输入校验，buffer/capacity/cursor 是请求，used/count/done 是输出（忽略其输入旧值）；成功只更新输出和 cursor。SDK 的纯字节助手检查容量、对齐长度、名称/NUL/补零/类型、记录数和前进关系，支持未对齐缓冲，不把 object_key 当作持久观察 token。回调式 read_page 保留原请求，仅对 Again 自动重试至多两次；失败头保持原值，读取失败后的数据不保证回滚。
+
+这是 9.3 A 的固定 ABI 单向门，api.h 与 SDK 共用同一声明并有 sizeof/offsetof 和 i386 编译断言；不改 v1 的 24/44 字节布局、不新增能力位。B 添加 syscall 包装及其余 64 位文件 ABI，C 统一 ls/补全助手，10.1 读取探针和 10.2 正式调用者沿用本编码器，并在 10.2 删除 legacy/v1，不增加新核心的 v1 兼容分支。
 
 ## 打开状态与两段释放
 

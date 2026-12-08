@@ -1,6 +1,6 @@
 # VFS 宿主专项
 
-直接编译正式 `src32/vfs/{mount,node,path,observation,io,authority,request,open_file}.cpp` 中本组所需单元，替换的只有宿主分配器、脚本后端和用户内存/Object 适配器；不复刻核心行为，不验证 legacy syscall、真实页表 OOM、ext2 或硬件掉电恢复。六组共 25 项独立用例，不加入统一 core/legacy 回归，不改变统一注册表的 258 项数量。authority/prepare/cleanup 已整理为此处的稳定覆盖，保留原 ID，不保留开发转发器。
+直接编译正式 `src32/vfs/{mount,node,path,observation,io,authority,request,open_file,directory}.cpp` 中本组所需单元，替换的只有宿主分配器、脚本后端和用户内存/Object 适配器；不复刻核心行为，不验证 legacy syscall、真实页表 OOM、ext2 或硬件掉电恢复。六组共 25 项独立用例，不加入统一 core/legacy 回归，不改变统一注册表的 258 项数量。authority/prepare/cleanup 已整理为此处的稳定覆盖，保留原 ID，不保留开发转发器。
 
 | 选择 | 数量 | 固定 ID 与覆盖 |
 | --- | ---: | --- |

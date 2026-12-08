@@ -257,6 +257,32 @@ typedef struct {
 typedef struct { char name[32]; u32 length, dir, revision; } DirEntry;
 /* version=0,cursor=0 begins enumeration. A changed version requires restart. */
 typedef struct { u32 version, cursor, buffer, capacity, count, done; } DirPage;
+// New-core directory ABI only; legacy DirPage/DirEntry remain unchanged.
+#define DIRECTORY_V2_VERSION 2u
+#define DIRECTORY_V2_NAME_MAX 255u
+#define DIRECTORY_V2_IO_MAX 65536u
+enum class DirectoryKindV2 : u8 { Unknown = 0, Regular = 1, Directory = 2, Symlink = 3, Other = 4 };
+typedef struct {
+  u32 size, version, buffer, capacity, used, count, done, reserved;
+  u64 cursor;
+} DirPageV2;
+typedef struct {
+  u64 object_key, next_cookie;
+  u32 record_bytes;
+  u16 name_bytes;
+  u8 kind, reserved;
+} DirEntryV2;
+static_assert(sizeof(DirPageV2) == 40 && sizeof(DirEntryV2) == 24, "directory v2 ABI size");
+static_assert(__builtin_offsetof(DirPageV2, size) == 0 && __builtin_offsetof(DirPageV2, version) == 4 &&
+  __builtin_offsetof(DirPageV2, buffer) == 8 && __builtin_offsetof(DirPageV2, capacity) == 12 &&
+  __builtin_offsetof(DirPageV2, used) == 16 && __builtin_offsetof(DirPageV2, count) == 20 &&
+  __builtin_offsetof(DirPageV2, done) == 24 && __builtin_offsetof(DirPageV2, reserved) == 28 &&
+  __builtin_offsetof(DirPageV2, cursor) == 32, "directory v2 page offsets");
+static_assert(__builtin_offsetof(DirEntryV2, object_key) == 0 && __builtin_offsetof(DirEntryV2, next_cookie) == 8 &&
+  __builtin_offsetof(DirEntryV2, record_bytes) == 16 && __builtin_offsetof(DirEntryV2, name_bytes) == 20 &&
+  __builtin_offsetof(DirEntryV2, kind) == 22 && __builtin_offsetof(DirEntryV2, reserved) == 23,
+  "directory v2 record offsets");
+static_assert(((sizeof(DirEntryV2) + DIRECTORY_V2_NAME_MAX + 1 + 7) & ~7u) == 280, "directory v2 maximum record");
 typedef struct { u32 source_dir, source_path, target_dir, target_path; } RenameSpec;
 /* expected_revision=0 requires an absent target. Staging starts empty. */
 typedef struct { u32 path, expected_revision; } StageSpec;
