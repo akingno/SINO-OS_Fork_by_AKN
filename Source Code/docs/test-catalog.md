@@ -64,7 +64,7 @@
 
 上述入口均支持 `--list`（内存入口为 `test-memory.js images --list`）。内存用例按实际探针/配置契约执行计数，详细断言列在报告 conditions 中。默认配置为 4096 MiB、单核，并用 QMP 核对。定向注入覆盖映像、页表和匿名页的分配失败与回滚。
 
-四个 `test-*-waits.js <ShellBridge 目录>` 使用统一注册表：管道 10、完成记录 8、终端 11、Shell/SDK 5。它们与 `-Suite *-waits` 共用完全相同的用例，不额外计数；支持 `--list`。
+`test-pipe-waits.js`、`test-completion-waits.js`、`test-terminal-waits.js` 和 `test-shell-waits.js` 使用统一注册表，分别为 10、8、11、5 项，参数均为 `<ShellBridge 目录>`。它们与同名 `-Suite` 选择共用完全相同的用例，不额外计数；支持 `--list`。报告为 `Build Output/dev/runs/regression-check-*/regression-report.json`。
 
 ## 测试框架检查
 
@@ -92,7 +92,7 @@
 | infrastructure 中的 C++ 模型 | 6 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-file-text.cpp`、`test-text-scan.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
 | rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样与缓存 |
 
-前六个入口支持 `--list`（VFS 先指定组名），报告分别为 `Build Output/dev/runs/user-heap-*`、`mm-boundaries-*`、`identifiers-*`、`vfs-<group>-*`、`task-queues-*` 下的 JSON，以及 `Build Output/phase00a/vm-config-report.json`。这些独立宿主项不计入统一注册表。C++ 文件由对应驱动编译，不另算一次测试；内部断言也不另计数。
+前六个入口支持 `--list`（VFS 先指定组名），报告分别为 `Build Output/dev/runs/user-heap-*`、`mm-boundaries-*`、`identifiers-*`、`vfs-<group>-*`、`task-queues-*`、`vm-config-*` 下的 JSON。这些独立宿主项不计入统一注册表。C++ 文件由对应驱动编译，不另算一次测试；内部断言也不另计数。
 
 ## 客户机探针与辅助模块
 
@@ -120,7 +120,7 @@
 | tests/host/suites/ | 按进程、文件、IPC、内存维护等模块组织的业务实现，业务套件不相互调用 |
 | tests/guest/ | Ring 3 探针、组件和夹具 |
 | tests/support/ | ID 清单、选择/计划/记录器、VM 与观察工具 |
-| tests/development/ | 仅当前开发专项，显式登记和收尾；当前无活动专项，入口见 [INDEX](../tests/development/INDEX.md)；VFS dirabi/sdk/client 已并入稳定 VFS，不保留开发转发入口 |
+| tests/development/ | 仅当前开发专项，显式登记和收尾；当前无活动专项，入口见 [INDEX](../tests/development/INDEX.md) |
 
 同一个阻塞等待从独立入口与统一入口运行，执行的是同一份用例，不是两套覆盖。宿主模型验证算法边界，真实 VM 验证 ABI、权限、调度与资源回收，不能按同名功能互删。Shell 通道中的 echo/pwd/解析错误用于协议、状态与恢复序列；Shell 命令测试用于命令语义，保留两者。
 

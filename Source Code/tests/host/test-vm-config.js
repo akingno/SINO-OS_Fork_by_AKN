@@ -44,8 +44,9 @@ async function main() {
         return;
     }
     assert.equal(process.argv.length, 2, 'Only --list is accepted');
-    const root = path.resolve(__dirname, '../../..'), directory = path.join(root, 'Build Output/phase00a');
-    fs.mkdirSync(directory, {recursive:true});
+    const runs = path.resolve(__dirname, '../../../Build Output/dev/runs');
+    fs.mkdirSync(runs, {recursive:true});
+    const directory = fs.mkdtempSync(path.join(runs, 'vm-config-'));
     const report = {result:'FAIL', cases:[]};
     try {
         for (const [id, run] of cases) {
@@ -56,6 +57,7 @@ async function main() {
         console.log('PASS VM config: 4 cases');
     } finally {
         fs.writeFileSync(path.join(directory, 'vm-config-report.json'), JSON.stringify(report, null, 2));
+        console.log('Report: ' + directory);
     }
 }
 main().catch(error => {console.error(error);process.exitCode = 1;});

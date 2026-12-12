@@ -6,8 +6,9 @@
 
 ```
 src32/                内核（C++17 + x86 汇编）
-  mm/                 内存管理（page.cpp, paging.cpp, uaccess.cpp, kmap.cpp）
-  fs/                 文件系统（boot_fat12.cpp）
+  mm/                 内存管理（page, slab, kmalloc, paging, kmap, vma, address_space, range, uaccess）
+  fs/                 FAT12 启动卷读取（boot_fat12.cpp）
+  vfs/                现有 RAM 节点与启动文件服务（legacy.cpp）及独立的新 VFS 核心
   lib/                内核工具库（kstring.cpp）
   loader.asm          引导加载器
   kernel.cpp          内核主入口

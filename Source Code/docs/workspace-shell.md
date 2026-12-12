@@ -58,7 +58,8 @@ Strict clients use `DirectoryCommit` with an explicit grant.
 
 `FEATURE_WORKSPACE=512` advertises the workspace grant and commit operations.
 
-For boot-to-home copies, the writer receives its normal home target grant and
+Catalog7 runs `tview.snx` with a read-only `/boot` grant. For boot-to-home
+copies (catalog8), the writer receives its normal home target grant and
 a separate read-only boot grant. `StartBootDirectory()` uses selector 1 of
 `SYS_START_DIRECTORY`. Selector 0 returns the primary grant.
 

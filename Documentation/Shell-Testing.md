@@ -20,7 +20,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 本轮输出保存在 Build Output/dev/runs/shell-编号 内。
 
-`-SelfTest -Full` 运行 25 项通道检查，追加 `-Suite commands` 选择 112 项命令检查。后者对已收到的响应逐项比较状态和输出，普通断言失败后继续汇总差异，连接或执行超时则结束会话。`history` 在宿主请求中保持空记录，交互终端键盘命令仍记录正常历史。
+`-SelfTest -Full` 运行 25 项通道检查，追加 `-Suite commands` 选择 103 项命令检查。后者对已收到的响应逐项比较状态和输出，普通断言失败后继续汇总差异，连接或执行超时则结束会话。`history` 在宿主请求中保持空记录，交互终端键盘命令仍记录正常历史。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -34,7 +34,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 `-TimeoutSeconds` 控制每条命令的等待上限，默认 15 秒。超时会报告失败并关闭本轮 QEMU。当前同步 Shell 的 sleep、halt 和慢 I/O 仍可阻塞主循环，宿主超时终止 VM 负责收束测试。
 
-`run /boot/probe.snx` 等命令返回的是启动请求结果。Ring 3 应用现有日志写入 kernel.log，收集其最终退出状态与标准输入输出需要后续进程等待和 CLI 接口。
+`run /boot/probe.snx` 等命令返回的是启动请求结果。Ring 3 应用的日志写入 kernel.log。需要最终退出状态和标准输入输出时使用仓库根目录的 `run.ps1`，见 [有限 CLI](<../Source Code/docs/bounded-cli.md>)。
 
 ## 连接与协议
 
@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 一次只允许一个未完成请求。输出容量 8192 字节，flags bit 0 表示输出溢出。普通命令遇到溢出时，宿主将该次验证判为失败，自测中则有专门验证溢出标志的用例。输出始终按长度解析，文本中的 SCR1 或 PASS 不具备控制含义。非法长度、NUL 或换行返回 S_INVALID。客户机在两秒无接收进展后丢弃不完整请求。
 
-命令超时后保留已有报告和内核日志。尚未收到完整响应时，客户端无法保证命令输出的完整性。需要实时流式输出、更大结果、并发会话或用户态程序 stdin/stdout 时，应另行扩展协议和内核资源管理。
+命令超时后保留已有报告和内核日志。尚未收到完整响应时，客户端无法保证命令输出的完整性。用户态程序的 stdin/stdout 由 `run.ps1` 提供；实时流式输出、更大结果或并发会话需另行扩展协议和内核资源管理。
 
 ## stat 与 help 维护
 

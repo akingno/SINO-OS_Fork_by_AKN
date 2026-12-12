@@ -173,7 +173,7 @@ be larger than defined output, with the extra bytes left untouched.
 | ID | Call | EBX | ECX | EDX |
 | --- | --- | --- | --- | --- |
 | 0x13b | DIR_GRANT | absolute path | rights | 0 |
-| 0x13c | START_DIRECTORY | 0 | 0 | 0 |
+| 0x13c | START_DIRECTORY | 0 primary grant, 1 boot grant | 0 | 0 |
 | 0x13d | OPEN_AT | directory | OpenRequest* | 12 |
 | 0x13e | FILE_READ_AT | file/stage | FileIo* | 12 |
 | 0x13f | FILE_WRITE_AT | file/stage | FileIo* | 12 |

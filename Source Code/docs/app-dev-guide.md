@@ -57,13 +57,33 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 - `QueryStartInfo(StartInfo*)`：只读启动策略（24 字节）
 - `UiLanguage()`：当前 UI 语言（0 中文，1 英文）
 - `Time(TimeOfDay*)`：缓存的本地 RTC 时间（12 字节，时/分/秒）
-- `CalendarTime(CalendarTime*)`：完整日期时间（32 字节）
+- `Calendar(CalendarTime*)`：完整日期时间（32 字节）
 
 ### 进程
 
 - `SpawnTracked(path)`：兼容启动者可用，启动严格孩子并获得 WAIT/CANCEL 句柄
 - `GetProcessResult(handle, out)`：非阻塞查询进程结果（正常退出/故障/取消/外部终止）
 - `CancelProcess(handle)`：取消子进程
+- `WaitProcess(handle, out, timeout)` / `WaitRun(handle, out, timeout)`：阻塞等待完成结果
+- `ProcessGroup()`：查询自身进程组
+- `QueryReclaimPriority(out)` / `SetReclaimPriority(priority)`：查询自身回收评分，或在 0–400 内调高；仅限持有能力位的兼容进程，严格进程返回 `S_DENIED`
+
+### 线程与事件
+
+- `sino::thread::create(entry, argument, flags)`：启动工作线程并返回 TID，默认可 join
+- `sino::thread::join(tid, out, timeout)` / `query(tid, out)` / `detach(tid)` / `exit(code)`：阻塞或非阻塞领取结果、放弃结果、结束当前线程。`query` 成功也会消费结果
+- `sino::event::create()` / `set(handle, signaled)` / `wait(handle, timeout)` / `query(handle)`：手动复位事件，`wait` 阻塞，`query` 立即返回
+- 两个命名空间各有 `available()`，用于检查内核能力位
+
+### 内存
+
+- `malloc` / `calloc` / `realloc` / `free` / `malloc_size`：SDK 堆，16 字节对齐，分配与释放可跨线程
+- `AnonMap(bytes)`：申请匿名映射，返回原始 `u32`，先用 `AnonMapStatus(result)` 判断，`S_OK` 时才作为地址使用
+- `AnonUnmap(base)` / `AnonUnmapRange(base, bytes)`：解除整份分配或其中一段
+- `sino::mprotect(base, bytes, protection)`：切换匿名页的只读和可写权限
+- `AnonSetPurgeable(base, enabled)`：标记可在内存压力下丢弃的缓存。使用前先 `AnonLock(base)` 再 `AnonQuery(base)`，返回 `S_CHANGED` 时在锁内重建并重新标记，用完 `AnonUnlock(base)`
+
+错误码、配额和并发约定见 [os-interface.md](os-interface.md#anonymous-memory)。
 
 ### 文件
 
@@ -79,10 +99,14 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 - `PipeCreate(capacity, out)`：创建管道（1–4096 字节）
 - `StreamRead(handle, buf, len)` / `StreamWrite(...)`：读写管道端点
 - `StreamReady(handle)`：查询就绪状态
+- `StreamReadBlocking(handle, buf, len, timeout)` / `StreamWriteBlocking(...)`：阻塞读写管道端点或终端客户端
 
 ### 终端会话
 
 - `SYS_TERMINAL`：控制端和程序端操作，支持行/raw 模式、回显、Ctrl+C 等
+- `TerminalReadBlocking(handle, buf, len, timeout)` / `TerminalWaitInput(handle, timeout)`：阻塞读取字节，或等待字节与终端事件中的任意一个
+
+以上阻塞调用的 `timeout` 以 tick 计，0 表示无限等待，最多 60000。
 
 ### 交互启动
 
@@ -103,7 +127,6 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 - `StreamReadFor` / `StreamWriteFor` / `StreamWriteAllFor`：带超时的流操作
 - `RunWaitFor` / `ProcessWaitFor`：按截止时间等待进程完成
-- `StreamReady`：立即查询流的就绪标志
 
 流和完成等待在条件未就绪时挂起调用线程。`S_TIMEOUT` 不自动取消子进程。
 

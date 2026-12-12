@@ -175,11 +175,11 @@ prepare 先验证整个范围，不因后半段非法而提前落地前半段；
 
 | 路径 | 使用方式与顺序 |
 | --- | --- |
-| filesys.c 请求结构、文件路径 | copy_from_user / copy_string_from_user 到内核局部变量，成功后才执行对象操作 |
+| filesys.cpp 请求结构、文件路径 | copy_from_user / copy_string_from_user 到内核局部变量，成功后才执行对象操作 |
 | SYS_SYSTEM_INFO / SYS_START_INFO | 构造内核局部结果，用 copy_to_user 完整校验后输出 |
 | 文件范围读写、目录枚举、暂存提交 | 先 prepare 完整用户输出/输入范围；随后在当前系统调用内借用指针；有副作用的 finish 前已准备输出 |
 | 管道和 CLI 流 | 先 prepare 后传输；保留已有部分传输语义；阻塞重试重新校验缓冲区 |
-| terminal.c 会话、编辑、交互协议 | 所有读写缓冲区先 prepare；等待重试由 retry_wait 在切换到所属 pd 后重新校验 |
+| terminal.cpp 会话、编辑、交互协议 | 所有读写缓冲区先 prepare；等待重试由 retryWait 在切换到所属 pd 后重新校验 |
 | 网络、旧式文件/进程查询、日志、控制台帧 | 先 prepare，使用期间保持所属地址空间活动，不保存裸指针跨调度使用 |
 
 直接借用接口必须先完成用户范围准备，借用期间保持所属地址空间活动且获准访问；用户指针不得保存跨调度使用。修改内核抢占或映射同步机制时，须重新审查借用指针的有效期。

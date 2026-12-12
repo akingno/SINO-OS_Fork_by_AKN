@@ -5,8 +5,9 @@ thread-level blocking waits. See the contracts for [bounded CLI](bounded-cli.md)
 [file objects](file-objects.md), [pipe streams](stream-pipes.md) and
 [text sessions](terminal-sessions.md). The Ring 3 [Shell](user-shell.md)
 uses text sessions through the [console frontend](text-console.md).
-The SNX loader accepts version 2. The policy test pins the original 47 syscall
-numbers independently of the executable format. Negative errors and the
+The SNX loader accepts version 2. The policy test pins the 45 ABI 1 syscall
+numbers in `0x100..0x12e` independently of the executable format; `0x111` and
+`0x112` are unassigned. Negative errors and the
 whole-file Write success value of zero follow the syscall ABI.
 
 ## Versioned read-only queries

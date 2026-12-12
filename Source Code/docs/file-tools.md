@@ -9,7 +9,8 @@ metadata formatting, text decoding and paging.
 The Shell normalizes each path relative to its logical cwd and sends a copied,
 grant-relative argument through the existing typed broker. An omitted ls path
 means cwd. A leading slash means the session grant root, currently /home/user,
-not the global filesystem root. Escaping that root is rejected before submit;
+not the global filesystem root. A leading `/boot` instead selects the read-only
+boot volume through catalog ID7. Escaping either root is rejected before submit;
 the kernel's anchored OpenAt independently enforces containment. Empty normalized
 root is represented by `.`. There are no implicit mounts, global cwd or symlinks.
 

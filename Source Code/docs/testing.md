@@ -42,7 +42,7 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 - **环境变量**：`SINO_TOOLCHAIN`（GCC bin 目录）、`SINO_QEMU_DIR`（QEMU 目录）、`SINO_PYTHON`（Python 路径）
 - **客户机**：32 位 x86，4096 MiB RAM、单核，标准 VGA 文字模式，PS/2，BIOS/MBR，ATA IDE
 
-构建检查内核不超过约 160 KB、BSS 在保留页表之前、用户文件不超过 64 KiB、内置 SNX v2 的内存映像不超过 16 MiB。
+构建检查内核不超过保留扇区推导的容量（当前 380 KiB，见 [boot-image.md](boot-image.md)）、BSS 在保留页表之前、用户文件不超过 64 KiB、内置 SNX v2 的内存映像不超过 16 MiB。
 
 ## Shell 命令通道测试
 
@@ -95,6 +95,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\test-summary.ps1 -ReportFile 'Build Output/dev/runs/<构建编号>/memory-anonymous-report.json'
 .\test-summary.ps1 -ReportFile 'Build Output/dev/runs/<构建编号>/<专项目录>/shell-report.json'
 ```
+
+`test-memory.js` 各模式以及 cleanup、maintenance、ranges、event-waits、thread-waits、memory-waits、pids 专项只在全部通过后写入构建目录下的 `<专项>-report.json`。失败时该文件不会更新，应读取本次 `<专项目录>/shell-report.json` 和命令输出。
 
 成功只读取摘要；失败只查看列出的失败用例和对应日志片段。脚本不展开通过项的输出；最多展示三条失败用例详情，每条文本截断到 360 字符。不存在、损坏、空列表、重复 ID 或未完成/失败状态均返回非零。统一回归模式同时检查注册表选择、用例身份和报告中的构建标识；独立模式只核对已保存的状态与数量，不替代专项的计划或构建身份验证。两种模式都不重新验证当前源码/ISO；旧报告不能用作当前改动的验收证据。
 
@@ -164,7 +166,7 @@ Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构
 
 - 日常验收范围：启动、严格进程、文件与持久化、流与会话、Shell
 - 每个开发步骤最多运行 50 项相关测试
-- 运行前确认用例数，优先用摘要脚本查看结果
+- 运行前确认用例数；成功只读取摘要，失败才查看对应日志片段
 - 专项 VM 测试使用独立测试盘，不用日常开发盘
 
 ## 限制

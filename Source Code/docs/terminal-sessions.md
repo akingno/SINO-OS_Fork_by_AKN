@@ -39,9 +39,9 @@ until cleanup. Dup extends the corresponding object's lifetime as usual.
 
 ## Bounds and input/output
 
-There are at most two live sessions, one metadata page each; each attached
-client object adds a page. The existing process/object/handle and two-retained-run
-budgets are unchanged. A session has 1024-byte input and output buffers, a
+There are at most two live sessions, one metadata page each. An attached
+client is a small kernel heap object that shares slab pages. Sessions use the
+common process, object and handle limits. A session has 1024-byte input and output buffers, a
 256-byte uncommitted canonical line (including the newline), and eight typed
 events. Dimensions are 1..240 columns and 1..100 rows. Default mode is LINE|ECHO.
 
@@ -189,5 +189,7 @@ sessions. It checks raw and canonical input, echo, resize, foreground transfer,
 backpressure, handle rights, EOF, hangup and recovery after fault or cancel.
 
 `tests/host/test-terminal-waits.js <ShellBridge build directory>` checks blocking
-reads and selected pipe and completion interactions on a private guest disk.
+raw, canonical and EOF reads, event-or-byte waits and blocking output on a
+private guest disk. It also covers timeout, foreground changes, hangup,
+controller loss, request snapshots, buffer unmap, handle close and wire checks.
 The scheduler parks only the calling thread and resumes from its saved state.

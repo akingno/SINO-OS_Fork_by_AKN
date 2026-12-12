@@ -20,7 +20,7 @@ struct VmAllocation {
   VmAllocation *previous, *next, *collectNext;
   bool collecting;
 };
-// TODO(8.7审查)：正式路径只用 initialize() 里的默认策略，非默认值没有调用者，预留/驻留两项独立限额也没有用例
+// TODO(8.7审查)：非默认策略在这里没有正式调用者：正式路径只用 initialize() 里的默认值，预留/驻留两项独立限额也没有用例
 // （只供专项使用的 range-policy 旋钮已删除）。接入真实调用者（例如按进程的内存上限）时一并补测。
 struct AddressPolicy { u32 allocations, fragments, reservedPages, residentPages; };
 enum class MappingAccess : u8 { Ordinary, Transaction };

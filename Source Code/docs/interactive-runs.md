@@ -21,7 +21,8 @@ See [bounded runs](bounded-cli.md) for finite capture and the host protocol.
 
 Each session has one root and at most one external task. Standard-stream
 handles reference each process's client object. Startup uses a temporary
-specification page, and each bound task retains a CliInfo page and a client page.
+specification page, and each bound task retains a CliInfo page and a small
+slab-allocated client object.
 The Shell also holds a directory reference while its cwd is below the grant root.
 
 ## Session protocol
@@ -34,7 +35,7 @@ flag.
 InteractiveSpec is 1116 bytes. Its fields are size, version=1, program, id, argc,
 bytes, directory rights, sixteen contiguous string offsets, and 1024 argv bytes.
 Up to sixteen NUL-terminated arguments are copied and retain empty/UTF-8 values.
-Legacy probe workers and catalog5 accept only READ/LOOKUP/ENUM directory rights; root catalog3 and writer catalog6 additionally accept explicit workspace write/commit rights without DELEGATE. The controller must own a
+Legacy probe workers and catalogs 5 and 7 accept only READ/LOOKUP/ENUM directory rights; root catalog3 and writer catalog6 additionally accept explicit workspace write/commit rights without DELEGATE. Catalog8 requires exactly READ|LOOKUP|WRITE|CREATE. The controller must own a
 grant with those rights and DELEGATE. Children receive only requested rights.
 
 InteractiveResult is 48 bytes. It holds size, version=1, request id, signed
@@ -59,7 +60,11 @@ single-consumer, and expiry leaves the result available for a later query.
 The boot catalog permits root ID1 and worker ID2, both resolved to the read-only
 boot brokerqa.snx probe. ID3 is the Shell root (`gsh.snx`). Worker IDs 4, 5
 and 6 select `gcmd.snx`, `tview.snx` and `writer.snx` respectively. ID4 accepts
-no directory grant, and ID5 accepts read-only grants. Runtime writable files and caller-provided
+no directory grant, and ID5 accepts read-only grants. ID7 runs `tview.snx` with
+a read-only `/boot` grant. ID8 runs `writer.snx` for copies from `/boot` into
+the workspace and receives a separate read-only boot grant. Both require the
+console host's workspace session, and ID8 also requires its root to hold COMMIT.
+Runtime writable files and caller-provided
 executable paths have no catalog entry. See [file-tools.md](file-tools.md).
 
 The first root has request id zero. Its subsequent intents use consecutive
@@ -67,7 +72,7 @@ nonzero ids, without wrap. Only that session's foreground root can submit.
 Pending/running/ready requests block another submission. A controller launch
 must match the copied intent exactly. A worker requesting nonzero directory
 rights uses the same pinned directory object as the root, with rights no greater
-than the root grant. A zero-rights request instead passes directory handle zero
+than the root grant. ID7 is the exception and must receive the `/boot` directory. A zero-rights request instead passes directory handle zero
 and receives no directory grant. A worker cannot submit
 root requests. Cross-session observers cannot finish a job. Arbitrary PIDs and
 capability selections are absent from this protocol.

@@ -13,6 +13,10 @@ that grant's root, not the global filesystem root. `pwd` and the prompt show
 this logical path. Each Shell owns its own relative cwd and open directory
 reference. There is no kernel-global chdir or environment inheritance.
 
+A path argument beginning with `/boot` selects the read-only boot volume
+instead. The read-only file commands, the `cp` source and `run` accept it; `cd`
+and all other path arguments reject it. `~` and `/home/user` name the grant root.
+
 `cd` normalizes `.`, repeated separators and `..`; traversal above the grant
 root is rejected. Absolute paths restart at the grant root. Normalized paths
 fit 127 bytes. A failed open preserves the old cwd; successful navigation opens

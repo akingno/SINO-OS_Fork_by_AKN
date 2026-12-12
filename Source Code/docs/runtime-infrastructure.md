@@ -8,7 +8,7 @@
 
 Use `locale_text(key)` at the UI boundary; `locale_text_for(language,key)` selects explicitly. Language 0 is Chinese and 1 English; unsupported languages fall back to English. Invalid keys return a fixed placeholder. `TextKey::NONE` returns empty text.
 
-`locale_format` supports `{name}` (UTF-8 text) and `{count}` (u32), declared by name in catalog parameters. Pass a valid NUL-terminated name when used. Output is capacity-bounded; overflow clears the output and returns -1 rather than returning a partial UTF-8 string. Node-limit messages use the actual VFS_NODES constant. File/folder property templates preserve filenames as data.
+`locale_format` supports `{name}` (UTF-8 text) and `{count}` (u32), declared by name in catalog parameters. Pass a valid NUL-terminated name when used. Output is capacity-bounded; overflow clears the output and returns -1 rather than returning a partial UTF-8 string.
 
 The console outputs supplied text directly. Only cataloged messages use language keys. VFS records a typed message key, an English `vfs_error` string and a `-1` error return. Storage records diagnostics and a text key through `storage_set_error`. Repeated failures with the same cause are suppressed until recovery or a change in cause.
 

@@ -22,7 +22,8 @@ PipeCreate is allowed in either policy; it creates only process-local authority.
 PipeLimits is eight u32 words: size=32, version=1, pipes=8, capacity=4096,
 io_bytes=65536, timeout_ticks=60000, ready_flags=31, reserved=0. The pipe pool is
 global; capacity is chosen per pipe in 1..4096, including non-powers of two.
-Each live pipe allocates one metadata page and one data page.
+Each live pipe allocates one data page. Its metadata is a small kernel heap
+object that shares slab pages with other objects.
 Closing only one endpoint does not free a pipe held by its other endpoint.
 
 Queries leave output unchanged on failure and leave capacity tails untouched.
@@ -184,6 +185,7 @@ The pipe-wait runner `tests/host/test-pipe-waits.js <ShellBridge build directory
 uses a private guest disk. It covers blocked read and write,
 final peer close, timeout, competing readers, local handle reuse, buffer unmap,
 wire validation and process timeout cleanup. It checks the free-page count after
-each case and saves the aggregate result in `shell-report.json`.
+each case and saves the result in `regression-report.json` under
+`Build Output/dev/runs/regression-check-*`.
 
 See [text sessions](terminal-sessions.md) for foreground and input ownership.

@@ -13,8 +13,8 @@ Shell 支持以下命令：
 | 导航       | `cd`、`pwd`、`ls`、`stat`、`tree`、`find`                                    |
 | 文件查看   | `cat`、`view`（分页）、`head`、`tail`、`wc`、`grep`、`hexdump`             |
 | 文件操作   | `touch`、`mkdir`、`rm`、`rmdir`、`write`、`append`、`cp`、`mv`、`sync` |
-| 系统信息   | `date`、`time`、`uptime`、`uname`、`ver`、`about`、`credits`               |
-| 程序与进程 | `run`、`kill`、`ps`                                                                |
+| 系统信息   | `date`、`time`、`uptime`、`uname`、`ver`、`whoami`、`hostname`、`env`、`about`、`credits` |
+| 程序与进程 | `run`、`kill`、`sleep`                                                             |
 | Shell 内建 | `echo`、`history`、`help`、`which`、`clear`、`status`、`exit`              |
 
 支持 255 字节行编辑、16 条历史（上下方向键）、命令和路径的 Tab 补全、Ctrl+C 取消、Ctrl+D EOF。Shift+PageUp / Shift+PageDown 浏览最多 128 行历史；浏览时新输出保持视口，当前输入行固定显示在最底行。
@@ -29,7 +29,7 @@ Shell 支持以下命令：
 - 低端和高端 buddy 页池、slab 缓存以及内核通用堆 `kmalloc` / `kzalloc` / `kfree`
 - 每进程独立页目录，用户映像从 `0x40000000` 起，代码只读、栈有守护页
 - 用户地址校验与安全复制（`uaccess`）
-- VMA 区间树管理用户映射。匿名内存按需分配，每进程最多 32 份分配、96 个匿名片段和 16 MiB 预留空间，支持范围改权与部分解除映射
+- VMA 区间树管理用户映射。匿名内存按需分配，每进程默认最多 128 份分配和 512 个片段，预留与驻留上限默认取布局允许的匿名页容量（首选区约 2040 MiB），支持范围改权与部分解除映射
 - 1 GiB 以上高页通过 `kmap/kunmap` 临时访问
 - 逐进程物理页计量（`pages_used`），用于回收决策
 - 分级水位线（Normal / Low / Critical），按空闲页占已发布页池的比例划分
