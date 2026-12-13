@@ -193,6 +193,8 @@ void serviceMemory() {
     if (!maintenanceBudget.available(36)) { return; }
     maintenanceBudget.take(mm::MaintenanceWork::Owner);
     const u32 domain = (firstDomain + count) % 2;
+    // TODO(9.6)：从这里取下到唤醒或放回之前，线程仍是 BLOCKED，却不在任何队列里，也没有关中断。
+    // 这时若有中断对它等待的对象做广播，recheckMemoryWait() 会 panic。目前没有中断做广播，所以触发不到。
     Thread* thread = waiting[domain].pop();
     if (!thread) { continue; }
     if (accessClosed(*thread->process)) {

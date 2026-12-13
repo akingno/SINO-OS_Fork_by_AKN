@@ -1,6 +1,7 @@
 #ifndef SINO_DISK_H
 #define SINO_DISK_H
 #include "kernel.h"
+#include "disk_limits.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

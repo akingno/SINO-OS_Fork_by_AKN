@@ -11,7 +11,7 @@ static void delay(int d) {
 }
 static int wait(int d, int data) {
   u16 p = port(d);
-  for (u32 n = 0; n < 8000000; n++) {
+  for (u32 n = 0; n < ata::PollIterations; n++) {
     u8 s = inb(p + 7);
     if (!s || s == 255)
       return 0;
@@ -51,8 +51,8 @@ void disk_init(void) {
     u32 sectors = words[60] | ((u32)words[61] << 16);
     if (!sectors)
       continue;
-    if (sectors > 0x10000000)
-      sectors = 0x10000000;
+    if (sectors > ata::Lba28Sectors)
+      sectors = ata::Lba28Sectors;
     disks[d].present = 1;
     disks[d].sectors = sectors;
     for (int i = 0; i < 20; i++) {

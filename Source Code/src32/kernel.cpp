@@ -254,6 +254,7 @@ extern "C" void irq_dispatch(Frame* f) {
           if (next != key_tail) {
             keys[key_head] = v;
             key_head = next;
+            // 目前唯一会唤醒线程的中断。新增同类中断前，先处理两处 TODO(9.6)：abandonProcess() 和 serviceMemory()。
             terminal::keyboardQueued();
           }
         }

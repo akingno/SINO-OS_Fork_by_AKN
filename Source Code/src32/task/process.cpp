@@ -126,6 +126,9 @@ namespace task {
     pr_debug("USER GDT/TSS ready, CPL3 selectors 1B/23, I/O denied\n");
   }
   static void serviceCleanupBudget(mm::MaintenanceBudget& budget, Process* selected = nullptr);
+  // TODO(9.6)：从下面改 state 到 detachProcess() 摘下线程，中间没有关中断。这时若有中断唤醒本进程的线程，
+  // pushReady() 会因 state != 1 而 panic。目前只有键盘中断会唤醒线程，而且只唤醒 conhost，
+  // 它不会在开中断时被结束，所以触发不到。新增会唤醒线程的中断（磁盘、串口、网卡等）之前必须先修。
   void abandonProcess(Process& p) {
     const bool building = p.life == ProcessLife::Building;
     if (p.life == ProcessLife::Cleaning) { return; }
@@ -1890,6 +1893,9 @@ namespace task {
           }
           run->length[role - 1] += bytes;
           if (bytes < c) {
+            // TODO(管道)：每路输出只留 RUN_BYTES（4096 字节），写满就结束程序，太小。
+            // 做 Shell 管道（a | b）时一并改：输出走管道，满了让程序等读的一方取走，不再结束它。
+            // 要先把运行记录和捕获拆开，见 runStartBound() 前的说明。
             run->incomplete = 1;
             current->retire(PROCESS_OUTPUT_LIMIT, 0);
             leave(f);
