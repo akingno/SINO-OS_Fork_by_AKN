@@ -36,6 +36,11 @@ const cases = [
         assert.match(release, new RegExp('\\$memoryMiB = ' + vm.memoryMiB + '\\b'));
         assert.match(release, new RegExp('\\$cpuCount = ' + vm.cpuCount + '\\b'));
         assert.match(release, /'-smp',\(\[string\]\$cpuCount\),'-m',\(\$memoryMiB/);
+        for (const name of ['tools/dev-run.js', 'tools/shell-test.js']) {
+            const text = fs.readFileSync(path.join(root, name), 'utf8');
+            assert.match(text, /volumes\.plan\(/); assert.match(text, /volumes\.args\(/); assert.match(text, /volumes\.verify\(/);
+        }
+        assert.match(release, /volume-map\.json/); assert.match(release, /sino-volume-0/); assert.match(release, /sino-volume-2/);
     }]
 ];
 async function main() {

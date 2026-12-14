@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const {spawn} = require('node:child_process');
 const {QMP} = require('./qmp');
 const vm = require('./vm-config');
+const volumes = require('./vm-volumes');
 const {qemuPath, sources} = require('./dev-run');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -90,7 +91,7 @@ function scenarios(job) {
     return require('../tests/support/shell-transport-cases');
 }
 
-async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB} = {}) {
+async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volumeProfile = 'legacy', extraVolumes = []} = {}) {
     const job = readJSON(path.join(directory, 'shell-job.json'));
     const build = readJSON(path.join(directory, 'build.json'));
     const report = {version:1, build, result:'FAIL', stage:'identity', cases:[],
@@ -115,6 +116,15 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB} = {}
             try {fs.ftruncateSync(disk, 16 * 1024 * 1024);} finally {fs.closeSync(disk);}
         }
         report.privateDisk = dataFile;
+        if (extraVolumes.length && volumeProfile !== 'isolated') { throw Error('Extra volumes require the isolated profile'); }
+        const fixtures = extraVolumes.map(fixture => {
+            if (![1, 3].includes(fixture.ideIndex) || typeof fixture.readonly !== 'boolean') { throw Error('Explicit fixture slot/readonly required'); }
+            const file = path.join(directory, `volume-${fixture.ideIndex}.img`);
+            fs.copyFileSync(fixture.file, file, fs.constants.COPYFILE_EXCL);
+            return {...fixture, file};
+        });
+        const volumeMap = volumes.plan(build.iso, dataFile, {profile:volumeProfile, fixtures});
+        report.volumeMap = volumeMap;
         report.stage = 'boot';
         let accept;
         const connected = new Promise(resolve => {accept = resolve;});
@@ -134,8 +144,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB} = {}
         const args = ['-L', firmware, '-name', 'SINO Shell '+build.buildId,
             '-machine','pc,vmport=on','-accel','tcg',...vm.args(memoryMiB),'-vga','std','-nic','none',
             '-display','none','-monitor','none','-rtc','base=localtime',
-            '-drive','file=SINO.iso,format=raw,media=cdrom,if=ide,index=2,readonly=on',
-            '-drive','file=shell-data.img,format=raw,if=ide,index=0','-boot','order=d',
+            ...volumes.args(volumeMap, directory),'-boot','order=d',
             '-serial',`tcp:127.0.0.1:${serialPort}`,
             '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9'];
         // QMP uses a second short-lived loopback listener to reserve its port.
@@ -163,9 +172,11 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB} = {}
         qmp = new QMP(qmpPort);
         await bounded(qmp.connect(), 3000, 'QMP connection timed out.');
         report.profile = await vm.verify(qmp, memoryMiB);
-        const blocks = (await qmp.call('query-block')).filter(b => b.inserted).map(b => ({
+        const attached = await qmp.call('query-block');
+        report.volumeMap = volumes.verify(attached, volumeMap, directory);
+        const blocks = attached.filter(b => b.inserted).map(b => ({
             file:path.resolve(directory,b.inserted.file), readonly:b.inserted.ro}));
-        if (blocks.length !== 2 || !blocks.some(b => b.file === build.iso && b.readonly) ||
+        if (blocks.length !== volumeMap.length || !blocks.some(b => b.file === build.iso && b.readonly) ||
             !blocks.some(b => b.file === dataFile && !b.readonly)) throw Error('Unexpected test disk attachments.');
         report.mounted = blocks;
         report.stage = 'commands';

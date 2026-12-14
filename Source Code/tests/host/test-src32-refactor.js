@@ -39,18 +39,20 @@ function check(id, ok, detail) {
   console.log(`${result} ${id}`);
 }
 try {
-  // Only replace hardware reads. All storage decisions remain original C.
+  // Storage admission now uses the real bounded volume/ATA adapter. There are
+  // no BIOS handoff dereferences to substitute in the host translation unit.
   let source = fs.readFileSync(path.join(root, 'src32/storage.cpp'), 'utf8');
   const drive = /\*\(\s*volatile\s+u8\s*\*\s*\)\s*0x4f0c\b/g;
   const signature = /\*\(\s*volatile\s+u32\s*\*\s*\)\s*0x4f10\b/g;
-  assert(source.match(drive) && source.match(signature), 'Review the BIOS test adapter for this source version');
+  assert(!source.match(drive) && !source.match(signature), 'Storage must not rescan disks by BIOS identity');
   source = source.replace(drive, 'storage_test_boot_drive')
     .replace(signature, 'storage_test_boot_signature');
   fs.writeFileSync(path.join(run, 'storage-under-test.inc'), source);
   const exe = path.join(run, 'storage-contract.exe');
   execFileSync(host.tool('g++'), [path.join(__dirname, 'test-src32-storage.cpp'),
     '-I', run, '-I', path.join(root, 'src32'), '-std=c++17', '-O2',
-    '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', path.join(root, 'src32/locale.cpp'), '-o', exe], {windowsHide: true, timeout: 30000});
+    '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', path.join(root, 'src32/locale.cpp'),
+    path.join(root, 'src32/fs/block_device.cpp'), path.join(root, 'src32/vfs/volume.cpp'), '-o', exe], {windowsHide: true, timeout: 30000});
   const output = execFileSync(exe, [], {encoding: 'utf8', windowsHide: true, timeout: 30000});
   fs.writeFileSync(path.join(run, 'storage-contract.txt'), output);
   for (const line of output.trim().split(/\r?\n/)) {

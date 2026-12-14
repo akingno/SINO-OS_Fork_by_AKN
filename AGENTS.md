@@ -124,8 +124,9 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 常用命令与欢迎文本 | user/gsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（103 项，仅显式全量）；契约 docs/shell-tools.md |
 | 写工作区 | user/write_tool.cpp、gsh.cpp；task/process.cpp 可信来源 | 文件机制按 files 选测；契约 docs/workspace-shell.md |
 | 行编辑与文本模型 | user/gsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
-| 保存与恢复 | src32/vfs/legacy.cpp → src32/storage.cpp → src32/disk.cpp | files / persistence |
+| 保存与恢复 | src32/vfs/legacy.cpp → src32/storage.cpp → fs/block_device.cpp → disk.cpp；来源见vfs/volume.cpp | files / persistence |
 | 有界块设备与卷视图 | src32/fs/block_device.h/cpp、disk_limits.h；契约 docs/block-device.md | `node 'Source Code/tests/development/vfs/boundary/test-vfs.js' --group block`，3 项，先加 --list；新增单元做 BuildOnly；实际初始化/旧卷筛选/提交变化才按 TESTING 追加启动/persistence；不代表真实ext2或PIO时序验收 |
+| 运行时卷发现、身份选择及旧准入 | src32/vfs/volume.h/cpp、storage.cpp:identify、tools/vm-volumes.js；契约 docs/volume-selection.md | 同一boundary入口 `--group selection` 4项，先加 --list；旧来源/适配变化加persistence4，VM映射/身份变化加vm-config4；新卷不自动初始化，真实ext2 probe在10.1 |
 | 新 VFS 节点、挂载与观察 | src32/vfs/vfs.h、backend.h、mount.cpp、node.cpp、observation.cpp | `node 'Source Code/tests/host/test-vfs.js' reference`，6 项，先 --list；新增编译单元做 BuildOnly，仅接入启动时加普通启动；契约 docs/vfs-core.md |
 | 新 VFS 路径、固定挂载与目录修改检查 | src32/vfs/path.cpp、mount.cpp、BackendOps.parent | `node 'Source Code/tests/host/test-vfs.js' path`，4 项，先 --list；挂载/引用生命周期或后端操作表变化加 reference 6 项；构建及启动追加规则同上 |
 | 新 VFS 范围与修改/发布 | src32/vfs/io.cpp、NodeReservation、Stage | `node 'Source Code/tests/host/test-vfs.js' range`，6 项，先 --list；后端/引用/观察变化加 reference 6，命名空间检查变化加 path 4；专项说明 tests/host/vfs/README.md |
@@ -154,7 +155,8 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
 - 当前正式 legacy VFS 全局 128 节点，单文件 64 KiB（含磁盘 SNX）；独立新核心按需分配活节点，固定挂载表 16 项，名称最多 255 字节、路径缓冲 4096 字节（含 NUL），解析无全局 cwd，父链检查最多 2048 步；文件位置/长度 u64，64 KiB 只限单次 I/O，create/stage 先预留节点，publish 替换 inode，commit 独立确认所发布版本
-- 独立块设备卷视图按u64检查整个设备/卷/字节范围后才收窄为LBA28；首版512字节逻辑扇区、最大128 GiB可寻址容量，单次65536字节；读可不对齐，非对齐写入拒绝。只读不进入写/flush，部分错误保留已确认字节数，不自动重试或刷新。仍为同步单扇区PIO，最多129次读或128次写；等待循环上界见 docs/block-device.md。旧storage尚未改用此视图，卷发现/旧来源筛选在9.4 B接入。
+- 独立块设备卷视图按u64检查整个设备/卷/字节范围后才收窄为LBA28；首版512字节逻辑扇区、最大128 GiB可寻址容量，单次65536字节；读可不对齐，非对齐写入拒绝。只读不进入写/flush，部分错误保留已确认字节数，不自动重试或刷新。仍为同步单扇区PIO，最多129次读或128次写；等待循环上界见 docs/block-device.md。
+- vfs/volume从运行时设备/MBR主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持；只读probe报告有效UUID/格式大小，唯一候选或MatchUuid选择，重复UUID/歧义拒绝。区间归属拒绝混合用途或可写重叠。旧storage已用有界视图，过渡只准入IDE0并先拒绝ext标记/非旧布局；新卷从不自动初始化。开发/发行默认16MiB旧盘IDE0、ISO IDE2；共享VM仅显式isolated配置接受其他大小的IDE1/3私有副本，并核对/记录映射。真实ext2 probe在10.1接入，详见docs/volume-selection.md。
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节；普通枚举不隐含逐项 stat/load。每页共享 4096 扫描单位，Entry/Skip 的内部位置严格前进，Yield 只返回已完成安全前缀；SDK 对 Again 最多自动重试两次。v1 与当前正式调用者在 Stage 10 切换。
 - 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。allocated_bytes 来自后端，commit 成功必须给出非零后端序号；重复/Changed 保留历史确认。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit 的整个头先准备为可读写，错误报告遵守 v2 契约。
 - 用户文件助手采用根句柄+路径式 cwd；只拼接原始输入，成功 open 后才更新 cwd。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。普通 Shell 的1024行、3072 argv及相关版本/单页存储成组迁移在10.2实施，详见 docs/fs-client.md；当前正式容量未变。

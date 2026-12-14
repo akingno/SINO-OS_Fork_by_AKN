@@ -8,6 +8,7 @@ const {spawn, execFileSync} = require('node:child_process');
 const {QMP} = require('./qmp');
 const host = require('./host-tools');
 const vm = require('./vm-config');
+const volumes = require('./vm-volumes');
 const sourceRoot = path.resolve(__dirname, '..');
 const repoRoot = path.dirname(sourceRoot);
 const devRoot = path.join(repoRoot, 'Build Output', 'dev');
@@ -124,11 +125,11 @@ async function run(directory) {
         try {fs.ftruncateSync(fd,16*1024*1024);} finally {fs.closeSync(fd);}
     }
     if (!fs.statSync(dataFile).isFile() || fs.statSync(dataFile).size !== 16*1024*1024) throw Error('Unexpected development data disk.');
+    const volumeMap = volumes.plan(build.iso, dataFile);
     const port = await availablePort();
     const name = `SINO Dev ${build.buildId}`;
     const args = ['-L',firmware,'-name',name,'-machine','pc,vmport=on','-accel','tcg',...vm.args(),'-vga','std','-nic','none',
-        '-drive','file=SINO.iso,format=raw,media=cdrom,if=ide,index=2,readonly=on',
-        '-drive','file=../../data.img,format=raw,if=ide,index=0','-boot','order=d','-rtc','base=localtime',
+        ...volumes.args(volumeMap, directory),'-boot','order=d','-rtc','base=localtime',
         '-display','gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off',
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9','-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`];
     const logFile = path.join(directory,'kernel.log');
@@ -159,12 +160,13 @@ async function run(directory) {
         const status = await qmp.call('query-status');
         if (!status.running) throw Error('Guest is not running.');
         const blocks = await qmp.call('query-block');
+        const verifiedVolumes = volumes.verify(blocks, volumeMap, directory);
         const mounted = blocks.filter(b=>b.inserted).map(b=>({file:path.resolve(directory,b.inserted.file),readonly:b.inserted.ro}));
         if (!mounted.some(b=>b.file===build.iso&&b.readonly)) throw Error('The built ISO is not mounted read-only.');
         if (mounted.length!==2 || !mounted.some(b=>b.file===dataFile)) throw Error('Unexpected VM disk attachment.');
         if (sha(fs.readFileSync(build.iso))!==build.isoSha256) throw Error('ISO changed after build verification.');
         const checks = ['source fingerprint unchanged during build','ISO embeds current boot image','guest reports matching build ID','CLI ready without kernel panic','QMP reports running','only development ISO and data disk attached'];
-        const report = {...build,result:'PASS',verifiedAt:new Date().toISOString(),qemu:exe,qmpPort:port,pid:child.pid,profile,mounted,checks};
+        const report = {...build,result:'PASS',verifiedAt:new Date().toISOString(),qemu:exe,qmpPort:port,pid:child.pid,profile,mounted,volumeMap:verifiedVolumes,checks};
         writeJSON(path.join(directory,'verification.json'),report);
         console.log(`PASS ${build.buildId}\nISO: ${build.iso}\nSHA256: ${build.isoSha256}\nReport: ${path.join(directory,'verification.json')}\nDevelopment VM is running. Close its window before the next development launch.`);
     } catch (error) {

@@ -1,0 +1,33 @@
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const volumes = require('../../../../tools/vm-volumes');
+module.exports = directory => {
+    const image = (name, bytes) => {
+        const file = path.join(directory, name), fd = fs.openSync(file, 'wx');
+        try { fs.ftruncateSync(fd, bytes); } finally { fs.closeSync(fd); } return file;
+    };
+    const iso = image('SINO.iso', 2048), legacy = image('legacy.img', volumes.legacyBytes);
+    const one = image('fixture,one.img', 33 * 1024 * 1024), two = image('protected.img', 9 * 1024 * 1024);
+    const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    const before = [one, two].map(hash);
+    const fixture = {file:one, ideIndex:1, readonly:true};
+    assert.throws(() => volumes.plan(iso, one), /16 MiB/);
+    assert.throws(() => volumes.plan(iso, legacy, {fixtures:[fixture]}), /isolated/);
+    for (const ideIndex of [0, 2, 4]) {
+        assert.throws(() => volumes.plan(iso, legacy, {profile:'isolated', fixtures:[{...fixture, ideIndex}]}));
+    }
+    assert.throws(() => volumes.plan(iso, legacy, {profile:'isolated', fixtures:[fixture, fixture]}), /Duplicate/);
+    assert.throws(() => volumes.plan(iso, legacy, {profile:'isolated', fixtures:[{...fixture, readonly:undefined}]}));
+    const plan = volumes.plan(iso, legacy, {profile:'isolated', fixtures:[fixture, {file:two, ideIndex:3, readonly:false}]});
+    assert.deepEqual(plan.map(item => item.ideIndex), [0, 1, 2, 3]);
+    const args = volumes.args(plan, directory); assert(args.some(arg => arg.includes('fixture,,one.img')));
+    assert(args.some(arg => arg.includes('index=1,id=sino-volume-1') && arg.endsWith('readonly=on')));
+    const blocks = plan.map(item => ({device:item.id, inserted:{file:item.file, ro:item.readonly}}));
+    assert(volumes.verify(blocks, plan, directory).every(item => item.verified));
+    assert.throws(() => volumes.verify(blocks.slice(1), plan, directory));
+    const wrong = JSON.parse(JSON.stringify(blocks)); wrong[1].inserted.ro = false;
+    assert.throws(() => volumes.verify(wrong, plan, directory), /readonly/);
+    wrong[1].inserted.ro = true; wrong[1].device = 'sino-volume-3';
+    assert.throws(() => volumes.verify(wrong, plan, directory), /mapping identity/);
+    assert.deepEqual([one, two].map(hash), before, 'Planning/verification must not alter fixture images');
+};

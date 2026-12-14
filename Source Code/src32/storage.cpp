@@ -3,6 +3,7 @@
  * last. */
 #include "storage.h"
 #include "vfs/legacy.h"
+#include "vfs/volume.h"
 #include "disk.h"
 #include "api.h"
 #include "kernel.h"
@@ -32,14 +33,20 @@ static u8 io_sector[512], file_buffer[MAX_FILE];
 int storage_disk = -1;
 u32 storage_partition;
 static u32 volume_base;
+static fs::block::Volume snapshot_volume;
+static u64 snapshot_claim;
 static int ata_read(u32 lba, u8* dest) {
-  return disk_read(storage_disk, lba, dest);
+  if (lba < volume_base) { return 0; }
+  auto result = snapshot_volume.read((u64)(lba - volume_base) * 512, dest, 512);
+  return result.status == vfs::Status::Ok && result.bytes == 512;
 }
 static int ata_write(u32 lba, const u8* source) {
-  return disk_write(storage_disk, lba, source);
+  if (lba < volume_base) { return 0; }
+  auto result = snapshot_volume.write((u64)(lba - volume_base) * 512, source, 512);
+  return result.status == vfs::Status::Ok && result.bytes == 512;
 }
 static int ata_flush(void) {
-  return disk_flush(storage_disk);
+  return snapshot_volume.flush() == vfs::Status::Ok;
 }
 static u32 crc_step(u32 crc, const u8* p, u32 length) {
   while (length--)
@@ -47,53 +54,17 @@ static u32 crc_step(u32 crc, const u8* p, u32 length) {
   return crc;
 }
 static int identify(void) {
-  u8 mbr[512];
-  int first =
-      *(volatile u8*)0x4f0c >= 0x80 ? (int)*(volatile u8*)0x4f0c - 0x80 : 0;
-  if (*(volatile u8*)0x4f0c >= 0x80) {
-    u32 signature = *(volatile u32*)0x4f10;
-    for (int d = 0; d < 4; d++)
-      if (disks[d].present && disk_read(d, 0, mbr) && mbr[510] == 0x55 &&
-          mbr[511] == 0xaa && *(u32*)(mbr + 440) == signature) {
-        first = d;
-        break;
-      }
+  if (snapshot_claim) { return snapshot_volume.valid(); }
+  auto status = vfs::volume::legacy_snapshot(vfs::volume::runtime_claims(), snapshot_volume, snapshot_claim);
+  if (status != vfs::Status::Ok) {
+    if (status == vfs::Status::Io) { storage_set_error(TextKey::STORAGE_ERROR_DATA_VOLUME_HEADER_READ_FAILED); }
+    else if (status != vfs::Status::NotFound) { storage_set_error(TextKey::STORAGE_ERROR_UNRECOGNIZED_DATA_DISK_WRITES_DISABLED); }
+    return 0;
   }
-  for (int n = 0; n < 4; n++) {
-    int d = (first + n) % 4;
-    if (!disks[d].present || disks[d].sectors < 8 + 2 * BANK_SECTORS ||
-        !disk_read(d, 0, mbr))
-      continue;
-    int blank = 1;
-    for (int i = 0; i < 512; i++)
-      if (mbr[i])
-        blank = 0;
-    if (mbr[0] == 'S' && mbr[1] == 'I' && mbr[2] == 'N' && mbr[3] == 'O') {
-      storage_disk = d;
-      volume_base = 0;
-      sectors = disks[d].sectors;
-      return 1;
-    }
-    if (mbr[510] == 0x55 && mbr[511] == 0xaa) {
-      for (int i = 0; i < 4; i++) {
-        u8* p = mbr + 446 + i * 16;
-        u32 start = *(u32*)(p + 8), length = *(u32*)(p + 12);
-        if (p[4] == 0x7f && start >= 2048 && length >= 8 + 2 * BANK_SECTORS &&
-            start < disks[d].sectors && length <= disks[d].sectors - start) {
-          storage_disk = d;
-          volume_base = storage_partition = start;
-          sectors = disks[d].sectors;
-          return 1;
-        }
-      }
-    } else if (blank && disks[d].sectors <= 65536) {
-      storage_disk = d;
-      volume_base = 0;
-      sectors = disks[d].sectors;
-      return 1;
-    }
-  }
-  return 0;
+  storage_disk = (int)vfs::volume::LegacySlot;
+  volume_base = storage_partition = (u32)snapshot_volume.start_sector();
+  sectors = (u32)snapshot_volume.sector_count();
+  return 1;
 }
 typedef struct {
   u32 generation, bytes, count, crc;

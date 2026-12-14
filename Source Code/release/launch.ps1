@@ -115,14 +115,23 @@ public static class SinoWindow {
         $stream = [IO.File]::Open($dataDisk,[IO.FileMode]::CreateNew)
         try { $stream.SetLength(16777216) } finally { $stream.Dispose() }
     }
+    if ((Get-Item -LiteralPath $dataDisk).Length -ne 16777216) { throw 'Legacy data disk must remain 16 MiB.' }
+    # Standalone release has no Node dependency. Record the same explicit mapping
+    # as the development/shared VM helper; this is attachment evidence, not UUID.
+    $isoPath = Join-Path $packageRoot 'SINO.iso'
+    $volumeMap = @(
+        @{file=[IO.Path]::GetFullPath($dataDisk);ideIndex=0;readonly=$false;purpose='legacy';bytes=16777216;id='sino-volume-0'},
+        @{file=[IO.Path]::GetFullPath($isoPath);ideIndex=2;readonly=$true;purpose='boot';bytes=(Get-Item -LiteralPath $isoPath).Length;id='sino-volume-2'}
+    )
+    $volumeMap | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dataRoot 'volume-map.json') -Encoding UTF8
     # QEMU receives ASCII relative paths, so spaces in the release path remain safe.
     $dataUri=New-Object Uri ([IO.Path]::GetFullPath($dataRoot)+'\')
     $shareUri=New-Object Uri ([IO.Path]::GetFullPath($qemuShare)+'\')
     $sharePath=if($dataUri.Scheme-eq $shareUri.Scheme-and $dataUri.Host-eq $shareUri.Host-and $dataUri.Segments[1]-eq $shareUri.Segments[1]){[Uri]::UnescapeDataString($dataUri.MakeRelativeUri($shareUri).ToString())}else{$qemuShare}
     $arguments = @('-L',('"'+$sharePath+'"'),'-name',('"'+$vmName+'"'),
         '-machine','pc,vmport=on','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga','std','-nic','none',
-        '-drive','file=data.img,format=raw,if=ide,index=0',
-        '-drive','file=../SINO.iso,format=raw,media=cdrom,if=ide,index=2,readonly=on')
+        '-drive','file=data.img,format=raw,if=ide,index=0,id=sino-volume-0',
+        '-drive','file=../SINO.iso,format=raw,media=cdrom,if=ide,index=2,id=sino-volume-2,readonly=on')
     $arguments+=@('-boot','order=d','-rtc','base=localtime','-display','gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off',
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
         '-qmp',('tcp:127.0.0.1:'+$port+',server=on,wait=off'))

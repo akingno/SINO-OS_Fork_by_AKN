@@ -16,7 +16,7 @@
 
 独立新核心的节点引用、固定挂载、路径解析、范围 I/O 与修改/发布接口位于 `src32/vfs/vfs.h`，后端操作表在 `backend.h`，目录对象/权利视图与可信来源在 `authority.h/cpp`。它不依赖旧节点表，也尚未接入正式启动与文件 syscall；现有 filesys 的纯 FS_* 委派判定复用新授权模块。所有权、解析边界及后续接入契约见 [vfs-core.md](vfs-core.md)。
 
-`src32/fs/block_device.h/cpp` 提供独立有界卷视图：u64设备/卷/字节范围经预检后转换到现有LBA28单扇区PIO，单批65536字节，明确对齐、只读和部分确认。它不持有文件节点、不发现/格式化卷，旧快照访问尚未改用此接口。设备范围与同步工作量见 [block-device.md](block-device.md)。
+`src32/fs/block_device.h/cpp` 提供独立有界卷视图：u64设备/卷/字节范围经预检后转换到现有LBA28单扇区PIO，单批65536字节，明确对齐、只读和部分确认。`vfs/volume.h/cpp`负责运行时布局发现、只读probe接口、唯一候选/UUID选择和区间归属；旧快照已通过只考虑IDE0的准入使用有界视图，新卷从不自动格式化。设备工作量与选择规则见 [block-device.md](block-device.md)、[volume-selection.md](volume-selection.md)。
 
 ## 内存管理（mm/）
 

@@ -14,6 +14,8 @@
 
 构建产物在 `Build Output/dev/runs/<构建编号>/`。QEMU 显示 80×25 文字控制台并自动进入 gsh，键盘使用 US 布局。启动和中断信息写入 `kernel.log`。文字控制台的 9 项基础检查和 3 项跨重启自动保存检查见 [text-console.md](text-console.md)。
 
+开发/发行/默认共享VM保持旧16MiB数据盘IDE0、只读ISO IDE2。开发verification.json及共享shell-report.json保存经QMP核对的volumeMap；发行Data/volume-map.json只记录启动映射。共享shell.run的显式isolated配置可将其他大小夹具复制到本轮私有目录并挂到IDE1/3，必须指定只读属性；默认入口不接受额外盘。此映射不作为UUID或文件系统证据，选择/隔离接口见 [volume-selection.md](volume-selection.md)，现有构建可复用而不按几何重编译。
+
 ## 测试源码位置
 
 - `tests/host/` 存放宿主 C++ 检查、Node.js 套件和 PowerShell 验证入口。

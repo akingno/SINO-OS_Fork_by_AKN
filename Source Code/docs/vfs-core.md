@@ -2,7 +2,7 @@
 
 公共内核接口在 `src32/vfs/vfs.h`，后端操作表和注册接口在 `backend.h`；挂载表、活节点链表、引用计数与序列属于 `internal.h`。公共引用隐藏实现指针，不暴露 legacy Node、RAM 页数组或 ext2 结构。这里不定义用户 ABI，现有文件接口仍遵守 [file-objects.md](file-objects.md)。
 
-磁盘后端使用独立 `src32/fs/block_device.h/cpp` 的设备/卷视图，原始设备身份、u64物理边界、LBA28收窄、对齐/只读、部分传输及flush契约见 [block-device.md](block-device.md)。卷视图不建立文件节点或隐含格式身份；运行时卷发现/选择接入后仍由后端执行实际格式验证。
+磁盘后端使用独立 `src32/fs/block_device.h/cpp` 的设备/卷视图，原始设备身份、u64物理边界、LBA28收窄、对齐/只读、部分传输及flush契约见 [block-device.md](block-device.md)。`vfs/volume.h/cpp` 完成运行时MBR/裸卷发现、只读probe接口、唯一候选/UUID选择及区间归属，见 [volume-selection.md](volume-selection.md)；实际ext2格式验证由10.1后端提供，卷视图不建立文件节点或隐含格式身份。
 
 ## 对象与所有权
 

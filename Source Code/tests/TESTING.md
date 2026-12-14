@@ -14,6 +14,8 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+运行时卷发现/身份选择、区间归属及旧卷筛选（`vfs/volume.h/cpp`、storage.cpp的identify）选 `node 'Source Code/tests/development/vfs/boundary/test-vfs.js' --group selection`，4项，先加 `--list`；旧来源/范围适配变化加 `regression.ps1 -Suite persistence` 4项，VM映射/身份/helper变化加 `test-vm-config.js` 4项。真实MBR/裸卷界限和选择器使用同一C++，工具断言使用vm-volumes.js；脚本probe不代表真实ext2。新增单元的编译由同一persistence构建覆盖；不改块层则不追加block。只有实际改变普通启动新卷初始化/系统调用才追加对应启动/接口项；隔离VM验证在isolation组接入。
+
 有界块设备/卷视图（`fs/block_device.h/cpp`、`disk_limits.h`）选 `node 'Source Code/tests/development/vfs/boundary/test-vfs.js' --group block`，3 项，先加 `--list`；见 [专项说明](development/vfs/boundary/README.md)。编译实际卷实现与 ATA 适配，仅替换单扇区设备回调；覆盖 u64 几何/范围/溢出、LBA28 收窄、批次/对齐/只读及错误/部分确认。新增内核单元做 BuildOnly；只增加未初始化的卷接口、提取同值驱动常量时不追加启动/旧快照。实际修改启动初始化、旧卷筛选或保存/恢复时，再分别按启动/persistence 行追加，不用宿主脚本声称已验证真实 PIO 时序或 ext2。
 
 新 VFS 用户态文件助手（`user/fs_client.h`）选 `node 'Source Code/tests/host/test-vfs.js' client`，3 项，先 `--list`；覆盖原始路径/显示/引用、跨128项共同前缀、会话缓冲复用及失败保持编辑/cwd。SDK 传输或 SDK/client 共享夹具变化加 sdk 5；目录协议变化加 dirabi 3。只改新助手不追加普通 Shell 等待/命令回归；实际接入 gsh/gcmd/console_host 后按相应行追加。共享头导致普通程序重编译时做 BuildOnly；不以宿主故障注入代替真实 OOM/控制台/磁盘，调用点及成组容量见 [fs-client.md](../docs/fs-client.md)。

@@ -8,8 +8,6 @@
 /* Use host libc and the utility stubs below. */
 #define SINO_KSTRING_H
 volatile u32 ticks;
-static u8 storage_test_boot_drive;
-static u32 storage_test_boot_signature;
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -108,6 +106,8 @@ static void check(const char* id, int ok) {
   printf("CHECK\t%s\t%d\n", id, !!ok);
 }
 static void reset(void) {
+  if (snapshot_claim) { vfs::volume::runtime_claims().release(snapshot_claim); }
+  snapshot_volume = {};
   memset(disk_bytes, 0, sizeof(disk_bytes));
   memset(nodes, 0, sizeof(nodes));
   memset(disks, 0, sizeof(disks));
