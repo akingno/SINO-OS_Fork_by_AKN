@@ -11,7 +11,7 @@ bool AddressLayout::anonymousRange(u32 base, u32 bytes) const {
 }
 bool AddressSpace::initialize() {
   static u64 nextIdentity;
-  if (identity || pd || vma_root || nextIdentity == ~(u64)0) { return false; }
+  if (identity || pd || vma_root || nextIdentity == ~static_cast<u64>(0)) { return false; }
   layout = AddressLayout::native(); identity = ++nextIdentity;
   policy = {ANON_MAX_REGIONS, ANON_MAX_FRAGMENTS, layout.anonymousPages(), layout.anonymousPages()}; return true;
 }
@@ -43,7 +43,7 @@ VmAllocation* AddressSpace::createAllocation(u32 base, u32 pages) {
   static u64 nextIdentity;
   if (closed() || !pages || base < layout.begin / PAGE_SIZE || base >= layout.end / PAGE_SIZE ||
       pages > layout.end / PAGE_SIZE - base || !layout.anonymousRange(base * PAGE_SIZE, pages * PAGE_SIZE) ||
-      allocationCount >= policy.allocations || nextIdentity == ~(u64)0) { return nullptr; }
+      allocationCount >= policy.allocations || nextIdentity == ~static_cast<u64>(0)) { return nullptr; }
   auto* record = static_cast<VmAllocation*>(kmalloc(sizeof(VmAllocation)));
   if (!record) { return nullptr; }
   *record = {}; record->owner = this; record->identity = ++nextIdentity;
@@ -100,7 +100,7 @@ UserPageAllocation AddressSpace::allocate(u32 va, bool write, bool anonymous, Pa
     phys_t page = reserved && reservation->data ? reservation->data : anonymous && mmtest::fail(pd, mmtest::Stage::HighFallback)
       ? mmtest::allocateFallbackPage() : page_alloc();
 #else
-    (void)anonymous;
+    static_cast<void>(anonymous);
     phys_t page = reserved && reservation->data ? reservation->data : page_alloc();
 #endif
     if (!page) {

@@ -44,6 +44,7 @@
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | ISO 身份、El Torito、FAT12、计时器、普通启动隔离；ID 为 boot.ordinary |
+| `test-volume-isolation.js --build-dir <ShellBridge 目录>` | 4 | 新旧卷并存、旧接口保存/冷恢复、目标/保护卷完整哈希、缺卷/类型/用途拒绝、失败获取和共享预算释放；5次私有VM启动，支持 --list；详见 [卷隔离契约](volume-isolation.md) |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |
 | `test-thread-waits.js <ShellBridge 目录>` | 8 | SNX v2 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、参数/配额回滚、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |
 | `test-memory-waits.js <ShellBridge 目录>` | 12 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照；支持 --list，独立私有 VM，不自动加入 core |
@@ -84,7 +85,7 @@
 | `test-user-heap.js` → `test-user-heap.cpp` | 20 | 编译同名 C++，验证大小类、对齐、复用、realloc、hot/cold 缓存、解除提交后的重建及调试涂抹 |
 | `test-mm-boundaries.js` → `test-mm-boundaries.cpp` | 10 | 编译同名 C++，验证地址溢出、E820、活动页目录、权限、准备先于分配、部分落页 OOM 和用户复制 |
 | `test-identifiers.js` → `test-identifiers.cpp` | 6 | 编译生产编号算法，验证缩小代数耗尽、预留撤销、陈旧/畸形标识、cookie 均衡与不回绕 |
-| `test-vfs.js reference / path / range / authority / prepare / cleanup / dirabi / sdk / client` → `vfs/test-*.cpp` | 6 / 4 / 6 / 3 / 3 / 3 / 3 / 5 / 3 | 编译正式 VFS/SDK/文件助手；引用、路径、范围、授权、准备、释放、目录/文件 v2 及用户路径/补全；共36项；后三组另含 i386 编译；显式选组并支持 --list，不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
+| `test-vfs.js reference / path / range / authority / prepare / cleanup / dirabi / sdk / client / block / selection` → `vfs/test-*.cpp` | 6 / 4 / 6 / 3 / 3 / 3 / 3 / 5 / 3 / 3 / 4 | 编译正式 VFS/SDK/文件助手及块设备/卷选择；共43项；dirabi/sdk/client另含 i386 编译；显式选组并支持 --list，不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
 | `test-task-queues.js` → `test-task-queues.cpp` | 4 | 编译生产 FIFO/定时堆，验证 96 节点、撤销、容量、tick 回绕和同期限次序 |
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
@@ -120,7 +121,7 @@
 | tests/host/suites/ | 按进程、文件、IPC、内存维护等模块组织的业务实现，业务套件不相互调用 |
 | tests/guest/ | Ring 3 探针、组件和夹具 |
 | tests/support/ | ID 清单、选择/计划/记录器、VM 与观察工具 |
-| tests/development/ | 仅当前开发专项，显式登记和收尾；当前卷边界block3项、发现/选择selection4项，直接编译实际C++并验证宿主映射，入口见 [INDEX](../tests/development/INDEX.md)；不加入统一core或稳定VFS36项 |
+| tests/development/ | 仅当前开发专项，显式登记和收尾；目前无独立活动入口。受控夹具的启用和删除条件见 [INDEX](../tests/development/INDEX.md) |
 
 同一个阻塞等待从独立入口与统一入口运行，执行的是同一份用例，不是两套覆盖。宿主模型验证算法边界，真实 VM 验证 ABI、权限、调度与资源回收，不能按同名功能互删。Shell 通道中的 echo/pwd/解析错误用于协议、状态与恢复序列；Shell 命令测试用于命令语义，保留两者。
 

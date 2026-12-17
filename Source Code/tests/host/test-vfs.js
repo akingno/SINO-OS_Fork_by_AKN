@@ -10,7 +10,9 @@ const groups = {
     cleanup: ['logical-close', 'budget', 'failure'],
     dirabi: ['layout', 'paging', 'mutations'],
     sdk: ['versions', 'names', 'ranges', 'identity', 'stage-token'],
-    client: ['longnames', 'completion', 'failure']
+    client: ['longnames', 'completion', 'failure'],
+    block: ['geometry', 'capability', 'errors'],
+    selection: ['explicit', 'overlap', 'no-format', 'identity']
 };
 const group = process.argv[2];
 assert(Object.hasOwn(groups, group), 'Select one VFS group: ' + Object.keys(groups).join(', '));
@@ -27,7 +29,9 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
     const report = {result:'FAIL', group, cases:[]};
     try {
         const sourceName = {reference:'references', path:'paths', range:'ranges'}[group] || group;
-        const units = ['mount', 'node', 'path', 'observation', 'io'];
+        const blockGroup = ['block', 'selection'].includes(group);
+        const units = blockGroup ? [] : ['mount', 'node', 'path', 'observation', 'io'];
+        if (group === 'selection') { units.push('volume'); }
         if (['authority', 'prepare', 'cleanup', 'dirabi', 'sdk', 'client'].includes(group)) { units.push('authority'); }
         if (['prepare', 'cleanup', 'dirabi', 'sdk', 'client'].includes(group)) { units.push('request', 'directory'); }
         if (['cleanup', 'sdk', 'client'].includes(group)) { units.push('open_file'); }
@@ -42,6 +46,7 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
         }
         const sources = units.map(name =>
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));
+        if (blockGroup) { sources.push(path.join(root, 'Source Code/src32/fs/block_device.cpp')); }
         const output = execFileSync(tool('g++'), ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
             '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
             path.join(__dirname, 'vfs/test-' + sourceName + '.cpp'), ...sources, '-o', exe],
@@ -53,6 +58,7 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
             assert(line.startsWith('PASS ')); return line.slice(5);
         });
         assert.deepEqual(ids, names);
+        if (group === 'selection') { require('./vfs/volume-tool-checks')(directory); }
         report.cases = ids.map(id => ({id, result:'PASS'})); report.result = 'PASS';
         console.log(`PASS VFS ${group}: ${names.length} cases`);
     } catch (error) {

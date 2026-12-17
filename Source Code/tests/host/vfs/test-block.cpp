@@ -4,8 +4,8 @@
 #include <cstring>
 #include <map>
 #include <vector>
-#include "../../../../src32/fs/block_device.h"
-#include "../../../../src32/disk.h"
+#include "../../../src32/fs/block_device.h"
+#include "../../../src32/disk.h"
 using namespace fs::block;
 static void expect(Status actual, Status expected, int line) {
   if (actual != expected) {

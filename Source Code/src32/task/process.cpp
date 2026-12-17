@@ -136,7 +136,7 @@ namespace task {
     p.cleanup.phase = CleanupPhase::Transaction;
     p.cleanup.expectedLow = p.space.lowUserPages; p.cleanup.initialPages = p.space.pages_used;
     p.cleanup.pages.address = p.space.layout.begin;
-    p.cleanup.lowBefore = page_pool_low().free; p.cleanup.highBefore = page_pool_high().free;
+    p.cleanup.lowBefore = mm::page_pool_low().free; p.cleanup.highBefore = mm::page_pool_high().free;
     p.cleanup.freeBefore = free_pages;
     memory_maintenance_stats.releasedLow += p.space.transaction.releasedLow;
     memory_maintenance_stats.releasedHigh += p.space.transaction.releasedHigh;
@@ -260,11 +260,11 @@ namespace task {
 #ifdef SINO_SHELL_BRIDGE
     if (p->space.pd) { mmtest::clear(p->space.pd); }
 #endif
-    const u32 low = page_pool_low().free, high = page_pool_high().free;
+    const u32 low = mm::page_pool_low().free, high = mm::page_pool_high().free;
     ++memory_maintenance_stats.cleanupRounds;
     const bool done = cleanupBatch(*p, budget);
     auto& c = p->cleanup;
-    c.releasedLow += page_pool_low().free - low; c.releasedHigh += page_pool_high().free - high;
+    c.releasedLow += mm::page_pool_low().free - low; c.releasedHigh += mm::page_pool_high().free - high;
     if (!done) { queueReap(*p); return; }
     const u32 lowFreed = c.releasedLow + c.objects.releasedLow, highFreed = c.releasedHigh + c.objects.releasedHigh;
     memory_maintenance_stats.releasedLow += lowFreed; memory_maintenance_stats.releasedHigh += highFreed;
@@ -337,11 +337,11 @@ namespace task {
   static void schedule_purge(const VmaNode& region) {
     if (can_purge(region)) {
       requestPoolReclaim();
-      if (page_watermark() != PageWatermark::Normal) { requestReclaim(); }
+      if (mm::page_watermark() != mm::PageWatermark::Normal) { requestReclaim(); }
     }
   }
   static u32 anon_map(Process* p, u32 bytes) {
-    if (!bytes || !page_ceil_checked(bytes, &bytes)) { return S_INVALID; }
+    if (!bytes || !page_ceil_with_checked(bytes, &bytes)) { return S_INVALID; }
     auto& space = p->space;
     const u32 pages = bytes / PAGE_SIZE;
     if (space.anonFragments >= space.policy.fragments || space.allocationCount >= space.policy.allocations ||
@@ -350,7 +350,7 @@ namespace task {
     }
     u32 basePage;
     if (!space.findAnonymous(pages, basePage)) { noteMemoryFailure(0, false, UserPageStatus::AddressLimit); return S_LIMIT; }
-    if (p->reclaim_priority >= (i16)ReclaimClass::Background && page_watermark() != PageWatermark::Normal) {
+    if (p->reclaim_priority >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) {
       noteMemoryFailure(0, false, UserPageStatus::Admission); return S_NOMEM;
     }
     auto* allocation = space.createAllocation(basePage, pages);
@@ -432,8 +432,8 @@ namespace task {
       auto* region = mm::vma_find(p.space.vma_root, page / PAGE_SIZE);
       refreshReclaim(p, *region);
       if (can_purge(*region)) { requestPoolReclaim(); }
-      const auto watermark = page_watermark();
-      if (watermark == PageWatermark::Critical || (watermark == PageWatermark::Low && can_purge(*region))) { requestReclaim(); }
+      const auto watermark = mm::page_watermark();
+      if (watermark == mm::PageWatermark::Critical || (watermark == mm::PageWatermark::Low && can_purge(*region))) { requestReclaim(); }
     }
     return result;
   }
@@ -721,7 +721,7 @@ namespace task {
     }
     u32 imageBytes = 0;
     int status = register_mapping(p, USER_BASE, h->data_offset, VmaType::Image, false, true);
-    if (!page_ceil_checked(h->memory_bytes, &imageBytes)) { status = S_INVALID; }
+    if (!page_ceil_with_checked(h->memory_bytes, &imageBytes)) { status = S_INVALID; }
     if (status == S_OK && imageBytes > h->data_offset) {
       status = register_mapping(p, USER_BASE + h->data_offset, imageBytes - h->data_offset, VmaType::Image, true);
     }
@@ -865,7 +865,7 @@ namespace task {
     p->policy = policy;
     p->input_frontend = p->workspace_frontend = console;
     p->state = 1; p->life = ProcessLife::Live;
-    if (p->reclaim_priority >= 0 && page_watermark_low() == PageWatermark::Critical) {
+    if (p->reclaim_priority >= 0 && mm::page_watermark_low() == mm::PageWatermark::Critical) {
       requestPoolReclaim();
     }
     p->caps = caps & 7; /* Boot utilities have no write, network or management
@@ -2428,7 +2428,7 @@ namespace task {
     tx.base = tx.validate = tx.pages.address = n->startPage * PAGE_SIZE;
     tx.end = tx.base + n->pageCount * PAGE_SIZE;
     tx.expected = n->resident; tx.identity = n->identity; tx.revision = n->revision;
-    tx.lowBefore = page_pool_low().free; tx.highBefore = page_pool_high().free;
+    tx.lowBefore = mm::page_pool_low().free; tx.highBefore = mm::page_pool_high().free;
     transactionIndex(*p, true); closeAccess(*p);
     pr_debug("MEM transaction prepare pid="); pr_debug_hex(p->pid); pr_debug("\n");
     return ReclaimProgress::ScanPending;
@@ -2511,14 +2511,14 @@ namespace task {
     }
     if (tx.phase == TransactionPhase::Commit) {
       const auto before = tx.pages.freed;
-      const u32 low = page_pool_low().free, high = page_pool_high().free;
+      const u32 low = mm::page_pool_low().free, high = mm::page_pool_high().free;
       const bool done = paging_user_release_step(p->space.pd, tx.pages, tx.end, false, maintenanceBudget);
       const u32 pages = tx.pages.freed.total() - before.total(), lowPages = tx.pages.freed.low - before.low;
       if (pages > p->space.pages_used || pages > n->resident || lowPages > p->space.lowAnonPages || lowPages > p->space.lowUserPages) {
         panic("Transaction resident ownership", p->pid, pages);
       }
       p->space.pages_used -= pages; n->resident -= pages; p->space.lowUserPages -= lowPages; p->space.lowAnonPages -= lowPages;
-      tx.releasedLow += page_pool_low().free - low; tx.releasedHigh += page_pool_high().free - high;
+      tx.releasedLow += mm::page_pool_low().free - low; tx.releasedHigh += mm::page_pool_high().free - high;
       if (!done) { return; }
       tx.phase = TransactionPhase::Complete;
     }

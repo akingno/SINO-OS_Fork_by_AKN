@@ -14,9 +14,9 @@
 
 现有文件系统位于 `src32/vfs/legacy.cpp/h`，负责 RAM 节点、路径查找和 FAT12 启动文件读取。`src32/filesys.cpp/h` 保留文件对象、目录授权和用户 ABI，`src32/storage.cpp/h` 负责用户目录快照。调用者显式包含 `vfs/legacy.h`。
 
-独立新核心的节点引用、固定挂载、路径解析、范围 I/O 与修改/发布接口位于 `src32/vfs/vfs.h`，后端操作表在 `backend.h`，目录对象/权利视图与可信来源在 `authority.h/cpp`。它不依赖旧节点表，也尚未接入正式启动与文件 syscall；现有 filesys 的纯 FS_* 委派判定复用新授权模块。所有权、解析边界及后续接入契约见 [vfs-core.md](vfs-core.md)。
+独立VFS的节点引用、固定挂载、路径解析、范围I/O和修改/发布接口在src32/vfs/vfs.h，后端操作表在backend.h，目录权利和可信来源在authority.h/cpp。正式filesys与普通Shell使用legacy；独立核心由宿主契约专项及受控ShellBridge夹具调用，现有filesys的纯FS_*委派判定复用授权模块。职责和所有权见 [vfs-core.md](vfs-core.md)。
 
-`src32/fs/block_device.h/cpp` 提供独立有界卷视图：u64设备/卷/字节范围经预检后转换到现有LBA28单扇区PIO，单批65536字节，明确对齐、只读和部分确认。`vfs/volume.h/cpp`负责运行时布局发现、只读probe接口、唯一候选/UUID选择和区间归属；旧快照已通过只考虑IDE0的准入使用有界视图，新卷从不自动格式化。设备工作量与选择规则见 [block-device.md](block-device.md)、[volume-selection.md](volume-selection.md)。
+`src32/fs/block_device.h/cpp` 提供独立有界卷视图：u64设备/卷/字节范围经预检后转换到现有LBA28单扇区PIO，单批65536字节，明确对齐、只读和部分确认。`vfs/volume.h/cpp`负责运行时布局发现、只读probe接口、唯一候选/UUID选择和区间归属；旧快照已通过只考虑IDE0的准入使用有界视图，新卷从不自动格式化。设备工作量与选择规则见 [block-device.md](block-device.md)、[volume-selection.md](volume-selection.md)。[私有VM隔离](volume-isolation.md)通过仅ShellBridge启用的固定后端验证新读取与旧保存/冷恢复并存、整卷哈希及共享预算释放；普通启动不链接此夹具。
 
 ## 内存管理（mm/）
 

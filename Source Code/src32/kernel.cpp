@@ -16,6 +16,9 @@
 #include "work.h"
 #include "sync/irq.h"
 #include "vfs/legacy.h"
+#ifdef SINO_SHELL_BRIDGE
+#include "vfs/test_fixture.h"
+#endif
 #include "net.h"
 #include "keyboard.h"
 #include "fs/boot_fat12.h"
@@ -377,6 +380,9 @@ extern "C" void kmain(void) {
 #endif
   disk_init();
   storage_init();
+#ifdef SINO_SHELL_BRIDGE
+  vfs::fixture::initialize();
+#endif
   rtc_init();
   sti();
   sync::selfTest();

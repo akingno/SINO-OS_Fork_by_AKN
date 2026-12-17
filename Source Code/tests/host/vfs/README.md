@@ -1,6 +1,6 @@
 # VFS 宿主专项
 
-直接编译正式 `src32/vfs/{mount,node,path,observation,io,authority,request,open_file,directory,abi}.cpp` 中本组所需单元及真实 SDK/文件助手，替换的只有宿主分配器、脚本后端和用户内存/Object 适配器；不复刻核心行为，不验证 legacy syscall、真实页表 OOM、ext2 或硬件掉电恢复。九组共 36 项独立用例，不加入统一 core/legacy 回归，不改变统一注册表的 258 项数量。dirabi/sdk/client 均为稳定覆盖，保留原 ID，不保留开发转发器。
+直接编译正式VFS、块设备/卷选择、SDK及用户助手中本组所需单元，替换的只有宿主分配器、脚本后端和用户内存/Object适配器；不复刻核心行为，不验证真实页表OOM、ext2格式或硬件掉电恢复。十一组43项显式选测，独立私有VM隔离另有4项，不加入统一core。
 
 | 选择 | 数量 | 固定 ID 与覆盖 |
 | --- | ---: | --- |
@@ -13,6 +13,10 @@
 | dirabi | 3 | `vfs.dirabi.*`：40/24 字节及 i386 布局、安全解码、跨页/扫描预算、损坏记录与修改后续读；test-dirabi.cpp |
 | sdk | 5 | `vfs.sdk.*`：版本/大小、名称/路径、u64 范围、身份、观察到 Stage/发布/确认；test-sdk.cpp |
 | client | 3 | `vfs.client.*`：原名与显示/引用、跨128项补全、缓冲复用、失败原子性和原始路径；test-client.cpp |
+| block | 3 | `vfs.block.*`：几何/字节范围、LBA28/对齐/批次、只读及部分传输；test-block.cpp，生产fs/block_device.cpp |
+| selection | 4 | `vfs.selection.*`：MBR/裸卷、区间归属、旧槽位/格式拒绝、UUID/格式大小及宿主映射；test-selection.cpp，生产volume/block_device及volume-tool-checks.js |
+
+目录坏头、记录损坏、扫描预算和Again重试边界集中在dirabi；sdk覆盖文件codec、原生SDK封装和目录调用链往返。ABI布局以生产头断言及对应i386编译探针检查，不在宿主行为用例重复断言结构大小。
 
 从仓库根目录 PowerShell 执行，必须显式选择一组：
 
@@ -27,8 +31,10 @@ node 'Source Code/tests/host/test-vfs.js' range
 
 范围组的内部断言包括超过 4 GiB 的 sparse 文件、64 KiB 单次上限、零长度与溢出、EOF/短读/洞/错误/超量返回、部分修改版本、创建结果预留与无后置分配、跨挂载/目录保护、UID/GID/mode 继承、旧硬链接与读句柄、观察冲突、发布 I/O 后可见性和 commit 失败/重试/历史确认。脚本后端的最后 forget 只登记预备清理任务，显式 drain 才完成清理，避免把隐式磁盘销毁当成合法 release。
 
-cleanup 直接使用 OpenFile 的 ReservedOpen/RequestBinding 驱动同一 execute_request，关闭后不能取得有效借用或晚发布。513 份实际分配缓冲在扣除其他维护工作后的同一预算分多轮释放，检查真实 Unmap/Reference 计费、无关闭时分配/设备调用、错误只尝试一次、延后交接时的引用保活、后端待检查记录保留节点/挂载和无进度适配器的有限失败。测试驱动显式调用 step，不引入生产队列；正式原 Object 的完成发布由 10.2 接入时验证。
+cleanup 直接使用 OpenFile 的 ReservedOpen/RequestBinding 驱动同一 execute_request，关闭后不能取得有效借用或晚发布。513 份实际分配缓冲在扣除其他维护工作后的同一预算分多轮释放，检查真实 Unmap/Reference 计费、无关闭时分配/设备调用、错误只尝试一次、延后交接时的引用保活、后端待检查记录保留节点/挂载和无进度适配器的有限失败。测试驱动显式调用step，不引入生产队列。
 
-按 [模块指南](../../TESTING.md) 选择。只改范围分派默认 range 6 项；引用/后端契约变化加 reference 6 项，命名空间修改检查变化加 path 4 项。只改打开内容默认 cleanup 3，实际结果预留/借用适配变化加 prepare 3。已有授权委派变化才追加 authority。新增内核单元做 BuildOnly，仅进入启动初始化时追加普通启动；不因新核心而运行旧 files/persistence。未来用户态/真实磁盘/uaccess 路径在其接入阶段另外验证。
+按 [模块指南](../../TESTING.md) 选择。只改范围分派默认 range 6 项；引用/后端契约变化加 reference 6 项，命名空间修改检查变化加 path 4 项。只改打开内容默认 cleanup 3，实际结果预留/借用适配变化加 prepare 3。已有授权委派变化才追加 authority。新增内核单元做 BuildOnly，仅进入启动初始化时追加普通启动；不因新核心而运行旧 files/persistence。宿主适配器不能代替真实用户内存和设备调用路径的验收。
 
-文件客户端的默认选择是 client 3 项，SDK 传输/共享夹具变化加 sdk 5，目录格式变化加 dirabi 3；不因共享头就全跑九组。client 使用真实 Shell 分词器核对引用往返，目录扫描不逐项 stat，明确请求详细元数据时才 open/stat/close；末尾第141项改变共同前缀，重复 Tab 不增加堆分配，失败不发布半份补全、不污染编辑行或 cwd。真实 gsh/gcmd/console_host 接入按 [fs-client.md](../../../docs/fs-client.md) 在 10.2 验证。
+文件客户端的默认选择是 client 3 项，SDK 传输/共享夹具变化加 sdk 5，目录格式变化加 dirabi 3；不因共享头就执行全部组。client 使用真实 Shell 分词器核对引用往返，目录扫描不逐项 stat，明确请求详细元数据时才 open/stat/close；末尾第141项改变共同前缀，重复 Tab 不增加堆分配，失败不发布半份补全、不污染编辑行或 cwd。助手契约见 [fs-client.md](../../../docs/fs-client.md)。
+
+block/selection无需ISO；旧卷来源变化另按模块指南加persistence4，VM映射/helper变化加vm-config4。真实多盘隔离使用 `node 'Source Code/tests/host/test-volume-isolation.js' --list` 和 `--build-dir '<本轮ShellBridge目录>'`，4个固定行为ID在5次私有VM启动中验证保存/冷恢复、完整卷哈希、3类拒绝和资源寿命，内含阶段在最终报告合并，不调用persistence业务套件。普通启动单独用普通BuildOnly目录跑boot1。固定夹具的启用限制和资源所有权见 [卷隔离契约](../../../docs/volume-isolation.md)。

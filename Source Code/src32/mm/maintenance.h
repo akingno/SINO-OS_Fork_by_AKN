@@ -5,7 +5,8 @@ namespace mm {
 enum class MaintenanceWork : u32 { Owner, Vma, Table, Pte, Copy, Reserve, Index, Validate, Rollback, Unmap, Reference, Count };
 struct MaintenanceStats {
   u32 rounds, lastUnits, maxUnits, deferred;
-  u32 last[(u32)MaintenanceWork::Count], total[(u32)MaintenanceWork::Count];
+  u32 last[static_cast<u32>(MaintenanceWork::Count)];
+  u32 total[static_cast<u32>(MaintenanceWork::Count)];
   u32 invalidated, lowTurns, highTurns, globalTurns;
   u32 transactionsDone, cleanupRounds, destroyedPages;
   u32 releasedLow, releasedHigh;
@@ -32,7 +33,9 @@ struct MaintenanceBudget {
     const u32 cost = kind == MaintenanceWork::Copy || kind == MaintenanceWork::Reserve ? 16 : 1;
     if (count > (stop - used) / cost) { ++stats->deferred; return false; }
     used += count * cost;
-    stats->last[(u32)kind] += count; stats->total[(u32)kind] += count;
+    const u32 index = static_cast<u32>(kind);
+    stats->last[index] += count;
+    stats->total[index] += count;
     return true;
   }
   // One allocation-free AVL mutation is indivisible. Reserve its bounded O(height)

@@ -93,7 +93,7 @@ static void num(Sink* s, u32 n) {
   number(n, b);
   put(s, b);
 }
-static void pool_stats(Sink* out, const char* label, PagePoolStats stats) {
+static void pool_stats(Sink* out, const char* label, mm::PagePoolStats stats) {
   static constexpr const char* state[] = {"Normal", "Low", "Critical"};
   put(out, label);
   num(out, stats.free);
@@ -791,8 +791,8 @@ static int command(Context* c, int argc, char** argv) {
     put(out, " KiB / ");
     num(out, free_pages);
     put(out, " pages (4 KiB each)\n");
-    pool_stats(out, "Low pool: ", page_pool_low());
-    pool_stats(out, "High pool: ", page_pool_high());
+    pool_stats(out, "Low pool: ", mm::page_pool_low());
+    pool_stats(out, "High pool: ", mm::page_pool_high());
     return 0;
   }
   if (streq(cmd, "df")) {
@@ -906,9 +906,9 @@ static int command(Context* c, int argc, char** argv) {
           !mmtest::overridePoolWatermarks(critLow, normLow, critHigh, normHigh)) {
         return error(out, cmd, "invalid pool thresholds");
       }
-      num(out, (u32)page_watermark_low());
+      num(out, (u32)mm::page_watermark_low());
       put(out, " ");
-      num(out, (u32)page_watermark_high());
+      num(out, (u32)mm::page_watermark_high());
       put(out, "\n");
       return 0;
     } else {
@@ -918,7 +918,7 @@ static int command(Context* c, int argc, char** argv) {
         return error(out, cmd, "expected integer watermarks or reset");
       }
     }
-    num(out, (u32)page_watermark());
+    num(out, (u32)mm::page_watermark());
     put(out, "\n");
     return 0;
   }

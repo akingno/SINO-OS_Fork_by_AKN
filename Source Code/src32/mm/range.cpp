@@ -10,7 +10,8 @@ using Work = MaintenanceWork;
 u32 stop(const VmaNode& n) { return n.startPage + n.pageCount; }
 u32 clamp(u32 value, const VmaNode& n) { return value < n.startPage ? n.startPage : value > stop(n) ? stop(n) : value; }
 u8 protection(u8 flags, bool write) {
-  return write ? flags | (u8)VmaNode::Flag::Write : flags & ~(u8)VmaNode::Flag::Write;
+  const u8 writeFlag = static_cast<u8>(VmaNode::Flag::Write);
+  return write ? flags | writeFlag : flags & ~writeFlag;
 }
 bool ordinary(const VmaNode& n) {
   return !n.lock_count && !n.hasFlag(VmaNode::Flag::Purgeable) && !n.hasFlag(VmaNode::Flag::Purged);

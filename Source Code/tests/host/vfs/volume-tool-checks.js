@@ -1,6 +1,6 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const volumes = require('../../../../tools/vm-volumes');
+const volumes = require('../../../tools/vm-volumes');
 module.exports = directory => {
     const image = (name, bytes) => {
         const file = path.join(directory, name), fd = fs.openSync(file, 'wx');

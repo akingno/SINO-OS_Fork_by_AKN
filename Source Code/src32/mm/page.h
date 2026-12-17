@@ -1,3 +1,8 @@
+/*
+ * 物理页管理。记录哪些物理页可分配、各页的归属，以及如何归还已分配的页。
+ * 对外提供页分配和释放、页框元数据及页池水位查询。虚拟地址映射见 paging.h。
+ */
+
 #ifndef SINO_MM_PAGE_H
 #define SINO_MM_PAGE_H
 #include "../types.h"
@@ -54,6 +59,8 @@ struct PageFrame {
   u32 next() const { return hi & PfnMask; }
   void setPrev(u32 pfn) { lo = (lo & ~PfnMask) | pfn; }
   void setNext(u32 pfn) { hi = (hi & ~PfnMask) | pfn; }
+
+  // 启动步骤 B7 触发 reset，只填 state，其他都清零。
   void reset(PageState state) {
     lo = static_cast<u32>(state) << 20;
     hi = 0;
@@ -98,7 +105,6 @@ void paging_page_claim(void* page, bool directory);
 PagingCounts paging_page_counts(const void* page, bool directory = false);
 void paging_page_change(void* page, int present, int low, bool directory = false);
 void paging_page_release(void* page, bool directory = false);
-}
 
 enum class PageWatermark : u8 { Normal, Low, Critical };
 struct PagePoolStats {
@@ -112,10 +118,11 @@ PageWatermark page_watermark_low();
 PageWatermark page_watermark_high();
 PagePoolStats page_pool_low();
 PagePoolStats page_pool_high();
-namespace mm {
+
 bool migrationHasHeadroom();
 u32 highReleaseEpoch();
 u32 lowReleaseEpoch();
-}
+
+}//end of mm namespace
 #endif
 #endif

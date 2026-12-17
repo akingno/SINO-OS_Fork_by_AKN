@@ -26,7 +26,7 @@ void* kmap(phys_t page) {
       u32 va = KMAP_BASE + i * PAGE_SIZE;
       kmap_table[i] = make_entry(page, PAGE_PRESENT | PAGE_WRITE);
       invlpg(va);
-      return (void*)va;
+      return reinterpret_cast<void*>(va);
     }
   }
   panic("kmap: all slots full", page, KMAP_SLOTS);
@@ -34,7 +34,7 @@ void* kmap(phys_t page) {
 }
 
 void kunmap(void* pointer) {
-  u32 addr = (u32)pointer;
+  u32 addr = reinterpret_cast<u32>(pointer);
   if (addr < KMAP_BASE || addr >= KMAP_BASE + KMAP_SLOTS * PAGE_SIZE)
     return;
   u32 i = (addr - KMAP_BASE) / PAGE_SIZE;
@@ -61,12 +61,12 @@ void kmap_selftest(void) {
     if (!pages[i])
       panic("kmap_selftest: alloc", i, free_pages);
     void* mapped = kmap(pages[i]);
-    *(volatile u32*)mapped = 0xCAFE0000u | i;
+    *static_cast<volatile u32*>(mapped) = 0xCAFE0000u | i;
     kunmap(mapped);
   }
   for (u32 i = 0; i < KMAP_SLOTS; i++) {
     void* remapped = kmap(pages[i]);
-    u32 val = *(volatile u32*)remapped;
+    u32 val = *static_cast<volatile u32*>(remapped);
     if (val != (0xCAFE0000u | i))
       panic("kmap_selftest: verify", val, 0xCAFE0000u | i);
     kunmap(remapped);

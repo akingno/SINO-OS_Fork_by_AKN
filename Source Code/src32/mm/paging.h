@@ -1,3 +1,8 @@
+/*
+ * x86 分页。确定虚拟地址映射到哪个物理页，以及该映射的访问权限。
+ * 管理页目录和页表，负责建立及解除映射，并使过期的 TLB 项失效。物理页分配见 page.h。
+ */
+
 #ifndef SINO_MM_PAGING_H
 #define SINO_MM_PAGING_H
 

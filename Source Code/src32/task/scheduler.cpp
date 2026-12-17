@@ -6,6 +6,9 @@
 #include "../lib/kstring.h"
 #include "../mm/page.h"
 #include "../mm/vma.h"
+#ifdef SINO_SHELL_BRIDGE
+#include "../vfs/test_fixture.h"
+#endif
 
 extern "C" {
   task::ScheduleStats task_schedule_stats;
@@ -19,7 +22,7 @@ namespace task {
   namespace {
     u32 quantum_end;
     phys_t kernelDirectory;
-    PageWatermark observedWatermark, observedLowWatermark, observedHighWatermark;
+    mm::PageWatermark observedWatermark, observedLowWatermark, observedHighWatermark;
     bool reclaimPending;
     bool urgentReclaim;
     bool lowReclaimPending, highReclaimPending, lowTerminate;
@@ -39,7 +42,7 @@ namespace task {
       }
     }
 
-    bool observePoolWatermark(const char* pool, PagePoolStats stats, PageWatermark& observed) {
+    bool observePoolWatermark(const char* pool, mm::PagePoolStats stats, mm::PageWatermark& observed) {
       if (stats.watermark == observed) { return false; }
       pr_debug("MEM watermark ");
       pr_debug(pool);
@@ -55,7 +58,7 @@ namespace task {
     }
 
     void observeWatermark() {
-      const auto watermark = page_watermark();
+      const auto watermark = mm::page_watermark();
       if (watermark != observedWatermark) {
         pr_debug("MEM watermark from=");
         pr_debug_hex((u32)observedWatermark);
@@ -65,21 +68,21 @@ namespace task {
         pr_debug_hex(free_pages);
         pr_debug("\n");
         observedWatermark = watermark;
-        reclaimPending = watermark != PageWatermark::Normal;
+        reclaimPending = watermark != mm::PageWatermark::Normal;
       }
-      if (observePoolWatermark("low", page_pool_low(), observedLowWatermark)) {
-        lowReclaimPending = observedLowWatermark != PageWatermark::Normal;
+      if (observePoolWatermark("low", mm::page_pool_low(), observedLowWatermark)) {
+        lowReclaimPending = observedLowWatermark != mm::PageWatermark::Normal;
         lowTerminate = false;
         ++poolRequests;
       }
-      if (observePoolWatermark("high", page_pool_high(), observedHighWatermark)) {
-        highReclaimPending = observedHighWatermark != PageWatermark::Normal;
+      if (observePoolWatermark("high", mm::page_pool_high(), observedHighWatermark)) {
+        highReclaimPending = observedHighWatermark != mm::PageWatermark::Normal;
         ++poolRequests;
       }
     }
 
     bool migrationAllowed(bool requested = false) {
-      return (requested || page_watermark_low() == PageWatermark::Critical) && mm::migrationHasHeadroom();
+      return (requested || mm::page_watermark_low() == mm::PageWatermark::Critical) && mm::migrationHasHeadroom();
     }
 
     void migrateLowPages(bool requested = false) {
@@ -143,9 +146,9 @@ namespace task {
 
     bool reclaimGlobal() {
       reclaimPending = urgentReclaim = false;
-      if (observedWatermark == PageWatermark::Normal) { return false; }
+      if (observedWatermark == mm::PageWatermark::Normal) { return false; }
       auto progress = purgeOneRegion(ReclaimScope::Global);
-      if (progress == ReclaimProgress::Exhausted && observedWatermark == PageWatermark::Critical) {
+      if (progress == ReclaimProgress::Exhausted && observedWatermark == mm::PageWatermark::Critical) {
         progress = reclaimLowest(ReclaimScope::Global);
         if (progress == ReclaimProgress::Exhausted) { pr_debug("MEM reclaim no eligible process\n"); }
       }
@@ -158,7 +161,7 @@ namespace task {
       ++memory_maintenance_stats.lowTurns;
       if (!lowTerminate) {
         if (purgeOneRegion(ReclaimScope::Low, poolRequests) != ReclaimProgress::Exhausted) { return; }
-        lowTerminate = observedLowWatermark == PageWatermark::Critical && migrationState != MigrationState::Scanning;
+        lowTerminate = observedLowWatermark == mm::PageWatermark::Critical && migrationState != MigrationState::Scanning;
         if (lowTerminate) { return; }
       } else {
         const auto progress = reclaimLowest(ReclaimScope::Low);
@@ -191,7 +194,7 @@ namespace task {
   ReclaimProgress recoverMemoryResource(MemoryDomain domain) {
 
     const bool low = domain == MemoryDomain::Low ||
-      (!page_pool_high().free && page_watermark_low() == PageWatermark::Critical);
+      (!mm::page_pool_high().free && mm::page_watermark_low() == mm::PageWatermark::Critical);
     if (low) {
       const u32 epoch = mm::lowReleaseEpoch();
       migrateLowPages(true);
@@ -211,8 +214,8 @@ namespace task {
     urgentReclaim = urgentReclaim || urgent;
   }
   void requestPoolReclaim() {
-    const bool low = page_watermark_low() != PageWatermark::Normal;
-    const bool high = page_watermark_high() != PageWatermark::Normal;
+    const bool low = mm::page_watermark_low() != mm::PageWatermark::Normal;
+    const bool high = mm::page_watermark_high() != mm::PageWatermark::Normal;
     if (low) {
       lowReclaimPending = true;
       lowTerminate = false;
@@ -221,6 +224,9 @@ namespace task {
     if (low || high) { ++poolRequests; }
   }
   bool hasWork(u32 now) {
+#ifdef SINO_SHELL_BRIDGE
+    if (vfs::fixture::hasWork(now)) { return true; }
+#endif
     return reclaimPending || lowReclaimPending || highReclaimPending ||
            migrationState == MigrationState::Scanning || memoryHasWork() || transactionWork() || object_cleanup_work() || queuedWork(now);
   }
@@ -333,7 +339,12 @@ namespace task {
       maintenanceBudget.turn();
       switch ((firstLane + count) % 8) {
         case 0: serviceCleanup(); break;
-        case 1: object_cleanup_step(maintenanceBudget); break;
+        case 1:
+          object_cleanup_step(maintenanceBudget);
+#ifdef SINO_SHELL_BRIDGE
+          vfs::fixture::service(maintenanceBudget);
+#endif
+          break;
         case 2: serviceTransactions(); break;
         case 3: serviceMemory(); break;
         case 4: migrateLowPages(); break;

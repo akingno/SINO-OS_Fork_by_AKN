@@ -250,7 +250,7 @@ void check_mutations(bool shuffled) {
 
 bool vma_prepare_identity(VmaNode& node) {
   if (node.identity) { return true; }
-  if (nextIdentity == ~(u64)0) { return false; }
+  if (nextIdentity == ~static_cast<u64>(0)) { return false; }
   node.identity = ++nextIdentity; return true;
 }
 bool vma_insert(VmaNode*& root, VmaNode* node) {

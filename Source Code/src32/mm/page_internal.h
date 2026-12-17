@@ -12,9 +12,10 @@ struct BuddyZone {
   static constexpr u32 NoPfn = 0;
 
   PageFrame* frames;  // Metadata for start, not for PFN 0.
-  u32 start, end;
-  u32 freeCount, publishedCount;
-  u32 heads[MaxOrder + 1];
+  u32 start, end; // 管理范围
+  u32 freeCount; // 还能分配的页数
+  u32 publishedCount; // 已正式纳入这个池的页总数，包含已分配出去的页
+  u32 heads[MaxOrder + 1]; // 每个 order 的 PageFrame 一个链， 以1开头，只存链的开头
 
   bool contains(u32 pfn, u32 count) const {
     return pfn >= start && pfn < end && count <= end - pfn;

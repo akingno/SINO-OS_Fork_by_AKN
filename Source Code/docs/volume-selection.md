@@ -6,9 +6,9 @@
 
 参考 [Linux MSDOS分区解析](https://github.com/torvalds/linux/blob/master/block/partitions/msdos.c) 的独立主分区边界、保护MBR/GPT及扩展分区识别，采用显式小端读取和完整布局预检。Linux兼容大量历史布局并可递归扩展分区；本层不移植该复杂度，相关设备布局直接NotSupported，不以“先找到一个”掩盖其他坏条目。分区类型只作布局信息，不是文件系统识别结果。
 
-参考 [Linux ext-family超级块](https://github.com/torvalds/linux/blob/master/Documentation/filesystems/ext4/super.rst) 的独立格式大小/UUID字段与版本/特性校验边界。本阶段只定义ProbeInfo和选择规则；10.1在fs/ext2后端实现真实超级块、UUID有效性、修订及特性检查。旧入口对1024+56处两字节标记的拒绝只防止误初始化，不代表该卷被验证为ext2。
+参考 [Linux ext-family超级块](https://github.com/torvalds/linux/blob/master/Documentation/filesystems/ext4/super.rst)的格式大小、UUID及修订/特性校验边界。ProbeInfo报告格式类型、容量和可选有效UUID；格式检查由probe实现负责。旧入口对1024+56处两字节标记的拒绝只防误初始化，不代表验证为ext2。
 
-接口都是可调整的内核内部实现，不增加固定用户ABI。长期正式调用者是10.1的ext2发现/挂载，随后10.2的可写根卷；9.4 C通过现有ShellBridge受控自检验证新旧卷隔离。现在storage.cpp已实际调用旧准入并使用有界视图完成原读/写/flush，不再按BIOS位置/签名扫描其他磁盘。10.2删除该旧准入、固定槽位和blank初始化；不为旧快照增加长期格式化工具或用途配置表。
+这些是内核内部接口，不增加固定用户ABI。storage.cpp调用旧准入，并经有界视图完成原读/写/flush，不按BIOS位置/签名扫描其他磁盘；独立VFS通过现有ShellBridge受控夹具验证卷隔离。旧快照不提供通用格式化工具或用途配置表。
 
 ## 布局发现
 
@@ -29,7 +29,7 @@ discover从完整只读设备视图读取LBA0，容量允许时读取LBA1的GPT�
 
 Probe.inspect接收强制只读的Volume，无法通过其write/flush修改介质，即使最后要求可写挂载。成功结果包含FilesystemKind、format_bytes、has_uuid和16字节Uuid。仅有已支持的Ext2类型、非零且扇区对齐的格式容量、容量不超出物理视图、以及has_uuid为真时非零UUID才合法，否则Corrupt；物理范围仍由设备/分区视图决定。has_uuid为假时UUID字节不参与身份比较，支持无可靠UUID的旧修订。
 
-Policy由启动/挂载调用者提供，包含UniqueValidFilesystem或MatchUuid、期望UUID、allow_raw和readonly；只保存所需身份/访问策略，不存IDE位置、容量或分区长度。MatchUuid的全零期望输入为Invalid。当前没有通用引导命令行；10.1启动调用者将镜像策略中的可选期望UUID放入此Policy即可，不能为不同槽位/容量编译几何配置。
+Policy由启动/挂载调用者提供，包含UniqueValidFilesystem或MatchUuid、期望UUID、allow_raw和readonly；只保存身份/访问策略，不存IDE位置、容量或分区长度。MatchUuid的全零期望输入为Invalid；相同内核按运行时设备边界选择，不按槽位/容量编译几何配置。
 
 UniqueValidFilesystem要求恰好一个有效候选，包括has_uuid为假的候选。MatchUuid只计有效且has_uuid为真、完整UUID相等的候选；可在多个不同UUID的有效文件系统中精确选择。任意两个可用候选报告重复有效UUID均为Exists，即使不是目标UUID；多个匹配也为Exists，不取第一个。无匹配为NotFound；仅有区间被占用、没有候选进入probe时为Busy。其他布局/设备/probe错误立即终止，不转成NotFound或隐式回退。
 
@@ -59,6 +59,6 @@ tools/vm-volumes.js由开发运行器和共享Shell VM使用。legacy profile只
 
 ## 验证
 
-开发专项selection4项直接编译volume.cpp/block_device.cpp，并调用真实VM映射助手，命令见 [专项说明](../tests/development/vfs/boundary/README.md)。旧来源/范围适配追加persistence4，VM身份入口追加vm-config4，按 [模块指南](../tests/TESTING.md) 预览和读取精确摘要；不自动全跑旧41项基础设施或VFS各组。
+稳定专项selection4项直接编译volume.cpp/block_device.cpp，并调用真实VM映射助手，命令见 [专项说明](../tests/host/vfs/README.md)。旧来源/范围适配追加persistence4，VM身份入口追加vm-config4，按 [模块指南](../tests/TESTING.md) 预览和读取精确摘要；不自动全跑旧41项基础设施或VFS各组。
 
-9.4 C用同一受控构建在真实私有VM验证新/保护卷完整哈希和旧提交/恢复；10.1再用真正ext2镜像验证后端与UUID。当前宿主probe脚本和映射断言不替代这两类验收。
+独立 [isolation专项](volume-isolation.md)在真实私有VM验证整卷哈希、旧提交/冷恢复、错误选卷及资源寿命；固定范围数据和脚本probe不代表ext2格式验收。

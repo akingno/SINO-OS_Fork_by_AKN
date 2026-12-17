@@ -33,12 +33,12 @@ int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
 
 int copy_from_user(u32* pd, void* out, u32 address, u32 bytes) {
   UACCESS_TRY(uaccess_prepare(pd, address, bytes, UserAccess::READ));
-  if (bytes) memcpy(out, (const void*)address, bytes);
+  if (bytes) memcpy(out, reinterpret_cast<const void*>(address), bytes);
   return S_OK;
 }
 int copy_to_user(u32* pd, u32 address, const void* source, u32 bytes) {
   UACCESS_TRY(uaccess_prepare(pd, address, bytes, UserAccess::WRITE));
-  if (bytes) memcpy((void*)address, source, bytes);
+  if (bytes) memcpy(reinterpret_cast<void*>(address), source, bytes);
   return S_OK;
 }
 /* Strings may update a prefix of out on failure. Only bytes up to the NUL
@@ -48,7 +48,7 @@ int copy_string_from_user(u32* pd, char* out, u32 address, u32 capacity) {
     u32 span = PAGE_SIZE - page_offset(address);
     if (span > capacity) span = capacity;
     UACCESS_TRY(uaccess_prepare(pd, address, span, UserAccess::READ));
-    const char* source = (const char*)address;
+    const char* source = reinterpret_cast<const char*>(address);
     for (u32 i = 0; i < span; i++) {
       if (!(*out++ = source[i])) return S_OK;
     }

@@ -139,6 +139,11 @@ int main(void) {
   __asm__ volatile("ud2");
 #else
   const char *arg = Arguments();
+  if (streq(arg, "/vfs-live")) {
+    Log("VFS USER live start\n");
+    for (u32 i = 0; i < 384; ++i) { Yield(1); }
+    Log("VFS USER live pass\n"); return 0;
+  }
   if (pidprobe::matches(arg)) { return pidprobe::run(arg); }
   if (threadprobe::matches(arg)) { return threadprobe::run(arg); }
   if (eventprobe::matches(arg)) {

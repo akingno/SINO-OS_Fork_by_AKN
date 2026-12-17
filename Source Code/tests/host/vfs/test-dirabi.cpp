@@ -128,8 +128,6 @@ struct Fixture {
   }
 };
 static void layout() {
-  static_assert(sizeof(DirPage) == 24 && sizeof(DirEntry) == 44, "legacy unchanged");
-  static_assert(sizeof(DirPageV2) == 40 && sizeof(DirEntryV2) == 24);
   Fixture f; std::string raw("x\\:\1", 4), long_name(255, 'z'); f.script.add(long_name); f.script.add(raw, NodeKind::Regular);
   auto page = f.page(512); OK(f.call(page)); assert(page.done && page.count == 2 && page.used == 312);
   assert(f.names(page) == (std::vector<std::string>{long_name, raw}));

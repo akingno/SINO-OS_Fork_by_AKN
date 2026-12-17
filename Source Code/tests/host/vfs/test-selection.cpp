@@ -4,8 +4,8 @@
 #include <cstring>
 #include <map>
 #include <vector>
-#include "../../../../src32/vfs/volume.h"
-#include "../../../../src32/disk.h"
+#include "../../../src32/vfs/volume.h"
+#include "../../../src32/disk.h"
 using namespace vfs;
 namespace vol = vfs::volume;
 using vol::Volume; using vol::VolumePurpose;

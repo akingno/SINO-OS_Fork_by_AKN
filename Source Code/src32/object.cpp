@@ -39,7 +39,7 @@ void object_cleanup_step(mm::MaintenanceBudget& budget) {
   while (releaseHead && budget.available(32)) {
     const u32 slot = releaseHead - 1;
     auto& job = jobs[slot]; auto& object = objects[slot];
-    const u32 lowBefore = page_pool_low().free, highBefore = page_pool_high().free;
+    const u32 lowBefore = mm::page_pool_low().free, highBefore = mm::page_pool_high().free;
     ObjectReleaseScope scope(job.owner, &budget);
     bool done = true;
     if (object.type == ObjType::DIRECTORY || object.type == ObjType::FILE || object.type == ObjType::STAGING) {
@@ -54,8 +54,8 @@ void object_cleanup_step(mm::MaintenanceBudget& budget) {
       else if (object.type == ObjType::TERM_CONTROL || object.type == ObjType::TERM_CLIENT) terminal::release(object);
     }
     if (job.owner) {
-      job.owner->releasedLow += page_pool_low().free - lowBefore;
-      job.owner->releasedHigh += page_pool_high().free - highBefore;
+      job.owner->releasedLow += mm::page_pool_low().free - lowBefore;
+      job.owner->releasedHigh += mm::page_pool_high().free - highBefore;
     }
     releaseHead = job.next; if (!releaseHead) { releaseTail = 0; }
     if (!done) { queueRelease(slot); break; }

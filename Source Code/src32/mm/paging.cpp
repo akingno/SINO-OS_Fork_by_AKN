@@ -40,7 +40,37 @@ void paging_activate(const u32* pd) {
   write_cr3(virt_to_phys(pd));
 }
 
-/*
+static void init_identity_table(u32* pd, u32 index, u32* pt, u32 flags);
+
+/*	启动步骤 B4
+	临时页目录仅用于开启分页和建立正式页表；paging_kernel_init 已切换 CR3。
+	TODO(MM-11): 审计正式页表中仍需保留的低端映射和启动资源生命周期，
+	再收紧长期映射及回收不再使用的启动资源；不能直接删除启动过渡映射。
+	在正式的物理内存管理器和内核页表建立之前，用预留内存构造临时页表，让 CPU
+	能够安全开启分页
+ */
+void paging_bootstrap(void) {
+  u32* pd = static_cast<u32*>(phys_to_virt(BOOT_PD));
+  u32* pt = static_cast<u32*>(phys_to_virt(BOOT_PT));
+  memset(pd, 0, PAGE_SIZE);
+  init_identity_table(pd, 0, pt, PAGE_PRESENT | PAGE_WRITE);
+  for (u32 i = BOOT_POOL_START / TABLE_BYTES;
+       i < BOOT_IDENTITY_BYTES / TABLE_BYTES;
+       i++) {  // i from 52/4 = 13; i < 64/4; i++
+    pt += TABLE_ENTRIES;
+    init_identity_table(pd, i, pt, PAGE_PRESENT | PAGE_WRITE);
+  }
+  // 把页目录给 CPU
+  write_cr3(BOOT_PD);
+  // 操作 CR0 控制寄存器，开始映射
+  write_cr0((read_cr0() & ~(CR0_CD | CR0_NW)) | CR0_PG | CR0_WP);
+  pr_debug("PAGING bootstrap CR3=");
+  pr_debug_hex(BOOT_PD);
+  pr_debug("\n");
+}
+
+/*	启动步骤 B4
+  由 paging_bootstrap() 和 paging_kernel_init() 调用
   初始化一张恒等映射页表，并挂到 pd[index]，不分配任何内存
   pd: 页目录指针
   index: 要修改的PDE索引
@@ -58,32 +88,6 @@ static void init_identity_table(u32* pd, u32 index, u32* pt, u32 flags) {
   }
   // 把页表加入页目录
   pd[index] = make_entry(virt_to_phys(pt), PAGE_PRESENT | PAGE_WRITE);
-}
-
-/* 临时页目录仅用于开启分页和建立正式页表；paging_kernel_init 已切换 CR3。
- * TODO(MM-11): 审计正式页表中仍需保留的低端映射和启动资源生命周期，
- * 再收紧长期映射及回收不再使用的启动资源；不能直接删除启动过渡映射。
- */
-// 在正式的物理内存管理器和内核页表建立之前，用预留内存构造临时页表，让 CPU
-// 能够安全开启分页
-void paging_bootstrap(void) {
-  u32* pd = (u32*)phys_to_virt(BOOT_PD);
-  u32* pt = (u32*)phys_to_virt(BOOT_PT);
-  memset(pd, 0, PAGE_SIZE);
-  init_identity_table(pd, 0, pt, PAGE_PRESENT | PAGE_WRITE);
-  for (u32 i = BOOT_POOL_START / TABLE_BYTES;
-       i < BOOT_IDENTITY_BYTES / TABLE_BYTES;
-       i++) {  // i from 52/4 = 13; i < 64/4; i++
-    pt += TABLE_ENTRIES;
-    init_identity_table(pd, i, pt, PAGE_PRESENT | PAGE_WRITE);
-  }
-  // 把页目录给 CPU
-  write_cr3(BOOT_PD);
-  // 操作 CR0 控制寄存器，开始映射
-  write_cr0((read_cr0() & ~(CR0_CD | CR0_NW)) | CR0_PG | CR0_WP);
-  pr_debug("PAGING bootstrap CR3=");
-  pr_debug_hex(BOOT_PD);
-  pr_debug("\n");
 }
 
 static u32 direct_map_page_count(u32 page_limit) {
@@ -114,13 +118,13 @@ void paging_kernel_init(void) {
   u32 identity_count = dm_pages / TABLE_ENTRIES;
 
   // page.c 的分配一页
-  u32* pd = (u32*)kpage_alloc();
+  u32* pd = static_cast<u32*>(kpage_alloc());
   if (!pd) {
     panic("No memory for kernel page directory", dm_end, free_pages);
   }
   for (u32 i = 0; i < identity_count; i++) {
     // 分配一页
-    u32* pt = (u32*)kpage_alloc();
+    u32* pt = static_cast<u32*>(kpage_alloc());
     if (!pt) {
       panic("No memory for kernel page table", i, free_pages);
     }
@@ -137,7 +141,7 @@ void paging_kernel_init(void) {
     }
   }
   // 让 BIOS ROM 等区域只读，同时保留 VGA 文本控制台的写入能力。
-  u32* pt0 = (u32*)phys_to_virt(entry_address(pd[0]));
+  u32* pt0 = static_cast<u32*>(phys_to_virt(entry_address(pd[0])));
   for (u32 pte = 0xA0000 / PAGE_SIZE; pte <= 0xFF000 / PAGE_SIZE; pte++) {
     if (pte != VGA_TEXT_BASE / PAGE_SIZE) {
       pt0[pte] = make_entry(pte * PAGE_SIZE, PAGE_PRESENT);
@@ -146,7 +150,7 @@ void paging_kernel_init(void) {
   // 为 KMAP 创建页表，这里没有上面那个循环
   // KMAP 并不需要在初始化时映射固定的 1024
   // 个物理页。它是为高端物理内存提供临时虚拟映射的区域。
-  u32* kmap_pt = (u32*)kpage_alloc();
+  u32* kmap_pt = static_cast<u32*>(kpage_alloc());
   if (!kmap_pt) {
     panic("No memory for KMAP page table", KMAP_PDE_INDEX, free_pages);
   }
@@ -192,14 +196,15 @@ typedef struct { KernelGuard* owner; u32 id, va, saved; } GuardRecord;
 static GuardRecord guards[KERNEL_GUARDS];
 static u32 next_guard_id;
 int paging_kernel_guard(void* page, KernelGuard* owner) {
-  u32 va = (u32)page;
+  u32 va = reinterpret_cast<u32>(page);
+  const u32 owner_va = reinterpret_cast<u32>(owner);
   if (!kernel_pd || !owner || owner->id || !page_aligned(va) || va >= direct_map_end ||
-      ((u32)owner < va + PAGE_SIZE &&
-       ((u32)owner >= va || va - (u32)owner < sizeof(*owner))))
+      (owner_va < va + PAGE_SIZE && (owner_va >= va || va - owner_va < sizeof(*owner))))
     return S_INVALID;
   u32 pde = kernel_pd[pde_index(va)];
   if (!(pde & PAGE_PRESENT) || (pde & PAGE_USER)) return S_INVALID;
-  u32* pte = &((u32*)phys_to_virt(entry_address(pde)))[pte_index(va)];
+  u32* pt = static_cast<u32*>(phys_to_virt(entry_address(pde)));
+  u32* pte = &pt[pte_index(va)];
   if (!(*pte & PAGE_PRESENT) || (*pte & PAGE_USER) || entry_address(*pte) != va)
     return S_INVALID;
   GuardRecord* record = 0;
@@ -211,7 +216,7 @@ int paging_kernel_guard(void* page, KernelGuard* owner) {
   if (!record || next_guard_id == 0xffffffffu) return S_LIMIT;
   if (!kpage_guard_claim(page)) return S_INVALID;
   u32 id = ++next_guard_id;
-  *record = (GuardRecord){owner, id, va, *pte};
+  *record = GuardRecord{owner, id, va, *pte};
   owner->id = id;
   *pte = 0;
   invlpg(va);
@@ -222,13 +227,13 @@ int paging_kernel_unguard(KernelGuard* owner) {
   for (u32 i = 0; i < KERNEL_GUARDS; i++) {
     GuardRecord* record = &guards[i];
     if (record->owner != owner || record->id != owner->id) continue;
-    u32* pt = (u32*)phys_to_virt(entry_address(kernel_pd[pde_index(record->va)]));
+    u32* pt = static_cast<u32*>(phys_to_virt(entry_address(kernel_pd[pde_index(record->va)])));
     if (pt[pte_index(record->va)]) return S_CHANGED;
     pt[pte_index(record->va)] = record->saved;
     invlpg(record->va);
-    kpage_guard_release((void*)record->va);
+    kpage_guard_release(reinterpret_cast<void*>(record->va));
     owner->id = 0;
-    *record = (GuardRecord){0};
+    *record = GuardRecord{};
     return S_OK;
   }
   return S_INVALID;
@@ -247,7 +252,7 @@ static u32* user_table(const u32* pd, u32 va) {
   if ((pde & USER_FLAGS) != USER_FLAGS) {
     return 0;
   }
-  return (u32*)phys_to_virt(entry_address(pde));
+  return static_cast<u32*>(phys_to_virt(entry_address(pde)));
 }
 
 /* 0x20 对应 Accessed 位，CPU 可能在访问分页结构时修改它。
@@ -270,7 +275,7 @@ u32* paging_user_create(void) {
       return 0;
     }
   }
-  u32* pd = (u32*)kpage_alloc();
+  u32* pd = static_cast<u32*>(kpage_alloc());
   if (pd) {
     // 每个新建用户进程的页目录，最初都包含与内核页目录相同的 PDE
     // 未来给进程分配用户内存时，再创建它自己的用户页表
@@ -290,7 +295,7 @@ u32* paging_user_reserve_table(const u32* pd) {
 #ifdef SINO_SHELL_BRIDGE
   if (mmtest::fail(pd, mmtest::Stage::Table)) { return nullptr; }
 #else
-  (void)pd;
+  static_cast<void>(pd);
 #endif
   return static_cast<u32*>(kpage_alloc());
 }
@@ -372,7 +377,7 @@ bool paging_user_release_step(u32*& pd, PagingReleaseCursor& cursor, u32 end,
   using Work = mm::MaintenanceWork;
   if (!pd) { return true; }
   const bool active = paging_is_active(pd);
-  if (destroy && active) { panic("Destroy active directory", (u32)pd, 0); }
+    if (destroy && active) { panic("Destroy active directory", reinterpret_cast<u32>(pd), 0); }
   while (cursor.address < end) {
     if (!budget.available(4)) { return false; }
     if (destroy && !mm::paging_page_counts(pd, true).present) { cursor.address = end; break; }
@@ -513,12 +518,12 @@ void paging_protect_selftest(void) {
   if (!run)
     panic("paging_protect_selftest: alloc", 0, free_pages);
   KernelGuard guard = {}, other = {};
-  if (paging_kernel_guard((void*)VGA_TEXT_BASE, &guard) != S_INVALID ||
-      paging_kernel_guard((u8*)run + 1, &guard) != S_INVALID ||
+  if (paging_kernel_guard(reinterpret_cast<void*>(VGA_TEXT_BASE), &guard) != S_INVALID ||
+      paging_kernel_guard(static_cast<u8*>(run) + 1, &guard) != S_INVALID ||
       paging_kernel_guard(run, &guard) != S_OK ||
       paging_kernel_guard(run, &other) != S_INVALID ||
-      paging_kernel_guard((u8*)run + PAGE_SIZE, &guard) != S_INVALID ||
-      kpage_free_run(run, 2) || page_free((phys_t)run))
+      paging_kernel_guard(static_cast<u8*>(run) + PAGE_SIZE, &guard) != S_INVALID ||
+      kpage_free_run(run, 2) || page_free(reinterpret_cast<phys_t>(run)))
     panic("Guard ownership self-check", 0, 0);
   KernelGuard copied = guard;
   if (paging_kernel_unguard(&copied) != S_INVALID)
@@ -554,8 +559,8 @@ void paging_protect_selftest(void) {
   fault_resume = 0;
   if (fault_count != fc)
     panic("paging_protect_selftest: unprotect", fault_count, fc);
-  u32 va = (u32)run;
-  u32* pt = (u32*)phys_to_virt(entry_address(kernel_pd[pde_index(va)]));
+  u32 va = reinterpret_cast<u32>(run);
+  u32* pt = static_cast<u32*>(phys_to_virt(entry_address(kernel_pd[pde_index(va)])));
   pt[pte_index(va)] &= ~PAGE_WRITE;
   invlpg(va);
   u32 original = pt[pte_index(va)];
@@ -575,14 +580,14 @@ void paging_protect_selftest(void) {
       "movl $0xDEAD, (%[a])\n\t"
       "1:"
       : [res] "=m"(fault_resume), [exp] "=m"(fault_expected)
-      : [a] "r"((void*)0xF0000)
+      : [a] "r"(reinterpret_cast<void*>(0xF0000))
       : "memory");
   fault_expected = 0;
   fault_resume = 0;
   if (fault_count != fc + 1)
     panic("paging_protect_selftest: ROM", fault_count, fc + 1);
 
-  volatile u32* vga = (volatile u32*)VGA_TEXT_BASE;
+  volatile u32* vga = reinterpret_cast<volatile u32*>(VGA_TEXT_BASE);
   u32 val = *vga;
   fc = fault_count;
   __asm__ volatile(

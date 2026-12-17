@@ -60,7 +60,7 @@ bool park(Frame* frame, MemoryKind kind, bool fromUser) {
   // TODO(8.7审查)：同一 syscall 重放时 attempts 跨页累计，推进到新页也不清零；持续低内存下，
   // 大缓冲推进 4 页就以 S_NOMEM 失败。计划要求重试次数跟随进度，可在失败页前进时清零（需另记上次的页）。
   request.failed = request.attempts >= RetryLimit;
-  request.recovering = request.domain == MemoryDomain::Data && page_watermark() == PageWatermark::Critical;
+  request.recovering = request.domain == MemoryDomain::Data && mm::page_watermark() == mm::PageWatermark::Critical;
   request.lowEpoch = mm::lowReleaseEpoch();
   request.highEpoch = mm::highReleaseEpoch();
   pr_debug("MEM request pid="); pr_debug_hex(request.pid);

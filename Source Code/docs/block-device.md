@@ -12,7 +12,7 @@
 
 ATA适配的512字节取自现有驱动固定传输约定，并非新增了IDENTIFY的4Kn检测；不能据此将4Kn设备交给现有驱动。其他Device描述若明确报告非512字节逻辑扇区，本视图返回NotSupported。
 
-运行时发现/选择器和旧快照已使用本视图，准入/归属契约见 [volume-selection.md](volume-selection.md)。旧storage只考虑IDE0，在准入后将原bank读/写/flush转换到快照视图内；10.2删除旧快照及固定槽位规则，保留本视图供正式ext2使用。新卷不自动初始化，9.4 C验证私有卷隔离，10.1接入真实ext2后端；后端不直接操作 disks[]。
+运行时发现/选择器和旧快照使用本视图，准入/归属契约见 [volume-selection.md](volume-selection.md)。旧storage只考虑IDE0，在准入后将bank读/写/flush转换到快照视图内；新卷不自动初始化。[私有卷隔离](volume-isolation.md)通过受控后端验证。后端不直接操作disks[]。
 
 ## 几何与请求契约
 
@@ -48,4 +48,4 @@ write 成功只表示各 PIO 请求确认，不自动 flush，不等于持久化
 
 ## 验证
 
-按 [模块指南](../tests/TESTING.md) 运行 block 3项，详见 [专项说明](../tests/development/vfs/boundary/README.md)。宿主直接编译生产 block_device.cpp，验证非零卷起点/末扇区/空请求、u64换算/溢出、LBA28收窄、对齐/批次、只读及部分确认；ATA适配也链接同一实现，只替换底层单扇区端口驱动。新增内核单元通过 BuildOnly 验证 i386 编译/链接。真实 PIO、私有卷隔离、ext2探测及磁盘持久化分别在接入阶段验证，不能以宿主脚本代替。
+按 [模块指南](../tests/TESTING.md) 运行 block 3项，详见 [专项说明](../tests/host/vfs/README.md)。宿主直接编译生产 block_device.cpp，验证非零卷起点/末扇区/空请求、u64换算/溢出、LBA28收窄、对齐/批次、只读及部分确认；ATA适配也链接同一实现，只替换底层单扇区端口驱动。新增内核单元通过 BuildOnly 验证 i386 编译/链接。独立isolation通过真实私有VM验证PIO访问与卷隔离，不代替实体硬件时序或ext2格式验收。

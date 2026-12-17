@@ -14,14 +14,16 @@ static void versions() {
     EXPECT(request_layout(test.kind, test.new_size - 1, layout), Status::Invalid);
   }
   Harness h; h.script().add(1, "file", NodeKind::Regular, "hello"); int file = h.open("file");
-  for (u32 syscall : {SYS_FILE_READ_AT, SYS_FILE_WRITE_AT, SYS_FILE_STAT, SYS_DIR_READ, SYS_FILE_STAGE, SYS_FILE_PUBLISH, SYS_FILE_COMMIT}) {
-    u32 bytes = syscall == SYS_FILE_STAT || syscall == SYS_FILE_PUBLISH || syscall == SYS_FILE_COMMIT ? 56 : syscall == SYS_DIR_READ ? 40 : 32;
+  // Directory header validation and retry/buffer limits belong to dirabi.
+  // Keep the native SDK -> codec -> executor directory round trip below.
+  for (u32 syscall : {SYS_FILE_READ_AT, SYS_FILE_WRITE_AT, SYS_FILE_STAT, SYS_FILE_STAGE, SYS_FILE_PUBLISH, SYS_FILE_COMMIT}) {
+    u32 bytes = syscall == SYS_FILE_STAT || syscall == SYS_FILE_PUBLISH || syscall == SYS_FILE_COMMIT ? 56 : 32;
     for (u32 bad = 0; bad < 3; ++bad) {
       alignas(8) u8 header[56]{}; u32 size = bytes, version = FILE_V2_VERSION;
       if (bad == 0) { version = 99; } if (bad == 1) { --size; }
       std::memcpy(header, &size, 4); std::memcpy(header + 4, &version, 4);
       if (bad == 2 && syscall == SYS_FILE_STAT) { continue; } // No reserved input field.
-      if (bad == 2) { header[bytes - 4] = 1; if (syscall == SYS_DIR_READ) { header[bytes - 4] = 0; header[28] = 1; } }
+      if (bad == 2) { header[bytes - 4] = 1; }
       u32 before = h.calls(); STATUS(h.call(syscall, (u32)file, h.address(header, bytes), bytes), S_INVALID); assert(h.calls() == before);
     }
   }
@@ -39,13 +41,6 @@ static void versions() {
   assert(page.done && page.count == 1 && page.used == 32 && h.script().stats == stats && h.script().loads == loads);
   sino::directory_v2::EntryView entry{}; STATUS(sino::directory_v2::entry(data, page.used, entry), S_OK);
   assert(entry.name_bytes == 4 && std::memcmp(entry.name, "file", 4) == 0);
-  h.base.backend.ops.iterate = [](void* p, u64, u64, BackendEntry&, DirectoryStep&, DirectoryScanBudget&) {
-    ++static_cast<Script*>(p)->iterations; return Status::Again;
-  };
-  page.cursor = 0; u32 iterations = h.script().iterations;
-  STATUS(h.client.directory(1, page, data, sizeof(data)), S_AGAIN); assert(h.script().iterations == iterations + 3);
-  page.capacity = FILE_V2_IO_MAX + 1; calls = h.calls();
-  STATUS(h.client.directory(1, page, data, sizeof(data)), S_LIMIT); assert(h.calls() == calls);
   for (int status : {S_READONLY, S_NOSPC, S_CORRUPT, S_FILETOOLARGE, S_IO}) {
     struct FailedTransport { int status; u32 address(const void*, u32) { return 1; } int call(u32,u32,u32,u32) { return status; } } transport{status};
     sdk::Client client(transport); char byte = 0; STATUS(client.read(1, 0, &byte, 1), status);

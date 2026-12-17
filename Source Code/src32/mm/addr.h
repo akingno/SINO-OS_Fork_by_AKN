@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-#define PHYS_NULL ((phys_t)0)
+#define PHYS_NULL (static_cast<phys_t>(0))
 
 #define PAGE_SHIFT 12
 #define PAGE_SIZE (1u << PAGE_SHIFT)      // 4096
@@ -21,10 +21,12 @@ static inline u32 page_offset(u32 address) {
 static inline u32 page_floor(u32 address) {
   return address & PAGE_MASK;
 }
-/* Fail without changing *out if the aligned byte value cannot fit in u32.
+/* 把一个字节数或地址向上对齐到 4 KiB 页边界，失败（不能用 u32 表示）则不改变.
  * Physical range endpoints at 4 GiB use wide arithmetic/PFNs in e820.h. */
-static inline int page_ceil_checked(u32 address, u32* out) {
-  if (!out || address > 0xffffffffu - PAGE_OFFSET_MASK) return 0;
+static inline int page_ceil_with_checked(u32 address, u32* out) {
+  if (!out || address > 0xffffffffu - PAGE_OFFSET_MASK) {
+    return 0;
+  }
   *out = (address + PAGE_OFFSET_MASK) & PAGE_MASK;
   return 1;
 }
@@ -38,12 +40,13 @@ static inline int page_aligned(u32 address) {
  * check is skipped during early bootstrap. */
 static inline void* phys_to_virt(phys_t address) {
   extern u32 direct_map_end;
-  if (direct_map_end && address >= direct_map_end)
+  if (direct_map_end && address >= direct_map_end) {
     panic("phys_to_virt above direct mapping", address, direct_map_end);
-  return (void*)address;
+  }
+  return reinterpret_cast<void*>(address);
 }
 static inline phys_t virt_to_phys(const void* pointer) {
-  return (phys_t)(__UINTPTR_TYPE__)pointer;
+  return static_cast<phys_t>(reinterpret_cast<__UINTPTR_TYPE__>(pointer));
 }
 
 #ifdef __cplusplus

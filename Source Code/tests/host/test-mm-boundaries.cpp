@@ -93,11 +93,11 @@ int main(void) {
   memory = (u8*)VirtualAlloc((void*)BASE, 3 * PAGE_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
   assert(memory == (u8*)BASE);
   u32 rounded = 123;
-  assert(page_ceil_checked(0, &rounded) && rounded == 0);
-  assert(page_ceil_checked(1, &rounded) && rounded == PAGE_SIZE);
-  assert(page_ceil_checked(0xfffff000u, &rounded) && rounded == 0xfffff000u);
-  assert(!page_ceil_checked(0xfffff001u, &rounded) && rounded == 0xfffff000u);
-  assert(!page_ceil_checked(0xffffffffu, &rounded) && !page_ceil_checked(0, 0));
+  assert(page_ceil_with_checked(0, &rounded) && rounded == 0);
+  assert(page_ceil_with_checked(1, &rounded) && rounded == PAGE_SIZE);
+  assert(page_ceil_with_checked(0xfffff000u, &rounded) && rounded == 0xfffff000u);
+  assert(!page_ceil_with_checked(0xfffff001u, &rounded) && rounded == 0xfffff000u);
+  assert(!page_ceil_with_checked(0xffffffffu, &rounded) && !page_ceil_with_checked(0, 0));
   puts("PASS mm.boundaries.align-overflow");
   BootRange r = range(0x1001, 0x2ffe, 1);
   assert(r.start_pfn == 2 && r.end_pfn == 3);
@@ -164,7 +164,11 @@ int main(void) {
   assert(populated == 1 && flags[0] && !flags[1] && memory[PAGE_SIZE - 2] == 0);
   assert(copy_to_user(&directory, BASE, "ok", 3) == S_OK && !memcmp(memory, "ok", 3));
   /* Model unmap returns the retained page; a fresh reservation starts zeroed. */
-  flags[0] = 0; budget = 1;
+  flags[0] = 0;
+  --vmas[0].resident;
+  --space.pages_used;
+  --populated;
+  budget = 1;
   assert(uaccess_prepare(&directory, BASE, 1, UserAccess::READ) == S_OK && memory[0] == 0);
   puts("PASS mm.boundaries.partial-population-oom");
   reset(); flags[0] = flags[1] = PAGE_PRESENT | PAGE_USER | PAGE_WRITE;
