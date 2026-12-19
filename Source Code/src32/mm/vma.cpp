@@ -10,8 +10,6 @@ namespace {
 
 u64 nextIdentity;
 constexpr u32 PageLimit = 1u << (32 - PAGE_SHIFT);
-// An AVL tree at least doubles its minimum node count every two levels.
-constexpr u32 CheckDepth = 2 * (32 - PAGE_SHIFT);
 
 void replace_child(VmaNode*& root, VmaNode* node, VmaNode* replacement) {
   VmaNode* parent = node->parent;
@@ -105,145 +103,6 @@ Node* next_node(Node* node) {
     node = node->parent;
   }
   return node->parent;
-}
-
-int checked_height(const VmaNode* node, const VmaNode* parent, u32 first, u32 end, u32 depth) {
-  if (!node) {
-    return 0;
-  }
-  if (!depth || !node->linked || node->parent != parent || !node->pageCount ||
-      node->startPage < first || node->startPage >= end || node->pageCount > end - node->startPage) {
-    return -1;
-  }
-  const int left = checked_height(node->left, node, first, node->startPage, depth - 1);
-  const int right = checked_height(node->right, node, node->startPage + node->pageCount, end, depth - 1);
-  const int balance = right - left;
-  if (left < 0 || right < 0 || balance < -1 || balance > 1 || balance != node->balance) {
-    return -1;
-  }
-  VmaNode expected = *node; summarize(&expected);
-  if (node->subtreeFirst != expected.subtreeFirst || node->subtreeEnd != expected.subtreeEnd ||
-      node->maxGap != expected.maxGap || node->mappedPages != expected.mappedPages || node->height != expected.height) { return -1; }
-  return 1 + (left > right ? left : right);
-}
-
-void check_intervals() {
-  VmaNode first{100, 10}, second{110, 10}, top{PageLimit - 1, 1};
-  VmaNode overlapLeft{95, 6}, overlapRight{119, 2}, empty{120, 0}, pastEnd{PageLimit - 1, 2};
-  VmaNode* root = nullptr;
-  VmaNode* other = nullptr;
-  if (!vma_insert(root, &first) || vma_insert(other, &first) ||
-      !vma_insert(root, &second) || !vma_insert(root, &top) ||
-      vma_insert(root, &overlapLeft) || vma_insert(root, &overlapRight) ||
-      vma_insert(root, &empty) || vma_insert(root, &pastEnd) ||
-      vma_remove(root, &overlapLeft) || vma_remove(other, &first) ||
-      !vma_check(root) || vma_count(root) != 3) {
-    panic("VMA interval insert", 0, 0);
-  }
-  if (vma_find(root, 109) != &first || vma_find(root, 110) != &second ||
-      vma_find(root, 120) || vma_find(root, PageLimit - 1) != &top || vma_find(root, PageLimit) ||
-      vma_find_exact(root, 110) != &second || vma_find_exact(root, 111) ||
-      vma_lower_bound(root, 99) != &first || vma_lower_bound(root, 110) != &second ||
-      vma_lower_bound(root, 111) != &top || vma_lower_bound(root, PageLimit)) {
-    panic("VMA boundary lookup", 0, 0);
-  }
-  u32 startPage;
-  if (!vma_find_gap(nullptr, 0, 1, 1, startPage) || startPage != 0 ||
-      !vma_find_gap(root, 98, 122, 2, startPage) || startPage != 98 ||
-      !vma_find_gap(root, 98, 123, 3, startPage) || startPage != 120 ||
-      !vma_find_gap(root, 105, 122, 2, startPage) || startPage != 120 ||
-      vma_find_gap(root, 105, 121, 2, startPage) ||
-      vma_find_gap(root, PageLimit - 1, PageLimit, 1, startPage) ||
-      vma_find_gap(root, 121, 122, 0, startPage) ||
-      vma_find_gap(root, 122, 121, 1, startPage) ||
-      vma_find_gap(root, PageLimit, PageLimit + 1, 1, startPage)) {
-    panic("VMA first-fit boundaries", 0, 0);
-  }
-  // The root has two children and its successor is its immediate right child.
-  if (root != &second || !vma_remove(root, &second) || root != &top || !vma_check(root) ||
-      vma_find_exact(root, 100) != &first || vma_find_exact(root, 110) ||
-      !vma_insert(root, &second) || !vma_check(root) || !vma_remove(root, &first) ||
-      !vma_remove(root, &top) || !vma_remove(root, &second) || root) {
-    panic("VMA node identity", 0, 0);
-  }
-}
-
-void check_gaps(VmaNode* root) {
-  constexpr u32 lengths[] = {1u, 7u, 97u, 530u}, counts[] = {1u, 2u, 4u, 9u}, alignments[] = {1u, 2u, 4u, 16u};
-  for (u32 begin = 99; begin < 620; begin += 47) {
-    for (u32 length : lengths) {
-      const u32 end = begin + length;
-      for (u32 count : counts) {
-        for (u32 alignment : alignments) {
-          u32 actual = 0, expected = 0; bool found = false;
-          for (u32 page = begin; page + count <= end; ++page) {
-            if (page & (alignment - 1)) { continue; }
-            bool empty = true;
-            for (u32 i = 0; i < count; ++i) { if (vma_find(root, page + i)) { empty = false; break; } }
-            if (empty) { expected = page; found = true; break; }
-          }
-          if (vma_find_gap(root, begin, end, count, actual, alignment) != found || (found && expected != actual)) {
-            panic("VMA augmented gap", begin, alignment);
-          }
-        }
-      }
-      u32 free = 0, largest = 0, run = 0;
-      for (u32 page = begin; page < end; ++page) {
-        if (vma_find(root, page)) { run = 0; }
-        else { ++free; ++run; if (run > largest) { largest = run; } }
-      }
-      const auto capacity = vma_capacity(root, begin, end);
-      if (capacity.freePages != free || capacity.largestPages != largest) { panic("VMA clipped capacity", begin, end); }
-    }
-  }
-}
-void check_mutations(bool shuffled) {
-  constexpr u32 Count = 128;  // More nodes than one 32-byte slab page can hold.
-  constexpr u32 First = 100;
-  VmaNode* nodes[Count]{};
-  VmaNode* root = nullptr;
-  const u32 before = free_pages;
-  for (u32 i = 0; i < Count; ++i) {
-    const u32 slot = shuffled ? (i * 53 + 17) % Count : i;
-    auto* node = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode)));
-    if (!node) {
-      panic("VMA self-check allocation", i, Count);
-    }
-    *node = VmaNode{First + slot * 4, 3};
-    nodes[slot] = node;
-    if (!vma_insert(root, node) || !vma_check(root)) {
-      panic("VMA self-check insert", i, slot);
-    }
-  }
-  check_gaps(root);
-  u32 start = 0, visits = 0;
-  if (vma_find_gap(root, First, First + Count * 4, 2, start, 1, &visits) || visits > 2) { panic("VMA subtree gap pruning", visits, 0); }
-  for (u32 i = 0; i < Count; ++i) {
-    const u32 start = First + i * 4;
-    if (vma_find_exact(root, start) != nodes[i] || vma_find(root, start) != nodes[i] ||
-        vma_find(root, start + 1) != nodes[i] || vma_find(root, start + 3)) {
-      panic("VMA self-check lookup", i, start);
-    }
-  }
-  for (u32 i = 0; i < Count / 2; ++i) {
-    const u32 slot = (i * 73 + 63) % Count;
-    VmaNode* node = nodes[slot];
-    if (!vma_remove(root, node) || node->linked || node->parent || node->left || node->right ||
-        !vma_check(root) || vma_count(root) != Count - i - 1) {
-      panic("VMA self-check remove", i, slot);
-    }
-    kfree(node);
-    nodes[slot] = nullptr;
-    for (u32 j = 0; j < Count; ++j) {
-      if (vma_find_exact(root, First + j * 4) != nodes[j]) {
-        panic("VMA self-check identity", slot, j);
-      }
-    }
-  }
-  check_gaps(root);
-  if (vma_destroy(root) != Count / 2 || root || free_pages != before) {
-    panic("VMA self-check teardown", free_pages, before);
-  }
 }
 
 }  // namespace
@@ -466,17 +325,161 @@ u32 vma_destroy(VmaNode*& root) {
   }
   return count;
 }
+}  // namespace mm
 
-u32 vma_count(const VmaNode* root) {
+namespace mmtest {
+// An AVL tree at least doubles its minimum node count every two levels.
+constexpr u32 CheckDepth = 2 * (32 - PAGE_SHIFT);
+
+static int checked_height(const mm::VmaNode* node, const mm::VmaNode* parent, u32 first, u32 end, u32 depth) {
+  if (!node) {
+    return 0;
+  }
+  if (!depth || !node->linked || node->parent != parent || !node->pageCount ||
+      node->startPage < first || node->startPage >= end || node->pageCount > end - node->startPage) {
+    return -1;
+  }
+  const int left = checked_height(node->left, node, first, node->startPage, depth - 1);
+  const int right = checked_height(node->right, node, node->startPage + node->pageCount, end, depth - 1);
+  const int balance = right - left;
+  if (left < 0 || right < 0 || balance < -1 || balance > 1 || balance != node->balance) {
+    return -1;
+  }
+  mm::VmaNode expected = *node; mm::summarize(&expected);
+  if (node->subtreeFirst != expected.subtreeFirst || node->subtreeEnd != expected.subtreeEnd ||
+      node->maxGap != expected.maxGap || node->mappedPages != expected.mappedPages || node->height != expected.height) { return -1; }
+  return 1 + (left > right ? left : right);
+}
+
+static u32 vma_count(const mm::VmaNode* root) {
   u32 count = 0;
-  for (const VmaNode* node = first_node(root); node; node = next_node(node)) {
+  for (const mm::VmaNode* node = mm::first_node(root); node; node = mm::next_node(node)) {
     ++count;
   }
   return count;
 }
 
-bool vma_check(const VmaNode* root) {
-  return checked_height(root, nullptr, 0, PageLimit, CheckDepth) >= 0;
+bool vma_check(const mm::VmaNode* root) {
+  return checked_height(root, nullptr, 0, mm::PageLimit, CheckDepth) >= 0;
+}
+
+static void check_intervals() {
+  mm::VmaNode first{100, 10}, second{110, 10}, top{mm::PageLimit - 1, 1};
+  mm::VmaNode overlapLeft{95, 6}, overlapRight{119, 2}, empty{120, 0}, pastEnd{mm::PageLimit - 1, 2};
+  mm::VmaNode* root = nullptr;
+  mm::VmaNode* other = nullptr;
+  if (!mm::vma_insert(root, &first) || mm::vma_insert(other, &first) ||
+      !mm::vma_insert(root, &second) || !mm::vma_insert(root, &top) ||
+      mm::vma_insert(root, &overlapLeft) || mm::vma_insert(root, &overlapRight) ||
+      mm::vma_insert(root, &empty) || mm::vma_insert(root, &pastEnd) ||
+      mm::vma_remove(root, &overlapLeft) || mm::vma_remove(other, &first) ||
+      !vma_check(root) || vma_count(root) != 3) {
+    panic("VMA interval insert", 0, 0);
+  }
+  if (mm::vma_find(root, 109) != &first || mm::vma_find(root, 110) != &second ||
+      mm::vma_find(root, 120) || mm::vma_find(root, mm::PageLimit - 1) != &top || mm::vma_find(root, mm::PageLimit) ||
+      mm::vma_find_exact(root, 110) != &second || mm::vma_find_exact(root, 111) ||
+      mm::vma_lower_bound(root, 99) != &first || mm::vma_lower_bound(root, 110) != &second ||
+      mm::vma_lower_bound(root, 111) != &top || mm::vma_lower_bound(root, mm::PageLimit)) {
+    panic("VMA boundary lookup", 0, 0);
+  }
+  u32 startPage;
+  if (!mm::vma_find_gap(nullptr, 0, 1, 1, startPage) || startPage != 0 ||
+      !mm::vma_find_gap(root, 98, 122, 2, startPage) || startPage != 98 ||
+      !mm::vma_find_gap(root, 98, 123, 3, startPage) || startPage != 120 ||
+      !mm::vma_find_gap(root, 105, 122, 2, startPage) || startPage != 120 ||
+      mm::vma_find_gap(root, 105, 121, 2, startPage) ||
+      mm::vma_find_gap(root, mm::PageLimit - 1, mm::PageLimit, 1, startPage) ||
+      mm::vma_find_gap(root, 121, 122, 0, startPage) ||
+      mm::vma_find_gap(root, 122, 121, 1, startPage) ||
+      mm::vma_find_gap(root, mm::PageLimit, mm::PageLimit + 1, 1, startPage)) {
+    panic("VMA first-fit boundaries", 0, 0);
+  }
+  // The root has two children and its successor is its immediate right child.
+  if (root != &second || !mm::vma_remove(root, &second) || root != &top || !vma_check(root) ||
+      mm::vma_find_exact(root, 100) != &first || mm::vma_find_exact(root, 110) ||
+      !mm::vma_insert(root, &second) || !vma_check(root) || !mm::vma_remove(root, &first) ||
+      !mm::vma_remove(root, &top) || !mm::vma_remove(root, &second) || root) {
+    panic("VMA node identity", 0, 0);
+  }
+}
+
+static void check_gaps(mm::VmaNode* root) {
+  constexpr u32 lengths[] = {1u, 7u, 97u, 530u}, counts[] = {1u, 2u, 4u, 9u}, alignments[] = {1u, 2u, 4u, 16u};
+  for (u32 begin = 99; begin < 620; begin += 47) {
+    for (u32 length : lengths) {
+      const u32 end = begin + length;
+      for (u32 count : counts) {
+        for (u32 alignment : alignments) {
+          u32 actual = 0, expected = 0; bool found = false;
+          for (u32 page = begin; page + count <= end; ++page) {
+            if (page & (alignment - 1)) { continue; }
+            bool empty = true;
+            for (u32 i = 0; i < count; ++i) { if (mm::vma_find(root, page + i)) { empty = false; break; } }
+            if (empty) { expected = page; found = true; break; }
+          }
+          if (mm::vma_find_gap(root, begin, end, count, actual, alignment) != found || (found && expected != actual)) {
+            panic("VMA augmented gap", begin, alignment);
+          }
+        }
+      }
+      u32 free = 0, largest = 0, gap_pages = 0;
+      for (u32 page = begin; page < end; ++page) {
+        if (mm::vma_find(root, page)) { gap_pages = 0; }
+        else { ++free; ++gap_pages; if (gap_pages > largest) { largest = gap_pages; } }
+      }
+      const auto capacity = mm::vma_capacity(root, begin, end);
+      if (capacity.freePages != free || capacity.largestPages != largest) { panic("VMA clipped capacity", begin, end); }
+    }
+  }
+}
+static void check_mutations(bool shuffled) {
+  constexpr u32 Count = 128;  // More nodes than one 32-byte slab page can hold.
+  constexpr u32 First = 100;
+  mm::VmaNode* nodes[Count]{};
+  mm::VmaNode* root = nullptr;
+  const u32 before = free_pages;
+  for (u32 i = 0; i < Count; ++i) {
+    const u32 slot = shuffled ? (i * 53 + 17) % Count : i;
+    auto* node = static_cast<mm::VmaNode*>(kmalloc(sizeof(mm::VmaNode)));
+    if (!node) {
+      panic("VMA self-check allocation", i, Count);
+    }
+    *node = mm::VmaNode{First + slot * 4, 3};
+    nodes[slot] = node;
+    if (!mm::vma_insert(root, node) || !vma_check(root)) {
+      panic("VMA self-check insert", i, slot);
+    }
+  }
+  check_gaps(root);
+  u32 start = 0, visits = 0;
+  if (mm::vma_find_gap(root, First, First + Count * 4, 2, start, 1, &visits) || visits > 2) { panic("VMA subtree gap pruning", visits, 0); }
+  for (u32 i = 0; i < Count; ++i) {
+    const u32 start = First + i * 4;
+    if (mm::vma_find_exact(root, start) != nodes[i] || mm::vma_find(root, start) != nodes[i] ||
+        mm::vma_find(root, start + 1) != nodes[i] || mm::vma_find(root, start + 3)) {
+      panic("VMA self-check lookup", i, start);
+    }
+  }
+  for (u32 i = 0; i < Count / 2; ++i) {
+    const u32 slot = (i * 73 + 63) % Count;
+    mm::VmaNode* node = nodes[slot];
+    if (!mm::vma_remove(root, node) || node->linked || node->parent || node->left || node->right ||
+        !vma_check(root) || vma_count(root) != Count - i - 1) {
+      panic("VMA self-check remove", i, slot);
+    }
+    kfree(node);
+    nodes[slot] = nullptr;
+    for (u32 j = 0; j < Count; ++j) {
+      if (mm::vma_find_exact(root, First + j * 4) != nodes[j]) {
+        panic("VMA self-check identity", slot, j);
+      }
+    }
+  }
+  check_gaps(root);
+  if (mm::vma_destroy(root) != Count / 2 || root || free_pages != before) {
+    panic("VMA self-check teardown", free_pages, before);
+  }
 }
 
 void vma_selftest() {
@@ -485,5 +488,4 @@ void vma_selftest() {
   check_mutations(true);
   pr_debug("VMA tree self-check passed\n");
 }
-
-}
+}  // namespace mmtest

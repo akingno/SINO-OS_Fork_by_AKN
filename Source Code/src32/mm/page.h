@@ -14,25 +14,27 @@ extern "C" {
 void page_init(void);
 int page_boot_usable(phys_t address);
 void page_publish_extended(void);
-void page_allocator_test(void);
 void* kpage_alloc(void);
-void* kpage_alloc_run(u32 count);
+// 分配并清零恰好 count 张连续低端页，返回内核直映地址。
+void* kpage_alloc_contiguous(u32 count);
 int kpage_free(void* page);
-int kpage_free_run(void* page, u32 count);
+// 归还整次内核页分配，page 和 count 必须与原始分配匹配。
+int kpage_free_contiguous(void* page, u32 count);
 /* Internal guard ownership transition; only paging may call these. */
 int kpage_guard_claim(void* page);
 void kpage_guard_release(void* page);
 phys_t page_alloc(void);
 int page_free(phys_t page);
 
-extern u32 free_pages, nr_pages;
+extern u32 free_pages;
+extern u32 phys_pfn_end;  // E820 可用区间中最大的 end_pfn，不含该 PFN。
 
 #ifdef __cplusplus
 }
 
 namespace mm {
 enum class PageState : u8 { Free, Used, Reserved, Kernel, Guarded, Heap };
-inline constexpr u32 MaxPageRun = 128;
+inline constexpr u32 MaxContiguousAllocPages = 128;
 inline constexpr u32 SlabCacheCount = 8;
 
 struct PageFrame {
@@ -59,11 +61,17 @@ struct PageFrame {
   u32 next() const { return hi & PfnMask; }
   void setPrev(u32 pfn) { lo = (lo & ~PfnMask) | pfn; }
   void setNext(u32 pfn) { hi = (hi & ~PfnMask) | pfn; }
+  // Kernel/Guarded 页复用空闲链 prev 的位。首帧记录页数，其余帧为 0。
+  u32 kernelPageCount() const { return lo & PfnMask; }
+  void setKernelPageCount(u32 count) { lo = (lo & ~PfnMask) | count; }
 
   // 启动步骤 B7 触发 reset，只填 state，其他都清零。
   void reset(PageState state) {
     lo = static_cast<u32>(state) << 20;
     hi = 0;
+  }
+  void setState(PageState state) {
+    lo = (lo & ~(7u << 20)) | (static_cast<u32>(state) << 20);
   }
   void setFreeHead(u32 order) { lo = HeadBit | (order << 23); }
   void setHeapHead(u32 pages) {
@@ -76,7 +84,7 @@ struct PageFrame {
   }
 
 private:
-  // lo: prev[19:0], state[22:20], order[26:23], head[27], slab[28].
+  // lo: prev 或 kernel 页数[19:0], state[22:20], order[26:23], head[27], slab[28].
   // hi: next[19:0], slab cache index[22:20], heap head page count[30:23].
   static constexpr u32 HeadBit = 1u << 27;
   static constexpr u32 SlabBit = 1u << 28;
@@ -84,7 +92,7 @@ private:
   static constexpr u32 DirectoryBit = 1u << 30;
   static constexpr u32 HeapCountShift = 23;
   static constexpr u32 HeapCountMask = 0xff;
-  static_assert(MaxPageRun <= HeapCountMask, "heap page count must fit in the frame");
+  static_assert(MaxContiguousAllocPages <= HeapCountMask, "heap page count must fit in the frame");
   u32 lo, hi;
 };
 
@@ -96,7 +104,7 @@ void* slab_page_alloc(u32 cache);
 int slab_page_cache(const void* address);  // -1 unless contained in a live slab.
 bool slab_page_free(void* base, u32 cache);
 
-// Heap allocations own a contiguous run. Only its original base frees it.
+// Heap allocations own contiguous pages and must be freed by their original base.
 void* heap_page_alloc(u32 pages);
 bool heap_page_free(void* base);
 // Paging overlays only live, single kernel allocations; PFN metadata stays 8 bytes.
@@ -124,5 +132,9 @@ u32 highReleaseEpoch();
 u32 lowReleaseEpoch();
 
 }//end of mm namespace
+
+namespace mmtest {
+void page_allocator_test(void);
+}
 #endif
 #endif

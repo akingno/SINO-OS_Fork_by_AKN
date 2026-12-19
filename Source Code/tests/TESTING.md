@@ -111,7 +111,7 @@ task 子系统内部结构变化按实际接口选测：process 8 项、policy 2
 
 Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shell-waits` 13 项和普通控制台 9 项，共 30 项。线程专项覆盖现有 Guard 缺页和资源回收。用相同编译参数反汇编栈容量内的固定帧和动态分配样例，核对 4 KiB 步进和探测指令，并检查 freestanding 链接。SNX 代码/数据分界或内存映像边界变化时，加 `images` 7 项。
 
-物理页 buddy 分配器、slab 缓存或内核通用堆（kmalloc/kfree）核心变化，选 process 8 项、images 7 项、anonymous 7 项及普通启动 1 项，共 23 项。启动自检覆盖 buddy 位压缩元数据、连续页分配、守护页与空闲链一致性；images 核对 E820 和 8 字节/PFN 元数据预算。普通启动和 process 启动用例核对 slab（大小类、跨页扩容、对象隔离、非法/重复释放、空页归还）及堆自检标记（大小类边界、清零、多页释放、页归属拒绝、页计数恢复）。调用模块改换分配接口时按对应模块选测。
+物理页 buddy 分配器、slab 缓存或内核通用堆（kmalloc/kfree）核心变化，选 process 8 项、images 7 项、anonymous 7 项及普通启动 1 项，共 23 项。启动自检覆盖 buddy 位压缩元数据、连续页分配、跨分配误释放和子段释放拒绝、守护页与空闲链一致性；images 核对 E820 和 8 字节/PFN 元数据预算。普通启动和 process 启动用例核对 slab（大小类、跨页扩容、对象隔离、非法/重复释放、空页归还）及堆自检标记（大小类边界、清零、多页释放、页归属拒绝、页计数恢复）。调用模块改换分配接口时按对应模块选测。
 
 调度/主循环空闲决策变化选 process 8 项、shell-waits 5 项、普通启动 1 项；后台待办查询涉及网络与 RTC 时各加对应 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.snx /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
 

@@ -37,8 +37,8 @@ private:
   void markAllocated(u32 first, u32 count, PageState state);
   u32 takeAligned(u32 order);
   u32 takeExact(u32 count);
-  u32 findRun(u32 count) const;
-  void takeRun(u32 first, u32 last);
+  u32 findContiguousFreePages(u32 count) const;
+  void takeContiguousFreePages(u32 first, u32 last);
 };
 }
 #endif

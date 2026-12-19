@@ -785,7 +785,7 @@ static int command(Context* c, int argc, char** argv) {
   }
   if (streq(cmd, "mem") || streq(cmd, "free")) {
     put(out, "Mapped usable range: ");
-    num(out, nr_pages * 4);
+    num(out, phys_pfn_end * 4);
     put(out, " KiB\nFree memory: ");
     num(out, free_pages * 4);
     put(out, " KiB / ");
@@ -1185,11 +1185,11 @@ bool shellbridge::hasWork(u32 now) {
 }
 
 void shell_bridge_init(void) {
-  bridge_request = (u8*)kpage_alloc_run(2);
-  bridge_rx = (u8*)kpage_alloc_run(2);
+  bridge_request = (u8*)kpage_alloc_contiguous(2);
+  bridge_rx = (u8*)kpage_alloc_contiguous(2);
   if (!bridge_request || !bridge_rx) {
-    if (bridge_request) kpage_free_run(bridge_request, 2);
-    if (bridge_rx) kpage_free_run(bridge_rx, 2);
+    if (bridge_request) kpage_free_contiguous(bridge_request, 2);
+    if (bridge_rx) kpage_free_contiguous(bridge_rx, 2);
     bridge_request = bridge_rx = 0;
     pr_debug("SINO SHELL BRIDGE allocation failed\n"); return;
   }

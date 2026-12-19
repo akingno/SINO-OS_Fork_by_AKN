@@ -36,7 +36,7 @@ static inline int page_aligned(u32 address) {
 }
 
 /* Direct mapping: virtual == physical for the kernel's low region.
- * direct_map_end is zero until paging_kernel_init sets it; the bounds
+ * direct_map_end is zero until init_kernel_page_tables sets it; the bounds
  * check is skipped during early bootstrap. */
 static inline void* phys_to_virt(phys_t address) {
   extern u32 direct_map_end;

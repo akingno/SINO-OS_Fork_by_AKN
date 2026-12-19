@@ -10,7 +10,7 @@ int KernelStack::allocate() {
   if (allocation || allocationPages || guard.id) {
     return S_INVALID;
   }
-  allocation = kpage_alloc_run(TotalPages);
+  allocation = kpage_alloc_contiguous(TotalPages);
   if (!allocation) {
     return S_NOMEM;
   }
@@ -30,7 +30,7 @@ void KernelStack::release() {
   if (guard.id && paging_kernel_unguard(&guard) != S_OK) {
     panic("Kernel stack guard restore failed", (u32)allocation, guard.id);
   }
-  if (!kpage_free_run(allocation, allocationPages)) {
+  if (!kpage_free_contiguous(allocation, allocationPages)) {
     panic("Kernel stack release failed", (u32)allocation, allocationPages);
   }
   allocation = 0;
@@ -103,7 +103,7 @@ void KernelStack::selfTest() {
   // 96 是此自检的探测上界，不依赖页表模块私有的记录数量；当前上限为 72。
   constexpr u32 ProbePages = 96;
   KernelGuard tokens[ProbePages]{};
-  u8* pages = (u8*)kpage_alloc_run(ProbePages);
+  u8* pages = (u8*)kpage_alloc_contiguous(ProbePages);
   if (!pages) {
     panic("Kernel stack guard probe allocation", free_pages, before);
   }
@@ -130,7 +130,7 @@ void KernelStack::selfTest() {
       panic("Kernel stack guard probe restore", i, count);
     }
   }
-  if (!kpage_free_run(pages, ProbePages) || free_pages != before ||
+  if (!kpage_free_contiguous(pages, ProbePages) || free_pages != before ||
       stack.allocate() != S_OK) {
     panic("Kernel stack retry allocation", free_pages, before);
   }

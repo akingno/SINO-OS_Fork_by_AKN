@@ -307,7 +307,7 @@ void range_selftest() {
   const RangeRequest protect{TransactionKind::Protect, USER_BASE, USER_BASE + 4 * PAGE_SIZE, false, false, false};
   if (drive(space, protect) != S_OK || space.allocationCount != 2 || space.anonFragments != 2 ||
       (paging_user_flags(space.pd, USER_BASE) & PAGE_WRITE) || (paging_user_flags(space.pd, USER_BASE + 2 * PAGE_SIZE) & PAGE_WRITE) ||
-      !vma_check(space.vma_root)) { panic("Range generic adjacent mappings", 0, 0); }
+      !mmtest::vma_check(space.vma_root)) { panic("Range generic adjacent mappings", 0, 0); }
   auto restricted = protect; restricted.singleAllocation = true; restricted.write = true;
   if (drive(space, restricted) != S_INVALID || (paging_user_flags(space.pd, USER_BASE) & PAGE_WRITE)) { panic("Range syscall allocation boundary", 0, 0); }
   const RangeRequest unmap{TransactionKind::UnmapRange, USER_BASE, USER_BASE + 4 * PAGE_SIZE, false, false, false};

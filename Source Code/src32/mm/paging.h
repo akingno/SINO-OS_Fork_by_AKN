@@ -41,7 +41,7 @@ static inline u32 make_entry(phys_t page, u32 flags) {
 }
 
 void paging_bootstrap(void);
-void paging_kernel_init(void);
+void init_kernel_page_tables(void);
 void paging_activate_kernel(void);
 
 extern u32 direct_map_end;
@@ -50,7 +50,7 @@ extern u32 direct_map_end;
  * virt_to_phys of it. User PDEs are private and created on first use, the
  * supervisor PDEs are shared with the kernel directory. Page tables belong
  * to the directory; a mapped data page belongs to its mapping.
- * Kernel PDEs are frozen after paging_kernel_init; only PTE-level changes
+ * Kernel PDEs are frozen after init_kernel_page_tables; only PTE-level changes
  * are visible through all page directories. */
 u32* paging_user_create(void);
 
@@ -69,8 +69,6 @@ void paging_protect_selftest(void);
 
 #ifdef __cplusplus
 }
-/* Pages needed from the published boot pool to build the permanent mappings. */
-u32 paging_bootstrap_page_budget(u32 pageLimit);
 
 enum class UserMapResult : u8 { Ok, TableNoMemory, Invalid };
 // The same low-only allocation path is used by map and scheduler reservations.

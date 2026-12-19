@@ -16,7 +16,7 @@ void kfree(void* pointer);
 #ifdef __cplusplus
 }
 
-namespace mm {
+namespace mmtest {
 void kmalloc_selftest();
 }
 #endif

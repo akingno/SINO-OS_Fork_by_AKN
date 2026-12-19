@@ -43,7 +43,7 @@ void paging_activate(const u32* pd) {
 static void init_identity_table(u32* pd, u32 index, u32* pt, u32 flags);
 
 /*	启动步骤 B4
-	临时页目录仅用于开启分页和建立正式页表；paging_kernel_init 已切换 CR3。
+	临时页目录仅用于开启分页和建立正式页表；init_kernel_page_tables 已切换 CR3。
 	TODO(MM-11): 审计正式页表中仍需保留的低端映射和启动资源生命周期，
 	再收紧长期映射及回收不再使用的启动资源；不能直接删除启动过渡映射。
 	在正式的物理内存管理器和内核页表建立之前，用预留内存构造临时页表，让 CPU
@@ -70,7 +70,7 @@ void paging_bootstrap(void) {
 }
 
 /*	启动步骤 B4
-  由 paging_bootstrap() 和 paging_kernel_init() 调用
+  由 paging_bootstrap() 和 init_kernel_page_tables() 调用
   初始化一张恒等映射页表，并挂到 pd[index]，不分配任何内存
   pd: 页目录指针
   index: 要修改的PDE索引
@@ -90,9 +90,13 @@ static void init_identity_table(u32* pd, u32 index, u32* pt, u32 flags) {
   pd[index] = make_entry(virt_to_phys(pt), PAGE_PRESENT | PAGE_WRITE);
 }
 
+
+/*
+  计算 内核直映区 页数上限
+*/
 static u32 direct_map_page_count(u32 page_limit) {
   // dm = direct mapping,不等同于identity mapping
-  // dm_pages = ceil(nr_pages / 1024) * 1024
+  // dm_pages = ceil(page_limit / 1024) * 1024
   // 按 1024 页对齐，这样就不用处理最后一个不完整的 4 MiB 区间
   u32 dm_pages = (page_limit + TABLE_ENTRIES - 1) & ~(TABLE_ENTRIES - 1);
   // 保证直接映射范围至少覆盖启动阶段所需的地址上界
@@ -106,23 +110,27 @@ static u32 direct_map_page_count(u32 page_limit) {
   return dm_pages;
 }
 
-u32 paging_bootstrap_page_budget(u32 pageLimit) {
-  // Direct-map tables, page directory, and the KMAP table.
-  return direct_map_page_count(pageLimit) / TABLE_ENTRIES + 2;
-}
+void init_kernel_page_tables(void) {
+  const u32 dm_pages = direct_map_page_count(phys_pfn_end);
+  const u32 dm_end = dm_pages * PAGE_SIZE;
+  const u32 direct_map_tables = dm_pages / TABLE_ENTRIES;
 
-void paging_kernel_init(void) {
-  const u32 dm_pages = direct_map_page_count(nr_pages);
-  u32 dm_end = dm_pages * PAGE_SIZE;
-  // 页表数量，如 1GiB / 4MiB = 256
-  u32 identity_count = dm_pages / TABLE_ENTRIES;
+  // B8: 检查启动 buddy 池能否提供建立正式分页结构所需的 4 KiB 物理页。
+  // 每张直映页表占一页，正式内核页目录和 KMAP 页表也各占一页。
+  // 例如直映区跨度为 1 GiB 时，需要 256 张直映页表，共 258 页。
+  const u32 required_pages = direct_map_tables + 2;
+  const u32 boot_free_pages = mm::page_pool_low().free;
+  if (boot_free_pages < required_pages) {
+    panic("Not enough boot pages for permanent paging", boot_free_pages,
+          required_pages);
+  }
 
   // page.c 的分配一页
   u32* pd = static_cast<u32*>(kpage_alloc());
   if (!pd) {
     panic("No memory for kernel page directory", dm_end, free_pages);
   }
-  for (u32 i = 0; i < identity_count; i++) {
+  for (u32 i = 0; i < direct_map_tables; i++) {
     // 分配一页
     u32* pt = static_cast<u32*>(kpage_alloc());
     if (!pt) {
@@ -184,7 +192,7 @@ void paging_kernel_init(void) {
   pr_debug("VGA text console: 80x25\n");
 }
 
-// 通过 paging_kernel_init 创建了内核页目录后，让CPU使用这个内核页目录
+// 通过 init_kernel_page_tables 创建了内核页目录后，让CPU使用这个内核页目录
 void paging_activate_kernel(void) {
   paging_activate(kernel_pd);
 }
@@ -514,16 +522,16 @@ static void user_table_count_selftest() {
 void paging_protect_selftest(void) {
   user_table_count_selftest();
   u32 saved_free = free_pages;
-  void* run = kpage_alloc_run(2);
-  if (!run)
+  void* page_base = kpage_alloc_contiguous(2);
+  if (!page_base)
     panic("paging_protect_selftest: alloc", 0, free_pages);
   KernelGuard guard = {}, other = {};
   if (paging_kernel_guard(reinterpret_cast<void*>(VGA_TEXT_BASE), &guard) != S_INVALID ||
-      paging_kernel_guard(static_cast<u8*>(run) + 1, &guard) != S_INVALID ||
-      paging_kernel_guard(run, &guard) != S_OK ||
-      paging_kernel_guard(run, &other) != S_INVALID ||
-      paging_kernel_guard(static_cast<u8*>(run) + PAGE_SIZE, &guard) != S_INVALID ||
-      kpage_free_run(run, 2) || page_free(reinterpret_cast<phys_t>(run)))
+      paging_kernel_guard(static_cast<u8*>(page_base) + 1, &guard) != S_INVALID ||
+      paging_kernel_guard(page_base, &guard) != S_OK ||
+      paging_kernel_guard(page_base, &other) != S_INVALID ||
+      paging_kernel_guard(static_cast<u8*>(page_base) + PAGE_SIZE, &guard) != S_INVALID ||
+      kpage_free_contiguous(page_base, 2) || page_free(reinterpret_cast<phys_t>(page_base)))
     panic("Guard ownership self-check", 0, 0);
   KernelGuard copied = guard;
   if (paging_kernel_unguard(&copied) != S_INVALID)
@@ -536,7 +544,7 @@ void paging_protect_selftest(void) {
       "movl $0xDEAD, (%[a])\n\t"
       "1:"
       : [res] "=m"(fault_resume), [exp] "=m"(fault_expected)
-      : [a] "r"(run)
+      : [a] "r"(page_base)
       : "memory");
   fault_expected = 0;
   fault_resume = 0;
@@ -553,23 +561,23 @@ void paging_protect_selftest(void) {
       "movl $0xBEEF, (%[a])\n\t"
       "1:"
       : [res] "=m"(fault_resume), [exp] "=m"(fault_expected)
-      : [a] "r"(run)
+      : [a] "r"(page_base)
       : "memory");
   fault_expected = 0;
   fault_resume = 0;
   if (fault_count != fc)
     panic("paging_protect_selftest: unprotect", fault_count, fc);
-  u32 va = reinterpret_cast<u32>(run);
+  u32 va = reinterpret_cast<u32>(page_base);
   u32* pt = static_cast<u32*>(phys_to_virt(entry_address(kernel_pd[pde_index(va)])));
   pt[pte_index(va)] &= ~PAGE_WRITE;
   invlpg(va);
   u32 original = pt[pte_index(va)];
-  if (paging_kernel_guard(run, &guard) != S_OK ||
+  if (paging_kernel_guard(page_base, &guard) != S_OK ||
       paging_kernel_unguard(&guard) != S_OK || pt[pte_index(va)] != original)
     panic("Guard lost original PTE", va, original);
   pt[pte_index(va)] |= PAGE_WRITE;
   invlpg(va);
-  if (!kpage_free_run(run, 2)) panic("Guard allocation free", va, 0);
+  if (!kpage_free_contiguous(page_base, 2)) panic("Guard allocation free", va, 0);
   if (free_pages != saved_free)
     panic("paging_protect_selftest: leak", free_pages, saved_free);
 

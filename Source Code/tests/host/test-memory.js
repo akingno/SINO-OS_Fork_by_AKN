@@ -113,7 +113,7 @@ async function geometry(qmp, directory, log, baseline) {
     }
     for (const range of ranges) if (range.type !== 1) pages.fill(0, range.first, range.last);
     const extendedPages = pages.subarray(64 * 1024 * 1024 / 4096).reduce((sum, n) => sum + n, 0);
-    const actualEnd = Number(log.match(/nr_pages=(0x[0-9a-f]+)/i)?.[1]);
+    const actualEnd = Number(log.match(/phys_pfn_end=(0x[0-9a-f]+)/i)?.[1]);
     const actualPublished = Number(log.match(/PAGE extended pages=(0x[0-9a-f]+)/i)?.[1]);
     assert.equal(actualEnd, endPFN, 'physical limit follows E820 below 4 GiB');
     assert.equal(actualPublished, extendedPages, 'reserved overlaps and MMIO holes stay unpublished');

@@ -26,7 +26,7 @@
 #include "console.h"
 #include "terminal.h"
 
-#define SCREEN_WIDTH  1024
+#define SCREEN_WIDTH 1024
 #define SCREEN_HEIGHT 768
 
 volatile u32 ticks, keyboard_irqs, mouse_irqs, mouse_packets;
@@ -96,9 +96,13 @@ static void mouse_emit(i32 x, i32 y, u8 buttons, i8 wheel) {
       mouse_tail = (mouse_tail + 1) & 127;
       mouse_overflows++;
     }
-    volatile MouseEvent *slot = &mouse_events[mouse_head];
-    slot->x = mouse_x; slot->y = mouse_y; slot->time = ticks;
-    slot->buttons = buttons; slot->changed = changed; slot->wheel = wheel;
+    volatile MouseEvent* slot = &mouse_events[mouse_head];
+    slot->x = mouse_x;
+    slot->y = mouse_y;
+    slot->time = ticks;
+    slot->buttons = buttons;
+    slot->changed = changed;
+    slot->wheel = wheel;
     mouse_head = next;
   }
   mouse_dirty = 1;
@@ -170,9 +174,13 @@ int mouse_read(MouseEvent* event) {
   cli();
   int ready = mouse_head != mouse_tail;
   if (ready) {
-    const volatile MouseEvent *src = &mouse_events[mouse_tail];
-    event->x = src->x; event->y = src->y; event->time = src->time;
-    event->buttons = src->buttons; event->changed = src->changed; event->wheel = src->wheel;
+    const volatile MouseEvent* src = &mouse_events[mouse_tail];
+    event->x = src->x;
+    event->y = src->y;
+    event->time = src->time;
+    event->buttons = src->buttons;
+    event->changed = src->changed;
+    event->wheel = src->wheel;
     mouse_tail = (mouse_tail + 1) & 127;
   }
   mouse_dirty = mouse_head != mouse_tail;
@@ -239,7 +247,8 @@ extern "C" void irq_dispatch(Frame* f) {
       process_interrupt(f);
     }
 #ifdef SINO_SHELL_BRIDGE
-    if (irq == 4) shell_bridge_irq();
+    if (irq == 4)
+      shell_bridge_irq();
 #endif
     if (irq == 1 || irq == 12) {
       u8 s = inb(0x64);
@@ -257,7 +266,8 @@ extern "C" void irq_dispatch(Frame* f) {
           if (next != key_tail) {
             keys[key_head] = v;
             key_head = next;
-            // 目前唯一会唤醒线程的中断。新增同类中断前，先处理两处 TODO(9.6)：abandonProcess() 和 serviceMemory()。
+            // 目前唯一会唤醒线程的中断。新增同类中断前，先处理两处
+            // TODO(9.6)：abandonProcess() 和 serviceMemory()。
             terminal::keyboardQueued();
           }
         }
@@ -317,7 +327,9 @@ void arch_init(void) {
   if (mouse_present)
     vm_mouse_init();
 }
-bool key_pending(void) { return key_head != key_tail; }
+bool key_pending(void) {
+  return key_head != key_tail;
+}
 int key_read(void) {
   while (key_pending()) {
     u8 v = keys[key_tail];
@@ -336,10 +348,10 @@ void ps2_byte(int aux, u8 value) {
 }
 
 void kernel_tests(void) {
-  page_allocator_test();
+  mmtest::page_allocator_test();
   mm::slab_selftest();
-  mm::kmalloc_selftest();
-  mm::vma_selftest();
+  mmtest::kmalloc_selftest();
+  mmtest::vma_selftest();
   mm::address_space_selftest();
   mm::range_selftest();
   kmap_selftest();
@@ -365,7 +377,7 @@ extern "C" void kmain(void) {
   arch_init();
   paging_bootstrap();
   page_init();
-  paging_kernel_init();
+  init_kernel_page_tables();
   con_init();
   page_publish_extended();
   if (!fs_init())

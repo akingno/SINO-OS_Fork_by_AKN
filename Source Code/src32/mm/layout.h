@@ -31,7 +31,7 @@ extern "C" {
  *
  * Everything below BOOT_POOL_START is reserved and not managed by the
  * page allocator.  The pool extends to the end of usable memory;
- * paging_kernel_init identity-maps at least BOOT_IDENTITY_BYTES. */
+ * init_kernel_page_tables identity-maps at least BOOT_IDENTITY_BYTES. */
 
 #define E820_COUNT_ADDRESS (static_cast<phys_t>(0x4f00u))  // 如上，E820 的条目数量
 // E820是一种BIOS提供的内存布局查询接口，bootloader

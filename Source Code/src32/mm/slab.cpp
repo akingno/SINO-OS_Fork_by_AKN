@@ -208,7 +208,7 @@ void check_size_classes() {
       panic("SLAB slot layout", size, free_pages);
     }
     KernelGuard guard{};
-    if (kpage_free(a) || kpage_free_run(a, 1) || page_free(virt_to_phys(a)) ||
+    if (kpage_free(a) || kpage_free_contiguous(a, 1) || page_free(virt_to_phys(a)) ||
         paging_kernel_guard(a, &guard) != S_INVALID || guard.id || slab_free(*other, a) ||
         slab_free(*cache, nullptr) || slab_free(*cache, a + 1) ||
         slab_free(*cache, a + size * cache->slots) ||

@@ -66,10 +66,12 @@ VmaCapacity vma_capacity(const VmaNode* root, u32 beginPage, u32 endPage);
 
 // Every linked node must have been allocated by kmalloc. Clears root.
 u32 vma_destroy(VmaNode*& root);
-u32 vma_count(const VmaNode* root);
-bool vma_check(const VmaNode* root);
-void vma_selftest();
 
+}
+
+namespace mmtest {
+bool vma_check(const mm::VmaNode* root);
+void vma_selftest();
 }
 
 #endif
