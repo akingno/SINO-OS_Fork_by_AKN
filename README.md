@@ -4,23 +4,6 @@ SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态
 
 > Fork 于 [SkysoftStudio-Felix/SINO-OS](https://github.com/SkysoftStudio-Felix/SINO-OS) (`bf0cad1`) 的独立衍生版本。本 fork 独立维护内核与用户态 CLI。
 
-## SI-SHELL — 用户态 Shell
-
-Shell 支持以下命令：
-
-| 类别       | 命令                                                                                     |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| 导航       | `cd`、`pwd`、`ls`、`stat`、`tree`、`find`                                    |
-| 文件查看   | `cat`、`view`（分页）、`head`、`tail`、`wc`、`grep`、`hexdump`             |
-| 文件操作   | `touch`、`mkdir`、`rm`、`rmdir`、`write`、`append`、`cp`、`mv`、`sync` |
-| 系统信息   | `date`、`time`、`uptime`、`uname`、`ver`、`whoami`、`hostname`、`env`、`about`、`credits` |
-| 程序与进程 | `run`、`kill`、`sleep`                                                             |
-| Shell 内建 | `echo`、`history`、`help`、`which`、`clear`、`status`、`exit`              |
-
-支持 255 字节行编辑、16 条历史（上下方向键）、命令和路径的 Tab 补全、Ctrl+C 取消、Ctrl+D EOF。Shift+PageUp / Shift+PageDown 浏览最多 128 行历史；浏览时新输出保持视口，当前输入行固定显示在最底行。
-
-文件命令由用户态 `tview.snx` 和 `writer.snx` 等工具执行。Shell 的逻辑根目录对应 `/home/user`，成功修改文件后自动提交用户快照；保存失败时可用 `sync` 重试。当前显示与键盘输入仅支持 ASCII，文件中的 UTF-8 数据保留。控制台交互详见 [文字控制台契约](<Source Code/docs/text-console.md>)。
-
 ## 内存管理
 
 内核的内存子系统在 `mm/` 和 `task/` 模块，已实现：
@@ -61,7 +44,6 @@ Shell 支持以下命令：
 - VFS 全局最多 128 个节点，单文件上限 64 KiB；`/boot` 为只读 FAT12 启动卷
 - 无 SMP、无动态链接、无用户账户、无 UEFI
 - 网络仅回环验证
-- 不是生产安全系统
 
 ## 仓库结构
 
@@ -76,7 +58,6 @@ Source Code/          唯一的开发源码目录
   tests/              宿主测试、客户机探针与测试辅助代码
   docs/               技术契约文档
 Documentation/        项目文档与许可
-Build Output/         构建产物（不提交）
 ```
 
 默认运行配置为 **4 GiB RAM、单核**，目标为约 1–2 GHz 的单核 PC。32 位非 PAE 根据 E820 管理 4 GiB 以下的可用页，不保证全部安装内存可用。
@@ -90,6 +71,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly
 ```
 
 源码使用 freestanding C++17，关闭异常和 RTTI。构建需要 Node.js、Python、支持 i386 目标的 G++ / GNU Binutils 和仓库内的 NASM，运行需要 QEMU。环境与目录说明见 [源码 README](<Source Code/README.md>)；验证按 [模块选测指南](<Source Code/tests/TESTING.md>) 选择相关专项。
+
+## SI-SHELL
+
+SI-SHELL 是系统启动后进入的简易用户态文字 Shell。
+
+`cd`、`pwd`、`ls`、`stat`、`tree`、`find`、`cat`、`view`、`head`、`tail`、`wc`、`grep`、`hexdump`、`touch`、`mkdir`、`rm`、`rmdir`、`write`、`append`、`cp`、`mv`、`sync`、`date`、`time`、`uptime`、`uname`、`ver`、`whoami`、`hostname`、`env`、`about`、`credits`、`run`、`kill`、`sleep`、`echo`、`history`、`help`、`which`、`clear`、`status`、`exit`。
 
 ## 许可
 
