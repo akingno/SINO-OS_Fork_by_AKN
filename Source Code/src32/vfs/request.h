@@ -4,7 +4,7 @@
 
 namespace vfs {
 // Internal decoded operations, not syscall numbers or a wire layout.
-enum class RequestKind : u32 { Open, Read, Write, Stat, DirectoryRead, Remove, Rename, Stage, Publish, Commit };
+enum class RequestKind : u32 { Open, Read, Write, Stat, DirectoryRead, Remove, Rename, Stage, Publish, Commit, DirectoryCommit };
 enum class RequestFlag : u32 { Create = 1, Exclusive = 2, Truncate = 4, Directory = 8, Append = 16, Absent = 32 };
 enum class UserAccess : u32 { Read, Write, ReadWrite };
 enum class BindingKind : u32 { Directory, File, Stage };

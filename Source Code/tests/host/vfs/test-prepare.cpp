@@ -77,7 +77,7 @@ struct Fixture {
     if ((u64)r.address + r.bytes > f.memory.size()) { return Status::Invalid; }
     if (r.address == Header) {
       bool inout = f.input.kind == RequestKind::DirectoryRead || f.input.kind == RequestKind::Stat ||
-          f.input.kind == RequestKind::Publish || f.input.kind == RequestKind::Commit;
+          f.input.kind == RequestKind::Publish || f.input.kind == RequestKind::Commit || f.input.kind == RequestKind::DirectoryCommit;
       assert(access == (inout ? UserAccess::ReadWrite : UserAccess::Read));
     } else if (r.address == Data) { assert(access == (f.input.kind == RequestKind::Write ? UserAccess::Read : UserAccess::Write)); }
     else { assert(access == UserAccess::Write); }
@@ -144,12 +144,13 @@ struct Fixture {
 };
 enum class Scenario {
   Open, Create, Mkdir, Truncate, Read, Write, Append, StageRead, StageWrite,
-  StatFile, StatDirectory, StatStage, Directory, DirectoryInOut, Remove, Rmdir, Rename, StageAbsent, StagePresent, Publish, Commit
+  StatFile, StatDirectory, StatStage, Directory, DirectoryInOut, Remove, Rmdir, Rename, StageAbsent, StagePresent, Publish, Commit, DirectoryCommit
 };
 static const Scenario scenarios[] = {Scenario::Open, Scenario::Create, Scenario::Mkdir, Scenario::Truncate,
   Scenario::Read, Scenario::Write, Scenario::Append, Scenario::StageRead, Scenario::StageWrite,
   Scenario::StatFile, Scenario::StatDirectory, Scenario::StatStage, Scenario::Directory, Scenario::DirectoryInOut,
-  Scenario::Remove, Scenario::Rmdir, Scenario::Rename, Scenario::StageAbsent, Scenario::StagePresent, Scenario::Publish, Scenario::Commit};
+  Scenario::Remove, Scenario::Rmdir, Scenario::Rename, Scenario::StageAbsent, Scenario::StagePresent, Scenario::Publish, Scenario::Commit,
+  Scenario::DirectoryCommit};
 static void configure(Fixture& f, Scenario scenario) {
   f.spec.output = {Fixture::Output, sizeof(Encoded)};
   switch (scenario) {
@@ -185,6 +186,8 @@ static void configure(Fixture& f, Scenario scenario) {
     case Scenario::Publish: case Scenario::Commit:
       f.input.kind = scenario == Scenario::Publish ? RequestKind::Publish : RequestKind::Commit;
       f.input.handle = f.stage_slot(scenario == Scenario::Commit).handle; break;
+    case Scenario::DirectoryCommit:
+      f.input.kind = RequestKind::DirectoryCommit; f.input.handle = 257; f.spec.output = f.input.header; break;
   }
   f.script.guard_effect = true;
 }
@@ -200,6 +203,7 @@ static void exactly_once(const Fixture& f, Scenario scenario) {
   if (scenario == Scenario::StageAbsent || scenario == Scenario::StagePresent) { assert(s.stages == 1); }
   if (scenario == Scenario::Publish) { assert(s.publications == 1); }
   if (scenario == Scenario::Commit) { assert(s.commits == 1 && s.publications == 1); }
+  if (scenario == Scenario::DirectoryCommit) { assert(s.commits == 1 && !s.publications && f.prep_calls == 1); }
 }
 static void before_effects() {
   for (auto scenario : scenarios) {

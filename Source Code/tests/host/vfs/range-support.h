@@ -188,8 +188,8 @@ struct Script {
     if (s.deny_after_publish) { fail_allocation = 0; }
     return {s.publish_after, true};
   }
-  static CommitResult commit(void* p, u64 value, u64 change) {
-    auto& s = *static_cast<Script*>(p); ++s.commits; assert(s.inode(value).attrs.links && change);
+  static CommitResult commit(void* p) {
+    auto& s = *static_cast<Script*>(p); ++s.commits;
     return {s.commit_error, s.commit_error == Status::Ok ? 0x100000000ull + s.commits : 0};
   }
 };

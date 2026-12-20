@@ -18,7 +18,8 @@ bool overlap(UserRegion a, UserRegion b) {
 }
 bool equal(UserRegion a, UserRegion b) { return a.address == b.address && a.bytes == b.bytes; }
 bool inout_header(RequestKind kind) {
-  return kind == RequestKind::DirectoryRead || kind == RequestKind::Stat || kind == RequestKind::Publish || kind == RequestKind::Commit;
+  return kind == RequestKind::DirectoryRead || kind == RequestKind::Stat || kind == RequestKind::Publish ||
+      kind == RequestKind::Commit || kind == RequestKind::DirectoryCommit;
 }
 bool path_operation(RequestKind k) {
   return k == RequestKind::Open || k == RequestKind::Remove || k == RequestKind::Rename || k == RequestKind::Stage;
@@ -49,7 +50,7 @@ class PreparedRequest {
   }
   Status validate() {
     RequestKind k = input.kind;
-    if ((u32)k > (u32)RequestKind::Commit || (!input.handle && !(k == RequestKind::Rename && spec.source_handle)) ||
+    if ((u32)k > (u32)RequestKind::DirectoryCommit || (!input.handle && !(k == RequestKind::Rename && spec.source_handle)) ||
         (k != RequestKind::Rename && spec.source_handle)) { return Status::Invalid; }
     if (!span(spec.data) || !span(spec.output)) { return Status::Invalid; }
     if (spec.data.bytes > IoMax || spec.output.bytes > IoMax) { return Status::Limit; }
@@ -81,9 +82,7 @@ class PreparedRequest {
         (has(spec.flags, RequestFlag::Append) && k == RequestKind::Write && spec.offset)) { return Status::Invalid; }
     if (io && (u64)spec.data.bytes > ~0ull - spec.offset) { return Status::FileTooLarge; }
     if (!io && k != RequestKind::DirectoryRead && spec.data.bytes) { return Status::Invalid; }
-    bool needs_output = k == RequestKind::Stat || k == RequestKind::DirectoryRead ||
-        k == RequestKind::Publish || k == RequestKind::Commit;
-    if ((needs_output && !spec.output.bytes) || (spec.output.bytes && !adapter.encode)) { return Status::Invalid; }
+    if ((inout_header(k) && !spec.output.bytes) || (spec.output.bytes && !adapter.encode)) { return Status::Invalid; }
     return Status::Ok;
   }
   Status prepare() {
@@ -253,6 +252,17 @@ class PreparedRequest {
     status = directory(*primary, context);
     if (status != Status::Ok) { return status; }
     if (kind == RequestKind::Open) { return open(context); }
+    if (kind == RequestKind::DirectoryCommit) {
+      const NodeRef* node = nullptr;
+      status = authority_node(context, Operation::Commit, node);
+      if (status != Status::Ok) { return status; }
+      const auto& live = *Access::get(*node);
+      result.publication = {{live.mount->id, live.key}, live.change, true, false, 0};
+      report_publication = true;
+      status = commit(*node, result.publication.commit_sequence);
+      result.publication.durable = status == Status::Ok;
+      return status;
+    }
     if (kind == RequestKind::Stat || kind == RequestKind::DirectoryRead) {
       const NodeRef* node = nullptr;
       status = authority_node(context, kind == RequestKind::Stat ? Operation::Stat : Operation::Iterate, node);

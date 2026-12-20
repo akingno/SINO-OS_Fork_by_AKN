@@ -80,10 +80,10 @@ struct BackendOps {
   // changed=true means the staged inode IS now bound to the name, even if a
   // subsequent I/O error is reported. It never means an indeterminate binding.
   MutationResult (*publish)(void*, u64 parent, Name, u64 private_key);
-  // Publication is namespace visibility. Commit separately confirms durability
-  // of the requested key/change and must never silently succeed if unsupported.
-  // Success supplies the backend's nonzero durable confirmation sequence.
-  CommitResult (*commit)(void*, u64 key, u64 change);
+  // Commit makes all preceding mutations on this volume durable and returns
+  // a nonzero confirmation sequence. A device write failure must prevent later
+  // successful confirmation for this mount.
+  CommitResult (*commit)(void*);
   // Actual directory parent in this volume, not VFS mount traversal. Directory
   // hard links are unsupported. Never reparse a full path to obtain this key.
   Status (*parent)(void*, u64 directory, u64& parent_key);

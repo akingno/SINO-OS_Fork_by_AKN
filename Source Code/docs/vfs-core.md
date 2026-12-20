@@ -36,7 +36,7 @@
 
 `BackendOps` 定义 root/load/forget/stat、单名称 lookup、u64 cookie 目录迭代、u64 offset 范围读，以及 create/remove/rename/write_at/truncate/stage/publish/commit 的内部函数形状。root/load/forget/stat 是登记必需项，其余可选。`operation_status` 不执行后端操作；修改操作先返回只读错误，再判断可选操作是否存在。缺失操作返回 `NotSupported`，不默认成功。范围检查、VFS 结果节点预留与变更分派由 io.cpp 完成；用户 Object/Handle 和用户输出区准备属于上层执行器。
 
-create 使用已解析父节点和最终名称并排他创建；rename 不覆盖；stage 提供未链接私有对象；publish 替换目录项使其引用新 inode，旧链接和读句柄继续引用旧 inode；commit 单独确认所请求版本的持久化。写接口已由脚本后端驱动正式核心实现，内部后端函数形状仍可随真实 ext2 细化，但不能放宽观察协议、替换语义或错误/实际效果的区别。所有获取/后端调用遵守当前单核串行、同步返回模型；不得在同一挂载回调中重入 VFS 修改。将来设备等待可挂起时必须重验拓扑和观察，不能直接保留当前串行假设。
+create 使用已解析父节点和最终名称并排他创建；rename 不覆盖；stage 提供未链接私有对象；publish 替换目录项使其引用新 inode，旧链接和读句柄继续引用旧 inode。`BackendOps.commit` 确认该卷在调用前已生效的修改全部持久化。后端发生设备写失败后，同一挂载的后续整卷提交必须继续返回错误。写接口已由脚本后端驱动正式核心实现，内部后端函数形状仍可随真实 ext2 细化，但不能放宽观察协议、替换语义或错误/实际效果的区别。所有获取/后端调用遵守当前单核串行、同步返回模型；不得在同一挂载回调中重入 VFS 修改。将来设备等待可挂起时必须重验拓扑和观察，不能直接保留当前串行假设。
 
 `Status`使用显式i32，与api.h的-1..-24映射一致；legacy错误值保持原含义。全部负值落在SYS_ANON_MAP的-32..-1预留区，SDK沿该区间解码。新核心不引用legacy的MAX_FILE/VFS_NODES，也不通过storage_tracks_node决定能力或只读属性。
 
@@ -108,7 +108,9 @@ remove/rename 接受 ParentPath，复用已解析父目录与最终名称，不�
 
 publish 预留所有版本后再次核对名称和旧 change，仅把该私有 inode 绑定到目标；旧 inode 的链接属性版本也更新，旧读句柄继续读取旧数据。后端 publish 的 changed=true 必须表示新 inode 确已绑定，即使随后返回 I/O 错误；此时 stage_info 仍报告 published=true/durable=false，不谎报回滚。changed=false 的失败保持私有 stage，可在目标仍匹配时重试。发布完成归还旧观察，stage 持有新 inode 供提交确认，之后 Stage 数据读写返回 Busy；重复 publish 只检查所发布版本，不再次执行替换。
 
-commit 在发布前返回 Again，可选后端缺失返回 NotSupported，I/O 失败保留 published 状态；成功设置历史 durable 确认，可重复查询且不再重复同步。同一 inode 后来定位写、append、改名或删除等使版本改变时，publish/commit 返回 Changed，历史 durable 仍保持。`stage_info` 不做设备 I/O，其身份属于新 inode，published_change 指向被发布版本。release(Stage) 可重复调用，取消私有对象或归还已发布引用，不撤销发布、不隐式 commit；后端 forget 按已准备任务移交清理。
+Stage 的 commit 在发布前返回 Again，确认发布版本时调用同一个整卷提交后端。I/O 失败保留 published 状态。成功保存该版本的历史 durable 确认，当同一版本重复请求时可直接返回历史结果。同一 inode 后来定位写、append、改名或删除等使版本改变时，publish/commit 返回 Changed，历史 durable 仍保持。`stage_info` 不做设备 I/O，其身份属于新 inode，published_change 指向被发布版本。release(Stage) 可重复调用，取消私有对象或归还已发布引用，不撤销发布、不隐式 commit；后端 forget 按已准备任务移交清理。
+
+目录提交每次调用句柄所在卷的后端，覆盖该卷所有目录和文件中此前已生效的修改。通过挂载点连接的其他卷各自提交。只读挂载返回 `ReadOnly`，缺少提交回调返回 `NotSupported`，这两种情况在设备访问前判定。
 
 ## 请求准备与执行
 
@@ -123,12 +125,13 @@ commit 在发布前返回 Again，可选后端缺失返回 NotSupported，I/O �
 | DirectoryRead | 读写头、完整数据区且不重叠 | 新取目录借用、ENUM 检查、调用统一记录编码器；仅成功发布续读头 |
 | Remove / Rename | 请求、全部路径 | 新取双侧目录授权、解析父位置、挂载/结构检查和修改 |
 | Stage / Publish / Commit | 输入、路径/观察参数、完整结果区 | 新取授权/观察节点；Stage 先预留打开结果；版本核对、发布/持久化及状态输出 |
+| DirectoryCommit | 完整的 `CommitInfoV2` 读写头 | 校验目录句柄及 `FS_COMMIT`，提交所在卷并报告结果 |
 
-UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead/Stat/Publish/Commit 允许结果头恰好复用整个读写输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。数据和结果指针只是本轮已准备映射，在当前单核同步执行中有效；重试重新复制头/路径并新取所有借用。
+UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead/Stat/Publish/Commit/DirectoryCommit 允许结果头恰好复用整个读写输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。数据和结果指针只是本轮已准备映射，在当前单核同步执行中有效；重试重新复制头/路径并新取所有借用。
 
 打开结果通过适配器预留对象/句柄的空存储，不建立平行对象池；reserve在后端lookup前完成，publish不分配、不访问用户内存且不能失败。新目录的挂载引用也在create前取得，成功后只转交所有权，不在可见创建/截断后为结果再分配或retain。取消把预留内容移交同一清理所有者。
 
-decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 把已准备数据和活目录节点交给统一的 `read_directory` 编码器。缺少 `BackendOps.iterate` 时返回 `NotSupported`。目录结果头只在成功时发布，包含中途出错前已经验证的安全前缀。Publish/Commit 对已授权的有效 Stage 即使失败也输出其实际 published/durable 状态；不因此重复修改。其他错误不写成功结果头。
+decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 把已准备数据和活目录节点交给统一的 `read_directory` 编码器。缺少 `BackendOps.iterate` 时返回 `NotSupported`。目录结果头只在成功时发布，包含中途出错前已经验证的安全前缀。Publish/Commit 和 DirectoryCommit 对已授权的有效对象即使失败也输出其实际 published/durable 状态。其他错误不写成功结果头。
 
 Stage 的 READ/WRITE 用于本次创建的私有数据，COMMIT 只从来源目录当前权利继承；创建时不持有 COMMIT 的 Stage 不能在以后提交。输出准备或重入不扩大这些权利。
 
@@ -156,7 +159,9 @@ FileReadAtV2 和 FileWriteAtV2（含 APPEND）优先返回已确认的正字节�
 
 BackendStat报告实际allocated_bytes，允许稀疏文件分配量小于长度，不能从length猜测；只读取自挂载属性。BackendOps.commit返回状态及非零u64确认序号，成功零序号为Corrupt。序号在挂载生命周期内由后端实际确认后推进，不增加磁盘格式；不能用VFS change或临时计数冒充成功。Stage保存历史确认序号，重复确认不再次同步，之后Changed仍保留历史durable/sequence。
 
-abi.h/cpp 的 file_request 仅将原文件 syscall 参数规范化并按参数大小分类 Shared/Legacy/V2，不执行业务；在读取用户结构前即可选路。OpenRequest/RenameSpec 和 Remove 参数布局保持共用。编译期检查打开请求用到的四个 `RequestFlag` 与 `OPEN_*` 取值一致。新核心 codec 拒绝 Legacy，绝不按 v2 读取短旧结构。decode_file_request/encode_file_result 接到同一 execute_request，不新增 syscall switch 业务实现。Stat/Publish/Commit 与 DirectoryRead 一样是完整准备后的读写头，只允许恰好复用整个输入头；数据/头重叠仍拒绝。Stat 失败不写输出，合法授权 Stage 的 Publish/Commit 错误仍写实际状态。
+`DirectoryCommitV2` 经 `SYS_DIRECTORY_COMMIT` 使用 `CommitInfoV2`。授权要求有效目录句柄及 `FS_COMMIT`，权限或句柄不符时返回 `BadHandle`，结果头保持原值。通过授权后，结果头报告目录本身的身份与 `change`，`published=1`。提交失败时 `durable=0`、`commit_sequence=0`，成功则 `durable=1` 并返回非零确认序号。`FileCommitV2` 使用 Stage 句柄确认发布版本。
+
+abi.h/cpp 的 file_request 仅将原文件 syscall 参数规范化并按参数大小分类 Shared/Legacy/V2，不执行业务；在读取用户结构前即可选路。OpenRequest/RenameSpec 和 Remove 参数布局保持共用。编译期检查打开请求用到的四个 `RequestFlag` 与 `OPEN_*` 取值一致。新核心 codec 拒绝 Legacy，绝不按 v2 读取短旧结构。decode_file_request/encode_file_result 接到同一 execute_request，不新增 syscall switch 业务实现。Stat/Publish/Commit/DirectoryCommit 与 DirectoryRead 一样是完整准备后的读写头，只允许恰好复用整个输入头；数据/头重叠仍拒绝。Stat 失败不写输出。
 
 SDK的 `file_v2.h` Client共用这些结构，经无所有权传输层发起原syscall；sdk.h本机包装调用同一Client。定位I/O不收窄u64，Stat/Commit响应校验后才交给调用者；目录包装复用安全迭代与最多两次Again重试。身份比较只比较两个同时保活FILE的mount_id/object_key，不把关闭后的值当永久token。Stage使用expected_file+expected_change或EXPECT_ABSENT，整数change不充当保活引用。
 

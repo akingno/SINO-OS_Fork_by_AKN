@@ -11,5 +11,6 @@ int sdk_layout_probe(int directory, int file, const char* path, void* data, File
   result += DirectoryReadV2(directory, page);
   result += FileStageV2(directory, path, file, 0x300000000ull);
   result += FilePublishV2(file, commit);
-  return result + FileCommitV2(file, commit);
+  result += FileCommitV2(file, commit);
+  return result + DirectoryCommitV2(directory, commit);
 }

@@ -78,6 +78,7 @@ public:
   }
   int publish(int stage, CommitInfoV2* output) { return finish(SYS_FILE_PUBLISH, stage, output); }
   int commit(int stage, CommitInfoV2* output) { return finish(SYS_FILE_COMMIT, stage, output); }
+  int commit_directory(int directory, CommitInfoV2* output) { return finish(SYS_DIRECTORY_COMMIT, directory, output); }
   int remove(int directory, const char* path, bool is_directory = false) {
     return transport_.call(SYS_REMOVE_AT, (u32)directory, transport_.address(path, 0), is_directory ? 1u : 0u);
   }

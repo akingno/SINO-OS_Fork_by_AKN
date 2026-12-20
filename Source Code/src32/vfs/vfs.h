@@ -163,6 +163,7 @@ IoResult write_at(Stage&, u64 offset, const void*, u32 bytes);
 IoResult append(Stage&, const void*, u32 bytes);
 Status publish(Stage&);
 Status commit(Stage&);
+Status commit(const NodeRef& directory, u64& sequence);
 Status stage_info(const Stage&, StageInfo&);
 void release(Stage&);
 }

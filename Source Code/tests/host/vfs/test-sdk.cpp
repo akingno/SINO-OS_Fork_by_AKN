@@ -4,7 +4,8 @@ static void versions() {
     {RequestKind::Read, sizeof(FileIo), sizeof(FileIoV2)}, {RequestKind::Write, sizeof(FileIo), sizeof(FileIoV2)},
     {RequestKind::Stat, sizeof(FileStat), sizeof(FileStatV2)}, {RequestKind::DirectoryRead, sizeof(DirPage), sizeof(DirPageV2)},
     {RequestKind::Stage, sizeof(StageSpec), sizeof(StageSpecV2)}, {RequestKind::Publish, sizeof(CommitInfo), sizeof(CommitInfoV2)},
-    {RequestKind::Commit, sizeof(CommitInfo), sizeof(CommitInfoV2)}};
+    {RequestKind::Commit, sizeof(CommitInfo), sizeof(CommitInfoV2)},
+    {RequestKind::DirectoryCommit, sizeof(CommitInfo), sizeof(CommitInfoV2)}};
   for (const auto& test : cases) {
     RequestLayout layout; OK(request_layout(test.kind, test.old_size, layout)); assert(layout == RequestLayout::Legacy);
     RequestSpec out;
@@ -16,8 +17,8 @@ static void versions() {
   Harness h; h.script().add(1, "file", NodeKind::Regular, "hello"); int file = h.open("file");
   // Directory header validation and retry/buffer limits belong to dirabi.
   // Keep the native SDK -> codec -> executor directory round trip below.
-  for (u32 syscall : {SYS_FILE_READ_AT, SYS_FILE_WRITE_AT, SYS_FILE_STAT, SYS_FILE_STAGE, SYS_FILE_PUBLISH, SYS_FILE_COMMIT}) {
-    u32 bytes = syscall == SYS_FILE_STAT || syscall == SYS_FILE_PUBLISH || syscall == SYS_FILE_COMMIT ? 56 : 32;
+  for (u32 syscall : {SYS_FILE_READ_AT, SYS_FILE_WRITE_AT, SYS_FILE_STAT, SYS_FILE_STAGE, SYS_FILE_PUBLISH, SYS_FILE_COMMIT, SYS_DIRECTORY_COMMIT}) {
+    u32 bytes = syscall == SYS_FILE_STAT || syscall == SYS_FILE_PUBLISH || syscall == SYS_FILE_COMMIT || syscall == SYS_DIRECTORY_COMMIT ? 56 : 32;
     for (u32 bad = 0; bad < 3; ++bad) {
       alignas(8) u8 header[56]{}; u32 size = bytes, version = FILE_V2_VERSION;
       if (bad == 0) { version = 99; } if (bad == 1) { --size; }
@@ -164,7 +165,7 @@ static void stage_token() {
   u32 published = h.script().publications; h.script().publish_after = Status::Ok;
   STATUS(h.client.publish(stage, &info), S_OK); assert(h.script().publications == published);
   h.script().commit_error = Status::Io; STATUS(h.client.commit(stage, &info), S_IO); assert(info.published && !info.durable);
-  h.script().commit_error = Status::Ok; h.base.backend.ops.commit = [](void*, u64, u64) { return CommitResult{Status::Ok, 0}; };
+  h.script().commit_error = Status::Ok; h.base.backend.ops.commit = [](void*) { return CommitResult{Status::Ok, 0}; };
   STATUS(h.client.commit(stage, &info), S_CORRUPT); assert(!info.durable && !info.commit_sequence);
   h.base.backend.ops.commit = Script::commit; STATUS(h.client.commit(stage, &info), S_OK);
   assert(info.durable && info.commit_sequence > 0xffffffffull); u64 sequence = info.commit_sequence; u32 commits = h.script().commits;
@@ -182,10 +183,76 @@ static void stage_token() {
   assert(h.script().publications == published && h.last.retry == RetryPoint::UserPreparation && std::memcmp(&before, &info, sizeof(info)) == 0); h.fail_prepare = 0;
   STATUS(h.client.publish(absent, &info), S_OK); STATUS(h.client.commit(absent, &info), S_OK);
 }
+static void directory_commit() {
+  Harness h;
+  h.script().add(1, "work", NodeKind::Directory);
+  h.script().add(1, "log", NodeKind::Regular, "before");
+  int directory = h.open("work", FS_COMMIT, OPEN_DIRECTORY), file = h.open("log");
+  int readonly = h.mount_extra(true);
+  int restricted = h.client.open(readonly, ".", FS_LOOKUP | FS_ENUM, OPEN_DIRECTORY); assert(restricted > 0);
+  CommitInfoV2 info{};
+  auto commit = [&] {
+    auto stat = h.metadata(directory);
+    u64 previous = info.commit_sequence;
+    u32 calls = h.calls();
+    STATUS(h.client.commit_directory(directory, &info), S_OK);
+    assert(info.published && info.durable && info.status == S_OK && info.commit_sequence > previous);
+    assert(info.mount_id == stat.mount_id && info.object_key == stat.object_key && info.change == stat.change);
+    assert(h.calls() == calls + 1 && !h.extra->script.commits);
+  };
+  int child = h.open("work/new", FS_LOOKUP, OPEN_CREATE | OPEN_DIRECTORY);
+  STATUS(h.client.close(child), S_OK); commit();
+  const u64 first_change = info.change;
+  assert(h.client.append(file, "!", 1) == 1); commit();
+  assert(info.change == first_change); // A change elsewhere on the volume also requires a commit.
+  STATUS(h.client.rename(1, "work/new", 1, "work/renamed"), S_OK); commit();
+  STATUS(h.client.remove(1, "work/renamed", true), S_OK); commit();
+  assert(h.script().commits == 4);
+
+  const auto saved = info;
+  u32 calls = h.calls();
+  STATUS(h.call(SYS_DIRECTORY_COMMIT, directory, 1, sizeof(CommitInfo)), S_NOTSUPPORTED);
+  assert(!h.prepares && h.calls() == calls);
+  h.fail_prepare = 1;
+  STATUS(h.client.commit_directory(directory, &info), S_NOMEM);
+  assert(h.last.retry == RetryPoint::UserPreparation && !h.last.execution_started && h.calls() == calls);
+  assert(std::memcmp(&saved, &info, sizeof(info)) == 0); h.fail_prepare = 0;
+
+  int stage = h.client.stage(1, "draft", 0, 0, FILE_STAGE_EXPECT_ABSENT); assert(stage > 0);
+  int closed = h.open("work", FS_COMMIT, OPEN_DIRECTORY); STATUS(h.client.close(closed), S_OK);
+  calls = h.calls();
+  for (int handle : {file, stage, restricted, closed}) {
+    STATUS(h.client.commit_directory(handle, &info), S_BADHANDLE);
+    assert(std::memcmp(&saved, &info, sizeof(info)) == 0);
+    CommitInfoV2 wire{sizeof(wire), FILE_V2_VERSION}; const auto before = wire;
+    STATUS(h.call(SYS_DIRECTORY_COMMIT, handle, h.address(&wire, sizeof(wire)), sizeof(wire)), S_BADHANDLE);
+    assert(std::memcmp(&wire, &before, sizeof(wire)) == 0);
+  }
+  STATUS(h.client.commit(directory, &info), S_BADHANDLE);
+  STATUS(h.client.commit(file, &info), S_BADHANDLE);
+  assert(std::memcmp(&saved, &info, sizeof(info)) == 0 && h.calls() == calls && !h.extra->script.commits);
+
+  auto failure = [&](int handle, int status) {
+    const auto stat = h.metadata(handle);
+    STATUS(h.client.commit_directory(handle, &info), status);
+    assert(info.published && !info.durable && !info.commit_sequence && info.status == status);
+    assert(info.mount_id == stat.mount_id && info.object_key == stat.object_key && info.change == stat.change);
+    assert(h.last.retry == RetryPoint::None);
+  };
+  failure(readonly, S_READONLY); assert(!h.extra->script.commits);
+  h.base.backend.ops.commit = nullptr;
+  failure(directory, S_NOTSUPPORTED); assert(h.script().commits == 4);
+  h.base.backend.ops.commit = [](void*) { return CommitResult{Status::Ok, 0}; };
+  failure(directory, S_CORRUPT);
+  h.base.backend.ops.commit = Script::commit;
+  h.script().commit_error = Status::Io;
+  failure(directory, S_IO); assert(h.script().commits == 5);
+  failure(directory, S_IO); assert(h.script().commits == 6);
+}
 int main() {
   versions(); assert(!allocations); std::puts("PASS vfs.sdk.versions");
   names(); assert(!allocations); std::puts("PASS vfs.sdk.names");
   ranges(); partial_append(); assert(!allocations); std::puts("PASS vfs.sdk.ranges");
   identity(); assert(!allocations); std::puts("PASS vfs.sdk.identity");
-  stage_token(); assert(!allocations); std::puts("PASS vfs.sdk.stage-token");
+  stage_token(); directory_commit(); assert(!allocations); std::puts("PASS vfs.sdk.stage-token");
 }

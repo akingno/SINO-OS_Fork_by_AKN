@@ -109,7 +109,7 @@ struct Script {
     else { s.entries.push_back({parent, key, std::string(name.bytes, name.length)}); }
     ++s.node(key).stat.links; s.effect(); return {s.error_publish ? Status::Io : Status::Ok, true};
   }
-  static CommitResult commit(void* p, u64, u64) {
+  static CommitResult commit(void* p) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.commits;
     return {s.commit_error, s.commit_error == Status::Ok ? 0x100000000ull + s.commits : 0};
   }

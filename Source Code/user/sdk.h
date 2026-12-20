@@ -349,6 +349,9 @@ static inline int FilePublishV2(int stage, CommitInfoV2* output) {
 static inline int FileCommitV2(int stage, CommitInfoV2* output) {
   sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).commit(stage, output);
 }
+static inline int DirectoryCommitV2(int directory, CommitInfoV2* output) {
+  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).commit_directory(directory, output);
+}
 
 namespace sino::event {
 inline int create() { return api(SYS_EVENT_CREATE, 0, 0, 0); }

@@ -21,7 +21,8 @@ Status request_layout(RequestKind kind, u32 bytes, RequestLayout& out) {
     case RequestKind::Stat: legacy = sizeof(FileStat); wide = sizeof(FileStatV2); break;
     case RequestKind::DirectoryRead: legacy = sizeof(DirPage); wide = sizeof(DirPageV2); break;
     case RequestKind::Stage: legacy = sizeof(StageSpec); wide = sizeof(StageSpecV2); break;
-    case RequestKind::Publish: case RequestKind::Commit: legacy = sizeof(CommitInfo); wide = sizeof(CommitInfoV2); break;
+    case RequestKind::Publish: case RequestKind::Commit: case RequestKind::DirectoryCommit:
+      legacy = sizeof(CommitInfo); wide = sizeof(CommitInfoV2); break;
     default: return Status::Invalid;
   }
   if (!wide && bytes == legacy) { out = RequestLayout::Shared; return Status::Ok; }
@@ -42,6 +43,7 @@ Status file_request(u32 call, u32 a, u32 b, u32 c, RequestInput& out, RequestLay
     case SYS_FILE_STAGE: kind = RequestKind::Stage; break;
     case SYS_FILE_PUBLISH: kind = RequestKind::Publish; break;
     case SYS_FILE_COMMIT: kind = RequestKind::Commit; break;
+    case SYS_DIRECTORY_COMMIT: kind = RequestKind::DirectoryCommit; break;
     default: return Status::Invalid;
   }
   RequestInput result{kind, a, {b, c}, {}};
@@ -90,7 +92,7 @@ Status decode_file_request(const RequestInput& input, const void* bytes, Request
       result.path = r.path; result.observed_handle = r.expected_file; result.expected_change = r.expected_change;
       result.flags = r.flags ? (u32)RequestFlag::Absent : 0; break;
     }
-    case RequestKind::Publish: case RequestKind::Commit: {
+    case RequestKind::Publish: case RequestKind::Commit: case RequestKind::DirectoryCommit: {
       CommitInfoV2 r{}; copy(&r, bytes, sizeof(r));
       if (!version(r.size, sizeof(r), r.version) || r.reserved) { return Status::Invalid; }
       result.output = input.header; break;
@@ -118,7 +120,8 @@ void encode_file_result(RequestKind kind, const RequestOutcome& result, void* ou
     FileStatV2 report{sizeof(report), FILE_V2_VERSION, type, stat.readonly ? 1u : 0u,
       stat.size, stat.allocated_bytes, stat.identity.mount_id, stat.identity.object_key, stat.change};
     copy(output, &report, sizeof(report));
-  } else if ((kind == RequestKind::Publish || kind == RequestKind::Commit) && bytes == sizeof(CommitInfoV2) &&
+  } else if ((kind == RequestKind::Publish || kind == RequestKind::Commit || kind == RequestKind::DirectoryCommit) &&
+      bytes == sizeof(CommitInfoV2) &&
       result.publication.identity.mount_id && result.publication.identity.object_key) {
     const StageInfo& stat = result.publication;
     CommitInfoV2 report{sizeof(report), FILE_V2_VERSION, stat.published ? 1u : 0u, stat.durable ? 1u : 0u,

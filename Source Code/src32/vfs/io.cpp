@@ -54,6 +54,12 @@ Status changed_result(MutationResult result) {
 bool published_unchanged(const Stage& stage) {
   return Access::get(Access::data(stage))->change == Access::published_change(stage);
 }
+Status commit_volume(const Node& node, u64& sequence) {
+  const CommitResult result = node.mount->ops->commit(node.mount->context);
+  if (result.status != Status::Ok) { return result.status; }
+  if (!result.sequence) { return Status::Corrupt; }
+  sequence = result.sequence; return Status::Ok;
+}
 }
 IoResult read_at(const NodeRef& ref, u64 offset, void* buffer, u32 bytes) {
   Status status = range(offset, buffer, bytes);
@@ -267,13 +273,15 @@ Status commit(Stage& stage) {
   Status status = operation_status(Access::data(stage), Operation::Commit);
   if (status != Status::Ok) { return status; }
   if (Access::durable(stage)) { return Status::Ok; }
-  Node* node = Access::get(Access::data(stage));
-  CommitResult result = node->mount->ops->commit(node->mount->context, node->key, Access::published_change(stage));
-  if (result.status == Status::Ok) {
-    if (!result.sequence) { return Status::Corrupt; }
-    Access::commit_sequence(stage) = result.sequence; Access::durable(stage) = true;
-  }
-  return result.status;
+  status = commit_volume(*Access::get(Access::data(stage)), Access::commit_sequence(stage));
+  if (status == Status::Ok) { Access::durable(stage) = true; }
+  return status;
+}
+Status commit(const NodeRef& directory, u64& sequence) {
+  Status status = operation_status(directory, Operation::Commit);
+  if (status != Status::Ok) { return status; }
+  const Node& node = *Access::get(directory);
+  return node.kind == NodeKind::Directory ? commit_volume(node, sequence) : Status::NotDirectory;
 }
 Status stage_info(const Stage& stage, StageInfo& out) {
   Node* node = Access::get(Access::data(stage));
