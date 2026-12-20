@@ -13,7 +13,7 @@ SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态
 - 每进程独立页目录，用户映像从 `0x40000000` 起，代码只读、栈有守护页
 - 用户地址校验与安全复制（`uaccess`）
 - VMA 区间树管理用户映射。匿名内存按需分配，每进程默认最多 128 份分配和 512 个片段，预留与驻留上限默认取布局允许的匿名页容量（首选区约 2040 MiB），支持范围改权与部分解除映射
-- 1 GiB 以上高页通过 `kmap/kunmap` 临时访问
+- 内核用 `kmap` 临时映射直接映射范围之外的物理页，再用 `kunmap` 解除临时映射。用户程序通过进程页表访问映射到用户空间的高端物理页。
 - 逐进程物理页计量（`pages_used`），用于回收决策
 - 分级水位线（Normal / Low / Critical），按空闲页占已发布页池的比例划分
 - 内存压力时按回收优先级自动终止进程，每轮最多一个受害者，负分进程受保护
@@ -36,6 +36,10 @@ SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态
 权限模型：严格策略（`caps=0`）默认拒绝，仅白名单授权——新程序均在此策略下运行；兼容策略按启动时授予的能力访问兼容接口。
 
 详见 [任务子系统契约](<Source Code/docs/task-subsystem.md>) 与 [编号生命周期](<Source Code/docs/identifier-lifetime.md>)。
+
+## SI-SHELL
+
+可用命令包括 `cd`、`pwd`、`ls`、`stat`、`tree`、`find`、`cat`、`view`、`head`、`tail`、`wc`、`grep`、`hexdump`、`touch`、`mkdir`、`rm`、`rmdir`、`write`、`append`、`cp`、`mv`、`sync`、`date`、`time`、`uptime`、`uname`、`ver`、`whoami`、`hostname`、`env`、`about`、`credits`、`run`、`kill`、`sleep`、`echo`、`history`、`help`、`which`、`clear`、`status`、`exit`。
 
 ## 当前限制
 
@@ -71,12 +75,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly
 ```
 
 源码使用 freestanding C++17，关闭异常和 RTTI。构建需要 Node.js、Python、支持 i386 目标的 G++ / GNU Binutils 和仓库内的 NASM，运行需要 QEMU。环境与目录说明见 [源码 README](<Source Code/README.md>)；验证按 [模块选测指南](<Source Code/tests/TESTING.md>) 选择相关专项。
-
-## SI-SHELL
-
-SI-SHELL 是系统启动后进入的简易用户态文字 Shell。
-
-`cd`、`pwd`、`ls`、`stat`、`tree`、`find`、`cat`、`view`、`head`、`tail`、`wc`、`grep`、`hexdump`、`touch`、`mkdir`、`rm`、`rmdir`、`write`、`append`、`cp`、`mv`、`sync`、`date`、`time`、`uptime`、`uname`、`ver`、`whoami`、`hostname`、`env`、`about`、`credits`、`run`、`kill`、`sleep`、`echo`、`history`、`help`、`which`、`clear`、`status`、`exit`。
 
 ## 许可
 

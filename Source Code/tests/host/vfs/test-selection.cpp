@@ -71,11 +71,17 @@ static void explicit_geometry() {
   OK(claims.release(selected.claim));
   // Same executable, different slot/capacity/partition geometry. No compiled-in
   // length or IDE coordinate participates in the filesystem identity policy.
-  reset(); disk(3, 100000); partition(3, 0, 4096, 20000); probes.replies.clear(); probes.valid(3, 4096, 7); selected = {};
+  reset(); disk(3, 100000);
+  partition(3, 0, 24096, 4000); partition(3, 2, 28096, 4000); partition(3, 3, 4096, 20000);
+  probes = {}; probes.valid(3, 4096, 7); selected = {};
   OK(vol::select(vol::ata_inventory(), probes.probe(), policy, claims, selected));
-  assert(selected.view.device_identity() == 4 && selected.view.start_sector() == 4096); OK(claims.release(selected.claim));
+  assert(selected.view.device_identity() == 4 && selected.view.start_sector() == 4096 && probes.calls == 3);
+  OK(claims.release(selected.claim)); selected = {};
   OK(fs::block::ata_device(3, device));
-  partition(3, 1, 8000, 15000); EXPECT(vol::discover(device, true, layout), Status::Corrupt);
+  partition(3, 2, 28095, 4000);
+  EXPECT(vol::discover(device, true, layout), Status::Corrupt);
+  EXPECT(vol::select(vol::ata_inventory(), probes.probe(), policy, claims, selected), Status::Corrupt);
+  assert(!selected.claim && !selected.view.valid() && probes.calls == 3);
   std::memset(sector(3, 0), 0, 512); partition(3, 0, 99000, 2000); EXPECT(vol::discover(device, true, layout), Status::Corrupt);
   std::memset(sector(3, 0), 0, 512); partition(3, 0, 2048, 2000); sector(3, 0)[511] = 0;
   EXPECT(vol::discover(device, true, layout), Status::Corrupt);
@@ -141,6 +147,69 @@ static void no_format() {
   sector(0, 2050)[56] = 0x53; sector(0, 2050)[57] = 0xef;
   EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::NotSupported); no_writes();
 }
+static void selection_diagnostics() {
+  reset(); disk(0); disk(3); partition(3, 0, 2048, 12000);
+  Probes probes; probes.valid(3, 2048, 1);
+  vol::Claims claims;
+  vol::Policy by_uuid{vol::SelectionMode::MatchUuid, uuid(1)};
+  vol::Policy unique;
+  auto check = [&](Status reason, Status unique_status) {
+    vol::Selected selected;
+    OK(vol::select(vol::ata_inventory(), probes.probe(), by_uuid, claims, selected));
+    assert(selected.view.device_identity() == 4 && selected.skipped == 1 && selected.skip_reason[0] == reason);
+    assert(selected.skip_reason[3] == Status::Ok);
+    OK(claims.release(selected.claim)); selected = {};
+    EXPECT(vol::select(vol::ata_inventory(), probes.probe(), unique, claims, selected), unique_status);
+    if (unique_status == Status::Ok) {
+      assert(selected.view.device_identity() == 4 && selected.skipped == 1 && selected.skip_reason[0] == reason);
+      OK(claims.release(selected.claim));
+    } else {
+      assert(!selected.view.valid() && !selected.claim && !selected.skipped);
+    }
+  };
+  check(Status::NotSupported, Status::Ok); // Bare disk, disallowed by policy.
+  std::memcpy(sector(0, 1), "EFI PART", 8);
+  check(Status::NotSupported, Status::Ok);
+  std::memset(sector(0, 1), 0, 512); partition(0, 0, 2048, 12000, 0x0f);
+  check(Status::NotSupported, Status::Ok);
+  sector(0, 0)[511] = 0;
+  check(Status::Corrupt, Status::Corrupt);
+  media[0].fail = true;
+  check(Status::Io, Status::Io);
+
+  // Preserve the best diagnostic on failure without publishing a claim or output.
+  disk(1); std::memcpy(sector(1, 1), "EFI PART", 8);
+  by_uuid.expected = uuid(2);
+  vol::Selected selected;
+  EXPECT(vol::select(vol::ata_inventory(), probes.probe(), by_uuid, claims, selected), Status::Io);
+  assert(!selected.view.valid() && !selected.claim && !selected.skipped && selected.skip_reason[0] == Status::Ok);
+  disks[0].present = 0;
+  EXPECT(vol::select(vol::ata_inventory(), probes.probe(), by_uuid, claims, selected), Status::NotSupported);
+  disks[1].present = 0; disks[0].present = 1; media[0].fail = false;
+
+  // The same error from a recognized filesystem is distinct from an unsupported partition layout.
+  partition(0, 0, 2048, 12000);
+  probes.valid(0, 2048, 2); probes.replies.back().status = Status::NotSupported;
+  by_uuid.expected = uuid(1);
+  check(Status::NotSupported, Status::NotSupported);
+  probes.replies.back().status = Status::Ok; probes.replies.back().info.format_bytes = 513;
+  check(Status::Corrupt, Status::Corrupt);
+  probes.replies.back().status = Status::NoMemory;
+  EXPECT(vol::select(vol::ata_inventory(), probes.probe(), by_uuid, claims, selected), Status::NoMemory);
+
+  probes.replies.back().status = Status::Ok; probes.replies.back().info.format_bytes = 4096;
+  disk(1); std::memset(sector(1, 1), 0, 512);
+  partition(1, 0, 2048, 12000); probes.valid(1, 2048, 2);
+  OK(vol::select(vol::ata_inventory(), probes.probe(), by_uuid, claims, selected));
+  assert(selected.view.device_identity() == 4 && !selected.skipped);
+  OK(claims.release(selected.claim)); selected = {};
+  EXPECT(vol::select(vol::ata_inventory(), probes.probe(), unique, claims, selected), Status::Exists);
+  auto inventory = vol::ata_inventory();
+  inventory.get = [](void*, u32 slot, vol::Device& out) { return fs::block::ata_device(slot == 2 ? 0 : slot, out); };
+  EXPECT(vol::select(inventory, probes.probe(), by_uuid, claims, selected), Status::Corrupt);
+  assert(!selected.view.valid() && !selected.claim && !selected.skipped);
+  no_writes();
+}
 static void identity() {
   reset(); disk(1); Probes probes; probes.valid(1, 0, 0, 4096, false);
   vol::Claims claims; vol::Policy policy; policy.allow_raw = true; vol::Selected selected;
@@ -173,6 +242,7 @@ static void identity() {
   OK(claims.release(selected.claim)); selected = {}; probes.replies[0].status = Status::Corrupt;
   EXPECT(vol::select(vol::ata_inventory(), probes.probe(), policy, claims, selected), Status::Corrupt);
   EXPECT(vol::select(vol::ata_inventory(), {nullptr, nullptr}, policy, claims, selected), Status::NotSupported); no_writes();
+  selection_diagnostics();
 }
 int main() {
   explicit_geometry(); std::puts("PASS vfs.selection.explicit");

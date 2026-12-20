@@ -13,10 +13,23 @@ Status read(const Volume& view, u64 offset, void* data, u32 bytes) {
   IoResult result = view.read(offset, data, bytes);
   return result.status != Status::Ok ? result.status : result.bytes == bytes ? Status::Ok : Status::Io;
 }
+Status inspect(const Device& device, const Partition& partition, const Probe& probe, ProbeInfo& info) {
+  Volume view;
+  Status status = Volume::create(device, partition.start, partition.sectors, true, VolumePurpose::Filesystem, view);
+  if (status != Status::Ok) { return status; }
+  status = probe.inspect(probe.context, view, info);
+  if (status != Status::Ok) { return status; }
+  if (info.kind != FilesystemKind::Ext2 || !info.format_bytes || info.format_bytes > view.capacity_bytes() ||
+      (info.format_bytes & (ata::SectorBytes - 1)) || (info.has_uuid && !valid_uuid(info.uuid))) { return Status::Corrupt; }
+  return Status::Ok;
+}
+bool media_error(Status status) {
+  return status == Status::Io || status == Status::Corrupt || status == Status::NotSupported;
+}
 Status get_ata(void*, u32 slot, Device& out) { return fs::block::ata_device(slot, out); }
 }
 Claims& runtime_claims() { return active_claims; }
-Inventory ata_inventory() { return {nullptr, get_ata, 4}; }
+Inventory ata_inventory() { return {nullptr, get_ata, InventorySlots}; }
 Status discover(const Device& device, bool allow_raw, Layout& out) {
   Volume whole;
   Status status = Volume::create(device, 0, device.sectors, true, VolumePurpose::Filesystem, whole);
@@ -93,12 +106,20 @@ bool equal_uuid(const Uuid& a, const Uuid& b) {
   for (u32 i = 0; i < 16; ++i) { if (a.bytes[i] != b.bytes[i]) { return false; } } return true;
 }
 Status select(const Inventory& inventory, const Probe& probe, const Policy& policy, Claims& claims, Selected& out) {
-  if (!inventory.get || !inventory.count || inventory.count > 4 || out.claim || out.view.valid() ||
+  if (!inventory.get || !inventory.count || inventory.count > InventorySlots || out.claim || out.view.valid() ||
       (policy.mode != SelectionMode::UniqueValidFilesystem && policy.mode != SelectionMode::MatchUuid) ||
       (policy.mode == SelectionMode::MatchUuid && !valid_uuid(policy.expected))) { return Status::Invalid; }
   if (!probe.inspect) { return Status::NotSupported; }
-  Selected chosen; u32 matches = 0, ids = 0, uuids = 0, examined = 0; bool blocked = false;
-  u64 device_ids[4]{}; Uuid seen[16]{};
+  const bool by_uuid = policy.mode == SelectionMode::MatchUuid;
+  Selected chosen;
+  u32 matches = 0, ids = 0;
+  bool blocked = false, examined = false;
+  u64 device_ids[InventorySlots]{};
+  auto skip = [&](u32 slot, Status reason) {
+    chosen.skipped |= 1u << slot;
+    Status& recorded = chosen.skip_reason[slot];
+    if (recorded == Status::Ok || recorded == Status::NotSupported) { recorded = reason; }
+  };
   for (u32 slot = 0; slot < inventory.count; ++slot) {
     Device device; Status status = inventory.get(inventory.context, slot, device);
     if (status == Status::NotFound) { continue; }
@@ -106,33 +127,39 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
     for (u32 i = 0; i < ids; ++i) { if (device_ids[i] == device.identity) { return Status::Corrupt; } }
     device_ids[ids++] = device.identity;
     Layout layout; status = discover(device, true, layout);
-    if (status != Status::Ok) { return status; }
+    if (status != Status::Ok) {
+      if (status != Status::NotSupported && !(by_uuid && media_error(status))) { return status; }
+      skip(slot, status); continue;
+    }
     for (u32 index = 0; index < layout.count; ++index) {
-      const auto& partition = layout.partitions[index]; Volume view, inspection;
+      const auto& partition = layout.partitions[index]; Volume view;
       status = Volume::create(device, partition.start, partition.sectors, policy.readonly, VolumePurpose::Filesystem, view);
       if (status != Status::Ok) { return status; }
       status = claims.check(view);
       if (status == Status::Busy) { blocked = true; continue; }
       if (status != Status::Ok) { return status; }
-      if (layout.kind == LayoutKind::Raw && !policy.allow_raw) { return Status::NotSupported; }
-      status = Volume::create(device, partition.start, partition.sectors, true, VolumePurpose::Filesystem, inspection);
-      if (status != Status::Ok) { return status; }
-      ++examined;
-      ProbeInfo info; status = probe.inspect(probe.context, inspection, info);
+      if (layout.kind == LayoutKind::Raw && !policy.allow_raw) { skip(slot, Status::NotSupported); continue; }
+      examined = true;
+      ProbeInfo info; status = inspect(device, partition, probe, info);
       if (status == Status::NotFound) { continue; }
-      if (status != Status::Ok) { return status; }
-      if (info.kind != FilesystemKind::Ext2 || !info.format_bytes || info.format_bytes > view.capacity_bytes() ||
-          (info.format_bytes & (ata::SectorBytes - 1)) || (info.has_uuid && !valid_uuid(info.uuid))) { return Status::Corrupt; }
-      if (info.has_uuid) {
-        for (u32 i = 0; i < uuids; ++i) { if (equal_uuid(seen[i], info.uuid)) { return Status::Exists; } }
-        seen[uuids++] = info.uuid;
+      if (status != Status::Ok) {
+        if (!by_uuid || !media_error(status)) { return status; }
+        skip(slot, status); continue;
       }
-      if (policy.mode == SelectionMode::MatchUuid && (!info.has_uuid || !equal_uuid(info.uuid, policy.expected))) { continue; }
+      if (by_uuid && (!info.has_uuid || !equal_uuid(info.uuid, policy.expected))) { continue; }
       ++matches; chosen.view = view; chosen.filesystem = info;
     }
   }
   if (matches > 1) { return Status::Exists; }
-  if (!matches) { return blocked && !examined ? Status::Busy : Status::NotFound; }
+  if (!matches) {
+    bool unsupported = false;
+    for (Status reason : chosen.skip_reason) {
+      if (reason == Status::Corrupt || reason == Status::Io) { return reason; }
+      if (reason == Status::NotSupported) { unsupported = true; }
+    }
+    if (unsupported) { return Status::NotSupported; }
+    return blocked && !examined ? Status::Busy : Status::NotFound;
+  }
   Status status = claims.acquire(chosen.view, chosen.claim);
   if (status == Status::Ok) { out = chosen; } return status;
 }

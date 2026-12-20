@@ -23,7 +23,7 @@ discover从完整只读设备视图读取LBA0，容量允许时读取LBA1的GPT�
 | 无分区签名且446–509字节条目区全零 | 只有显式allow_raw才允许整设备视图；保守拒绝看似分区表的非零原始引导区 |
 | 设备读取失败 | 保留错误，不当空白或裸盘处理 |
 
-新路径从不因首扇区全零认定该设备可格式化，也不把0x83认定为ext2。未知介质由后端返回NotFound；坏格式或不支持的已识别格式返回明确错误，不自动改用另一块盘。
+新路径从不因首扇区全零认定该设备可格式化，也不把0x83认定为ext2。未知介质由后端返回 `NotFound`。坏格式或不支持的已识别格式由后端返回对应错误，选择器按下述策略处理。
 
 ## 格式接口与选择
 
@@ -31,7 +31,17 @@ Probe.inspect接收强制只读的Volume，无法通过其write/flush修改介�
 
 Policy由启动/挂载调用者提供，包含UniqueValidFilesystem或MatchUuid、期望UUID、allow_raw和readonly；只保存身份/访问策略，不存IDE位置、容量或分区长度。MatchUuid的全零期望输入为Invalid；相同内核按运行时设备边界选择，不按槽位/容量编译几何配置。
 
-UniqueValidFilesystem要求恰好一个有效候选，包括has_uuid为假的候选。MatchUuid只计有效且has_uuid为真、完整UUID相等的候选；可在多个不同UUID的有效文件系统中精确选择。任意两个可用候选报告重复有效UUID均为Exists，即使不是目标UUID；多个匹配也为Exists，不取第一个。无匹配为NotFound；仅有区间被占用、没有候选进入probe时为Busy。其他布局/设备/probe错误立即终止，不转成NotFound或隐式回退。
+`UniqueValidFilesystem` 要求恰好一个有效候选，包括 `has_uuid` 为假的卷。`MatchUuid` 只计 `has_uuid` 为真且完整 UUID 等于目标的有效候选。多个符合当前策略的候选返回 `Exists`。指定 UUID 时，无关 UUID 重复不影响选择，设备身份重复仍返回 `Corrupt`。
+
+| 发现或探测结果 | `UniqueValidFilesystem` | `MatchUuid` |
+| --- | --- | --- |
+| 不支持的设备布局（如 GPT、扩展分区）、策略禁止的裸卷 | 跳过 | 跳过 |
+| 布局损坏或读取失败 | 返回错误 | 跳过整个设备 |
+| `probe` 返回 `NotFound` | 跳过候选 | 跳过候选 |
+| `probe` 返回 `Io`、`Corrupt`、`NotSupported`，或报告的格式信息不合法 | 返回错误 | 跳过该候选 |
+| 其余错误（如探测时 `NoMemory`） | 返回错误 | 返回错误 |
+
+没有匹配时，优先报告被跳过的 `Corrupt` 或 `Io`，其次报告 `NotSupported`。其余情况下，仅有区间被占用且没有候选进入 `probe` 时返回 `Busy`，否则返回 `NotFound`。成功时 `Selected.skipped` 按设备槽位记录略过的布局或探测错误，`skip_reason` 记录该槽首个此类原因；后续 `Corrupt` 或 `Io` 优先于较早的 `NotSupported`。一个设备上某个候选被略过时，同一设备已验证布局中的其他分区仍可匹配。
 
 选择先枚举和验证全部设备/候选，再取得唯一结果的claim；失败不发布候选claim，不修改Selected。缺少probe回调时返回NotSupported，当前不会向普通镜像注入一个假的ext2后端。只读标记、UUID与格式大小的宿主脚本报告只验证接口，不代表真实ext2兼容性。
 
@@ -59,6 +69,6 @@ tools/vm-volumes.js由开发运行器和共享Shell VM使用。legacy profile只
 
 ## 验证
 
-稳定专项selection4项直接编译volume.cpp/block_device.cpp，并调用真实VM映射助手，命令见 [专项说明](../tests/host/vfs/README.md)。旧来源/范围适配追加persistence4，VM身份入口追加vm-config4，按 [模块指南](../tests/TESTING.md) 预览和读取精确摘要；不自动全跑旧41项基础设施或VFS各组。
+稳定专项 `selection` 4 项直接编译 `volume.cpp` 和 `block_device.cpp`，覆盖相邻主分区、重叠拒绝、两种选卷策略及跳过诊断，并调用真实 VM 映射助手。命令见 [专项说明](../tests/host/vfs/README.md)。旧来源/范围适配追加 `persistence` 4 项，VM 身份入口追加 `vm-config` 4 项，按 [模块指南](../tests/TESTING.md) 预览和读取精确摘要。
 
 独立 [isolation专项](volume-isolation.md)在真实私有VM验证整卷哈希、旧提交/冷恢复、错误选卷及资源寿命；固定范围数据和脚本probe不代表ext2格式验收。

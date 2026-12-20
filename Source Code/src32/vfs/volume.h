@@ -32,13 +32,21 @@ bool equal_uuid(const Uuid&, const Uuid&);
 enum class FilesystemKind : u32 { Unknown = 0, Ext2 = 1 };
 struct ProbeInfo { FilesystemKind kind = FilesystemKind::Unknown; bool has_uuid = false; Uuid uuid{}; u64 format_bytes = 0; };
 // inspect is called with a readonly view even when the final mount is writable.
-// NotFound means not this filesystem; other errors stop selection, never format.
+// NotFound means not this filesystem. Matching by UUID may skip a media error.
 struct Probe { void* context; Status (*inspect)(void*, const Volume&, ProbeInfo&); };
+constexpr u32 InventorySlots = 4;
 struct Inventory { void* context; Status (*get)(void*, u32 slot, Device&); u32 count; };
 Inventory ata_inventory();
 enum class SelectionMode : u32 { UniqueValidFilesystem = 1, MatchUuid = 2 };
 struct Policy { SelectionMode mode = SelectionMode::UniqueValidFilesystem; Uuid expected{}; bool allow_raw = false, readonly = true; };
-struct Selected { Volume view; ProbeInfo filesystem; u64 claim = 0; };
+struct Selected {
+  Volume view;
+  ProbeInfo filesystem;
+  u64 claim = 0;
+  // One bit and the first significant skip reason per inventory slot.
+  u32 skipped = 0;
+  Status skip_reason[InventorySlots]{};
+};
 // Policy is boot input, not geometry configuration. Caller owns Selected.claim
 // until unmount; failure leaves out unchanged and publishes no candidate claims.
 Status select(const Inventory&, const Probe&, const Policy&, Claims&, Selected& empty_out);
