@@ -11,20 +11,29 @@ struct BackendStat {
   u64 access_time, modify_time, change_time;
   u64 allocated_bytes; // Actual backend allocation, independent of logical size.
 };
-struct BackendEntry {
-  u64 object_key, next_cookie;
-  NodeKind kind;
-  u32 name_length;
-  char name[NameMax];
-};
-enum class DirectoryStep : u32 { Entry, Skip, End, Yield };
-constexpr u32 DirectoryScanLimit = 4096;
-struct DirectoryScanBudget {
-  u32 remaining = DirectoryScanLimit;
-  bool take(u32 units = 1) {
-    if (!units || units > remaining) { return false; }
-    remaining -= units; return true;
-  }
+struct DirectoryProgress;
+// The core owns the page and its continuation. Stop on the first false and
+// return Ok; on a backend failure, return the error at the uncompleted position.
+class DirectorySink {
+  enum class Stop { None, End, PageFull, ScanSpent, Corrupt };
+  u8* data_;
+  u64 cursor_;
+  u32 capacity_, used_ = 0, count_ = 0, remaining_scan_ = IoMax;
+  Stop stop_ = Stop::None;
+
+  DirectorySink(void* data, u32 capacity, u64 cursor)
+      : data_(static_cast<u8*>(data)), cursor_(cursor), capacity_(capacity) {}
+  bool stop(Stop reason) { stop_ = reason; return false; }
+  friend Status read_directory(const NodeRef&, u64, void*, u32, DirectoryProgress&);
+public:
+  DirectorySink(const DirectorySink&) = delete;
+  DirectorySink& operator=(const DirectorySink&) = delete;
+  // Charge the full block size before reading directory data.
+  bool scan(u32 bytes);
+  // Name bytes are borrowed only for the duration of emit().
+  bool emit(u64 object_key, u64 next_cookie, NodeKind, Name);
+  bool skip(u64 next_cookie);
+  void end();
 };
 // Errors and effects are independent. In particular an I/O error after a
 // visible mutation must not pretend the old RAM state was restored.
@@ -49,12 +58,10 @@ struct BackendOps {
   Status (*stat)(void*, u64 key, BackendStat&);
   // lookup returns a borrowed key; VFS acquires/shares the live node.
   Status (*lookup)(void*, u64 parent, Name, u64& key);
-  // Each examined record/hole/block consumes scan units. Entry/Skip must return
-  // a strictly forward next_cookie; Skip carries only that safe continuation.
-  // End is EOF. Yield is a spent scan budget with next_cookie == input cookie:
-  // the already encoded prefix is safe, but this unfinished step emits nothing.
-  // Mutation recovery is backend-local; unsafe recovery is Again.
-  Status (*iterate)(void*, u64 directory, u64 cookie, BackendEntry&, DirectoryStep&, DirectoryScanBudget&);
+  // Walk from cookie, reading a block once for all its records. Report entries
+  // and safely skipped ranges in cookie order, or call end() at EOF. Revalidate
+  // a potentially stale cookie in the backend and return Again if unsafe.
+  Status (*iterate)(void*, u64 directory, u64 cookie, DirectorySink&);
   IoResult (*read_at)(void*, u64 key, u64 offset, void*, u32 bytes);
 
   // Provisional backend shapes, not a wire ABI. All names have resolved parents.

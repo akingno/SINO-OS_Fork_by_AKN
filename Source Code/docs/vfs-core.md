@@ -128,7 +128,7 @@ UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单
 
 打开结果通过适配器预留对象/句柄的空存储，不建立平行对象池；reserve在后端lookup前完成，publish不分配、不访问用户内存且不能失败。新目录的挂载引用也在create前取得，成功后只转交所有权，不在可见创建/截断后为结果再分配或retain。取消把预留内容移交同一清理所有者。
 
-decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 直接把已准备数据和活目录节点交给统一 read_directory 记录构造器；BackendOps.iterate 缺失时返回 NotSupported，不伪装为空目录。目录中途错误可能写入部分记录，但不发布成功头/cookie。Publish/Commit 对已授权的有效 Stage 即使失败也输出其实际 published/durable 状态；不因此重复修改。其他错误不写成功结果头。
+decode/encode 回调只处理已复制/准备字节，不得调用 uaccess、分配或访问后端；codec 必须检查准确结构大小/版本，encode 容量由 decode 确认。DirectoryRead 把已准备数据和活目录节点交给统一的 `read_directory` 编码器。缺少 `BackendOps.iterate` 时返回 `NotSupported`。目录结果头只在成功时发布，包含中途出错前已经验证的安全前缀。Publish/Commit 对已授权的有效 Stage 即使失败也输出其实际 published/durable 状态；不因此重复修改。其他错误不写成功结果头。
 
 Stage 的 READ/WRITE 用于本次创建的私有数据，COMMIT 只从来源目录当前权利继承；创建时不持有 COMMIT 的 Stage 不能在以后提交。输出准备或重入不扩大这些权利。
 
@@ -138,9 +138,9 @@ Stage 的 READ/WRITE 用于本次创建的私有数据，COMMIT 只从来源目�
 
 后端枚举参考 [Linux ext2目录遍历和位置校正](https://codebrowser.dev/linux/linux/fs/ext2/dir.c.html)。修改版本可用于重新扫描当前块，不把任意目录修订变成用户必须重启的S_CHANGED。采用弱一致性：稳定目录不漏不重，修改期间允许新旧项重复/遗漏；记录仍须合法，续读仍须有进展。块内位置校正与格式检查由后端负责。
 
-BackendOps.iterate 接收共享扫描预算，返回 Entry/Skip/End/Yield。每个检查的记录、空槽或块边界均在后端消费预算；Entry/Skip 的 next_cookie 必须严格大于输入位置。此为内部前进规则，ext2 字节位置满足，用户仍不得计算/跨目录复用 cookie。Skip 表示已检查无项区域的安全续读点；Yield 只在预算已耗尽且本步保留输入 cookie 时停止扫描，返回之前已完成的安全前缀，避免大页在预算边界反复失败。预算耗尽可返回零记录但前进的 cookie，无法保证安全则 Again；回退/不前进、未收费的成功和非法记录为 Corrupt。一页最多 4096 个扫描单位，后端不能在一次回调中藏无界扫描。
+每页只调用一次 `BackendOps.iterate`。后端读目录块前调用 `DirectorySink::scan` 扣除整块字节数，每页最多读取 64 KiB 目录数据。后端按位置将同一块内的名字逐条交给 `emit`，通过 `skip` 记录已检查的空槽或填充区的安全续读点，到达目录末尾时调用 `end`。`emit` 和 `skip` 的下一位置必须严格前进。任一方法拒绝后，后端立即停止；编码器保留已经接受的记录和续读点。稳定续读可在下一页重新读取当时所在的块。
 
-统一 read_directory 编码器不分配、不额外取得节点/版本引用，完整记录装下才推进。首条装不下返回 Limit；部分已编码时下一条装不下则成功返回已完成前缀。后端/记录构造失败不发布成功头或 cookie，数据区不可依赖。请求执行器直接调用该编码器，删除可注入的第二种目录编码入口；decode_directory_request/encode_directory_result 只处理已复制/准备的 v2 头，旧 legacy 分派不接入。
+`read_directory` 无需分配或额外取得节点引用。完整记录装下才推进；出错、扫描额度用完或输出区填满时，已推进的安全前缀以 `done=0` 返回，续读从未完成处重试。跳过空槽可以返回零记录但前进的页。没有安全进展时，返回原错误、扫描额度不足的 `Again` 或首条装不下的 `Limit`。非法记录、未前进的提交和无终点的空成功返回 `Corrupt`。失败不发布结果头或 cookie。`decode_directory_request` 和 `encode_directory_result` 只处理已复制或准备的 v2 头。
 
 DirPageV2 的 size/version/reserved 是输入校验，buffer/capacity/cursor 是请求，used/count/done 是输出（忽略其输入旧值）；成功只更新输出和 cursor。SDK 的纯字节助手检查容量、对齐长度、名称/NUL/补零/类型、记录数和前进关系，支持未对齐缓冲，不把 object_key 当作持久观察 token。回调式 read_page 保留原请求，仅对 Again 自动重试至多两次；失败头保持原值，读取失败后的数据不保证回滚。
 

@@ -133,18 +133,16 @@ struct Harness {
   static void publish(void*, ReservedOpen& reservation) {
     auto& slot = *static_cast<Slot*>(reservation.token); assert(publish_open_file(*slot.payload)); slot.visible = true; reservation = {};
   }
-  static Status iterate(void* p, u64 directory, u64 cookie, BackendEntry& out, DirectoryStep& step, DirectoryScanBudget& budget) {
+  static Status iterate(void* p, u64 directory, u64 cookie, DirectorySink& sink) {
     auto& s = *static_cast<Script*>(p); ++s.iterations;
-    for (u32 i = (u32)cookie; i < s.entries.size(); ++i) {
-      if (!budget.take()) { out.next_cookie = cookie; step = DirectoryStep::Yield; return Status::Ok; }
+    for (u64 i = cookie; i < s.entries.size(); ++i) {
+      if (!sink.scan(1)) { return Status::Ok; }
       const auto& entry = s.entries[i];
-      if (!entry.used || entry.parent != directory) { continue; }
-      out = {}; out.object_key = entry.key; out.next_cookie = i + 1; out.kind = s.inode(entry.key).attrs.kind;
-      out.name_length = (u32)entry.name.size(); assert(out.name_length <= NameMax);
-      std::memcpy(out.name, entry.name.data(), out.name_length); step = DirectoryStep::Entry; return Status::Ok;
+      bool accepted = !entry.used || entry.parent != directory ? sink.skip(i + 1) :
+          sink.emit(entry.key, i + 1, s.inode(entry.key).attrs.kind, {entry.name.data(), (u32)entry.name.size()});
+      if (!accepted) { return Status::Ok; }
     }
-    if (!budget.take()) { out.next_cookie = cookie; step = DirectoryStep::Yield; return Status::Ok; }
-    step = DirectoryStep::End; return Status::Ok;
+    sink.end(); return Status::Ok;
   }
   void drain() {
     mm::MaintenanceStats stats{}; mm::MaintenanceBudget budget{};

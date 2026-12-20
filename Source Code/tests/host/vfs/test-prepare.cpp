@@ -294,10 +294,20 @@ static void output_contract() {
     assert(r.retry == RetryPoint::None && f.script.reads == 1 && !f.output_calls && std::memcmp(&f.memory[Fixture::Data], "orig", 4) == 0);
     assert(encoded(f).magic == 0xa5a5a5a5u); }
   for (auto scenario : {Scenario::Directory, Scenario::DirectoryInOut}) {
-    Fixture f; configure(f, scenario); f.script.error_directory = true; auto r = f.run(); EXPECT(r.status, Status::Io);
-    assert(r.retry == RetryPoint::None && !f.output_calls && f.memory[Fixture::Data] != (u8)'D');
-    if (scenario == Scenario::DirectoryInOut) { RequestSpec after{}; std::memcpy(&after, &f.memory[Fixture::Header], sizeof(after)); assert(after.cursor == f.spec.cursor); }
-    else { assert(encoded(f).magic == 0xa5a5a5a5u); }
+    Fixture f; configure(f, scenario); f.script.directory_io_at = 2;
+    auto r = f.run(); OK(r.status);
+    assert(r.retry == RetryPoint::None && f.output_calls == 1 && !r.directory.done && r.directory.count == 1);
+    assert(r.directory.cursor == 2 && f.memory[Fixture::Data] != (u8)'D');
+    assert(encoded(f, f.spec.output.address).cursor == r.directory.cursor);
+    f.spec.cursor = r.directory.cursor;
+    const auto saved = encoded(f);
+    r = f.run(); EXPECT(r.status, Status::Io);
+    assert(r.retry == RetryPoint::None && !f.output_calls);
+    if (scenario == Scenario::DirectoryInOut) {
+      assert(std::memcmp(&f.spec, &f.memory[Fixture::Header], sizeof(f.spec)) == 0);
+    } else {
+      const auto after = encoded(f); assert(std::memcmp(&saved, &after, sizeof(saved)) == 0);
+    }
   }
   { Fixture f; configure(f, Scenario::Publish); f.script.error_publish = true; auto r = f.run(); EXPECT(r.status, Status::Io);
     auto out = encoded(f); assert(r.retry == RetryPoint::None && f.script.publications == 1 && out.published && !out.durable);

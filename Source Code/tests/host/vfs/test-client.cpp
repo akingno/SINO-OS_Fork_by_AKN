@@ -80,7 +80,7 @@ static void completion() {
   client::Completion result{};
   STATUS(session.complete(h.client, ".", "com", result), S_OK);
   assert(result.matches == 141 && result.stored == 128 && result.more && std::string(result.common) == "common-");
-  assert(h.script().iterations > 141 && h.script().stats == stats && h.script().loads == loads);
+  assert(h.script().iterations > 1 && h.script().iterations < 141 && h.script().stats == stats && h.script().loads == loads);
   const client::Candidate* buffer = session.candidate(0); assert(buffer && !session.candidate(128));
   for (u32 tab = 0; tab < 4; ++tab) {
     STATUS(session.complete(h.client, ".", "com", result), S_OK);

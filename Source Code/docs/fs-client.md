@@ -20,7 +20,7 @@
 
 `scan(client, path, visit, rights)` 复用 `directory_v2::Iterator`，整批校验通过后才将 `EntryView` 交给回调。视图和目录句柄只在当前回调内有效，不能保存视图指针。默认只申请 FS_ENUM，不逐项 stat/load；详细列表明确申请 FS_READ|FS_LOOKUP|FS_ENUM，并用 `stat_child` 对需要的项另开 FILE/stat/close。stat_child 失败不污染输出；任何显示转义都不改变 EntryView 中的原始名称。一次扫描的回调前缀可能已输出，最终状态仍必须向用户报告。
 
-Policy 的默认/允许上限如下，扫描预算包括不匹配项。目录页内部还受内核每页 4096 扫描单位及 SDK 最多两次 Again 自动重试约束。
+Policy 的默认/允许上限如下，扫描预算包括不匹配项。内核每页最多读取 64 KiB 目录数据，SDK 对 `Again` 最多自动重试两次。
 
 | 资源 | 默认 | 可配置范围 | 超限行为 |
 | --- | ---: | --- | --- |

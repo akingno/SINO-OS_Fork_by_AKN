@@ -33,7 +33,8 @@ struct Script {
   std::vector<Inode> nodes{{{NodeKind::Directory, 0, 0, 0, 0755, 1}, 1, 0, ""}};
   std::vector<Entry> entries;
   u32 calls = 0, reads = 0, writes = 0, creates = 0, truncates = 0, removes = 0, renames = 0, stages = 0, publications = 0, commits = 0;
-  bool allowed = true, error_read = false, error_directory = false, error_publish = false;
+  bool allowed = true, error_read = false, error_publish = false;
+  u64 directory_io_at = ~0ull;
   bool guard_effect = false;
   Status write_error = Status::Ok, stage_error = Status::Ok, commit_error = Status::Ok;
   void touch() { assert(allowed); ++calls; }
@@ -112,17 +113,17 @@ struct Script {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.commits;
     return {s.commit_error, s.commit_error == Status::Ok ? 0x100000000ull + s.commits : 0};
   }
-  static Status iterate(void* p, u64 parent, u64 cursor, BackendEntry& out, DirectoryStep& step, DirectoryScanBudget& budget) {
+  static Status iterate(void* p, u64 parent, u64 cursor, DirectorySink& sink) {
     auto& s = *static_cast<Script*>(p); s.touch();
-    if (s.error_directory && cursor) { return Status::Io; }
-    for (u32 i = (u32)cursor; i < s.entries.size(); ++i) {
-      if (!budget.take()) { return Status::Again; }
-      const auto& e = s.entries[i]; if (e.parent != parent) { continue; }
-      out = {}; out.object_key = e.key; out.next_cookie = i + 1; out.kind = s.node(e.key).stat.kind;
-      out.name_length = (u32)e.name.size(); std::memcpy(out.name, e.name.data(), out.name_length); step = DirectoryStep::Entry; return Status::Ok;
+    for (u64 i = cursor; i < s.entries.size(); ++i) {
+      if (!sink.scan(1)) { return Status::Ok; }
+      if (i >= s.directory_io_at) { return Status::Io; }
+      const auto& e = s.entries[i];
+      bool accepted = e.parent != parent ? sink.skip(i + 1) :
+          sink.emit(e.key, i + 1, s.node(e.key).stat.kind, {e.name.data(), (u32)e.name.size()});
+      if (!accepted) { return Status::Ok; }
     }
-    if (!budget.take()) { return Status::Again; }
-    step = DirectoryStep::End; return Status::Ok;
+    sink.end(); return Status::Ok;
   }
 };
 static BackendOps operations() {

@@ -6,14 +6,41 @@ namespace {
 void copy(void* destination, const void* source, u32 bytes) {
   for (u32 i = 0; i < bytes; ++i) { static_cast<u8*>(destination)[i] = static_cast<const u8*>(source)[i]; }
 }
-Status entry_status(const BackendEntry& entry) {
-  if (!entry.object_key || !entry.name_length || entry.name_length > NameMax ||
-      (u32)entry.kind > (u32)NodeKind::Other) { return Status::Corrupt; }
-  for (u32 i = 0; i < entry.name_length; ++i) {
-    if (!entry.name[i] || entry.name[i] == '/') { return Status::Corrupt; }
+bool valid_entry(u64 key, NodeKind kind, Name name) {
+  if (!key || !name.bytes || !name.length || name.length > NameMax ||
+      (u32)kind > (u32)NodeKind::Other) { return false; }
+  for (u32 i = 0; i < name.length; ++i) {
+    if (!name.bytes[i] || name.bytes[i] == '/') { return false; }
   }
-  return Status::Ok;
+  return true;
 }
+}
+bool DirectorySink::scan(u32 bytes) {
+  if (stop_ != Stop::None) { return false; }
+  if (!bytes) { return stop(Stop::Corrupt); }
+  if (bytes > remaining_scan_) { return stop(Stop::ScanSpent); }
+  remaining_scan_ -= bytes; return true;
+}
+bool DirectorySink::emit(u64 key, u64 next, NodeKind kind, Name name) {
+  if (stop_ != Stop::None) { return false; }
+  if (next <= cursor_ || !valid_entry(key, kind, name)) { return stop(Stop::Corrupt); }
+  u32 bytes = (sizeof(DirEntryV2) + name.length + 1 + 7) & ~7u;
+  if (bytes > capacity_ - used_) { return stop(Stop::PageFull); }
+  auto* record = data_ + used_;
+  for (u32 i = 0; i < bytes; ++i) { record[i] = 0; }
+  DirEntryV2 header{key, next, bytes, (u16)name.length, (u8)kind, 0};
+  copy(record, &header, sizeof(header));
+  copy(record + sizeof(header), name.bytes, name.length);
+  used_ += bytes; ++count_; cursor_ = next;
+  return true;
+}
+bool DirectorySink::skip(u64 next) {
+  if (stop_ != Stop::None) { return false; }
+  if (next <= cursor_) { return stop(Stop::Corrupt); }
+  cursor_ = next; return true;
+}
+void DirectorySink::end() {
+  if (stop_ == Stop::None) { stop_ = Stop::End; }
 }
 Status decode_directory_request(const RequestInput& input, const void* bytes, RequestSpec& out) {
   if (input.kind != RequestKind::DirectoryRead || input.header.bytes != sizeof(DirPageV2) || !bytes) { return Status::Invalid; }
@@ -42,37 +69,18 @@ Status read_directory(const NodeRef& ref, u64 cursor, void* data, u32 capacity, 
   if (node->kind != NodeKind::Directory) { return Status::NotDirectory; }
   Status status = operation_status(ref, Operation::Iterate);
   if (status != Status::Ok) { return status; }
-  DirectoryProgress progress; progress.cursor = cursor;
-  DirectoryScanBudget scan;
-  while (scan.remaining) {
-    BackendEntry entry{}; DirectoryStep step = static_cast<DirectoryStep>(~0u);
-    u32 before = scan.remaining;
-    status = node->mount->ops->iterate(node->mount->context, node->key, progress.cursor, entry, step, scan);
-    if (status != Status::Ok) { return status; }
-    if (scan.remaining >= before) { return Status::Corrupt; }
-    if (step == DirectoryStep::Yield) {
-      if (scan.remaining || entry.next_cookie != progress.cursor) { return Status::Corrupt; }
-      if (progress.cursor == cursor) { return Status::Again; }
-      out = progress; return Status::Ok;
-    }
-    if (step == DirectoryStep::End) { progress.done = true; out = progress; return Status::Ok; }
-    if ((step != DirectoryStep::Entry && step != DirectoryStep::Skip) || entry.next_cookie <= progress.cursor) { return Status::Corrupt; }
-    if (step == DirectoryStep::Skip) { progress.cursor = entry.next_cookie; continue; }
-    status = entry_status(entry);
-    if (status != Status::Ok) { return status; }
-    u32 bytes = (sizeof(DirEntryV2) + entry.name_length + 1 + 7) & ~7u;
-    if (bytes > capacity - progress.used) {
-      if (!progress.count) { return Status::Limit; }
-      out = progress; return Status::Ok;
-    }
-    auto* destination = static_cast<u8*>(data) + progress.used;
-    for (u32 i = 0; i < bytes; ++i) { destination[i] = 0; }
-    DirEntryV2 header{entry.object_key, entry.next_cookie, bytes, (u16)entry.name_length, (u8)entry.kind, 0};
-    copy(destination, &header, sizeof(header));
-    copy(destination + sizeof(header), entry.name, entry.name_length);
-    progress.used += bytes; ++progress.count; progress.cursor = entry.next_cookie;
+  using Stop = DirectorySink::Stop;
+  DirectorySink sink(data, capacity, cursor);
+  status = node->mount->ops->iterate(node->mount->context, node->key, cursor, sink);
+  if (sink.stop_ == Stop::Corrupt || (status == Status::Ok && sink.stop_ == Stop::None)) {
+    status = Status::Corrupt;
   }
-  if (progress.cursor == cursor) { return Status::Again; }
-  out = progress; return Status::Ok;
+  const bool done = status == Status::Ok && sink.stop_ == Stop::End;
+  if (!done && sink.cursor_ == cursor) {
+    if (status != Status::Ok) { return status; }
+    return sink.stop_ == Stop::PageFull ? Status::Limit : Status::Again;
+  }
+  // The next page retries at the first unfinished position, even after an error.
+  out = {sink.cursor_, sink.used_, sink.count_, done}; return Status::Ok;
 }
 }

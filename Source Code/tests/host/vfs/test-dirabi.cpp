@@ -23,12 +23,13 @@ static void expect(int actual, int wanted, int line) {
 #define EXPECT(expr, status) expect((int)(expr), (int)(status), __LINE__)
 #define OK(expr) EXPECT((expr), 0)
 struct Script {
+  static constexpr u32 BlockBytes = 4096;
   struct Record { u64 start, end, key; std::string name; NodeKind kind; bool live; };
   std::vector<Record> records;
-  u32 loads = 0, stats = 0, pins = 0, calls = 0;
+  u32 loads = 0, stats = 0, pins = 0, calls = 0, block_reads = 0;
   u32 again = 0;
   u64 io_at = ~0ull, holes_end = 0;
-  enum class Broken { None, Backward, Name, Kind, Uncharged, Step, Yield } broken = Broken::None;
+  enum class Broken { None, Backward, Name, Kind, ZeroScan, Unfinished, IgnoreStop } broken = Broken::None;
   void add(const std::string& name, NodeKind kind = NodeKind::Unknown, u64 span = 32) {
     u64 start = records.empty() ? 0 : records.back().end;
     records.push_back({start, start + span, 0x100000001ull + records.size(), name, kind, true});
@@ -42,38 +43,51 @@ struct Script {
     auto& s = *static_cast<Script*>(p); ++s.loads; ++s.pins; return stat(p, key, out);
   }
   static void forget(void* p, u64 key) { auto& s = *static_cast<Script*>(p); assert(key == 1 && s.pins); --s.pins; }
-  static Status iterate(void* p, u64 key, u64 cookie, BackendEntry& out, DirectoryStep& step, DirectoryScanBudget& budget) {
+  static Status iterate(void* p, u64 key, u64 cookie, DirectorySink& sink) {
     auto& s = *static_cast<Script*>(p); assert(key == 1); ++s.calls;
     if (s.again) { --s.again; return Status::Again; }
-    if (cookie >= s.io_at) { return Status::Io; }
-    if (s.broken == Broken::Uncharged) { step = DirectoryStep::End; return Status::Ok; }
-    auto yield = [&]() { out.next_cookie = cookie; step = DirectoryStep::Yield; return Status::Ok; };
-    if (!budget.take()) { return yield(); }
+    if (s.broken == Broken::Unfinished) { return Status::Ok; }
+    if (s.broken == Broken::ZeroScan) { assert(!sink.scan(0)); return Status::Ok; }
     if (s.holes_end) {
-      step = cookie < s.holes_end ? DirectoryStep::Skip : DirectoryStep::End;
-      out.next_cookie = cookie + 1; return Status::Ok;
+      while (cookie < s.holes_end) {
+        if (!sink.scan(BlockBytes)) { return Status::Ok; }
+        ++s.block_reads;
+        cookie += BlockBytes;
+        if (!sink.skip(cookie)) { return Status::Ok; }
+      }
+      sink.end(); return Status::Ok;
     }
-    // Bounded, charged search. After a record merge, a cookie inside that record
-    // skips to its end. This simulates ext2's recovery boundary, not disk parsing.
+    // Locate the containing record, then simulate reading each occupied block once.
     u32 low = 0, high = (u32)s.records.size();
     while (low < high) {
-      if (!budget.take()) { return yield(); }
       u32 middle = low + (high - low) / 2;
       if (s.records[middle].end <= cookie) { low = middle + 1; } else { high = middle; }
     }
-    if (low == s.records.size()) { step = DirectoryStep::End; return Status::Ok; }
-    const auto& r = s.records[low];
-    if (cookie < r.start) { step = DirectoryStep::Skip; out.next_cookie = r.start; return Status::Ok; }
-    if (!r.live || cookie != r.start) { step = DirectoryStep::Skip; out.next_cookie = r.end; return Status::Ok; }
-    out = {}; out.object_key = r.key; out.next_cookie = r.end; out.kind = r.kind;
-    out.name_length = (u32)r.name.size(); assert(out.name_length <= NameMax);
-    std::memcpy(out.name, r.name.data(), out.name_length); step = DirectoryStep::Entry;
-    if (s.broken == Broken::Backward) { out.next_cookie = cookie; }
-    if (s.broken == Broken::Name) { out.name[0] = '/'; }
-    if (s.broken == Broken::Kind) { out.kind = static_cast<NodeKind>(99); }
-    if (s.broken == Broken::Step) { step = static_cast<DirectoryStep>(99); }
-    if (s.broken == Broken::Yield) { step = DirectoryStep::Yield; out.next_cookie = cookie; }
-    return Status::Ok;
+    u64 loaded_block = ~0ull;
+    for (u32 i = low; i < s.records.size(); ++i) {
+      const auto& r = s.records[i];
+      u64 block = r.start / BlockBytes;
+      if (block != loaded_block) {
+        if (!sink.scan(BlockBytes)) { return Status::Ok; }
+        ++s.block_reads;
+        if (cookie >= s.io_at) { return Status::Io; }
+        loaded_block = block;
+      }
+      // After a merge, a stale cookie inside that record skips to its end.
+      u64 next = s.broken == Broken::Backward ? cookie : r.end;
+      Name name = s.broken == Broken::Name ? Name{"/", 1} : Name{r.name.data(), (u32)r.name.size()};
+      auto kind = s.broken == Broken::Kind ? static_cast<NodeKind>(99) : r.kind;
+      bool accepted = !r.live || cookie > r.start ? sink.skip(next) : sink.emit(r.key, next, kind, name);
+      if (!accepted) {
+        if (s.broken == Broken::IgnoreStop) {
+          assert(!sink.scan(BlockBytes) && !sink.skip(r.end) && !sink.emit(r.key, r.end, kind, name));
+          sink.end();
+        }
+        return Status::Ok;
+      }
+      cookie = r.end;
+    }
+    sink.end(); return Status::Ok;
   }
 };
 struct Fixture {
@@ -179,18 +193,24 @@ static void paging() {
     auto exact = f.page(bytes); OK(f.call(exact)); assert(exact.done && exact.used == bytes && exact.count == 1);
     assert(f.names(exact) == std::vector<std::string>{name});
   }
-  { Fixture f; f.script.add("a"); f.script.add("b"); auto page = f.page(63); OK(f.call(page));
+  { Fixture f; f.script.add("a"); f.script.add("b"); f.script.broken = Script::Broken::IgnoreStop;
+    auto page = f.page(63); OK(f.call(page));
     assert(!page.done && page.count == 1 && page.cursor == 32); assert(f.names(page) == std::vector<std::string>{"a"});
+    assert(f.memory[Fixture::Data + 32] == 0xa5 && f.memory[Fixture::Data + 63] == 0xa5);
     u64 previous = page.cursor; OK(f.call(page)); assert(page.done && page.count == 1 && f.names(page, previous) == std::vector<std::string>{"b"}); }
-  for (u32 capacity : {96u, IoMax}) {
+  for (u32 capacity : {96u, 4096u, IoMax}) {
     Fixture f; for (u32 i = 0; i < 1000; ++i) { f.script.add("file" + std::to_string(i)); }
     auto page = f.page(capacity); std::set<std::string> seen; u32 batches = 0, stats = f.script.stats, loads = f.script.loads;
     do {
       assert(batches++ < 1001); u64 previous = page.cursor;
+      u32 reads = f.script.block_reads;
       OK(sdk::read_page([&](DirPageV2& p) { return f.call(p); }, page, &f.memory[Fixture::Data], capacity));
+      assert(f.script.calls == batches && (f.script.block_reads - reads) * Script::BlockBytes <= IoMax);
       for (const auto& name : f.names(page, previous)) { assert(seen.insert(name).second); }
     } while (!page.done);
-    assert(seen.size() == 1000 && batches > 1 && f.script.stats == stats && f.script.loads == loads && allocations == 2);
+    if (capacity == IoMax) { assert(batches == 1 && f.script.block_reads == 8); }
+    else { assert(batches > 1); }
+    assert(seen.size() == 1000 && f.script.stats == stats && f.script.loads == loads && allocations == 2);
   }
   { Fixture f; f.script.add("wide", NodeKind::Unknown, 0x100000020ull); auto page = f.page(32); OK(f.call(page));
     assert(page.done && page.cursor == 0x100000020ull); sdk::EntryView value{};
@@ -203,19 +223,41 @@ static void mutations() {
     f.script.records[0].end = 64; f.script.records.erase(f.script.records.begin() + 1); f.script.add("new");
     u64 previous = page.cursor; OK(f.call(page)); assert(f.names(page, previous) == std::vector<std::string>{"c"});
     previous = page.cursor; OK(f.call(page)); assert(page.done && f.names(page, previous) == std::vector<std::string>{"new"}); }
-  { Fixture f; f.script.holes_end = 9000; auto page = f.page(32); u32 batches = 0;
-    do { u64 previous = page.cursor; OK(f.call(page)); assert(page.done || page.cursor > previous); assert(!page.count && !page.used); ++batches; } while (!page.done);
-    assert(batches == 3 && f.script.calls == 9001); }
+  { Fixture f; f.script.holes_end = 2 * IoMax + Script::BlockBytes; auto page = f.page(32);
+    for (u64 cursor : {u64(IoMax), u64(2 * IoMax), f.script.holes_end}) {
+      u32 reads = f.script.block_reads; OK(f.call(page));
+      assert(page.cursor == cursor && !page.count && !page.used && (bool)page.done == (cursor == f.script.holes_end));
+      assert((f.script.block_reads - reads) * Script::BlockBytes <= IoMax);
+      assert(f.names(page).empty());
+    }
+    assert(f.script.calls == 3 && f.script.block_reads == f.script.holes_end / Script::BlockBytes); }
+  { Fixture f;
+    f.ops.iterate = [](void*, u64, u64, DirectorySink& sink) {
+      assert(sink.scan(IoMax) && !sink.scan(1) && !sink.skip(1));
+      return Status::Ok;
+    };
+    auto page = f.page(32); auto before = page;
+    EXPECT(f.call(page), S_AGAIN); assert(f.untouched(before) && !f.encoded); }
   { Fixture f; f.script.add("a"); auto page = f.page(32); f.script.again = 2; u32 calls = f.script.calls;
     OK(sdk::read_page([&](DirPageV2& p) { return f.call(p); }, page, &f.memory[Fixture::Data], 32));
-    assert(page.done && f.script.calls >= calls + 3);
+    assert(page.done && f.script.calls == calls + 3);
     auto request = f.page(32); auto before = request; f.script.again = 5; calls = f.script.calls;
     EXPECT(sdk::read_page([&](DirPageV2& p) { return f.call(p); }, request, &f.memory[Fixture::Data], 32), S_AGAIN);
     assert(f.script.calls == calls + 3 && std::memcmp(&request, &before, sizeof(request)) == 0 && f.untouched(before)); }
-  { Fixture f; f.script.add("a"); f.script.add("b"); f.script.io_at = 32; auto page = f.page(128); auto before = page;
-    EXPECT(f.call(page), S_IO); assert(f.untouched(before) && !f.encoded && f.memory[Fixture::Data] != 0xa5 && f.last.retry == RetryPoint::None); }
+  { Fixture f;
+    for (const char* name : {"a", "b", "c", "d", "e", "f"}) { f.script.add(name, NodeKind::Regular, Script::BlockBytes); }
+    f.script.io_at = 4 * Script::BlockBytes;
+    auto page = f.page(512); OK(f.call(page));
+    assert(!page.done && page.count == 4 && page.cursor == f.script.io_at);
+    assert(f.names(page) == (std::vector<std::string>{"a", "b", "c", "d"}));
+    auto before = page; EXPECT(f.call(page), S_IO);
+    assert(f.untouched(before) && !f.encoded && f.last.retry == RetryPoint::None);
+    f.script.io_at = ~0ull; OK(f.call(page)); assert(page.done && f.names(page, before.cursor) == (std::vector<std::string>{"e", "f"})); }
+  { Fixture f; f.script.add("a"); f.script.add("/bad"); auto page = f.page(128); OK(f.call(page));
+    assert(!page.done && page.cursor == 32 && f.names(page) == std::vector<std::string>{"a"});
+    auto before = page; EXPECT(f.call(page), S_CORRUPT); assert(f.untouched(before) && !f.encoded); }
   for (auto broken : {Script::Broken::Backward, Script::Broken::Name, Script::Broken::Kind,
-       Script::Broken::Uncharged, Script::Broken::Step, Script::Broken::Yield}) {
+       Script::Broken::ZeroScan, Script::Broken::Unfinished}) {
     Fixture f; f.script.add("a"); f.script.broken = broken; auto page = f.page(32); auto before = page;
     EXPECT(f.call(page), S_CORRUPT); assert(f.untouched(before) && !f.encoded && f.script.calls == 1);
   }
