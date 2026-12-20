@@ -102,7 +102,38 @@ static void ranges() {
   h.script().write_error = Status::NoSpace; STATUS(h.client.write(file, 0, "x", 1), S_NOSPC);
   h.script().write_error = Status::Ok;
   h.script().short_read = 2; assert(h.client.read(file, offset, buffer, 5) == 2);
-  h.script().read_error = Status::Io; STATUS(h.client.read(file, offset, buffer, 1), S_IO); assert(h.last.retry == RetryPoint::None);
+
+  std::memset(buffer, '#', sizeof(buffer)); h.script().read_error = Status::Io;
+  u32 reads = h.script().reads;
+  int received = h.client.read(file, offset, buffer, 5); assert(received == 2);
+  assert(h.last.status == Status::Io && h.last.retry == RetryPoint::None && h.script().reads == reads + 1);
+  assert(std::memcmp(buffer, "CR#", 3) == 0);
+  h.script().short_read = 0;
+  STATUS(h.client.read(file, offset + received, buffer + received, 5 - received), S_IO);
+  h.script().short_read = 2; h.script().overread = true;
+  STATUS(h.client.read(file, offset + received, buffer + received, 5 - received), S_CORRUPT);
+  h.script().short_read = ~0u; h.script().overread = false; h.script().read_error = Status::Ok;
+  assert(h.client.read(file, offset + received, buffer + received, 5 - received) == 3);
+  assert(std::memcmp(buffer, text, 5) == 0);
+}
+static void partial_append() {
+  Harness h; h.script().add(1, "log", NodeKind::Regular, "before:");
+  int file = h.open("log"); auto before = h.metadata(file);
+  const char text[] = "HELLO";
+  h.script().short_write = 3; h.script().write_error = Status::NoSpace;
+  u32 writes = h.script().writes;
+  int written = h.client.append(file, text, sizeof(text) - 1); assert(written == 3);
+  assert(h.last.status == Status::NoSpace && h.last.retry == RetryPoint::None && h.script().writes == writes + 1);
+  auto partial = h.metadata(file); assert(partial.length == before.length + 3 && partial.change > before.change);
+
+  const u32 remaining = sizeof(text) - 1 - written;
+  h.script().short_write = 0;
+  STATUS(h.client.append(file, text + written, remaining), S_NOSPC);
+  auto blocked = h.metadata(file); assert(blocked.length == partial.length && blocked.change == partial.change);
+  h.script().short_write = ~0u; h.script().write_error = Status::Ok;
+  assert(h.client.append(file, text + written, remaining) == (int)remaining && h.script().last_offset == partial.length);
+  char buffer[16]{};
+  assert(h.client.read(file, 0, buffer, sizeof(buffer)) == 12 && std::strcmp(buffer, "before:HELLO") == 0);
 }
 static void identity() {
   if (registry.mounts.last < 0x100000000ull) { registry.mounts.last = 0x100000000ull; }
@@ -154,7 +185,7 @@ static void stage_token() {
 int main() {
   versions(); assert(!allocations); std::puts("PASS vfs.sdk.versions");
   names(); assert(!allocations); std::puts("PASS vfs.sdk.names");
-  ranges(); assert(!allocations); std::puts("PASS vfs.sdk.ranges");
+  ranges(); partial_append(); assert(!allocations); std::puts("PASS vfs.sdk.ranges");
   identity(); assert(!allocations); std::puts("PASS vfs.sdk.identity");
   stage_token(); assert(!allocations); std::puts("PASS vfs.sdk.stage-token");
 }

@@ -158,7 +158,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - 独立块设备卷视图按u64检查整个设备/卷/字节范围后才收窄为LBA28；首版512字节逻辑扇区、最大128 GiB可寻址容量，单次65536字节；读可不对齐，非对齐写入拒绝。只读不进入写/flush，部分错误保留已确认字节数，不自动重试或刷新。仍为同步单扇区PIO，最多129次读或128次写；等待循环上界见 docs/block-device.md。
 - vfs/volume从运行时设备/MBR主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持。唯一候选模式遇到布局损坏、读失败或已识别格式探测错误即报告；MatchUuid继续寻找目标并保留跳过诊断，多个匹配或重复设备身份拒绝。区间归属拒绝混合用途或可写重叠。旧storage已用有界视图，过渡只准入IDE0并先拒绝ext标记/非旧布局；新卷从不自动初始化。开发/发行默认16MiB旧盘IDE0、ISO IDE2；共享VM仅显式isolated配置接受其他大小的IDE1/3私有副本，并核对/记录映射。ProbeInfo不隐含格式身份，详见docs/volume-selection.md。
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节。每页一次 `BackendOps.iterate`，由 `DirectorySink` 限制最多读取 64 KiB 目录数据；提交记录或跳过空槽的内部位置严格前进。页满、扫描额度不足或出错时先返回已验证的安全前缀。枚举无需逐项 stat/load，SDK 对 Again 最多自动重试两次。正式legacy调用者使用v1，独立核心只执行v2。
-- 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。allocated_bytes 来自后端，commit 成功必须给出非零后端序号；重复/Changed 保留历史确认。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit 的整个头先准备为可读写，错误报告遵守 v2 契约。
+- 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。读写先返回已确认字节数，零进展时才返回原错误；按返回值续传，追加仍使用 offset=0。allocated_bytes 来自后端，commit 成功必须给出非零后端序号；重复/Changed 保留历史确认。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit 的整个头先准备为可读写，错误报告遵守 v2 契约。
 - 用户文件助手采用根句柄+路径式 cwd；只拼接原始输入，成功 open 后才更新 cwd。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。普通Shell使用现行行/argv容量；助手契约见docs/fs-client.md。
 - 64 进程，每进程 4 线程，24 句柄
 - 每进程内核入口栈 32 KiB 可用 + 4 KiB 未映射保护页，当前分配 9 个连续页；KernelStack 统一管理生命周期。大小/回收变更选 process 8 项 + images 7 项 + 普通启动 1 项；布局与保护失败回滚由启动自检覆盖。

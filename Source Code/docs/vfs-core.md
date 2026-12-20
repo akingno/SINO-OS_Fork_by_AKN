@@ -24,7 +24,7 @@
 
 这些值均不承诺跨重启有效；FileIdentity 也不承诺 inode 已释放且复用后永久唯一。`stat` 从后端取得 u64 大小、UID/GID/mode/链接数和时间，再填充内核身份与版本；失败不写输出。UID/GID/mode 是数据，不用于账户权限检查。
 
-`prepare_change` 在后端副作用前预留 token 并保活节点；同一节点不能同时持有两个修改票据。`finish_change(ticket, changed)` 不再分配或申请版本号；没有可见效果时保持原版本，有真实效果时发布预留版本。短写后再发生 I/O 错误仍须按实际修改推进版本，并单独返回 I/O 错误，不能假装回滚。取消、失败与退出也必须结束票据并释放保活引用。序列和引用计数耗尽返回 `Limit`，不允许回绕；测试用同一计数器实现缩小上界，不在正式路径提供重置或注入开关。
+`prepare_change` 在后端副作用前预留 token 并保活节点；同一节点不能同时持有两个修改票据。`finish_change(ticket, changed)` 不再分配或申请版本号；没有可见效果时保持原版本，有真实效果时发布预留版本。短写后发生 I/O 错误时，核心按实际修改推进版本，并在 `IoResult` 中同时保留错误和已写字节数。取消、失败与退出也必须结束票据并释放保活引用。序列和引用计数耗尽返回 `Limit`，不允许回绕；测试用同一计数器实现缩小上界，不在正式路径提供重置或注入开关。
 
 ## 观察到 stage 的转移
 
@@ -94,7 +94,7 @@ configure_system_source在可信初始化中解析控制台程序并保活节点
 
 定位 I/O 采用 u64 文件位置和有界 u32 单次传输，64 KiB 仅限制一次调用。请求超过 IoMax 返回 Limit，非零传输的空指针返回 Invalid，offset+bytes 的 u64 溢出返回 FileTooLarge，均在后端 stat/读写前拒绝；有效零长度允许空缓冲，不查询大小或传输数据。内核数据区的有效性与容量由上层准备阶段保证。
 
-读先检查范围，再按实际大小裁剪 EOF；成功、短读、洞内容与设备错误分开。EOF 返回 Ok/0，不调用 read_at；洞由后端提供零内容，错误不会转成零填充成功。后端不得报告超过请求/EOF 裁剪后上限的字节数，超量返回 Corrupt/0。读取失败后的数据区不可依赖。append 在当前串行操作内读取 EOF 后执行一次有界定位写，不建立隐式共享游标；truncate 接受 u64 长度，不受单次 I/O 大小限制，格式上限由后端返回 FileTooLarge。
+读先检查范围，再按实际大小裁剪 EOF；成功、短读、洞内容与设备错误分开。EOF 返回 Ok/0，不调用 read_at；洞由后端提供零内容，错误不会转成零填充成功。后端报告的字节数必须对应已完成的连续前缀，超出请求或 EOF 裁剪后的上限时返回 Corrupt/0。错误时只保证报告字节数内的数据有效。append 在当前串行操作内读取 EOF 后执行一次有界定位写，不建立隐式共享游标；truncate 接受 u64 长度，不受单次 I/O 大小限制，格式上限由后端返回 FileTooLarge。
 
 参考 [Linux VFS 的独立 inode/file 和 rename 语义](https://docs.kernel.org/filesystems/vfs.html)，替换发布改变目录项关联，已打开节点和其他硬链接继续保留旧 inode。发布可见性与持久化确认分开；不把原子命名空间替换解读为同步磁盘失败时可以回滚。后端 `MutationResult` 报告 status/changed，`WriteResult` 另有实际 bytes；包括零传输字节但已有属性效果的错误，也通过 changed 推进版本。成功传输字节与 changed 矛盾或超量报告返回 Corrupt，并保守失效旧观察。成功的结构修改必须报告 changed=true，不能用空成功冒充实现。
 
@@ -151,6 +151,8 @@ api.h与SDK共用目录v2声明，并通过sizeof/offsetof及i386编译检查布
 参考 [Linux 定位读写及 O_APPEND](https://man7.org/linux/man-pages/man2/open.2.html)、[stat 的逻辑长度/分配量区分](https://man7.org/linux/man-pages/man2/stat.2.html) 和 [fsync 的持久化边界](https://man7.org/linux/man-pages/man2/fsync.2.html)。保留显式 u64 位置、共享 inode 身份、追加时在同一修改边界选择 EOF；不采用隐式 file position 或 Linux 的全套 errno/libc。SINO 继续直接返回 S_* 负值，ReadOnly/NoSpace/Corrupt/FileTooLarge 不折叠成 Denied/Io，不设置全局 errno。发布可见性与持久化确认仍独立，关闭不隐式 commit。
 
 api.h 固定 FileIoV2=32、FileStatV2=56、StageSpecV2=32、CommitInfoV2=56，均 size/version=实际大小/2；全部偏移有静态断言。用户地址/句柄/单次容量是 u32；位置、长度、allocated_bytes、mount_id/object_key、change、commit_sequence 是 u64。追加只允许 WriteAt 且 offset=0，普通文件和未发布 Stage 均适用。名称 255、路径缓冲 4096（含 NUL），整个路径先校验分量长度再解析，不裁剪也不消除 a/../b，非法请求不将截断名称交给后端。
+
+FileReadAtV2 和 FileWriteAtV2（含 APPEND）优先返回已确认的正字节数，即使随后遇到错误。本次完成零字节时返回原错误或成功值 0。定位读写按返回值推进文件偏移和缓冲区，追加仍以 offset=0 提交未写的后缀。SDK 将结果交给调用者，由调用者发起续传。后续调用如果仍无法传输，就返回当次错误。
 
 BackendStat报告实际allocated_bytes，允许稀疏文件分配量小于长度，不能从length猜测；只读取自挂载属性。BackendOps.commit返回状态及非零u64确认序号，成功零序号为Corrupt。序号在挂载生命周期内由后端实际确认后推进，不增加磁盘格式；不能用VFS change或临时计数冒充成功。Stage保存历史确认序号，重复确认不再次同步，之后Changed仍保留历史durable/sequence。
 

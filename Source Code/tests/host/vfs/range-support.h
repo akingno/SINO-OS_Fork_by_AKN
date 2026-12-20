@@ -119,12 +119,12 @@ struct Script {
   }
   static IoResult read(void* p, u64 value, u64 offset, void* buffer, u32 bytes) {
     auto& s = *static_cast<Script*>(p); ++s.reads; s.last_offset = offset; s.last_bytes = bytes;
-    if (s.read_error != Status::Ok) { ((u8*)buffer)[0] = 0xee; return {s.read_error, 0}; }
     const auto& n = s.inode(value); u32 count = bytes < s.short_read ? bytes : s.short_read;
+    if (s.read_error != Status::Ok && count == bytes) { ((u8*)buffer)[0] = 0xee; return {s.read_error, 0}; }
     for (u32 i = 0; i < count; ++i) {
       auto cell = n.data.find(offset + i); ((u8*)buffer)[i] = cell == n.data.end() ? 0 : cell->second;
     }
-    return {Status::Ok, s.overread ? bytes + 1 : count};
+    return {s.read_error, s.overread ? bytes + 1 : count};
   }
   static WriteResult write(void* p, u64 value, u64 offset, const void* buffer, u32 bytes) {
     auto& s = *static_cast<Script*>(p); ++s.writes; s.last_offset = offset; s.last_bytes = bytes;

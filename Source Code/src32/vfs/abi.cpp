@@ -124,11 +124,15 @@ void encode_file_result(RequestKind kind, const RequestOutcome& result, void* ou
   }
 }
 i32 file_result(RequestKind kind, const RequestOutcome& result) {
+  if (kind == RequestKind::Read || kind == RequestKind::Write) {
+    if (result.bytes > IoMax) { return (i32)Status::Corrupt; }
+    // A confirmed prefix is returned even if an error stopped the transfer.
+    return result.bytes ? (i32)result.bytes : (i32)result.status;
+  }
   if (result.status != Status::Ok) { return (i32)result.status; }
   if (kind == RequestKind::Open || kind == RequestKind::Stage) {
     return result.opened_handle && result.opened_handle <= 0x7fffffffu ? (i32)result.opened_handle : (i32)Status::Corrupt;
   }
-  if (kind == RequestKind::Read || kind == RequestKind::Write) { return result.bytes <= IoMax ? (i32)result.bytes : (i32)Status::Corrupt; }
   return 0;
 }
 }

@@ -60,7 +60,9 @@ static void errors() {
   Fixture f; auto& s = f.backend.script; s.add(1, "file", NodeKind::Regular, "ABCDEFGH");
   NodeRef file; open("/file", file); char buffer[8]{};
   s.short_read = 3; IO(read_at(file, 0, buffer, 8), Status::Ok, 3); assert(std::memcmp(buffer, "ABC", 3) == 0);
-  s.short_read = ~0u; s.read_error = Status::Io; IO(read_at(file, 0, buffer, 8), Status::Io, 0);
+  std::memset(buffer, '#', sizeof(buffer)); s.read_error = Status::Io;
+  IO(read_at(file, 0, buffer, 8), Status::Io, 3); assert(std::memcmp(buffer, "ABC#", 4) == 0);
+  s.short_read = ~0u; IO(read_at(file, 0, buffer, 8), Status::Io, 0);
   assert((u8)buffer[0] == 0xee); s.read_error = Status::Ok;
   s.overread = true; IO(read_at(file, 0, buffer, 8), Status::Corrupt, 0); s.overread = false;
   u64 change = metadata(file).change;

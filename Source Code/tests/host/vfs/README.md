@@ -11,7 +11,7 @@
 | prepare | 3 | `vfs.prepare.*`：逐段准备故障、重试重验、非法范围/重叠/错误输出；test-prepare.cpp |
 | cleanup | 3 | `vfs.cleanup.*`：逻辑关闭/共享打开内容、实际缓冲分批释放/共享预算、预留失败/错误有限交接；test-cleanup.cpp |
 | dirabi | 3 | `vfs.dirabi.*`：40/24 字节及 i386 布局、安全解码、每页一次回调及 64 KiB 扫描预算、安全前缀与跨页续读。`test-dirabi.cpp` |
-| sdk | 5 | `vfs.sdk.*`：版本/大小、名称/路径、u64 范围、身份、观察到 Stage/发布/确认；test-sdk.cpp |
+| sdk | 5 | `vfs.sdk.*`：版本/大小、名称/路径、u64 范围、部分传输与续传、身份、观察到 Stage/发布/确认。`test-sdk.cpp` |
 | client | 3 | `vfs.client.*`：原名与显示/引用、跨128项补全、缓冲复用、失败原子性和原始路径；test-client.cpp |
 | block | 3 | `vfs.block.*`：几何/字节范围、LBA28/对齐/批次、只读及部分传输；test-block.cpp，生产fs/block_device.cpp |
 | selection | 4 | `vfs.selection.*`：MBR 相邻/重叠主分区、裸卷、区间归属、旧槽位/格式拒绝、UUID 匹配与诊断、格式大小及宿主映射。`test-selection.cpp`、生产 `volume`/`block_device` 及 `volume-tool-checks.js` |
