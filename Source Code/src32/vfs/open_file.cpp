@@ -44,18 +44,13 @@ struct OpenFileAccess {
     } else { node = f.kind_ == BindingKind::File ? &f.file_ : &Access::data(f.stage_); }
     if (!node || !node->valid() || Access::get(*node)->kind !=
         (f.kind_ == BindingKind::Directory ? NodeKind::Directory : NodeKind::Regular)) { return false; }
-    f.observed_change_ = Access::get(*node)->change; f.phase_ = OpenPhase::Live; return true;
+    f.phase_ = OpenPhase::Live; return true;
   }
   static Status binding(OpenFile& f, u32 held, void* lease, RequestBinding& out) {
     if (f.phase_ != OpenPhase::Live) { return Status::BadHandle; }
     if (!lease || out.lease || out.directory || out.file || out.staging) { return Status::Invalid; }
     if (!rights(f.kind_, held) || (held & ~f.maximum_)) { return Status::BadHandle; }
     out = {f.kind_, held, &f.directory_, &f.file_, &f.stage_, lease}; return Status::Ok;
-  }
-  static Status observe(OpenFile& f, u32 held, const NodeRef*& node, u64& change) {
-    if (f.phase_ != OpenPhase::Live || f.kind_ != BindingKind::File ||
-        file_authority(held, Operation::Stat) != Status::Ok || (held & ~f.maximum_)) { return Status::BadHandle; }
-    f.observed_change_ = Access::get(f.file_)->change; node = &f.file_; change = f.observed_change_; return Status::Ok;
   }
   static void close(OpenFile* f) {
     if (!f || f->phase_ == OpenPhase::Closing) { return; }
@@ -142,9 +137,6 @@ Status open_file_reservation(OpenFile& file, u32 handle, ReservedOpen& out) {
 bool publish_open_file(OpenFile& file) { return detail::OpenFileAccess::publish(file); }
 Status open_file_binding(OpenFile& file, u32 held, void* lease, RequestBinding& out) {
   return detail::OpenFileAccess::binding(file, held, lease, out);
-}
-Status observe_open_file(OpenFile& file, u32 held, const NodeRef*& node, u64& change) {
-  return detail::OpenFileAccess::observe(file, held, node, change);
 }
 void close_open_file(OpenFile* file) { detail::OpenFileAccess::close(file); }
 bool release_open_file_step(OpenFile*& file, u32& cursor, mm::MaintenanceBudget& budget, Status& error) {

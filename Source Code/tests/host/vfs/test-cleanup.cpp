@@ -170,12 +170,9 @@ static void logical_close() {
   u32 first = h.open(), second = h.open();
   auto a = h.borrow(first), b = h.borrow(first), independent = h.borrow(second);
   assert(a.file == b.file && a.file != independent.file && Access::get(*a.file) == Access::get(*independent.file));
-  const NodeRef* observed = nullptr; u64 change = 0;
-  OK(observe_open_file(*h.entries[first - 1].payload, FS_READ, observed, change));
-  assert(observed == a.file && change == h.entries[first - 1].payload->observed_change());
+  const u64 change = Access::get(*a.file)->change;
   OK(append(*a.file, "d", 1).status); char text[4]{}; OK(read_at(*independent.file, 0, text, 4).status);
-  assert(std::memcmp(text, "abcd", 4) == 0); u64 changed = 0;
-  OK(observe_open_file(*h.entries[second - 1].payload, FS_READ, observed, changed)); assert(changed > change);
+  assert(std::memcmp(text, "abcd", 4) == 0 && Access::get(*independent.file)->change > change);
   Harness::drop(&h, independent); Harness::drop(&h, a); Harness::drop(&h, b);
   auto& e = h.entries[first - 1]; e.users = 2;
   u32 calls = h.script.calls, allocated = allocation_calls, notices = h.notices;
@@ -228,6 +225,17 @@ static void budgeted_release() {
   u32 cursor = 0; budget.begin(stats); budget.turn(); assert(budget.take(mm::MaintenanceWork::Owner, 64));
   assert(!release_open_file_step(empty, cursor, budget, error) && cursor == 0 && budget.used == 64);
   while (empty) { budget.begin(stats); budget.turn(); release_open_file_step(empty, cursor, budget, error); }
+
+  // Visiting and returning a live reference need two units together.
+  const u32 last_handle = h.open(); auto& last = h.entries[last_handle - 1]; h.close(last_handle);
+  assert(h.script.node(3).pins == 1);
+  budget.begin(stats); budget.turn();
+  assert(budget.take(mm::MaintenanceWork::Owner, mm::MaintenanceBudget::Turn - 1));
+  assert(!release_open_file_step(last.payload, last.cursor, budget, last.error)); OK(last.error);
+  assert(last.payload && !last.cursor && h.script.node(3).pins == 1);
+  assert(budget.used == mm::MaintenanceBudget::Turn - 1 && !stats.last[(u32)mm::MaintenanceWork::Reference]);
+  budget.finish();
+  h.drain(); assert(!last.payload && !h.script.node(3).pins);
 }
 static void failure() {
   Harness h; Counters cancelled;

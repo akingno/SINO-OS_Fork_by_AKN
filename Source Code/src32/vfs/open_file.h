@@ -37,7 +37,6 @@ class OpenFile {
   BindingKind kind_;
   OpenPhase phase_;
   u32 maximum_;
-  u64 observed_change_;
   NodeRef file_;
   DirectoryAuthority directory_;
   Stage stage_;
@@ -50,7 +49,6 @@ public:
   OpenFile(const OpenFile&) = delete;
   OpenFile& operator=(const OpenFile&) = delete;
   OpenPhase phase() const { return phase_; }
-  u64 observed_change() const { return observed_change_; }
 };
 // Success consumes owned_cleanup; failure leaves it with its caller. The output
 // must be null. This allocation and all backend cleanup storage precede effects.
@@ -60,7 +58,6 @@ Status open_file_reservation(OpenFile&, u32 reserved_handle, ReservedOpen& empty
 // after logical close or a broken adapter supplying uninitialized contents.
 bool publish_open_file(OpenFile&);
 Status open_file_binding(OpenFile&, u32 current_handle_rights, void* object_lease, RequestBinding& empty_output);
-Status observe_open_file(OpenFile&, u32 current_handle_rights, const NodeRef*& borrowed_node, u64& change);
 void close_open_file(OpenFile*);
 // Same close/step boundary as filesys_close / filesys_release_step. No private
 // scheduler. Clears the owning pointer on completion; null is an idempotent no-op.

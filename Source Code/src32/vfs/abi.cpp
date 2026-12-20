@@ -2,6 +2,9 @@
 #include "directory.h"
 namespace vfs {
 static_assert(NameMax == FILE_V2_NAME_MAX && PathBytes == FILE_V2_PATH_BYTES && IoMax == FILE_V2_IO_MAX, "file policy matches ABI");
+static_assert((u32)RequestFlag::Create == OPEN_CREATE && (u32)RequestFlag::Exclusive == OPEN_EXCLUSIVE &&
+              (u32)RequestFlag::Truncate == OPEN_TRUNCATE && (u32)RequestFlag::Directory == OPEN_DIRECTORY,
+              "open request flags match ABI");
 namespace {
 void copy(void* to, const void* from, u32 bytes) {
   for (u32 i = 0; i < bytes; ++i) { static_cast<u8*>(to)[i] = static_cast<const u8*>(from)[i]; }

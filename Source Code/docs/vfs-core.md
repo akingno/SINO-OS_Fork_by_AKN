@@ -156,7 +156,7 @@ FileReadAtV2 和 FileWriteAtV2（含 APPEND）优先返回已确认的正字节�
 
 BackendStat报告实际allocated_bytes，允许稀疏文件分配量小于长度，不能从length猜测；只读取自挂载属性。BackendOps.commit返回状态及非零u64确认序号，成功零序号为Corrupt。序号在挂载生命周期内由后端实际确认后推进，不增加磁盘格式；不能用VFS change或临时计数冒充成功。Stage保存历史确认序号，重复确认不再次同步，之后Changed仍保留历史durable/sequence。
 
-abi.h/cpp 的 file_request 仅将原文件 syscall 参数规范化并按参数大小分类 Shared/Legacy/V2，不执行业务；在读取用户结构前即可选路。OpenRequest/RenameSpec 和 Remove 参数布局保持共用；新核心 codec 拒绝 Legacy，绝不按 v2 读取短旧结构。decode_file_request/encode_file_result 接到同一 execute_request，不新增 syscall switch 业务实现。Stat/Publish/Commit 与 DirectoryRead 一样是完整准备后的读写头，只允许恰好复用整个输入头；数据/头重叠仍拒绝。Stat 失败不写输出，合法授权 Stage 的 Publish/Commit 错误仍写实际状态。
+abi.h/cpp 的 file_request 仅将原文件 syscall 参数规范化并按参数大小分类 Shared/Legacy/V2，不执行业务；在读取用户结构前即可选路。OpenRequest/RenameSpec 和 Remove 参数布局保持共用。编译期检查打开请求用到的四个 `RequestFlag` 与 `OPEN_*` 取值一致。新核心 codec 拒绝 Legacy，绝不按 v2 读取短旧结构。decode_file_request/encode_file_result 接到同一 execute_request，不新增 syscall switch 业务实现。Stat/Publish/Commit 与 DirectoryRead 一样是完整准备后的读写头，只允许恰好复用整个输入头；数据/头重叠仍拒绝。Stat 失败不写输出，合法授权 Stage 的 Publish/Commit 错误仍写实际状态。
 
 SDK的 `file_v2.h` Client共用这些结构，经无所有权传输层发起原syscall；sdk.h本机包装调用同一Client。定位I/O不收窄u64，Stat/Commit响应校验后才交给调用者；目录包装复用安全迭代与最多两次Again重试。身份比较只比较两个同时保活FILE的mount_id/object_key，不把关闭后的值当永久token。Stage使用expected_file+expected_change或EXPECT_ABSENT，整数change不充当保活引用。
 
@@ -164,7 +164,7 @@ SDK的 `file_v2.h` Client共用这些结构，经无所有权传输层发起原s
 
 参考 [Linux VFS](https://docs.kernel.org/filesystems/vfs.html) 的独立打开 file 与共享 inode、最后打开引用的 release 和 inode evict 分工。Linux 的部分释放允许阻塞，[workqueue](https://docs.kernel.org/core-api/workqueue.html) 也有独立工作线程；SINO 采用已有 Object 最后引用通知、filesys_close 与 filesys_release_step 的两段边界，重资源在 MaintenanceBudget 下接续，不引入另一套引用计数、句柄身份、队列或工作线程。
 
-`open_file.h/cpp`定义打开内容：类型/权利上限、节点或目录授权或Stage、观察change和释放阶段。allocate_open_file先分配完整内容并接管预留附件，open_file_reservation对接request.h的空结果容器；publish_open_file只转为Live并记录版本，不分配/读盘。复制打开对象分享同一内容，独立open的内容分开而NodeRef仍可指向同一inode；没有隐式文件位置，APPEND是一次显式操作。
+`open_file.h/cpp` 定义打开内容，持有类型、权利上限、节点或目录授权或 Stage，以及释放阶段。`allocate_open_file` 分配内容并接管预留附件，`open_file_reservation` 对接请求的空结果容器，`publish_open_file` 验证绑定后转为 Live。复制打开对象分享同一内容。独立 open 各自拥有打开内容，其 `NodeRef` 可以指向同一 inode 并读取该节点的当前 `change`。APPEND 仍是一次显式操作。
 
 状态为Reserved→Live→Closing→释放存储，未发布失败直接Reserved→Closing。close_open_file幂等且先撤销可见性；Live的可选私有通知只执行一次，Reserved取消不通知。已有task::objectClosed通知的适配器不得重复通知等待者。目录权利同时撤销，节点/挂载为清理保活；close不遍历或访问设备，借用不能跨最后关闭保存。
 

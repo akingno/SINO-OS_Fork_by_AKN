@@ -9,6 +9,10 @@ static void open(const char* text, NodeRef& out) {
   OK(retain(path.node, out)); release(path);
 }
 static NodeStat metadata(const NodeRef& ref) { NodeStat out{}; OK(stat(ref, out)); return out; }
+static void assert_directory_changed(const NodeRef& ref, const NodeStat& before) {
+  const auto after = metadata(ref);
+  assert(after.change > before.change && after.directory_change > before.directory_change);
+}
 static StageInfo info(const Stage& stage) { StageInfo out{}; OK(stage_info(stage, out)); return out; }
 static void content(const NodeRef& file, const char* text, u64 offset = 0) {
   char buffer[64]{}; const u32 count = (u32)std::strlen(text); assert(count <= sizeof(buffer));
@@ -105,9 +109,13 @@ static void mutations() {
     EXPECT(create(to, NodeKind::Regular, reservation, created), Status::Invalid);
     release(created); EXPECT(create(to, NodeKind::Regular, reservation, created), Status::Exists);
     release(reservation); release(to);
+    NodeRef file; open("/old", file);
+    const auto old_file = metadata(file), old_root = metadata(f.root.node);
     target("/old", from); target("/exists", to); EXPECT(rename(from, to), Status::Exists); assert(s.renames == 0);
     release(to); target("/renamed", to); OK(rename(from, to)); release(from); release(to);
-    NodeRef file; open("/renamed", file); content(file, "OLD"); release(file);
+    assert(metadata(file).change > old_file.change); assert_directory_changed(f.root.node, old_root);
+    NodeRef renamed; open("/renamed", renamed); assert(metadata(renamed).identity == old_file.identity);
+    content(renamed, "OLD"); release(renamed);
     PathRef grant; OK(resolve(ResolveMode::KernelAbsolute, nullptr, {"/tree/kid", 9}, grant));
     target("/tree", from); target("/dest/moved", to); OK(rename(from, to)); release(from); release(to);
     PathRef result; EXPECT(resolve(ResolveMode::Beneath, &grant, {"../..", 5}, result), Status::Denied);
@@ -122,6 +130,13 @@ static void mutations() {
     OK(attach_mount(child.mount, result)); release(result);
     target("/renamed", from); target("/vol/new", to); EXPECT(rename(from, to), Status::CrossDevice);
     release(from); release(to); target("/vol", from); EXPECT(remove(from, NodeKind::Directory), Status::Busy); release(from);
+    target("/renamed", from); target("/dest/file", to);
+    const auto move_source = metadata(from.parent.node), move_destination = metadata(to.parent.node), move_file = metadata(file);
+    OK(rename(from, to));
+    assert_directory_changed(from.parent.node, move_source); assert_directory_changed(to.parent.node, move_destination);
+    assert(metadata(file).change > move_file.change);
+    open("/dest/file", renamed); assert(metadata(renamed).identity == move_file.identity);
+    release(renamed); release(file); release(from); release(to);
     target("/uncertain", to); OK(reserve_node(f.root.node, NodeKind::Regular, reservation));
     const u64 prior = metadata(f.root.node).directory_change; s.create_after = Status::Io;
     EXPECT(create(to, NodeKind::Regular, reservation, created), Status::Io); assert(!created.valid());
@@ -155,12 +170,18 @@ static void publish_identity() {
   assert(attrs.uid == 123 && attrs.gid == 456 && attrs.mode == 0 && s.observed_key == old_key);
   release(old); IO(write_at(save, 0, "NEW", 3), Status::Ok, 3); content(alias, "OLD");
   assert(metadata(alias).change == original.change);
+  const auto before_publish = metadata(path.parent.node);
+  const u64 private_change = metadata(Access::data(save)).change;
   s.deny_after_publish = true; OK(publish(save)); fail_allocation = -1; s.deny_after_publish = false;
   NodeRef current; open("/target", current); content(current, "NEW"); content(alias, "OLD");
-  assert(metadata(current).identity == private_info.identity && metadata(current).identity != original.identity);
-  assert(metadata(alias).identity == original.identity && s.inode(old_key).attrs.links == 1);
+  const auto published = metadata(current), replaced = metadata(alias);
+  assert(published.identity == private_info.identity && published.identity != original.identity && published.change > private_change);
+  assert(replaced.identity == original.identity && replaced.change > original.change && s.inode(old_key).attrs.links == 1);
+  assert_directory_changed(path.parent.node, before_publish);
   IO(write_at(save, 0, "x", 1), Status::Busy, 0); char byte;
   IO(read_at(save, 0, &byte, 1), Status::Busy, 0);
+  const u32 writes_after_publish = s.writes;
+  IO(append(save, "x", 1), Status::Busy, 0); assert(s.writes == writes_after_publish);
   const u32 publications = s.publications; OK(publish(save)); assert(s.publications == publications);
   f.backend.ops.commit = nullptr; EXPECT(commit(save), Status::NotSupported); f.backend.ops.commit = Script::commit;
   s.commit_error = Status::Io; EXPECT(commit(save), Status::Io); assert(!info(save).durable && info(save).published);
@@ -209,7 +230,9 @@ static void publish_open_target() {
   EXPECT(publish(save), Status::Changed); release(save); release(other); release(observed);
   open("/target", observed);
   OK(vfs::stage(path, Expectation::Present, &observed, metadata(observed).change, save));
+  const auto before_remove = metadata(observed), remove_parent = metadata(path.parent.node);
   OK(remove(path, NodeKind::Regular)); NodeReservation reservation; NodeRef replacement;
+  assert(metadata(observed).change > before_remove.change); assert_directory_changed(path.parent.node, remove_parent);
   OK(reserve_node(f.root.node, NodeKind::Regular, reservation)); OK(create(path, NodeKind::Regular, reservation, replacement));
   assert(metadata(replacement).identity != metadata(observed).identity); EXPECT(publish(save), Status::Changed);
   release(save); release(observed); release(replacement);
