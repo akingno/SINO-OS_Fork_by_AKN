@@ -15,7 +15,7 @@ struct DirectoryProgress;
 // The core owns the page and its continuation. Stop on the first false and
 // return Ok; on a backend failure, return the error at the uncompleted position.
 class DirectorySink {
-  enum class Stop { None, End, PageFull, ScanSpent, Corrupt };
+  enum class Stop : u32 { None, End, PageFull, ScanSpent, Corrupt };
   u8* data_;
   u64 cursor_;
   u32 capacity_, used_ = 0, count_ = 0, remaining_scan_ = IoMax;

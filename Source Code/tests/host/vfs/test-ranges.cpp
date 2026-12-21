@@ -187,6 +187,7 @@ static void publish_identity() {
   s.commit_error = Status::Io; EXPECT(commit(save), Status::Io); assert(!info(save).durable && info(save).published);
   s.commit_error = Status::Ok; OK(commit(save)); const u32 commits = s.commits;
   OK(commit(save)); assert(s.commits == commits && info(save).durable);
+  u64 sequence = 7; EXPECT(commit(current, sequence), Status::NotDirectory); assert(sequence == 7 && s.commits == commits);
   const auto before = metadata(current);
   IO(write_at(current, 0, "M", 1), Status::Ok, 1); IO(append(current, "!", 1), Status::Ok, 1);
   assert(metadata(current).identity == before.identity && metadata(current).change > before.change);

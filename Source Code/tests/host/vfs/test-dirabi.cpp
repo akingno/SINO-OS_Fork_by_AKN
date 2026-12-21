@@ -80,7 +80,8 @@ struct Script {
       bool accepted = !r.live || cookie > r.start ? sink.skip(next) : sink.emit(r.key, next, kind, name);
       if (!accepted) {
         if (s.broken == Broken::IgnoreStop) {
-          assert(!sink.scan(BlockBytes) && !sink.skip(r.end) && !sink.emit(r.key, r.end, kind, name));
+          // A shorter entry would still fit, but a stopped page refuses it.
+          assert(!sink.scan(BlockBytes) && !sink.skip(r.end) && !sink.emit(r.key, r.end, kind, Name{"x", 1}));
           sink.end();
         }
         return Status::Ok;
@@ -193,11 +194,11 @@ static void paging() {
     auto exact = f.page(bytes); OK(f.call(exact)); assert(exact.done && exact.used == bytes && exact.count == 1);
     assert(f.names(exact) == std::vector<std::string>{name});
   }
-  { Fixture f; f.script.add("a"); f.script.add("b"); f.script.broken = Script::Broken::IgnoreStop;
-    auto page = f.page(63); OK(f.call(page));
+  { Fixture f; f.script.add("a"); f.script.add("longname"); f.script.broken = Script::Broken::IgnoreStop;
+    auto page = f.page(64); OK(f.call(page));
     assert(!page.done && page.count == 1 && page.cursor == 32); assert(f.names(page) == std::vector<std::string>{"a"});
     assert(f.memory[Fixture::Data + 32] == 0xa5 && f.memory[Fixture::Data + 63] == 0xa5);
-    u64 previous = page.cursor; OK(f.call(page)); assert(page.done && page.count == 1 && f.names(page, previous) == std::vector<std::string>{"b"}); }
+    u64 previous = page.cursor; OK(f.call(page)); assert(page.done && page.count == 1 && f.names(page, previous) == std::vector<std::string>{"longname"}); }
   for (u32 capacity : {96u, 4096u, IoMax}) {
     Fixture f; for (u32 i = 0; i < 1000; ++i) { f.script.add("file" + std::to_string(i)); }
     auto page = f.page(capacity); std::set<std::string> seen; u32 batches = 0, stats = f.script.stats, loads = f.script.loads;
@@ -261,6 +262,9 @@ static void mutations() {
     Fixture f; f.script.add("a"); f.script.broken = broken; auto page = f.page(32); auto before = page;
     EXPECT(f.call(page), S_CORRUPT); assert(f.untouched(before) && !f.encoded && f.script.calls == 1);
   }
+  { Fixture f; f.script.add("a"); f.script.records[0].live = false; f.script.broken = Script::Broken::Backward;
+    auto page = f.page(32); auto before = page; // A skipped range must advance as well.
+    EXPECT(f.call(page), S_CORRUPT); assert(f.untouched(before) && !f.encoded && f.script.calls == 1); }
   { Fixture f; f.script.add("a"); auto page = f.page(32); auto before = page; f.fail_prepare = 2;
     EXPECT(f.call(page), S_NOMEM); assert(!f.script.calls && f.untouched(before) && f.last.retry == RetryPoint::UserPreparation);
     f.fail_prepare = 0; OK(f.call(page)); assert(page.done); }

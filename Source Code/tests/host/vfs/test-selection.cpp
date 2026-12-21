@@ -209,6 +209,18 @@ static void selection_diagnostics() {
   EXPECT(vol::select(inventory, probes.probe(), by_uuid, claims, selected), Status::Corrupt);
   assert(!selected.view.valid() && !selected.claim && !selected.skipped);
   no_writes();
+
+  // A damaged volume outranks an unsupported one, whatever the slot or partition order.
+  reset(); disk(0); disk(1); disk(3); std::memcpy(sector(0, 1), "EFI PART", 8);
+  partition(1, 0, 2048, 4000); partition(1, 1, 6048, 4000); partition(3, 0, 2048, 12000);
+  Probes ranked; ranked.valid(3, 2048, 1);
+  ranked.replies.push_back({2, 2048, Status::NotSupported, {}}); ranked.replies.push_back({2, 6048, Status::Io, {}});
+  by_uuid.expected = uuid(1); selected = {};
+  OK(vol::select(vol::ata_inventory(), ranked.probe(), by_uuid, claims, selected));
+  assert(selected.skipped == 3 && selected.skip_reason[0] == Status::NotSupported && selected.skip_reason[1] == Status::Io);
+  OK(claims.release(selected.claim)); selected = {}; by_uuid.expected = uuid(2);
+  EXPECT(vol::select(vol::ata_inventory(), ranked.probe(), by_uuid, claims, selected), Status::Io);
+  assert(!selected.view.valid() && !selected.claim && !selected.skipped); no_writes();
 }
 static void identity() {
   reset(); disk(1); Probes probes; probes.valid(1, 0, 0, 4096, false);
