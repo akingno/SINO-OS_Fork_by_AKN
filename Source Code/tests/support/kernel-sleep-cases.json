@@ -1,0 +1,5 @@
+[
+  {"id":"task.sleep.termination-unwinds-every-site","name":"unwind"},
+  {"id":"task.sleep.group-revocation-before-close","name":"group"},
+  {"id":"task.sleep.irq-progress-in-syscall","name":"irq"}
+]

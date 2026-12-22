@@ -14,21 +14,24 @@ int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
       bytes > space->layout.end - address) { return S_INVALID; }
   if (!bytes) { return S_OK; }
   const u32 first = page_floor(address), last = page_floor(address + bytes - 1);
-  bool missing = false;
-  for (u32 page = first;; page += PAGE_SIZE) {
-    const auto status = space->prepare(page, write, false);
-    if (status != mm::UserPageStatus::Ok) { return status == mm::UserPageStatus::Blocked ? S_AGAIN : S_INVALID; }
-    missing |= !(paging_user_flags(pd, page) & PAGE_PRESENT);
-    if (page == last) { break; }
-  }
-  // Validate the complete span before acquiring backing or touching external objects.
-  if (missing) {
+  for (;;) {
+    const u32 epoch = task::userAccessEpoch();
+    bool missing = false;
     for (u32 page = first;; page += PAGE_SIZE) {
-      if (!(paging_user_flags(pd, page) & PAGE_PRESENT)) { UACCESS_TRY(task::prepareUserPage(pd, page, write)); }
+      const auto status = space->prepare(page, write, false);
+      if (status != mm::UserPageStatus::Ok) { return status == mm::UserPageStatus::Blocked ? S_AGAIN : S_INVALID; }
+      missing |= !(paging_user_flags(pd, page) & PAGE_PRESENT);
       if (page == last) { break; }
     }
+    // Validate the complete span before acquiring backing or touching external objects.
+    if (missing) {
+      for (u32 page = first;; page += PAGE_SIZE) {
+        if (!(paging_user_flags(pd, page) & PAGE_PRESENT)) { UACCESS_TRY(task::prepareUserPage(pd, page, write)); }
+        if (page == last) { break; }
+      }
+    }
+    if (epoch == task::userAccessEpoch()) { return S_OK; }
   }
-  return S_OK;
 }
 
 int copy_from_user(u32* pd, void* out, u32 address, u32 bytes) {

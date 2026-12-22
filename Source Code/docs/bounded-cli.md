@@ -209,6 +209,13 @@ an ambiguous frame. Normal builds leave this device path disabled.
 The main loop also drains one interrupt-masked RX burst to handle coalesced edges
 without giving the single-producer ring a concurrent writer.
 
+Ordinary SCS1 commands execute on a dedicated kernel thread and may sleep for
+storage I/O. The worker owns a private command copy and reply buffer until the
+main loop publishes the reply. A second ordinary command receives S_AGAIN while
+the first is in flight; SCS2 control packets and managed-run maintenance continue
+on the main loop. Overflow invalidates the pending reply without reusing the
+worker's buffers before it finishes.
+
 ## Validation boundary
 
 Native launchers pass an explicit directory grant through the 64-byte RunSpecV2.

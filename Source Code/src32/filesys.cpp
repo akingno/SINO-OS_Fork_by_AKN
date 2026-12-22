@@ -1,8 +1,10 @@
 /* Stage D: explicit directory authority and private, version-checked saves.
    All operations run synchronously in the non-preemptible kernel. */
 #include "filesys.h"
+#include "task/task.h"
 #include "mm/uaccess.h"
 #include "vfs/legacy.h"
+#include "vfs/legacy_lock.h"
 #include "vfs/authority.h"
 #include "storage.h"
 #include "lib/kstring.h"
@@ -268,6 +270,9 @@ static int stage(Handle* owner, u32 h, const char* path, u32 revision) {
 static int finish(Handle* owner, u32 h, int commit, CommitInfo* out) {
   FileObject* f = get(owner, h, ObjType::STAGING, commit ? FS_COMMIT : FS_WRITE);
   if (!f) return S_BADHANDLE;
+  Object* pinned = handle_get(owner, h, ObjType::STAGING, commit ? FS_COMMIT : FS_WRITE);
+  ++pinned->refs;
+  struct Pin { int index; ~Pin() { object_unref(index); } } pin{(int)(pinned - objects)};
   int status = 0;
   if (!commit && !f->published) {
     int n;
@@ -294,6 +299,8 @@ int filesys_workspace(Handle* owner) {
 }
 int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
                  u32* user_pd) {
+  legacy::VolumeScope volume;
+  if (!volume) return S_CLOSED;
   char path[VFS_PATH];
   switch (call) {
     case SYS_DIRECTORY_COMMIT: {
@@ -305,6 +312,7 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
       if(f->node!=home && !storage_tracks_node(f->node))return S_DENIED;
       int status=storage_sync()?0:S_IO;
       CommitInfo report={sizeof(report),1,0,0,status==0,status==0?storage_generation:0,status,0};
+      UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(report), UserAccess::WRITE));
       memcpy((void*)b,&report,sizeof(report));return status;
     }
     case SYS_DIR_GRANT:
@@ -354,7 +362,12 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
       UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(DirPage), UserAccess::WRITE));
       DirPage page; memcpy(&page, (void*)b, sizeof(page));
       if (!page.capacity || page.capacity > VFS_NODES) return S_INVALID;
-      UACCESS_TRY(uaccess_prepare(user_pd, page.buffer, page.capacity * sizeof(DirEntry), UserAccess::WRITE));
+      for (;;) {
+        const u32 epoch = task::userAccessEpoch();
+        UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(DirPage), UserAccess::WRITE));
+        UACCESS_TRY(uaccess_prepare(user_pd, page.buffer, page.capacity * sizeof(DirEntry), UserAccess::WRITE));
+        if (epoch == task::userAccessEpoch()) { break; }
+      }
       /* Keep response header separate from the entry buffer. */
       if (page.buffer < b + sizeof(DirPage) && b < page.buffer + page.capacity * sizeof(DirEntry))
         return S_INVALID;
@@ -387,7 +400,10 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
       UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(CommitInfo), UserAccess::WRITE));
       CommitInfo result = {};
       int status = finish(owner, a, call == SYS_FILE_COMMIT, &result);
-      if (status != S_BADHANDLE) memcpy((void*)b, &result, sizeof(result));
+      if (status != S_BADHANDLE) {
+        UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(result), UserAccess::WRITE));
+        memcpy((void*)b, &result, sizeof(result));
+      }
       return status;
     }
     default: return S_INVALID;

@@ -1,3 +1,5 @@
+#include "legacy_lock.h"
+namespace legacy { sync::Mutex volumeMutex; bool threaded; }
 #include "../klog.h"
 #include "legacy.h"
 #include "../storage.h"
@@ -215,6 +217,7 @@ static int allocate(int parent, const char* name, int dir) {
   return vfs_fail("File table is full (128 nodes)", TextKey::VFS_ERROR_NODE_LIMIT);
 }
 int vfs_create(const char* path, int dir, int parents) {
+  legacy::VolumeScope volume; if (!volume) return -1;
   if (parents && dir) {
     char p[VFS_PATH];
     if (vfs_canonical(path, p) < 0)
@@ -278,6 +281,7 @@ int vfs_read(int index, u8* dest, u32 cap) {
   return (int)n->size;
 }
 int vfs_write(int index, const u8* data, u32 length, int append) {
+  legacy::VolumeScope volume; if (!volume) return -1;
   if (index < 0 || index >= VFS_NODES || !nodes[index].used)
     return vfs_fail("no such file", TextKey::VFS_ERROR_FILE_NOT_FOUND);
   Node* n = &nodes[index];
@@ -318,6 +322,7 @@ int vfs_write(int index, const u8* data, u32 length, int append) {
   return 0;
 }
 int vfs_remove(const char* path, int dir) {
+  legacy::VolumeScope volume; if (!volume) return -1;
   int index = vfs_lookup(path);
   if (index < 0)
     return -1;
@@ -368,6 +373,7 @@ static int destination(const char* path, const char* name, int* parent,
   return parent_name(path, parent, out);
 }
 int vfs_move(const char* source, const char* dest) {
+  legacy::VolumeScope volume; if (!volume) return -1;
   int index = vfs_lookup(source);
   if (index < 0)
     return -1;
@@ -415,6 +421,7 @@ int vfs_move(const char* source, const char* dest) {
   return 0;
 }
 int vfs_copy(const char* source, const char* dest, u8* buffer) {
+  legacy::VolumeScope volume; if (!volume) return -1;
   int index = vfs_lookup(source);
   if (index < 0)
     return -1;
@@ -467,6 +474,7 @@ int vfs_buffer_write(u8** pages, u32* size, u32 offset, const u8* data, u32 leng
   return (int)length;
 }
 int vfs_write_at(int index, u32 offset, const u8* data, u32 length) {
+  legacy::VolumeScope volume; if (!volume) return -1;
   if (index < 0 || index >= VFS_NODES || !nodes[index].used) return S_NOTFOUND;
   Node* n = &nodes[index];
   if (n->dir) return S_INVALID;
@@ -480,6 +488,7 @@ int vfs_write_at(int index, u32 offset, const u8* data, u32 length) {
    preemptible, so callers observe either the old or the complete new contents. */
 int vfs_publish(int parent, const char* name, u32 generation, u32 revision,
                 u8** pages, u32 size, int* published) {
+  legacy::VolumeScope volume; if (!volume) return -1;
   if (parent < 0 || parent >= VFS_NODES || !nodes[parent].used ||
       !nodes[parent].dir || size > MAX_FILE) return S_INVALID;
   if (nodes[parent].readonly) return S_DENIED;

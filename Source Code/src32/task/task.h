@@ -45,6 +45,7 @@ namespace task {
 void handleClosed(Handle* table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.
 mm::AddressSpace* userAddressSpace(const u32* pd);
+u32 userAccessEpoch();
 int prepareUserPage(u32* pd, u32 page, bool write);
 void terminalForeground(u32 pid, bool foreground);
 int interactiveStart(Handle* owner, const InteractiveSpec* spec, int directory,

@@ -57,6 +57,7 @@ interrupt_common:
     push esp
     call _irq_dispatch
     add esp, 4
+    cli
     test byte [esp+44], 3
     jz restore_kernel
     call _task_irq_tail
@@ -71,10 +72,10 @@ restore_kernel:
     add esp, 8
     iretd
 
-extern _task_prepare_thread, _task_irq_tail
+extern _task_first_entry, _task_irq_tail
 global _task_thread_entry
 _task_thread_entry:
-    call _task_prepare_thread
+    call _task_first_entry
     mov esp, eax
     jmp restore_user
 

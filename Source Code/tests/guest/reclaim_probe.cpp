@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "socket.h"
 
 static_assert(SYS_PROCESS_GROUP == 0x157 && FEATURE_PROCESS_GROUP == 262144u, "process group ABI");
 static_assert(SYS_ANON_PURGEABLE == 0x158 && SYS_ANON_LOCK == 0x159 &&
@@ -528,6 +529,15 @@ int main() {
   if (mode[0] == 'e' && mode[1] == '1') { return fragmentTest(mode); }
   if (mode[0] == 'e' && mode[1] == '2') { return unmapRangeTest(mode); }
   if (mode[0] == 'm' && mode[1] == 'p' && mode[2] == '-') { return protectionTest(mode); }
+  if (streq(mode, "hold-workers")) {
+    for (u32 i = 0; i < 3; ++i) {
+      require(sino::thread::create([](void*) -> int { hold(); }, nullptr) > 0,
+              "create sleeping victim worker");
+    }
+    Yield(1); // All workers enter retained kernel stacks before readiness.
+    Log("RECLAIM WORKERS READY\n");
+    hold();
+  }
   if (streq(mode, "pool-populate") || streq(mode, "pool-denied")) {
     return poolPopulate(streq(mode, "pool-denied"));
   }

@@ -1,3 +1,4 @@
+#include "vfs/legacy_lock.h"
 #include "klog.h"
 /* ATA PIO user volume. Two checksummed snapshots; commit header is written
  * last. */
@@ -212,6 +213,8 @@ void storage_changed(void) {
   }
 }
 int storage_sync(void) {
+  legacy::VolumeScope volume;
+  if (!volume || task::terminating()) return 0;
   if (!storage_ready)
     return 0;
   if (!storage_dirty)

@@ -146,6 +146,11 @@ static int blocking_case(const char* mode) {
     require(replacement > 0 && (u32)replacement != pair.read &&
             finish_wait(0) == S_BADHANDLE && Close(replacement) == 0, "slot reuse cannot redirect wait");
     pair.read = (u32)duplicate;
+    begin_wait(0, 1, pair.read, output, 0);
+    require(Close((int)pair.read) == 0 && (StreamReady((int)pair.write) & STREAM_HANGUP),
+            "last reader close exposes hangup before sleeper unwinds");
+    require(finish_wait(0) == S_BADHANDLE, "closed reader unwinds");
+    pair.read = 0;
   } else if (streq(mode, "unmap")) {
     const u32 address = AnonMap(4096);
     require(address >= USER_DYNAMIC_BASE && address < USER_DYNAMIC_END, "map waiter buffer");

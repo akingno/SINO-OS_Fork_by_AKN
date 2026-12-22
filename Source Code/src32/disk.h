@@ -12,6 +12,10 @@ typedef struct {
 } Disk;
 extern Disk disks[4];
 void disk_init(void);
+void disk_irq(u32 irq);
+#ifdef SINO_SHELL_BRIDGE
+int disk_test(u32 mode, u32 duration);
+#endif
 int disk_read(int, u32, u8 *);
 int disk_write(int, u32, const u8 *);
 int disk_flush(int);

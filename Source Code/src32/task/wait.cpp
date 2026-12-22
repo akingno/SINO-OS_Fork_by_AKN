@@ -9,7 +9,7 @@ namespace task {
 namespace {
 IntrusiveQueue<Thread> ready;
 IntrusiveQueue<Process> reaping;
-TimerHeap<MaxProcesses * (MaxThreads + 1)> timers;
+TimerHeap<(MaxProcesses + 1) * (MaxThreads + 1)> timers;
 struct WaitBucket {
   u32 generation, inFlight;
   IntrusiveQueue<Thread> waiters;
@@ -26,12 +26,12 @@ WaitBucket& bucket(WaitKey key) {
   return buckets[key.object - 1][(u32)key.reason];
 }
 void pushReady(Thread& t) {
-  if (!t.process || t.process->life != ProcessLife::Live ||
-      !(accessClosed(*t.process) ? t.process->gated.push(t) : ready.push(t))) {
+  if (!t.process || (t.process->life != ProcessLife::Live && t.process->life != ProcessLife::Terminating) ||
+      !(accessClosed(*t.process) && t.process->life == ProcessLife::Live ? t.process->gated.push(t) : ready.push(t))) {
     panic("Invalid ready enqueue", (u32)t.state, t.index);
   }
   t.state = ThreadState::READY;
-  if (accessClosed(*t.process)) { ++memory_maintenance_stats.gateBlocks; }
+  if (accessClosed(*t.process) && t.process->life == ProcessLife::Live) { ++memory_maintenance_stats.gateBlocks; }
 }
 void unlink(Thread& t) {
   if (t.schedLink.owner) {
@@ -66,6 +66,7 @@ void watchHandle(Thread& thread, u32 value, int result) {
   panic("Wait handle capacity", value, thread.index);
 }
 WaitKey clearWait(Thread& t) {
+  if (t.kernelWait) { t.kernelWait->remove(t); }
   WaitKey key = t.waitKey();
   unlink(t);
   disarmTimer(t.timer);
@@ -86,6 +87,13 @@ WaitKey clearWait(Thread& t) {
 }
 }
 
+bool consumeWake(Thread& t) {
+  sync::IrqGuard guard;
+  if (t.state != ThreadState::READY) { return false; }
+  unlink(t);
+  t.state = ThreadState::RUNNING;
+  return true;
+}
 void enqueueReady(Thread& t) {
   sync::IrqGuard guard;
   pushReady(t);
@@ -134,7 +142,8 @@ void disarmTimer(TimerNode& node) {
   }
 }
 bool queuedWork(u32 now) { return !ready.empty() || !reaping.empty() || timers.due(now); }
-bool cleanupWork() { return !reaping.empty(); }
+u32 terminatingProcesses;
+bool cleanupWork() { return terminatingProcesses || !reaping.empty(); }
 Process* takeReap() { sync::IrqGuard guard; return reaping.pop(); }
 void queueReap(Process& p) {
   sync::IrqGuard guard;
@@ -200,6 +209,7 @@ void handleClosed(Handle* table, u32 handle, u32 object) {
   }
 }
 void forgetMemoryWait(Thread& thread) {
+  sync::IrqGuard guard;
   auto& watch = thread.memoryWatch;
   if (watch.link.owner) { watch.link.owner->erase(watch); }
   watch = {};
@@ -241,6 +251,7 @@ void Thread::block(u32 object, WaitReason op, u32 timeout, u32 handle) {
       !object || object > OBJECTS || !objects[object - 1].refs) {
     panic("Invalid wait registration", object, (u32)state);
   }
+  waitResult = S_AGAIN;
   waitObject = object;
   waitGeneration = objects[object - 1].generation;
   waitOp = op;
@@ -269,6 +280,7 @@ void Thread::reblock() {
     panic("Wait retry enqueue", waitObject, waitGeneration);
   }
   state = ThreadState::BLOCKED;
+  ++task_schedule_stats.sleepsAgain;
 }
 void Thread::finishWait(int result) {
   WaitKey key;
@@ -276,7 +288,7 @@ void Thread::finishWait(int result) {
     sync::IrqGuard guard;
     const bool running = state == ThreadState::RUNNING;
     key = clearWait(*this);
-    saved.frame.eax = (u32)result;
+    waitResult = result;
     if (!running) { pushReady(*this); }
   }
   handoff(key);
@@ -321,7 +333,20 @@ void Process::retire(u32 why, int result, u32 vector) {
     if (why == PROCESS_EXITED) { ++process_exits; }
     if (why == PROCESS_FAULTED) { ++process_faults; }
   }
-  abandonProcess(*this);
+  {
+    sync::IrqGuard guard;
+    life = ProcessLife::Terminating;
+    ++terminatingProcesses;
+    disarmTimer(timer);
+    for (auto& t : thread) {
+      const bool unwind = t.inKernel;
+      if (unwind && t.sleepClass == SleepClass::Uninterruptible) { continue; }
+      t.cancel();
+      t.waitResult = S_CLOSED;
+      if (unwind && (current != this || currentThread < 0 || &t != &current->thread[currentThread])) { enqueueReady(t); }
+    }
+  }
+  finishTermination(*this);
 }
 void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
   for (;;) {
@@ -351,9 +376,13 @@ void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
       // 在期限前到达，调度延迟仍可能使用户收到 S_TIMEOUT，需要评估是否合理。
       // 应区分“通知允许重试”和“成功结果已提交”，按对象语义评估条件优先或
       // 记录已获胜结果；不能简单在通知时取消定时器，否则条件失效后可能无限等。
-      // 修改时同步 retryWait() 的到期检查、原期限保留、契约和回归；本轮不改语义。
+      // 修改时同步 waitCondition() 的到期检查、原期限保留、契约和回归；本轮不改语义。
       if (node->kind == TimerKind::Wait) { t.finishWait(S_TIMEOUT); }
-      else { enqueueReady(t); }
+      else {
+        sync::IrqGuard guard;
+        if (t.kernelWait) { t.kernelWait->remove(t); }
+        if (t.state != ThreadState::READY) { enqueueReady(t); }
+      }
     }
   }
 }
@@ -388,7 +417,7 @@ void waitSelfTest() {
   notify((u32)reused + 1, WaitReason::COMPLETION);
   expireTimers(ticks + 7);
   if (readyCount() != 1 || takeReady() != &t ||
-      t.saved.frame.eax != (u32)S_TIMEOUT || t.timer.slot || t.waitOp != WaitReason::NONE) {
+      t.waitResult != S_TIMEOUT || t.timer.slot || t.waitOp != WaitReason::NONE) {
     panic("Wait timeout wins notification", readyCount(), t.timer.slot);
   }
   t.cancel();
@@ -410,8 +439,8 @@ void waitSelfTest() {
     if (closed == 2) { notify((u32)object + 1, WaitReason::CONSOLE); }
     const int expected = closed == 0 ? S_CLOSED : S_BADHANDLE;
     if (handle_close(p.handles, handles[closed]) != S_OK || readyCount() != 1 ||
-        takeReady() != &t || t.waitOp != WaitReason::NONE || (int)t.saved.frame.eax != expected) {
-      panic("Console wait handle close", closed, t.saved.frame.eax);
+        takeReady() != &t || t.waitOp != WaitReason::NONE || (int)t.waitResult != expected) {
+      panic("Console wait handle close", closed, t.waitResult);
     }
     t.cancel();
     handles_close(p.handles);

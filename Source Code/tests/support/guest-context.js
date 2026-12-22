@@ -50,7 +50,7 @@ function createGuest(context) {
         fs.writeFileSync(path.join(directory, file), actual.output);
         report.commands.push({id, command:text, expectedStatus:status,
             actualStatus:actual.status, overflow:actual.overflow, outputFile:file});
-        assert.equal(actual.status, status, text + ': ' + output);
+        assert([].concat(status).includes(actual.status), text + ': ' + output);
         assert.equal(actual.overflow, false, text + ': output overflow');
         return output;
     }
@@ -82,6 +82,12 @@ function createGuest(context) {
     async function gone(pid) {
         await until(async () => !(await processes()).some(p => p.pid === pid), 'process reaped: ' + pid);
     }
+    // ps is a snapshot: a listed process may end by itself before the kill arrives.
+    // PIDs are never reused, so "no such process" means that it is already gone.
+    async function stop(pid) {
+        assert.match(await command('kill ' + pid, [0, 1]), /^(kill: no such process\n)?$/);
+        await gone(pid);
+    }
     async function launch(name, args = '') {
         const output = await command(`run /boot/${name}.snx${args ? ' ' + args : ''}`);
         const match = output.match(/^Started user process (\d+)\n$/);
@@ -101,6 +107,6 @@ function createGuest(context) {
     }
 
     return {directory, build, job, qmp, channel, report, guestLog, check, command,
-        resources, value, until, launch, processes, gone, native, memory, symbols};
+        resources, value, until, launch, processes, gone, stop, native, memory, symbols};
 }
 module.exports = {createGuest};

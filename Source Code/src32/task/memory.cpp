@@ -28,37 +28,20 @@ void releaseReservation(MemoryRequest& request) {
   }
 }
 
-// These calls prepare every potentially faulting user buffer before publishing
-// an object or consuming external data. Other calls keep their S_NOMEM contract.
-bool restartable(const Frame& frame) {
-  if (frame.eax >= SYS_DIR_GRANT && frame.eax <= SYS_FILE_COMMIT) { return true; }
-  switch (frame.eax) {
-    case SYS_LOG: case SYS_SYSTEM_INFO: case SYS_START_INFO:
-    case SYS_CLI_INFO: case SYS_RUN_LIMITS: case SYS_RUN_READ:
-    case SYS_PIPE_CREATE: case SYS_PIPE_LIMITS: case SYS_FILE_STAT: case SYS_NET_INFO:
-    case SYS_CALENDAR: case SYS_TIME: case SYS_DIRECTORY_COMMIT:
-      return true;
-    case SYS_STREAM_READ: case SYS_STREAM_WRITE:
-      return !(frame.edx & STREAM_BLOCK_FLAG);
-    default: return false;
-  }
-}
-
-bool park(Frame* frame, MemoryKind kind, bool fromUser) {
+bool park() {
   Thread& thread = current->thread[currentThread];
   auto& request = thread.memory;
   const auto status = request.failure;
   if (status != UserPageStatus::DataNoMemory && status != UserPageStatus::TableNoMemory) { return false; }
   if (!request.active()) {
-    request.kind = kind;
+    request.kind = MemoryKind::Page;
     request.pid = current->pid;
     request.space = &current->space;
     request.lifetime = current->space.identity;
   }
   releaseReservation(request);
   request.domain = status == UserPageStatus::TableNoMemory ? MemoryDomain::Low : MemoryDomain::Data;
-  // TODO(8.7审查)：同一 syscall 重放时 attempts 跨页累计，推进到新页也不清零；持续低内存下，
-  // 大缓冲推进 4 页就以 S_NOMEM 失败。计划要求重试次数跟随进度，可在失败页前进时清零（需另记上次的页）。
+  // Attempts belong to this page preparation; a new page starts a new request.
   request.failed = request.attempts >= RetryLimit;
   request.recovering = request.domain == MemoryDomain::Data && mm::page_watermark() == mm::PageWatermark::Critical;
   request.lowEpoch = mm::lowReleaseEpoch();
@@ -66,7 +49,9 @@ bool park(Frame* frame, MemoryKind kind, bool fromUser) {
   pr_debug("MEM request pid="); pr_debug_hex(request.pid);
   pr_debug(" domain="); pr_debug_hex(static_cast<u32>(request.domain));
   pr_debug(" page="); pr_debug_hex(request.page); pr_debug("\n");
-  if (fromUser) { leave(frame); }
+  sync::IrqGuard guard;
+  if (thread.waitOp != WaitReason::NONE) { observeMemoryWait(thread); }
+  request.recheck = false;
   thread.state = ThreadState::BLOCKED;
   if (!waiting[static_cast<u32>(request.domain)].push(thread)) {
     panic("Memory request already queued", request.pid, thread.index);
@@ -84,9 +69,20 @@ void wake(Thread& thread, UserPageStatus failure = UserPageStatus::Ok) {
       r.attempts >= RetryLimit ? " reason=retry-limit\n" :
       r.work > RecoveryWorkLimit ? " reason=work-limit\n" : " reason=exhausted\n");
   }
+  sync::IrqGuard guard;
+  thread.memory.servicing = false;
   thread.memory.failed = failure != UserPageStatus::Ok;
   thread.memory.failure = failure;
   enqueueReady(thread);
+}
+
+void rotate(Thread& thread) {
+  sync::IrqGuard guard;
+  thread.memory.servicing = false;
+  if (thread.memory.recheck) { enqueueReady(thread); return; }
+  if (!waiting[static_cast<u32>(thread.memory.domain)].push(thread)) {
+    panic("Memory queue ownership", thread.index, 0);
+  }
 }
 
 bool validPage(const Thread& thread, u32* visits = nullptr, mm::PageResolution* result = nullptr) {
@@ -116,15 +112,11 @@ bool reserve(MemoryRequest& r) {
 }
 
 void cancelMemory(Thread& thread) {
+  sync::IrqGuard guard;
   forgetMemoryWait(thread);
   auto& r = thread.memory;
   if (thread.schedLink.owner == &waiting[0] || thread.schedLink.owner == &waiting[1]) {
     thread.schedLink.owner->erase(thread);
-  }
-  if (thread.process && thread.process->life == ProcessLife::Cleaning && (r.data || r.table)) {
-    auto& deferred = thread.process->cleanup.reservations[thread.index];
-    if (deferred.data || deferred.table) { panic("Duplicate cleanup reservation", thread.index, 0); }
-    deferred = {r.data, r.table}; r.data = 0; r.table = nullptr;
   }
   releaseReservation(r);
   r = {};
@@ -146,30 +138,31 @@ void noteMemoryFailure(u32 page, bool write, UserPageStatus status) {
   }
 }
 
-bool parkMemoryFault(Frame* frame, u32 page, bool write, UserPageStatus status, bool fromUser) {
-  noteMemoryFailure(page, write, status);
-  return park(frame, MemoryKind::Fault, fromUser);
+UserPageStatus recoverUserPage(u32 page, bool write, UserPageStatus status) {
+  Thread& thread = current->thread[currentThread];
+  cancelMemory(thread);
+  while (status == UserPageStatus::DataNoMemory || status == UserPageStatus::TableNoMemory) {
+    if (current->life != ProcessLife::Live) { return UserPageStatus::Invalid; }
+    noteMemoryFailure(page, write, status);
+    const bool observed = thread.waitOp != WaitReason::NONE;
+    park();
+    const auto wake = suspendCurrent();
+    if (wake == SleepResult::Terminated || (observed && thread.waitOp == WaitReason::NONE)) {
+      cancelMemory(thread); return UserPageStatus::Invalid;
+    }
+    auto& r = thread.memory;
+    if (r.recheck) { forgetMemoryWait(thread); return UserPageStatus::Ok; }
+    if (r.failed) { status = r.failure; break; }
+    status = resolveUserPage(*current, page, write);
+  }
+  cancelMemory(thread);
+  return status;
 }
 
-bool parkMemorySyscall(Frame* frame, u32 result, bool fromUser) {
-  Thread& thread = current->thread[currentThread];
-  return result == static_cast<u32>(S_NOMEM) && !thread.switchRequested &&
-    thread.waitOp == WaitReason::NONE && restartable(*frame) && park(frame, MemoryKind::Syscall, fromUser);
-}
-bool parkMemoryWait(Frame* frame, bool fromUser) {
-  Thread& thread = current->thread[currentThread];
-  const auto failure = thread.memory.failure;
-  if (thread.waitOp == WaitReason::NONE ||
-      (failure != UserPageStatus::DataNoMemory && failure != UserPageStatus::TableNoMemory)) { return false; }
-  observeMemoryWait(thread);
-  thread.memory.recheck = false;
-  park(frame, MemoryKind::Wait, fromUser);
-  return true;
-}
 void recheckMemoryWait(Thread& thread) {
-  if (thread.memory.kind != MemoryKind::Wait) { panic("Invalid memory wait observer", thread.index, 0); }
+  if (!thread.memory.active()) { panic("Invalid memory wait observer", thread.index, 0); }
   thread.memory.recheck = true;
-  if (thread.state == ThreadState::BLOCKED) {
+  if (thread.state == ThreadState::BLOCKED && !thread.memory.servicing) {
     if (thread.schedLink.owner != &waiting[0] && thread.schedLink.owner != &waiting[1]) {
       panic("Memory wait scheduling ownership", thread.index, 0);
     }
@@ -178,7 +171,7 @@ void recheckMemoryWait(Thread& thread) {
   }
 }
 
-bool memoryHasWork() { return !waiting[0].empty() || !waiting[1].empty(); }
+bool memoryHasWork() { return (!waiting[0].empty() || !waiting[1].empty()) && !deviceExitPending(); }
 
 void serviceMemory() {
   // Queue visits, validation and reservations borrow from the same allowance
@@ -188,12 +181,16 @@ void serviceMemory() {
     if (!maintenanceBudget.available(36)) { return; }
     maintenanceBudget.take(mm::MaintenanceWork::Owner);
     const u32 domain = (firstDomain + count) % 2;
-    // TODO(9.6)：从这里取下到唤醒或放回之前，线程仍是 BLOCKED，却不在任何队列里，也没有关中断。
-    // 这时若有中断对它等待的对象做广播，recheckMemoryWait() 会 panic。目前没有中断做广播，所以触发不到。
-    Thread* thread = waiting[domain].pop();
+    // IRQ observers record recheck while this request is owned by the service.
+    Thread* thread;
+    {
+      sync::IrqGuard guard;
+      thread = waiting[domain].pop();
+      if (thread) { thread->memory.servicing = true; }
+    }
     if (!thread) { continue; }
     if (accessClosed(*thread->process)) {
-      waiting[domain].push(*thread); continue;
+      rotate(*thread); continue;
     }
     maintenanceBudget.take(mm::MaintenanceWork::Pte);
     auto& r = thread->memory;
@@ -214,7 +211,7 @@ void serviceMemory() {
     r.recovering = true;
     const auto progress = recoverMemoryResource(r.domain);
     if (!maintenanceBudget.available(32)) {
-      if (!waiting[static_cast<u32>(r.domain)].push(*thread)) { panic("Memory budget rotation", r.pid, 0); }
+      rotate(*thread);
       continue;
     }
     if (progress == ReclaimProgress::Exhausted) {
@@ -228,51 +225,8 @@ void serviceMemory() {
       // Claim the released resource before another user thread can spend it.
       if (reserve(r)) { ++r.attempts; wake(*thread); continue; }
     }
-    if (!waiting[static_cast<u32>(r.domain)].push(*thread)) { panic("Memory request rotation", r.pid, 0); }
+    rotate(*thread);
   }
 }
 
-bool resumeMemory(Thread& thread) {
-  if (accessClosed(*thread.process)) { parkAccess(thread); return false; }
-  auto& r = thread.memory;
-  if (r.kind == MemoryKind::Wait) {
-    if (!r.recheck && (r.failed || !validPage(thread))) {
-      const int result = validPage(thread) ? S_NOMEM : S_INVALID;
-      thread.finishWait(thread.waitExpired(ticks) ? S_TIMEOUT : result);
-      return true;
-    }
-    r.failure = UserPageStatus::Ok;
-    return retryWait(&thread);
-  }
-  const bool fault = r.kind == MemoryKind::Fault;
-  if (r.failed || !validPage(thread)) {
-    const auto failure = validPage(thread) ? r.failure : UserPageStatus::Invalid;
-    cancelMemory(thread);
-    if (fault) {
-      current->retire(PROCESS_FAULTED, -14, 14);
-      pr_debug("USER fault contained pid="); pr_debug_hex(current->pid);
-      pr_debug(" vector=0x0000000e\n");
-      return false;
-    }
-    thread.saved.frame.eax = failure == UserPageStatus::Invalid ? S_INVALID : S_NOMEM;
-    return true;
-  }
-  r.failure = UserPageStatus::Ok;
-  if (fault) {
-    const u32 page = r.page;
-    const bool write = r.write;
-    const auto status = resolveUserPage(*current, page, write);
-    if (status == UserPageStatus::Ok) { cancelMemory(thread); return true; }
-    if (parkMemoryFault(&thread.saved.frame, page, write, status, false)) { return false; }
-    r.failed = true; r.failure = status;
-    return resumeMemory(thread);
-  }
-  const u32 result = dispatchSyscall(&thread.saved.frame);
-  if (current->life != ProcessLife::Live) { return false; }
-  if (parkMemorySyscall(&thread.saved.frame, result, false)) { return false; }
-  const bool switched = thread.switchRequested;
-  cancelMemory(thread);
-  if (!switched) { thread.saved.frame.eax = result; }
-  return !switched;
-}
 }

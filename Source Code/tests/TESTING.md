@@ -14,6 +14,8 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+内核 init、IRQ 磁盘等待、睡眠锁、旧快照卷锁及 ShellBridge 命令线程（9.13）：`node 'Source Code/tests/host/test-disk-waits.js' <本轮 ShellBridge 目录> <同源码普通目录>`，4 项，先 `--list`。覆盖并发整卷提交和冷恢复、计算线程进展、设备等待终止与 HLT、锁等待取消、暂存对象关闭和输出失效、IRQ 丢失复位/通道停用、无盘普通 Shell，以及忙命令和租约控制包隔离。组合选 persistence 4、files 2、process 8、shell-waits 5、私有卷隔离 4、block 3、selection 4、普通启动 1、普通控制台 9、控制台 persistence 3、新专项 4，共 47 项，不重复追加重叠组合。额外一次隔离版本性能对照计 1 项，总计 48；旧版本须独立 checkout/build，不能改写 source 身份复用旧镜像。
+
 私有新旧卷隔离（`vfs/test_fixture.*`、`tests/host/test-volume-isolation.js`）先 `node 'Source Code/tests/host/test-volume-isolation.js' --list` 预览4项，执行时显式传 `--build-dir '<本轮ShellBridge目录>'`。用共享VM/QMP/guest-context验证原接口保存/冷启动、新VFS读取、私有卷全镜像哈希、坏选择拒绝及共享预算清理/用户线程进展；不用旧execute增加文件命令，不将脚本后端称作ext2。测试夹具只编入ShellBridge并需保护卷固定标记启用。普通镜像另BuildOnly+boot1；共享维护预算调用路径实际变化加maintenance4。同一构建复用，未改旧存储逻辑时不重复persistence。block/selection分别按模块选择，不因隔离测试而追加宿主全部组。
 
 运行时卷发现/身份选择、区间归属及旧卷筛选（`vfs/volume.h/cpp`、storage.cpp的identify）选 `node 'Source Code/tests/host/test-vfs.js' selection`，4项，先加 `--list`；旧来源/范围适配变化加 `regression.ps1 -Suite persistence` 4项，VM映射/身份/helper变化加 `test-vm-config.js` 4项。真实MBR/裸卷界限和选择器使用同一C++，工具断言使用vm-volumes.js；脚本probe不代表真实ext2。新增单元的编译由同一persistence构建覆盖；不改块层则不追加block。只有实际改变普通启动新卷初始化/系统调用才追加对应启动/接口项；真实卷隔离使用独立isolation入口。
@@ -44,7 +46,7 @@
 
 共享内存维护预算与候选索引（`MaintenanceBudget / selectPurge / refreshReclaim`）选 `node 'Source Code/tests/host/test-maintenance.js' '<ShellBridge 构建目录>'`，4 项，先 `--list`。覆盖稀疏页表跳过、其他 VMA 持续缺页、高低池公平与失效候选轮转；密集提交/清理由 `test-cleanup.js` 覆盖。普通启动自检核对 present/low 计数、最后 PTE 归还和元数据所有权。普通切片 64 单位，单次不可分割 AVL 更新按高度从共享 256 单位预留并立即让出；统计 maxUnits 不得超过 256。
 
-对象等待中的用户缓冲区 OOM（`parkMemoryWait / observeMemoryWait / retryWait`）另有稳定专项：`node 'Source Code/tests/host/test-memory-waits.js' '<ShellBridge 构建目录>'`，12 项，先以 `--list` 预览。覆盖首次 prepare、low-only 页表 OOM、通知后 OOM 的票据交接、原绝对期限、保留副本时关闭原句柄、对端关闭、进程退出和缓冲区解除映射后归还预留、完成记录、join 消费者及终端请求快照。
+对象等待中的用户缓冲区 OOM（`recoverUserPage / observeMemoryWait / waitCondition`）另有稳定专项：`node 'Source Code/tests/host/test-memory-waits.js' '<ShellBridge 构建目录>'`，13 项，先以 `--list` 预览。覆盖首次 prepare、low-only 页表 OOM、通知后 OOM 的票据交接、原绝对期限、保留副本时关闭原句柄、对端关闭、进程退出和缓冲区解除映射后归还预留、完成记录、join 消费者、终端请求快照，以及目录读取、启动和收包等待后一个缓冲区时前一个被解除映射。
 
 命令均从仓库根目录的 PowerShell 执行。组合套件用逗号，例如 `.\regression.ps1 -Suite 'files,persistence'`；运行前对同一选择加 `-List`。
 
@@ -59,7 +61,7 @@
 | 匿名映射保护与片段身份；`startRange / range_step` | `mprotect` 6 项覆盖整区权限与缺页重试，`e1` 6 项覆盖范围改权、合并和分配身份 | 分配或释放变化加 `anonymous`，可丢弃条件或回收路径变化加 `purgeable` 或 `reclaim` |
 | 匿名范围解除映射；`startRange / range_step` | `e2` 6 项，覆盖配额、空洞复用、定向分配失败和阻塞读输出缓冲区重校验 | 影响匿名预留或释放时加 `anonymous`，修改 syscall 准入时加 `policy` |
 | 显式匿名分配身份、预留/驻留配额；`VmAllocation / AddressPolicy` | `e1` 和 `e2` 各 6 项，覆盖分配身份、默认配额与空洞复用；匿名 ABI 边界选 `anonymous` 7 项 | 范围事务路径变化加 `test-ranges.js` 2 项（先 `--list`）；SDK 请求上界变化加 heap 7 项 |
-| 高地址匿名窗口及页表边界；`USER_DYNAMIC_BASE / USER_END / KMAP_BASE` | `images` 7 项、`anonymous` 7 项、`heap` 7 项、`e1` 和 `e2` 各 6 项、`reclaim` 5 项、`pools` 4 项、普通启动 1 项，共 43 项 | 核对匿名区可用容量、稀疏驻留、跨 PDE 与 KMAP 边界、高地址堆及落页失败回滚 |
+| 高地址匿名窗口及页表边界；`USER_DYNAMIC_BASE / USER_END / KMAP_BASE` | `images` 7 项、`anonymous` 7 项、`heap` 7 项、`e1` 和 `e2` 各 6 项、`reclaim` 9 项、`pools` 5 项、普通启动 1 项，共 48 项 | 核对匿名区可用容量、稀疏驻留、跨 PDE 与 KMAP 边界、高地址堆及落页失败回滚 |
 | 物理页、页表、高页、SNX、用户栈；`page_* / paging_*` | 下方内存命令的 `images`；7 项，覆盖 4 GiB 和 2 GiB，含 v2 clitest 参数与完成记录、v2 poltest 栈回收与复用 | 涉及匿名映射/OOM 时加 `anonymous`；启动页表/物理池初始化变化时加普通启动检查 |
 | E820 对齐/重叠、地址溢出、uaccess 复制契约 | `node 'Source Code/tests/host/test-mm-boundaries.js'`；10 项，`--list` 预览 | 替代页表与分配边界的宿主检查；系统路径仍按下列 images / anonymous 及追加条件选测 |
 | 用户缓冲区；`uaccess_*` | `anonymous`；7 项，含跨页文件/管道 I/O | 文件或终端系统调用校验路径变化时，加对应 `files` 或 `terminal-waits`；新的非法指针边界另加针对性探针 |
@@ -68,11 +70,11 @@
 | 调度、进程/线程退出、故障回收；`process_step / serviceCleanup / entry.asm` | `.\regression.ps1 -Suite process`；8 项 | 完成通知/等待器变化加 `completion-waits`；管道/终端唤醒变化只加相应等待专项 |
 | 系统调用策略、权限、句柄授权；`launch_policy / syscall / object` | `.\regression.ps1 -Suite policy`；2 项 | 对象生命周期变化加受影响对象的套件；线程/进程资源变化加 `process` |
 | 内存回收优先级；`launch_policy / SYS_RECLAIM_PRIORITY / terminalForeground` | `.\regression.ps1 -Suite 'process,policy,shell-waits'`；15 项 | 进程启动与回收 8 项、评分 ABI/权限及 managed run 初始分 2 项、前台交接 5 项。另加普通启动 1 项，验证 conhost 与 gsh 的评分，共 16 项 |
-| 物理页水位、回收待办和显式内存恢复；`page_watermark / reclaimLowest / task/memory.cpp` | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'`；5 项，先用 `reclaim --list` 预览 | 水位初始化和匿名落页接入加 `images` 7 项、`anonymous` 7 项；预留及定向回收加 `pools` 4、`purgeable` 5；进程回收及空闲决策变化加 `process` 8、`shell-waits` 5、普通启动 1。reclaim 用例覆盖 low-only 页表 OOM、持续失败上限、并发进程、同页线程竞争和取消归还。对象等待衔接按受影响对象另选 memory-waits 和相应等待专项 |
-| 双池页计数、水位、低端兜底与迁移；`page_watermark_low / page_watermark_high / page_alloc / paging_user_migrate_low` | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'`；4 项，先用 `pools --list` 预览 | 启动发布、落页策略或 PTE 迁移变化加 `images` 7 项、`anonymous` 7 项及普通启动 1 项。回收和丢弃变化加 `reclaim`、`purgeable` 各 5 项。宿主核对迁移前后的 PFN、PTE 和分池净变化，客户机核对数据及后续访问 |
-| 分池丢弃、低端进程选择与延后释放；`reclaimLow / selectPurge / reclaimLowest` | `pools` 4 项、`reclaim` 和 `purgeable` 各 5 项 | 现有双池用例覆盖页表独占与共享的收益、分池排序及高端解锁重登记。调度接入加 `process,shell-waits` 13 项与普通启动 1 项，共 28 项。匿名落页通知或失败重试变化加 `anonymous` 7 项，通用用户页计数或加载回滚变化加 `images` 7 项 |
-| 进程组继承、查询与回收；`SYS_PROCESS_GROUP / runStartBound / interactiveStart / reclaimLowest` | `.\regression.ps1 -Suite 'process,cli,shell-waits'`；14 项，共用本次镜像执行 `test-memory.js reclaim` 5 项 | 进程生命周期 8 项、managed run 1 项、交互组继承与结果交付 5 项、回收专项 5 项、普通启动 1 项，共 20 项 |
-| 可丢弃匿名内存；`SYS_ANON_PURGEABLE / SYS_ANON_LOCK / SYS_ANON_UNLOCK / purgeOneRegion` | `node 'Source Code/tests/host/test-memory.js' purgeable '<ShellBridge 构建目录>'`；5 项，先用 `purgeable --list` 预览 | 匿名落页、解除映射和失效重建加 `anonymous` 7 项；水位回收及空闲待办变化加 `reclaim` 5 项、`process` 8 项、`shell-waits` 5 项；普通启动 1 项，共 31 项 |
+| 物理页水位、回收待办和显式内存恢复；`page_watermark / reclaimLowest / task/memory.cpp` | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'`；9 项，先用 `reclaim --list` 预览 | 水位初始化和匿名落页接入加 `images` 7 项、`anonymous` 7 项；预留及定向回收加 `pools` 5、`purgeable` 5；进程回收及空闲决策变化加 `process` 8、`shell-waits` 5、普通启动 1。reclaim 用例覆盖 low-only 页表 OOM、持续失败上限、并发进程、同页线程竞争和取消归还。对象等待衔接按受影响对象另选 memory-waits 和相应等待专项 |
+| 双池页计数、水位、低端兜底与迁移；`page_watermark_low / page_watermark_high / page_alloc / paging_user_migrate_low` | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'`；5 项，先用 `pools --list` 预览 | 启动发布、落页策略或 PTE 迁移变化加 `images` 7 项、`anonymous` 7 项及普通启动 1 项。回收和丢弃变化加 `reclaim` 9 项、`purgeable` 5 项。宿主核对迁移前后的 PFN、PTE 和分池净变化，客户机核对数据及后续访问 |
+| 分池丢弃、低端进程选择与延后释放；`reclaimLow / selectPurge / reclaimLowest` | `pools` 5 项、`reclaim` 9 项和 `purgeable` 5 项 | 现有双池用例覆盖页表独占与共享的收益、分池排序及高端解锁重登记。调度接入加 `process,shell-waits` 13 项与普通启动 1 项，共 33 项。匿名落页通知或失败重试变化加 `anonymous` 7 项，通用用户页计数或加载回滚变化加 `images` 7 项 |
+| 进程组继承、查询与回收；`SYS_PROCESS_GROUP / runStartBound / interactiveStart / reclaimLowest` | `.\regression.ps1 -Suite 'process,cli,shell-waits'`；14 项，共用本次镜像执行 `test-memory.js reclaim` 9 项 | 进程生命周期 8 项、managed run 1 项、交互组继承与结果交付 5 项、回收专项 9 项、普通启动 1 项，共 24 项 |
+| 可丢弃匿名内存；`SYS_ANON_PURGEABLE / SYS_ANON_LOCK / SYS_ANON_UNLOCK / purgeOneRegion` | `node 'Source Code/tests/host/test-memory.js' purgeable '<ShellBridge 构建目录>'`；5 项，先用 `purgeable --list` 预览 | 匿名落页、解除映射和失效重建加 `anonymous` 7 项；水位回收及空闲待办变化加 `reclaim` 9 项、`process` 8 项、`shell-waits` 5 项；普通启动 1 项，共 35 项 |
 | 手动复位 Event、阻塞等待、Set/Reset/Close | `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 调度/等待接入加 process 8；ABI/授权变化加 policy 2；SDK/启动能力位变化加普通启动 1。Event 独立专项不自动加入 core，复用同次构建、共享 VM 工具和私有盘 |
 | 线程传参、返回、join/detach 与 TID | `node 'Source Code/tests/host/test-thread-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 创建/退出接入加 process 8；用户栈变化加 images 7；新 ABI/授权加 policy 2；公共等待撤销增加 join 占用清理时加 Event 8、completion-waits 8；普通启动 1。线程模式由 probe.snx（SNX v2）运行，独立专项不自动加入 core |
 | PID 槽位/代数、陈旧标识、Object/cookie/TID 寿命 | `node 'Source Code/tests/host/test-pids.js' '<ShellBridge 构建目录>'`；8 项；`node 'Source Code/tests/host/test-identifiers.js'`；6 项；均先 `--list` | 进程资源变化加 process 8、历史完成记录加 completion 5、终端归属查找加 interactive 1、句柄代数/选槽变化加 policy 2、Event 8、线程 8；普通启动 1，共 47 项。独立专项不自动加入 core。真实负载消耗写入 PID 专项 shell-report 的 identifierAudit；耗尽边界用同一分配器的缩小范围及 ShellBridge 启动自检，不能在运行中重置用户编号 |
@@ -83,7 +85,7 @@
 | 终端 IPC / 字节会话后端 | `.\regression.ps1 -Suite terminal`；1 项 | 阻塞读取、控制者关闭或唤醒变化加 `terminal-waits`；11 项 |
 | 终端组合输入和阻塞输出；`TERM_WAIT_INPUT / TerminalWaitInput / StreamWriteBlocking` | `.\regression.ps1 -Suite terminal-waits`；11 项 | Shell/SDK 调用变化加 `shell-waits` 5 项，涉及键盘、前台或分页加普通控制台 9 项。共享等待变化按受影响对象选测 |
 | 控制台阻塞与 Shell 编辑确认；`SYS_CONSOLE Wait / TERM_EDIT_BLOCK` | 普通控制台 9 项 | Shell 收帧或代理握手变化加 `shell-waits` 5 项，授权变化加 `policy` 2 项，共用终端队列变化加 `terminal-waits` 11 项 |
-| 公共等待机制；`retryWait` | 按受影响对象选择 `completion-waits` / `pipe-waits` / `terminal-waits` | 确认影响所有对象时组合三项，共 29 项；涉及 Shell/SDK 等待再加 `shell-waits`，不得带入其他无关套件 |
+| 公共等待机制；`waitCondition` | 按受影响对象选择 `completion-waits` / `pipe-waits` / `terminal-waits` | 确认影响所有对象时组合三项，共 29 项；涉及 Shell/SDK 等待再加 `shell-waits`，不得带入其他无关套件 |
 | 有限 CLI / 标准输入输出 | `.\regression.ps1 -Suite cli`；1 项 | SCS2 帧、租约、取消、捕获或宿主协议变化加 `managed-cli`；12 项 |
 | Shell / SDK 阻塞等待 | `.\regression.ps1 -Suite shell-waits`；5 项 | 影响具体管道或终端等待 API 时追加对应等待专项；纯命令语法另按其解析器/命令选择，不自动跑 103 项 |
 | `sleep` 时限及取消 | `shell-waits` 5 项覆盖零时长、分段到期与阻塞观测 | 实际键盘取消或前台恢复变化选普通控制台 9 项 |
@@ -99,11 +101,11 @@
 
 task 子系统内部结构变化按实际接口选测：process 8 项、policy 2 项；Thread 等待成员变化追加 shell-waits 5 项，普通启动 1 项。IRQ 嵌套恢复由启动自检覆盖；契约见 [task-subsystem.md](../docs/task-subsystem.md)。
 
-每线程内核栈大小或生命周期变化选 process 8 项、thread-waits 8 项、images 7 项和普通启动 1 项。启动自检覆盖 8 KiB 栈和未映射保护页、共享内核 PTE、槽耗尽与复用、分池页数及回收。低端回收估算变化选 pools 4 项。双重故障任务门、保护页溢出或诊断变化选 `node 'Source Code/tests/host/test-kernel-stack.js' '<ShellBridge 构建目录>'` 1 项，先以 `--list` 预览。该专项使用独立 VM 并验证诊断后 CPU 停机。普通与 ShellBridge 构建都检查 6 KiB 栈预算。
+每线程内核栈大小或生命周期变化选 process 8 项、thread-waits 8 项、images 7 项和普通启动 1 项。启动自检覆盖 8 KiB 栈和未映射保护页、共享内核 PTE、槽耗尽与复用、分池页数及回收。低端回收估算变化选 pools 5 项。双重故障任务门、保护页溢出或诊断变化选 `node 'Source Code/tests/host/test-kernel-stack.js' '<ShellBridge 构建目录>'` 1 项，先以 `--list` 预览。该专项使用独立 VM 并验证诊断后 CPU 停机。普通与 ShellBridge 构建都检查 6 KiB 栈预算。
 
 仅变更 VMA 区间树（`mm/vma.cpp`）时选普通启动 1 项。启动自检覆盖区间边界、插入和删除后的 AVL 不变量、节点身份及资源归还，现有 `boot.ordinary` 断言自检标记。
 
-匿名 first-fit 选址变更选 `anonymous` 7 项及 `e2` 6 项，验证未驻留预留及部分解除映射后的空洞复用。宽映像避让与跨 PDE 探针变更加 `images` 7 项，调整选址与水位检查顺序时加 `reclaim` 5 项。选址算法的窗口边界由普通启动自检覆盖。
+匿名 first-fit 选址变更选 `anonymous` 7 项及 `e2` 6 项，验证未驻留预留及部分解除映射后的空洞复用。宽映像避让与跨 PDE 探针变更加 `images` 7 项，调整选址与水位检查顺序时加 `reclaim` 9 项。选址算法的窗口边界由普通启动自检覆盖。
 
 加载器或用户栈 VMA 登记变更选 `test-memory.js vma` 2 项（`vma --list`），检查映像登记失败回滚及工作线程栈登记失败后的槽位复用。映像或栈布局变化时按表选 `images` 或 `thread-waits`。
 
@@ -139,3 +141,7 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 ## 临时测试与收尾
 
 临时测试放在 `tests/development/<模块>/<功能>/`，先在 [INDEX.md](development/INDEX.md) 登记模块、命令、用例数和启用条件；AI 仅查看当前功能对应条目。只有当前功能开发或明确的缺陷调查才执行，不自动加入稳定注册表。阶段/功能完成时必须逐项决定：提升为稳定契约、合并重复、迁入压力专项或删除临时验证，并清理登记。具体规则见 [README.md](development/README.md)。
+
+内核原地睡眠、终止解栈及 IRQ 交接变化另选 `node 'Source Code/tests/host/test-kernel-sleep.js' <ShellBridge 构建目录>`，3 项，先 `--list`。覆盖管道/完成/终端/join/内存/范围六类睡眠终止、同组终止先于关闭，以及长系统调用期间 tick 前进。使用只读 probe 和既有定向内存夹具，宿主读取独立 64 字节 `task_sleep_stats`，不改变用户 ABI。
+
+9.12 终止解栈期间的回收等待、持续 Critical 重选与低端迁移接续变更，选 process 8、reclaim 9、pools 5、purgeable 5、maintenance 4、kernel-sleep 3、memory-waits 13 和普通启动 1，共 48 项。复用同次 ShellBridge 构建；新增回归覆盖忙就绪队列下不连续误杀、多睡眠线程解栈、重复压力、无候选时空闲及后来出现的候选、迁移完成后继续低端回收。此组合不追加其他重叠组合。

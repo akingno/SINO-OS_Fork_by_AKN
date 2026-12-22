@@ -1,3 +1,4 @@
+#include "../vfs/legacy_lock.h"
 #include "../klog.h"
 /* Preemption only at user boundaries. Kernel remains non-preemptible. */
 #include "internal.h"
@@ -150,11 +151,23 @@ namespace task {
     pr_debug("USER GDT/TSS ready, CPL3 selectors 1B/23, I/O denied\n");
   }
   static void serviceCleanupBudget(mm::MaintenanceBudget& budget, Process* selected = nullptr);
-  // TODO(9.12)：开放系统调用中断前，让进入 Cleaning 和摘除线程在同一同步边界内完成。
+  void finishTermination(Process& p) {
+    if (p.life != ProcessLife::Terminating) { return; }
+    for (const auto& t : p.thread) { if (t.inKernel) { return; } }
+    abandonProcess(p);
+  }
   void abandonProcess(Process& p) {
     if (p.life == ProcessLife::Cleaning) { return; }
-    p.life = ProcessLife::Cleaning; p.space.closing = true;
-    p.cleanup.phase = CleanupPhase::Transaction;
+    {
+      sync::IrqGuard guard;
+      if (p.life == ProcessLife::Terminating) {
+        if (!terminatingProcesses) { panic("Termination count underflow", p.pid, 0); }
+        --terminatingProcesses;
+      }
+      p.life = ProcessLife::Cleaning;
+    }
+    p.space.closing = true;
+    p.cleanup.phase = p.cleanup.groupBarrier == p.pid && p.pid ? CleanupPhase::Group : CleanupPhase::Transaction;
     p.cleanup.expectedLow = p.space.lowUserPages; p.cleanup.initialPages = p.space.pages_used;
     p.cleanup.pages.address = p.space.layout.begin;
     p.cleanup.lowBefore = mm::page_pool_low().free; p.cleanup.highBefore = mm::page_pool_high().free;
@@ -195,7 +208,7 @@ namespace task {
     auto& c = p.cleanup;
     if (c.groupBarrier && c.groupBarrier != p.pid) {
       auto* leader = findProcess(c.groupBarrier);
-      if (leader && leader->cleanup.phase == CleanupPhase::Group) { return false; }
+      if (leader && (leader->life == ProcessLife::Terminating || leader->cleanup.phase == CleanupPhase::Group)) { return false; }
     }
     ObjectReleaseScope scope(&c.objects, &budget);
     while (budget.available(4)) {
@@ -208,6 +221,7 @@ namespace task {
             // Every group member is revoked before any member closes its handles.
             ObjectReleaseScope peerScope(&peer.cleanup.objects, &budget);
             peer.reclaimPeer = true; peer.retire(PROCESS_KILLED, 0);
+            if (peer.life == ProcessLife::Live) { panic("Group member retained user eligibility", p.pid, peer.pid); }
             peer.cleanup.groupBarrier = p.pid;
           }
           break;
@@ -217,9 +231,8 @@ namespace task {
           c.phase = CleanupPhase::Threads; break;
         case CleanupPhase::Threads:
           if (c.slot == MaxThreads) { c.slot = 0; c.phase = CleanupPhase::Handles; break; }
+          if (p.thread[c.slot].inKernel) { panic("Cleanup before kernel unwind", p.pid, c.slot); }
           if (!budget.available(4 + p.thread[c.slot].kernelStack.pageCount())) { return false; }
-          if (auto& r = c.reservations[c.slot]; r.data) { budget.take(Work::Unmap); page_free(r.data); r.data = 0; }
-          if (auto& r = c.reservations[c.slot]; r.table) { budget.take(Work::Unmap); kpage_free(r.table); r.table = nullptr; }
           budget.take(Work::Unmap, p.thread[c.slot].kernelStack.pageCount());
           p.thread[c.slot].kernelStack.release();
           p.thread[c.slot++].dropJoinRecord(); break;
@@ -355,8 +368,7 @@ namespace task {
   static bool can_purge(const VmaNode& region) { return canPurge(region); }
   static void schedule_purge(const VmaNode& region) {
     if (can_purge(region)) {
-      requestPoolReclaim();
-      if (mm::page_watermark() != mm::PageWatermark::Normal) { requestReclaim(); }
+      requestPurge();
     }
   }
   static u32 anon_map(Process* p, u32 bytes) {
@@ -382,7 +394,7 @@ namespace task {
     if (!insertRegion(p, region)) { kfree(region); space.releaseAllocation(allocation); return S_LIMIT; }
     return basePage * PAGE_SIZE;
   }
-  static int startRange(Frame* frame, mm::TransactionKind kind, u32 base, u32 bytes, u32 protection = 0) {
+  static int startRange(mm::TransactionKind kind, u32 base, u32 bytes, u32 protection = 0) {
     const bool whole = kind == mm::TransactionKind::UnmapAllocation;
     const bool write = protection == (u32)MemoryProtection::ReadWrite;
     if (!base || !page_aligned(base) || (!whole && (!bytes || !page_aligned(bytes) || !current->space.layout.anonymousRange(base, bytes))) ||
@@ -392,8 +404,11 @@ namespace task {
 #ifdef SINO_SHELL_BRIDGE
     if (current->space.traceRange) { pr_debug("MEM range prepare pid="); pr_debug_hex(current->pid); pr_debug("\n"); }
 #endif
-    leave(frame); enqueueReady(current->thread[currentThread]);
-    return S_AGAIN;
+    Thread& thread = current->thread[currentThread];
+    thread.waitResult = S_AGAIN;
+    thread.state = ThreadState::BLOCKED;
+    if (suspendCurrent() == SleepResult::Terminated) { return S_CLOSED; }
+    return thread.waitResult;
   }
   static int anon_purgeable(Process* p, u32 base, AnonPurgeableOp operation) {
     VmaNode* region = anon_region(p, base);
@@ -450,9 +465,7 @@ namespace task {
     if (pages != p.space.pages_used) {
       auto* region = mm::vma_find(p.space.vma_root, page / PAGE_SIZE);
       refreshReclaim(p, *region);
-      if (can_purge(*region)) { requestPoolReclaim(); }
-      const auto watermark = mm::page_watermark();
-      if (watermark == mm::PageWatermark::Critical || (watermark == mm::PageWatermark::Low && can_purge(*region))) { requestReclaim(); }
+      if (can_purge(*region)) { requestPurge(); }
     }
     return result;
   }
@@ -462,7 +475,8 @@ namespace task {
   int prepareUserPage(u32* pd, u32 page, bool write) {
     auto* space = userAddressSpace(pd);
     if (!space) { return S_INVALID; }
-    const auto status = resolveUserPage(*current, page, write);
+    auto status = resolveUserPage(*current, page, write);
+    if (status != UserPageStatus::Ok && !current->thread[currentThread].deferMemory) { status = recoverUserPage(page, write, status); }
     noteMemoryFailure(page, write, status);
     if (status == UserPageStatus::Ok) { return S_OK; }
     if (status == UserPageStatus::Blocked) { return S_AGAIN; }
@@ -764,11 +778,15 @@ namespace task {
       return status;
     }
 #ifdef SINO_SHELL_BRIDGE
-    // The completion parent needs the existing compatibility launch authority.
-    // Its exact read-only probe selector may inject preparation failure too.
-    if ((policy == PROCESS_STRICT || streq(probe_mode, "wait-completion")) && nodes[n].readonly && nodes[n].boot >= 0 &&
+    const bool severalBuffers = streq(probe_mode, "wait-buffers-dir") || streq(probe_mode, "wait-buffers-run") ||
+      streq(probe_mode, "wait-buffers-net");
+    // These modes need compatibility authority for the calls they exercise.
+    // Their exact read-only probe selectors may inject preparation failure too.
+    if ((policy == PROCESS_STRICT || severalBuffers || streq(probe_mode, "wait-completion")) && nodes[n].readonly && nodes[n].boot >= 0 &&
         n == vfs_lookup("/boot/reclaim.snx")) {
       const bool copy = streq(probe_mode, "copy");
+      // Ordinary launches never carry the network grant this call needs.
+      if (streq(probe_mode, "wait-buffers-net")) { caps |= CAP_NETWORK; }
       if (streq(probe_mode, "cleanup-gate") || streq(probe_mode, "cleanup-timeout")) {
         pr_debug("MM CLEANUP pd="); pr_debug_hex(virt_to_phys(p->space.pd)); pr_debug("\n");
       }
@@ -793,9 +811,9 @@ namespace task {
           streq(probe_mode, "wait-cancel") || streq(probe_mode, "wait-unmap") || streq(probe_mode, "wait-completion") ||
           streq(probe_mode, "wait-join") || streq(probe_mode, "wait-join-timeout") ||
           streq(probe_mode, "wait-peer-close") || streq(probe_mode, "wait-terminal") ||
-          streq(probe_mode, "wait-terminal-hard")) {
+          streq(probe_mode, "wait-terminal-hard") || severalBuffers) {
         mmtest::arm(p->space.pd, mmtest::Stage::Anonymous,
-          streq(probe_mode, "wait-retry") || streq(probe_mode, "wait-timeout") ? 1 : 0,
+          streq(probe_mode, "wait-retry") || streq(probe_mode, "wait-timeout") || severalBuffers ? 1 : 0,
           streq(probe_mode, "wait-close") || streq(probe_mode, "wait-peer-close") ||
           streq(probe_mode, "wait-unmap") || streq(probe_mode, "wait-cancel") ||
           streq(probe_mode, "wait-terminal-hard"));
@@ -884,9 +902,6 @@ namespace task {
     p->policy = policy;
     p->workspace_frontend = console;
     p->life = ProcessLife::Live;
-    if (p->reclaim_priority >= 0 && mm::page_watermark_low() == mm::PageWatermark::Critical) {
-      requestPoolReclaim();
-    }
     p->caps = caps & (CAP_HOME | CAP_NETWORK | CAP_MANAGE);
     u32 j = 0;
     while (nodes[n].name[j] && j < 31) {
@@ -897,6 +912,7 @@ namespace task {
 #ifdef SINO_SHELL_BRIDGE
     p->thread[0].overflowProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") &&
       streq(arguments, "/kernel-stack-overflow");
+    p->thread[0].irqProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") && streq(arguments, "/schedule");
 #endif
     if (run && run->timed) {
       armTimer(p->timer, run->deadline, TimerKind::Run, p);
@@ -1236,7 +1252,6 @@ namespace task {
                                           : ReclaimClass::InteractiveBackground);
     if (p->reclaim_priority != priority) {
       p->reclaim_priority = priority;
-      requestPoolReclaim();
       pr_debug("PROCESS foreground ");
       pr_debug(p->name);
       pr_debug(" pid=");
@@ -1282,22 +1297,23 @@ namespace task {
     }
     return 0;
   }
-  void leave(Frame* f) {
+  void leave() {
     Thread* t = &current->thread[currentThread];
-    if (f != &t->saved.frame) { memcpy(&t->saved, f, sizeof(UserFrame)); }
     t->switchRequested = true;
   }
   static Object* pipe_handle(u32 handle, int reading) {
     return handle_get(current->handles, handle, reading ? ObjType::PIPE_READ : ObjType::PIPE_WRITE,
       reading ? 1 : 2);
   }
-  static int transfer_pipe(Object* endpoint, int reading, u32 buffer, u32 bytes) {
+  static int transfer_pipe(u32 handle, int reading, u32 buffer, u32 bytes) {
     if (bytes > RUN_IO_MAX) {
       return S_INVALID;
     }
     if (bytes) {
       UACCESS_TRY(uaccess_prepare(current->space.pd, buffer, bytes, reading ? UserAccess::WRITE : UserAccess::READ));
     }
+    Object* endpoint = pipe_handle(handle, reading);
+    if (!endpoint) { return S_BADHANDLE; }
     int result = pipe_transfer(endpoint, reading, (void*)buffer, bytes);
     if (result > 0) {
       pipeWake(endpoint);
@@ -1316,6 +1332,8 @@ namespace task {
       return S_INVALID;
     }
     UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
+    object = handle_get(current->handles, f->ebx, ObjType::PROCESS, PROCESS_WAIT);
+    if (!object) { return S_BADHANDLE; }
     if (run_query) {
       RunResult result;
       int status = run_result(object, &result);
@@ -1399,6 +1417,9 @@ namespace task {
       caller.joinTarget = target;
     }
     UACCESS_TRY(uaccess_prepare(current->space.pd, f.ecx, sizeof(ThreadResult), UserAccess::WRITE));
+    target = threadTarget(f.ebx);
+    if (!target || !target->joinObject) { return S_BADHANDLE; }
+    if (target->joiner && target->joiner != &caller) { return S_BUSY; }
     if (target->state != ThreadState::EXITED) { return S_AGAIN; }
     ThreadResult result{sizeof(result), 1, target->tid, target->exitCode};
     UACCESS_TRY(copy_to_user(current->space.pd, f.ecx, &result, sizeof(result)));
@@ -1422,7 +1443,7 @@ namespace task {
     }
     return S_OK;
   }
-  static void exitThread(Frame* f, int code) {
+  static void exitThread(int code) {
     Thread& t = current->thread[currentThread];
     t.cancel();
     release_user_stack(current, t.stackTop);
@@ -1439,7 +1460,7 @@ namespace task {
       if (thread.state != ThreadState::UNUSED && thread.state != ThreadState::EXITED) { live = true; }
     }
     if (!live) { current->retire(PROCESS_EXITED, code); }
-    leave(f);
+    leave();
   }
   static bool isTerminalWait(WaitReason reason) {
     return reason == WaitReason::TERM_READ || reason == WaitReason::TERM_INPUT ||
@@ -1451,17 +1472,31 @@ namespace task {
     return result == S_AGAIN || (result == S_NOMEM &&
       (failure == UserPageStatus::DataNoMemory || failure == UserPageStatus::TableNoMemory));
   }
-  static void blockWait(Frame* frame, u32 object, WaitReason reason, u32 timeout, int result, u32 handle = 0) {
+  static int waitRegistered(Frame* frame, int result) {
     Thread& thread = current->thread[currentThread];
-    thread.block(object, reason, timeout, handle);
-    if (result == S_NOMEM && parkMemoryWait(frame)) { return; }
-    leave(frame);
+    if (result == S_NOMEM) {
+      const auto request = thread.memory;
+      const auto status = recoverUserPage(request.page, request.write, request.failure);
+      if (thread.waitOp == WaitReason::NONE || current->life != ProcessLife::Live) { return thread.waitResult; }
+      if (status != UserPageStatus::Ok) { thread.finishWait(status == UserPageStatus::Invalid ? S_INVALID : S_NOMEM); return thread.waitResult; }
+      if (waitCondition(&thread, frame)) { return thread.waitResult; }
+    }
+    for (;;) {
+      if (suspendCurrent() == SleepResult::Terminated) { return S_CLOSED; }
+      if (thread.waitOp == WaitReason::NONE) { return thread.waitResult; }
+      if (waitCondition(&thread, frame)) { return thread.waitResult; }
+    }
   }
-  static void blockTerminal(Frame* frame, const Object* client, const TerminalRequest& request,
+
+  static int blockWait(Frame* frame, u32 object, WaitReason reason, u32 timeout, int result, u32 handle = 0) {
+    current->thread[currentThread].block(object, reason, timeout, handle);
+    return waitRegistered(frame, result);
+  }
+  static int blockTerminal(Frame* frame, const Object* client, const TerminalRequest& request,
                             WaitReason reason, u32 timeout, int result) {
     Thread& thread = current->thread[currentThread];
     thread.waitTerminal = request;
-    blockWait(frame, (u32)(client - objects) + 1, reason, timeout, result, request.handle);
+    return blockWait(frame, (u32)(client - objects) + 1, reason, timeout, result, request.handle);
   }
   static bool validConsoleWait(const ConsoleWaitRequest& request) {
     const u32 interests = request.interests;
@@ -1500,60 +1535,69 @@ namespace task {
     }
     return terminal::consoleReady(control, request, shell.result.pid, childPid, completed);
   }
-  int retryWait(Thread* t) {
-    if (accessClosed(*t->process)) { parkAccess(*t); return 0; }
-    u32 now = ticks;
-    int result = S_TIMEOUT;
-    // 超时裁决的重审见 expireTimers() 中的 TODO；当前仍保持到期优先。
-    if (!t->waitExpired(now)) {
-      Frame* f = &t->saved.frame;
-      if (t->waitOp == WaitReason::COMPLETION) {
-        Object* object = handle_get(current->handles, f->ebx, ObjType::PROCESS, PROCESS_WAIT);
-        result = user_completion_result(f, object);
-      } else if (t->waitOp == WaitReason::JOIN) {
-        result = joinResult(*t, *f);
-      } else if (t->waitOp == WaitReason::EVENT) {
-        Object* event = handle_get(current->handles, f->ebx, ObjType::EVENT, 1);
-        result = !event ? S_BADHANDLE : event->value ? S_OK : S_AGAIN;
-      } else if (t->waitOp == WaitReason::CONSOLE) {
-        const auto& request = t->waitConsole;
-        const Object* control = handle_get(current->handles, request.control, ObjType::TERM_CONTROL, 1);
-        if (!current->workspace_frontend) {
-          result = S_DENIED;
-        } else if (!control || (u32)(control - objects) + 1 != t->waitObject ||
-                   control->generation != t->waitGeneration) {
-          result = S_CLOSED;
+  int waitCondition(Thread* t, Frame* f) {
+    for (;;) {
+      u32 now = ticks;
+      int result = S_TIMEOUT;
+      // 超时裁决的重审见 expireTimers() 中的 TODO；当前仍保持到期优先。
+      if (!t->waitExpired(now)) {
+        if (t->waitOp == WaitReason::COMPLETION) {
+          Object* object = handle_get(current->handles, f->ebx, ObjType::PROCESS, PROCESS_WAIT);
+          result = user_completion_result(f, object);
+        } else if (t->waitOp == WaitReason::JOIN) {
+          result = joinResult(*t, *f);
+        } else if (t->waitOp == WaitReason::EVENT) {
+          Object* event = handle_get(current->handles, f->ebx, ObjType::EVENT, 1);
+          result = !event ? S_BADHANDLE : event->value ? S_OK : S_AGAIN;
+        } else if (t->waitOp == WaitReason::CONSOLE) {
+          sync::IrqGuard guard;
+          const auto& request = t->waitConsole;
+          const Object* control = handle_get(current->handles, request.control, ObjType::TERM_CONTROL, 1);
+          if (!current->workspace_frontend) {
+            result = S_DENIED;
+          } else if (!control || (u32)(control - objects) + 1 != t->waitObject ||
+                     control->generation != t->waitGeneration) {
+            result = S_CLOSED;
+          } else {
+            result = consoleWaitReady(*control, request);
+          }
+          if (result == S_AGAIN) { t->reblock(); return 0; }
+          t->finishWait(result); return 1;
         } else {
-          result = consoleWaitReady(*control, request);
-        }
-      } else {
-        if (isTerminalWait(t->waitOp)) {
-          TerminalRequest query{TERM_READY, t->waitTerminal.handle, 0, 0, 0, 0};
-          const int ready = t->memory.recheck &&
-            (t->waitOp == WaitReason::TERM_READ || t->waitOp == WaitReason::TERM_WRITE)
-            ? terminal_call(current->handles, current->pid, current->policy, &query, current->space.pd) : 0;
-          // A terminal condition requiring no transfer needs no output page.
-          result = ready >= 0 && (ready & STREAM_HANGUP) &&
-            (t->waitOp == WaitReason::TERM_WRITE || !(ready & STREAM_READABLE)) ? S_CLOSED :
-            terminal_call(current->handles, current->pid, current->policy, &t->waitTerminal, current->space.pd);
-        } else {
-          int reading = t->waitOp == WaitReason::PIPE_READ;
-          Object* endpoint = pipe_handle(f->ebx, reading);
-          const int ready = endpoint && t->memory.recheck ? pipe_ready(endpoint) : 0;
-          result = !endpoint ? S_BADHANDLE : reading && (ready & STREAM_EOF) ? 0 :
-            !reading && (ready & STREAM_HANGUP) ? S_CLOSED :
-            transfer_pipe(endpoint, reading, f->ecx, f->edx & ~STREAM_BLOCK_FLAG);
+          if (isTerminalWait(t->waitOp)) {
+            TerminalRequest query{TERM_READY, t->waitTerminal.handle, 0, 0, 0, 0};
+            const int ready = t->memory.recheck &&
+              (t->waitOp == WaitReason::TERM_READ || t->waitOp == WaitReason::TERM_WRITE)
+              ? terminal_call(current->handles, current->pid, current->policy, &query, current->space.pd) : 0;
+            // A terminal condition requiring no transfer needs no output page.
+            result = ready >= 0 && (ready & STREAM_HANGUP) &&
+              (t->waitOp == WaitReason::TERM_WRITE || !(ready & STREAM_READABLE)) ? S_CLOSED :
+              terminal_call(current->handles, current->pid, current->policy, &t->waitTerminal, current->space.pd);
+          } else {
+            int reading = t->waitOp == WaitReason::PIPE_READ;
+            Object* endpoint = pipe_handle(f->ebx, reading);
+            const int ready = endpoint && t->memory.recheck ? pipe_ready(endpoint) : 0;
+            result = !endpoint ? S_BADHANDLE : reading && (ready & STREAM_EOF) ? 0 :
+              !reading && (ready & STREAM_HANGUP) ? S_CLOSED :
+              transfer_pipe(f->ebx, reading, f->ecx, f->edx & ~STREAM_BLOCK_FLAG);
+          }
         }
       }
+      if (result == S_NOMEM) {
+        const auto request = t->memory;
+        const auto status = recoverUserPage(request.page, request.write, request.failure);
+        if (t->waitOp == WaitReason::NONE || current->life != ProcessLife::Live) { return 1; }
+        if (status == UserPageStatus::Ok) { continue; }
+        result = status == UserPageStatus::Invalid ? S_INVALID : S_NOMEM;
+      }
+      if (result == S_AGAIN) {
+        /* Another waiter may have transferred first. Keep the original deadline. */
+        t->reblock();
+        return 0;
+      }
+      t->finishWait(result);
+      return 1;
     }
-    if (result == S_NOMEM && parkMemoryWait(&t->saved.frame, false)) { return 0; }
-    if (result == S_AGAIN) {
-      /* Another waiter may have transferred first. Keep the original deadline. */
-      t->reblock();
-      return 0;
-    }
-    t->finishWait(result);
-    return 1;
   }
   /* Allow local mechanisms, public queries and explicitly authorized objects.
   * New calls are denied until reviewed; old ambient paths cannot bypass this. */
@@ -1592,6 +1636,8 @@ namespace task {
     }
   }
   u32 dispatchSyscall(Frame* f) {
+    legacy::VolumeScope volume(f->eax == SYS_WRITE || f->eax == SYS_MKDIR || f->eax == SYS_REMOVE || f->eax == SYS_MOVE);
+    if (!volume) return S_CLOSED;
     u32 a = f->ebx, b = f->ecx, c = f->edx;
     u32* user_pd = current->space.pd;
     char path[VFS_PATH];
@@ -1609,6 +1655,10 @@ namespace task {
       return filesys_call(current->handles, current->caps, f->eax, a, b, c,
         user_pd);
     }
+    current->thread[currentThread].deferMemory =
+      ((f->eax == SYS_STREAM_READ || f->eax == SYS_STREAM_WRITE) && (f->edx & STREAM_BLOCK_FLAG)) ||
+      ((f->eax == SYS_RUN_RESULT || f->eax == SYS_PROCESS_RESULT) && f->edx == RESULT_BLOCK_FLAG) ||
+      (f->eax == SYS_THREAD_JOIN && f->edx == THREAD_JOIN_BLOCK_FLAG);
     switch (f->eax) {
     case SYS_CONSOLE: {
         if (!current->workspace_frontend) {
@@ -1626,6 +1676,8 @@ namespace task {
           if (!validConsoleWait(request)) {
             return S_INVALID;
           }
+          {
+          sync::IrqGuard guard;
           const Object* control = handle_get(current->handles, request.control, ObjType::TERM_CONTROL, 1);
           if (!control) {
             return S_BADHANDLE;
@@ -1642,9 +1694,9 @@ namespace task {
             Thread& thread = current->thread[currentThread];
             thread.waitConsole = request;
             thread.block(key.object, key.reason, 0);
-            leave(f);
           }
-          return r;
+          }
+          return r == S_AGAIN ? waitRegistered(f, r) : r;
         }
         if (a != (u32)ConsoleOp::Present || c != sizeof(ConsoleFrame)) {
           return S_INVALID;
@@ -1658,13 +1710,13 @@ namespace task {
         return S_OK;
       }
     case SYS_MPROTECT:
-      return startRange(f, mm::TransactionKind::Protect, a, b, c);
+      return startRange(mm::TransactionKind::Protect, a, b, c);
     case SYS_ANON_MAP:
       return b || c ? (u32)S_INVALID : anon_map(current, a);
     case SYS_ANON_UNMAP:
-      return b || c ? S_INVALID : startRange(f, mm::TransactionKind::UnmapAllocation, a, 0);
+      return b || c ? S_INVALID : startRange(mm::TransactionKind::UnmapAllocation, a, 0);
     case SYS_ANON_UNMAP_RANGE:
-      return c ? S_INVALID : startRange(f, mm::TransactionKind::UnmapRange, a, b);
+      return c ? S_INVALID : startRange(mm::TransactionKind::UnmapRange, a, b);
     case SYS_ANON_PURGEABLE:
       return c ? S_INVALID : anon_purgeable(current, a, (AnonPurgeableOp)b);
     case SYS_ANON_LOCK:
@@ -1691,7 +1743,6 @@ namespace task {
         }
         if (current->reclaim_priority != (i16)b) {
           current->reclaim_priority = (i16)b;
-          requestPoolReclaim();
         }
         return S_OK;
       }
@@ -1727,10 +1778,11 @@ namespace task {
           }
           request.extra = 0;
         }
+        current->thread[currentThread].deferMemory = waitOp != WaitReason::NONE;
         r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd);
         if (waitOp != WaitReason::NONE && waitNeeded(r)) {
           o = handle_get(current->handles, request.handle, ObjType::TERM_CLIENT, 0);
-          if (o) { blockTerminal(f, o, request, waitOp, timeout, r); }
+          if (o) { r = blockTerminal(f, o, request, waitOp, timeout, r); }
         }
         return r;
       }
@@ -1819,14 +1871,18 @@ namespace task {
           return S_INVALID;
         }
         UACCESS_TRY(copy_string_from_user(user_pd, path, spec.path, sizeof(path)));
-        if (spec.argc) {
-          UACCESS_TRY(uaccess_prepare(user_pd, spec.offsets, spec.argc * 4, UserAccess::READ));
-        }
-        if (spec.argv_bytes) {
-          UACCESS_TRY(uaccess_prepare(user_pd, spec.argv, spec.argv_bytes, UserAccess::READ));
-        }
-        if (spec.input_bytes) {
-          UACCESS_TRY(uaccess_prepare(user_pd, spec.input, spec.input_bytes, UserAccess::READ));
+        for (;;) {
+          const u32 epoch = userAccessEpoch();
+          if (spec.argc) {
+            UACCESS_TRY(uaccess_prepare(user_pd, spec.offsets, spec.argc * 4, UserAccess::READ));
+          }
+          if (spec.argv_bytes) {
+            UACCESS_TRY(uaccess_prepare(user_pd, spec.argv, spec.argv_bytes, UserAccess::READ));
+          }
+          if (spec.input_bytes) {
+            UACCESS_TRY(uaccess_prepare(user_pd, spec.input, spec.input_bytes, UserAccess::READ));
+          }
+          if (epoch == userAccessEpoch()) { break; }
         }
         spec.path = (u32)path;
         return runStartBound(current->handles, &spec, directory, rights, streams, current);
@@ -1865,7 +1921,7 @@ namespace task {
           TerminalRequest request{reading ? TERM_READ : TERM_WRITE, a, b, c & ~STREAM_BLOCK_FLAG, 0, 0};
           r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd);
           if (blocking && waitNeeded(r)) {
-            blockTerminal(f, o, request, reading ? WaitReason::TERM_READ : WaitReason::TERM_WRITE, f->esi, r);
+            r = blockTerminal(f, o, request, reading ? WaitReason::TERM_READ : WaitReason::TERM_WRITE, f->esi, r);
           }
           return r;
         }
@@ -1874,10 +1930,10 @@ namespace task {
           if (blocking && f->esi > STREAM_WAIT_MAX) {
             return S_INVALID;
           }
-          r = transfer_pipe(o, reading, b, c & ~STREAM_BLOCK_FLAG);
+          r = transfer_pipe(a, reading, b, c & ~STREAM_BLOCK_FLAG);
           if (blocking && waitNeeded(r)) {
             const u32 peer = pipe_peer(o);
-            blockWait(f, peer ? peer : (u32)(o - objects) + 1,
+            r = blockWait(f, peer ? peer : (u32)(o - objects) + 1,
               reading ? WaitReason::PIPE_READ : WaitReason::PIPE_WRITE, f->esi, r, a);
           }
           return r;
@@ -1900,6 +1956,8 @@ namespace task {
           return S_INVALID;
         }
         UACCESS_TRY(uaccess_prepare(user_pd, b, c, (reading) ? UserAccess::WRITE : UserAccess::READ));
+        o = handle_get(current->handles, a, ObjType::STREAM, reading ? 1 : 2);
+        if (!o || current->completion_object != (u32)(o->value / 3) + 1) { return S_BADHANDLE; }
         RunData* run = completions[objects[o->value / 3].value].run;
         u32 bytes;
         if (reading) {
@@ -1926,7 +1984,7 @@ namespace task {
             // 要先把运行记录和捕获拆开，见 runStartBound() 前的说明。
             run->incomplete = 1;
             current->retire(PROCESS_OUTPUT_LIMIT, 0);
-            leave(f);
+            leave();
             return bytes ? (int)bytes : S_LIMIT;
           }
         }
@@ -1937,7 +1995,7 @@ namespace task {
         o = handle_get(current->handles, a, ObjType::PROCESS, PROCESS_WAIT);
         r = user_completion_result(f, o);
         if (c == RESULT_BLOCK_FLAG && waitNeeded(r)) {
-          blockWait(f, (u32)(o - objects) + 1, WaitReason::COMPLETION, f->esi, r, a);
+          r = blockWait(f, (u32)(o - objects) + 1, WaitReason::COMPLETION, f->esi, r, a);
         }
         return r;
       }
@@ -2007,15 +2065,20 @@ namespace task {
         return S_BADHANDLE;
       }
       {
-        SockMessage* m = (SockMessage*)b;
-        if (m->size > 1024) {
-          return S_INVALID;
+        SockMessage message = *(const SockMessage*)b;
+        if (message.size > 1024) { return S_INVALID; }
+        for (;;) {
+          const u32 epoch = userAccessEpoch();
+          UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(message), f->eax == SYS_RECVFROM ? UserAccess::WRITE : UserAccess::READ));
+          UACCESS_TRY(uaccess_prepare(user_pd, message.buffer, message.size, f->eax == SYS_RECVFROM ? UserAccess::WRITE : UserAccess::READ));
+          if (epoch == userAccessEpoch()) { break; }
         }
-        UACCESS_TRY(uaccess_prepare(user_pd, m->buffer, m->size, (f->eax == SYS_RECVFROM) ? UserAccess::WRITE : UserAccess::READ));
-        return f->eax == SYS_SENDTO ? net_sendto(o->value, (const u8*)m->buffer,
-          m->size, &m->address)
-        : net_recvfrom(o->value, (u8*)m->buffer,
-          m->size, &m->address);
+        o = handle_get(current->handles, a, ObjType::SOCKET, f->eax == SYS_SENDTO ? 2 : 1);
+        if (!o) { return S_BADHANDLE; }
+        const int result = f->eax == SYS_SENDTO ? net_sendto(o->value, (const u8*)message.buffer, message.size, &message.address)
+          : net_recvfrom(o->value, (u8*)message.buffer, message.size, &message.address);
+        if (f->eax == SYS_RECVFROM) { ((SockMessage*)b)->address = message.address; }
+        return result;
       }
     case SYS_SOCKET:
       n = net_socket((int)a);
@@ -2037,6 +2100,8 @@ namespace task {
         return S_BADHANDLE;
       }
       UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(SockAddress), UserAccess::READ));
+      o = handle_get(current->handles, a, ObjType::SOCKET, 2);
+      if (!o) { return S_BADHANDLE; }
       return f->eax == SYS_BIND ? net_bind(o->value, (const SockAddress*)b)
       : net_connect(o->value, (const SockAddress*)b);
     case SYS_LISTEN:
@@ -2070,6 +2135,8 @@ namespace task {
         return S_INVALID;
       }
       UACCESS_TRY(uaccess_prepare(user_pd, b, c, (f->eax == SYS_RECV) ? UserAccess::WRITE : UserAccess::READ));
+      o = handle_get(current->handles, a, ObjType::SOCKET, f->eax == SYS_SEND ? 2 : 1);
+      if (!o) { return S_BADHANDLE; }
       return f->eax == SYS_SEND ? net_send(o->value, (const u8*)b, c)
       : net_recv(o->value, (u8*)b, c);
     case SYS_NET_READY:
@@ -2126,13 +2193,21 @@ namespace task {
       }
     case SYS_EXIT:
       current->retire(PROCESS_EXITED, (int)a);
-      leave(f);
+      leave();
       return 0;
     case SYS_YIELD:
       current->thread[currentThread].sleep(a > 1000 ? 1000 : a);
-      leave(f);
+      suspendCurrent();
       return 0;
     case SYS_TICKS:
+#ifdef SINO_SHELL_BRIDGE
+      if (a == 0x912 && current->thread[currentThread].irqProbe) {
+        const u32 begin = ticks;
+        for (u32 spins = 0; ticks - begin < 3 && spins < 200000000u; ++spins) { __asm__ volatile("pause"); }
+        if (ticks - begin < 3) { return S_TIMEOUT; }
+        pr_debug("TASK long syscall IRQ progress PASS\n");
+      }
+#endif
       return (int)ticks;
     case SYS_LOG:
       if (c > 1024) {
@@ -2156,6 +2231,8 @@ namespace task {
         return S_INVALID;
       }
       UACCESS_TRY(uaccess_prepare(user_pd, b, c, UserAccess::WRITE));
+      n = vfs_lookup(path);
+      if (n < 0) { return S_NOTFOUND; }
       if (nodes[n].size > c) {
         return S_LIMIT;
       }
@@ -2214,6 +2291,8 @@ namespace task {
         return S_INVALID;
       }
       UACCESS_TRY(uaccess_prepare(user_pd, b, c * sizeof(FileInfo), UserAccess::WRITE));
+      n = vfs_lookup(path);
+      if (n < 0 || !nodes[n].dir) { return S_NOTFOUND; }
       {
         u32 count = 0;
         FileInfo* out = (FileInfo*)b;
@@ -2268,7 +2347,7 @@ namespace task {
         Thread* target = threadTarget(a);
         target->joiner = &caller;
         caller.joinTarget = target;
-        blockWait(f, target->joinObject, WaitReason::JOIN, f->esi, result);
+        result = blockWait(f, target->joinObject, WaitReason::JOIN, f->esi, result);
       } else { caller.releaseJoinClaim(); }
       return result;
     }
@@ -2276,7 +2355,7 @@ namespace task {
       return detachThread(a, b, c);
     case SYS_THREAD_EXIT_CODE:
       if (b || c) { return S_INVALID; }
-      exitThread(f, (int)a);
+      exitThread((int)a);
       return S_OK;
     case SYS_EVENT_CREATE:
       n = object_new(ObjType::EVENT, 0);
@@ -2307,9 +2386,7 @@ namespace task {
       if (o->value) {
         return S_OK;
       }
-      current->thread[currentThread].block((u32)(o - objects) + 1, WaitReason::EVENT, b, a);
-      leave(f);
-      return S_AGAIN;
+      return blockWait(f, (u32)(o - objects) + 1, WaitReason::EVENT, b, S_AGAIN, a);
     case SYS_EVENT_WAIT:
       o = handle_get(current->handles, a, ObjType::EVENT, 1);
       if (!o) {
@@ -2325,6 +2402,7 @@ namespace task {
     case ProcessLife::Empty: return PROCESS_STATE_EMPTY;
     case ProcessLife::Building: return PROCESS_STATE_BUILDING;
     case ProcessLife::Live: return PROCESS_STATE_ACTIVE;
+    case ProcessLife::Terminating:
     case ProcessLife::Cleaning: return PROCESS_STATE_CLEANING;
     }
     panic("Invalid process lifecycle", (u32)life, 0);
@@ -2368,8 +2446,7 @@ namespace task {
     return true;
   }
 
-  ReclaimProgress purgeOneRegion(ReclaimScope scope, u32 request) {
-    (void)request;
+  ReclaimProgress purgeOneRegion(ReclaimScope scope) {
     Process* p = nullptr; VmaNode* n = nullptr;
     const auto selected = selectPurge(scope, p, n);
     if (selected != ReclaimProgress::Released) { return selected; }
@@ -2393,10 +2470,10 @@ namespace task {
       pr_debug(" kind="); pr_debug_hex((u32)tx.kind); pr_debug(" code="); pr_debug_hex((u32)tx.result); pr_debug("\n");
     }
 #endif
-    if (tx.kind != mm::TransactionKind::Purge && tx.initiator < MaxThreads) { p.thread[tx.initiator].saved.frame.eax = (u32)tx.result; }
+    if (tx.kind != mm::TransactionKind::Purge && tx.initiator < MaxThreads) { auto& thread = p.thread[tx.initiator]; thread.waitResult = tx.result; enqueueReady(thread); }
     ++memory_maintenance_stats.transactionsDone;
     memory_maintenance_stats.releasedLow += tx.releasedLow; memory_maintenance_stats.releasedHigh += tx.releasedHigh;
-    tx = {}; transactionIndex(p, false); openAccess(p); requestPoolReclaim();
+    tx = {}; transactionIndex(p, false); openAccess(p); requestPurge();
   }
   void serviceTransactions() {
     using Work = mm::MaintenanceWork;
@@ -2487,12 +2564,11 @@ namespace task {
     if (maintenanceCommitted || transactionWork() || cleanupWork() || object_cleanup_work()) { return ReclaimProgress::ScanPending; }
     if (scope == ReclaimScope::High) { return ReclaimProgress::Exhausted; }
     const bool low = scope == ReclaimScope::Low;
-    struct VictimScan { u32 slot, pid, pages; i16 priority; };
-    static VictimScan scans[2];
-    auto& scan = scans[low ? 1 : 0];
-    while (scan.slot < MaxProcesses) {
-      if (!maintenanceBudget.take(mm::MaintenanceWork::Owner)) { return ReclaimProgress::ScanPending; }
-      auto& p = processes[scan.slot++];
+    // Selection cannot survive a scheduler turn: candidates and watermarks may
+    // change before the next turn. Reserve the entire fixed-size scan first.
+    if (!maintenanceBudget.owners(MaxProcesses)) { return ReclaimProgress::ScanPending; }
+    struct VictimScan { u32 pid, pages; i16 priority; } scan{};
+    for (auto& p : processes) {
       bool eligible = reclaimEligible(p);
 #ifdef SINO_SHELL_BRIDGE
       if (low && p.poolProbeProtected) { eligible = false; }
@@ -2508,17 +2584,12 @@ namespace task {
         scan.pid = p.pid; scan.pages = pages; scan.priority = p.reclaim_priority;
       }
     }
-    if (!maintenanceBudget.take(mm::MaintenanceWork::Validate)) { return ReclaimProgress::ScanPending; }
     Process* victim = findProcess(scan.pid);
-    const auto selected = scan; scan = {};
-    if (victim && (!reclaimEligible(*victim) ||
-        victim->reclaim_priority != selected.priority)) { return ReclaimProgress::ScanPending; }
     if (!victim) { return ReclaimProgress::Exhausted; }
     maintenanceCommitted = true;
-    victim->retire(PROCESS_KILLED, 0);
     victim->cleanup.reclaimLog = true;
-    victim->cleanup.phase = CleanupPhase::Group;
     victim->cleanup.groupBarrier = victim->pid;
+    victim->retire(PROCESS_KILLED, 0);
     return ReclaimProgress::ScanPending;
 
   }

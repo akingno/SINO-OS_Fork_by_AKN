@@ -3,6 +3,10 @@
 #include "event_probe.h"
 #include "thread_probe.h"
 #include "pid_probe.h"
+#if MODE == 0
+#include "sleep_probe.h"
+#include "disk_probe.h"
+#endif
 static volatile int worker_done;
 static int event_handle;
 static u32 time_buffer[4];
@@ -143,6 +147,9 @@ int main(void) {
   else { __asm__ volatile("ud2"); }
 #else
   const char *arg = Arguments();
+  CliInfo sleepCli; char* sleepArgv[2];
+  if (!*arg && CliArguments(&sleepCli, sleepArgv, 2) == 1) { arg = sleepArgv[0]; }
+  if (streq(arg, "/disk-a") || streq(arg, "/disk-b") || streq(arg, "/disk-output") || streq(arg, "/disk-verify")) return diskprobe::run(arg);
   if (streq(arg, "/vfs-live")) {
     Log("VFS USER live start\n");
     for (u32 i = 0; i < 384; ++i) { Yield(1); }
@@ -153,6 +160,7 @@ int main(void) {
   if (eventprobe::matches(arg)) {
     return eventprobe::run(arg);
   }
+  if (arg[0] == '/' && arg[1] == 's' && arg[2] == 'l' && arg[3] == 'e' && arg[4] == 'e' && arg[5] == 'p' && arg[6] == '-') { return sleepprobe::run(arg); }
   if (streq(arg, "/schedule")) {
     return schedulerprobe::run();
   }

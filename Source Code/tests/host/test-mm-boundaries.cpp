@@ -16,15 +16,21 @@ using mm::VmaType;
 #define BASE 0x41000000u
 static u32 directory, foreign;
 static int active = 1, budget, populated;
+static u32 sleepEpoch;
+static bool invalidateOnPrepare;
 static u32 flags[3];
 static VmaNode vmas[3];
 static mm::AddressSpace space;
 static u8* memory;
 namespace task {
 mm::AddressSpace* userAddressSpace(const u32* pd) { return pd == &directory ? &space : nullptr; }
+u32 userAccessEpoch() { return sleepEpoch; }
 int prepareUserPage(u32* pd, u32 address, bool write) {
   if (pd != &directory) { return S_INVALID; }
   auto status = space.prepare(address, write, true);
+  if (invalidateOnPrepare && address == BASE + PAGE_SIZE) {
+    invalidateOnPrepare = false; ++sleepEpoch; vmas[0].pageCount = 0; flags[0] = 0;
+  }
   return status == mm::UserPageStatus::Ok ? S_OK : status == mm::UserPageStatus::DataNoMemory ? S_NOMEM : status == mm::UserPageStatus::QuotaLimit ? S_LIMIT : S_INVALID;
 }
 }
@@ -80,7 +86,7 @@ bool vma_find_gap(VmaNode*,u32,u32,u32,u32&,u32,u32*) { abort(); }
 VmaCapacity vma_capacity(const VmaNode*,u32,u32) { abort(); }
 }
 static void reset(void) {
-  active = 1; budget = 3; populated = 0;
+  active = 1; budget = 3; populated = 0; sleepEpoch = 0; invalidateOnPrepare = false;
   space = {}; assert(space.initialize()); space.pd = &directory; space.vma_root = vmas;
   memset(flags, 0, sizeof(flags)); memset(vmas, 0, sizeof(vmas));
   memset(memory, 0x5a, 3 * PAGE_SIZE);
@@ -158,6 +164,10 @@ int main(void) {
   region(1, VmaType::Anonymous, true);
   flags[1] = PAGE_PRESENT | PAGE_USER;
   assert(copy_to_user(&directory, BASE + PAGE_SIZE - 2, "abcd", 4) == S_INVALID && !populated);
+  reset(); region(0, VmaType::Anonymous, true); region(1, VmaType::Anonymous, true);
+  flags[0] = PAGE_PRESENT | PAGE_USER | PAGE_WRITE; invalidateOnPrepare = true;
+  assert(copy_to_user(&directory, BASE + PAGE_SIZE - 2, "abcd", 4) == S_INVALID);
+  assert(sleepEpoch == 1 && memory[PAGE_SIZE - 2] == 0x5a);
   puts("PASS mm.boundaries.validation-before-allocation");
   reset(); region(0, VmaType::Anonymous, true); region(1, VmaType::Anonymous, true); budget = 1;
   assert(copy_to_user(&directory, BASE + PAGE_SIZE - 2, "abcd", 4) == S_NOMEM);

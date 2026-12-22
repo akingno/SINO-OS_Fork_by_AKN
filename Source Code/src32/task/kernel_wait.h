@@ -1,0 +1,23 @@
+#ifndef SINO_TASK_KERNEL_WAIT_H
+#define SINO_TASK_KERNEL_WAIT_H
+#include "../types.h"
+namespace task {
+struct Thread;
+class WaitQueue {
+  Thread* head_;
+  Thread* tail_;
+  u32 epoch_;
+public:
+  u32 epoch() const { return epoch_; }
+  bool wait(u32 observed, u32 deadline = 0, bool device = false);
+  void notifyAll();
+  void remove(Thread& thread);
+};
+bool inThread();
+bool terminating();
+void* threadIdentity();
+void heldLock(int delta);
+int startKernel(void (*entry)());
+bool deviceExitPending();
+}
+#endif

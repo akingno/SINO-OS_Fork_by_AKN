@@ -7,6 +7,7 @@
 #include "schedule.h"
 #include "collections.h"
 #include "wait.h"
+#include "kernel_wait.h"
 #include "../terminal.h"
 #include "../mm/maintenance.h"
 #include "../mm/address_space.h"
@@ -29,17 +30,19 @@ static_assert(sizeof(UserFrame) == 60, "Ring 3 trap frame size");
 static_assert(__builtin_offsetof(UserFrame, useresp) == 52, "iret user ESP offset");
 static_assert(__builtin_offsetof(Frame, cs) == 44, "interrupt_common CS offset");
 
+enum class SleepResult : u8 { Woken, Timeout, Closed, Terminated };
+enum class SleepClass : u8 { Interruptible, Uninterruptible };
 enum class ThreadState : int { UNUSED, READY, RUNNING, SLEEPING, BLOCKED, EXITED };
 struct Process;
 using UserPageStatus = mm::UserPageStatus;
-enum class MemoryKind : u8 { None, Fault, Syscall, Wait };
+enum class MemoryKind : u8 { None, Page };
 // Only Low/Data have recovery queues. Non-page failures never enter reclaim.
 enum class MemoryDomain : u8 { Low, Data, Address, Quota, Metadata, Admission };
 struct MemoryRequest : mm::PageReservation {
   MemoryKind kind;
   MemoryDomain domain;
   UserPageStatus failure;
-  bool write, failed, recovering, recheck;
+  bool write, failed, recovering, recheck, servicing;
   u32 page, pid;
   mm::AddressSpace* space;
   u64 lifetime;
@@ -62,6 +65,11 @@ struct HandleWatch {
   QueueLink<HandleWatch>& queueLink() { return link; }
 };
 struct Thread {
+  void (*kernelEntry)();
+  WaitQueue* kernelWait;
+  Thread* waitPrevious;
+  Thread* waitNext;
+  u32 heldLocks;
   ThreadState state;
   u32 waitObject;
   u32 waitGeneration;
@@ -73,12 +81,14 @@ struct Thread {
     TerminalRequest waitTerminal;
     ConsoleWaitRequest waitConsole;
   };
-  UserFrame saved;
   KernelStack kernelStack;
   u32 context;
-  bool switchRequested, restart;
+  bool switchRequested, firstDispatch, inKernel, deferMemory;
+  int waitResult;
+  SleepClass sleepClass;
+  u32 sleepEpoch;
 #ifdef SINO_SHELL_BRIDGE
-  bool overflowProbe;
+  bool overflowProbe, irqProbe;
 #endif
   MemoryRequest memory;
   MemoryWatch memoryWatch;
@@ -112,16 +122,14 @@ enum class ReclaimClass : i16 {
   System = -1000, Service = -800, Foreground = 0, InteractiveBackground = 200,
   Background = 400
 };
-enum class ProcessLife : u8 { Empty, Building, Live, Cleaning };
+enum class ProcessLife : u8 { Empty, Building, Live, Terminating, Cleaning };
 enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Objects, Publish, Final };
 using TransactionPhase = mm::TransactionPhase;
-struct DeferredReservation { phys_t data; u32* table; };
 struct CleanupCursor {
   CleanupPhase phase;
   u32 slot, expectedLow, initialPages, groupBarrier;
   mm::VmaNode* node;
   PagingReleaseCursor pages;
-  DeferredReservation reservations[MaxThreads];
   ObjectCleanup objects;
   bool reclaimLog;
   u32 lowBefore, highBefore, freeBefore;
@@ -160,6 +168,7 @@ struct Process {
 static_assert(__is_trivially_copyable(Process), "released process slots can be zeroed");
 
 extern Process processes[MaxProcesses];
+extern Process kernelProcess;
 extern Process* current;
 extern int currentThread;
 void reapAndExpireRuns();
@@ -176,7 +185,7 @@ void revokeReclaim(Process& process);
 enum class ReclaimScope : u8 { Global, Low, High };
 enum class ReclaimProgress : u8 { Exhausted, ScanPending, Released };
 ReclaimProgress reclaimLowest(ReclaimScope scope);
-ReclaimProgress purgeOneRegion(ReclaimScope scope, u32 request = 0);
+ReclaimProgress purgeOneRegion(ReclaimScope scope);
 extern mm::MaintenanceBudget maintenanceBudget;
 extern bool maintenanceCommitted;
 Process* findProcess(u32 pid);
@@ -189,8 +198,8 @@ Process* lowReclaimFirst();
 u32 lowReclaimCount();
 u32 lowReclaimEpoch();
 void rotateLowReclaim(Process& process);
-void requestReclaim(bool urgent = false);
-void requestPoolReclaim();
+void requestPurge();
+extern u32 terminatingProcesses;
 void initScheduler();
 void waitSelfTest();
 void enqueueReady(Thread& thread);
@@ -204,17 +213,18 @@ bool cleanupWork();
 Process* takeReap();
 void detachProcess(Process& process);
 void setEntryStack(u32 top);
-void leave(Frame* frame);
-int retryWait(Thread* thread);
+void leave();
+SleepResult suspendCurrent(SleepClass kind = SleepClass::Interruptible);
+bool consumeWake(Thread& thread);
+void reschedulePoint();
+void finishTermination(Process& process);
+int waitCondition(Thread* thread, Frame* frame);
 void cancelMemory(Thread& thread);
 void noteMemoryFailure(u32 page, bool write, UserPageStatus status);
-bool parkMemoryFault(Frame* frame, u32 page, bool write, UserPageStatus status, bool fromUser = true);
-bool parkMemorySyscall(Frame* frame, u32 result, bool fromUser = true);
-bool parkMemoryWait(Frame* frame, bool fromUser = true);
+UserPageStatus recoverUserPage(u32 page, bool write, UserPageStatus status);
 void observeMemoryWait(Thread& thread);
 void forgetMemoryWait(Thread& thread);
 void recheckMemoryWait(Thread& thread);
-bool resumeMemory(Thread& thread);
 void serviceMemory();
 bool memoryHasWork();
 ReclaimProgress recoverMemoryResource(MemoryDomain domain);

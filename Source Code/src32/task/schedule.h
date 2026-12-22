@@ -11,7 +11,7 @@ bool hasWork(u32 now);
 void beforeIdle();
 void continued();
 struct ScheduleStats {
-  u32 passes, dispatches, noDispatch, candidates, retriesBlocked, cleanups;
+  u32 passes, dispatches, noDispatch, candidates, sleepsAgain, cleanups;
   u32 continued, idleHalts, idleWithWork, maxCandidates;
   u32 notifications, wakeVisited, finiteWakes, broadcastWakes, timerExpirations;
 };

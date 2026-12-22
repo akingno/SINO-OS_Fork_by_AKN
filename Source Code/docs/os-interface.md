@@ -525,8 +525,11 @@ Untracked old launches do not consume completion records. Job supervision and
 disconnect cancellation are part of managed runs.
 
 Nonblocking result queries return S_AGAIN while pending. The SDK uses explicit
-blocking waits; the kernel retains saved user registers and wait metadata rather
-than suspending a C++ call stack or retaining unchecked user pointers.
+blocking waits; the kernel suspends the calling thread on its own kernel stack.
+Wakeups recheck the condition and prepare user buffers again, keeping the original
+absolute deadline. Closing a waited handle takes effect without waiting for the
+sleeping thread to release an object reference. Terminated threads unwind in the
+kernel and never return to user mode.
 ShellBridge `run` reports creation.
 The v2 managed protocol reports the final result and captures.
 

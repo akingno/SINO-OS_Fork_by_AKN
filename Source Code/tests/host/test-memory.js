@@ -40,7 +40,7 @@ async function boot(source, label, memoryMiB, verify) {
         let seq = 0;
         async function command(text, status = 0) {
             const reply = await channel.request(++seq, text, 5000);
-            assert.equal(reply.status, status, text + ': ' + reply.output.toString());
+            assert([].concat(status).includes(reply.status), text + ': ' + reply.output.toString());
             assert(!reply.overflow, text);
             return reply.output.toString();
         }
@@ -277,7 +277,8 @@ function pressureTools({command, free, baseline, until, guestLog}) {
     async function reset() { assert.equal(await command('mmtest-watermark reset'), '0\n'); }
     async function cleanup() {
         await reset();
-        for (const pid of (await processes()).keys()) { await command(`kill ${pid}`); }
+        // A listed process may end by itself before the kill arrives; its PID is never reused.
+        for (const pid of (await processes()).keys()) { await command(`kill ${pid}`, [0, 1]); }
         await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
     }
     return {launch, processes, currentFree, override, reset, cleanup};
@@ -375,7 +376,80 @@ async function heapContracts(source) {
 async function reclaimContracts(source) {
     await boot(source, 'reclaim', vm.memoryMiB, async context => {
         const {check, command, baseline, until, guestLog, channel, qmp, directory} = context;
-        const {launch, processes, currentFree, override, cleanup} = pressureTools(context);
+        const {launch, processes, currentFree, override, reset, cleanup} = pressureTools(context);
+
+        async function spinners() {
+            for (let i = 0; i < 3; ++i) {
+                assert.match(await command('run /boot/spin.snx'), /^Started user process \d+\n$/);
+            }
+        }
+        await check('memory.reclaim.wait-for-unwind', ['busy ready queue does not cause excess victims before stack unwind'], async () => {
+            try {
+                await spinners();
+                const first = await launch('hold-large', 'RECLAIM HOLD READY');
+                const second = await launch('hold-small', 'RECLAIM HOLD READY');
+                const third = await launch('hold-small', 'RECLAIM HOLD READY');
+                const before = await currentFree(), offset = guestLog().length;
+                await override(before + 1, before + 128, 2);
+                await until(() => victims(guestLog().slice(offset)).length > 0);
+                await sleep(250);
+                assert.deepEqual(victims(guestLog().slice(offset)).map(v => v.pid), [first]);
+                const remaining = await processes();
+                assert(remaining.has(second) && remaining.has(third) && remaining.size === 5);
+            } finally { await cleanup(); }
+        });
+        await check('memory.reclaim.sleeping-workers-are-pending', ['last victim remains pending until all sleeping workers unwind'], async () => {
+            try {
+                const pid = await launch('hold-workers', 'RECLAIM WORKERS READY');
+                const before = await currentFree(), offset = guestLog().length;
+                await override(before + 1, before + 128, 2);
+                await until(() => victims(guestLog().slice(offset)).length === 1);
+                const log = guestLog().slice(offset);
+                assert.equal(victims(log)[0].pid, pid);
+                assert.doesNotMatch(log, /MEM reclaim no eligible process/);
+            } finally { await cleanup(); }
+        });
+        await check('memory.reclaim.repeated-pressure', ['separate Critical episodes select current candidates without a stale scan'], async () => {
+            try {
+                for (let episode = 0; episode < 2; ++episode) {
+                    const pid = await launch('hold-small', 'RECLAIM HOLD READY');
+                    const before = await currentFree(), offset = guestLog().length;
+                    await override(before + 1, before + 128, 2);
+                    await until(() => victims(guestLog().slice(offset)).length === 1);
+                    assert.equal(victims(guestLog().slice(offset))[0].pid, pid);
+                    await reset();
+                    await until(async () => await currentFree() === baseline);
+                }
+            } finally { await cleanup(); }
+        });
+        await check('memory.reclaim.late-candidate-and-idle', ['unchanged Critical pressure reclaims a later launch and permits idle with no candidate'], async () => {
+            try {
+                const {execFileSync} = require('node:child_process');
+                const host = require('../../tools/host-tools');
+                const nm = execFileSync(host.tool('nm'), ['-n', path.join(source, 'kernel-normal.exe')],
+                    {encoding:'utf8', windowsHide:true});
+                const address = parseInt(nm.match(/^([\da-f]+) \w _task_schedule_stats\s*$/m)?.[1], 16);
+                assert(address > 0);
+                async function halts() {
+                    const file = path.join(directory, 'idle-stats.bin');
+                    await qmp.hmp(`pmemsave 0x${address.toString(16)} 60 "${file.replaceAll('\\', '/')}"`);
+                    return fs.readFileSync(file).readUInt32LE(7 * 4);
+                }
+                const offset = guestLog().length;
+                await override(baseline + 1, baseline + 1, 2);
+                await until(() => guestLog().slice(offset).includes('MEM reclaim no eligible process'));
+                const before = await halts();
+                await sleep(200);
+                assert((await halts()) > before, 'no candidate must not keep the scheduler busy');
+                assert.equal((guestLog().slice(offset).match(/MEM reclaim no eligible process/g) || []).length, 1);
+                // It may be killed before it executes its first user instruction.
+                const out = await command('run -s /boot/reclaim.snx hold-small');
+                const pid = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);
+                assert(pid, out);
+                await until(() => victims(guestLog().slice(offset)).some(v => v.pid === pid));
+                assert.equal((guestLog().slice(offset).match(/MEM reclaim no eligible process/g) || []).length, 1);
+            } finally { await cleanup(); }
+        });
 
         await check('memory.reclaim.pool-and-reservation-boundaries', ['published pool, exact watermarks and anonymous reservation rules'], async () => {
             await geometry(qmp, directory, guestLog(), baseline);
@@ -875,6 +949,25 @@ async function poolContracts(source) {
         const {check, command, until, guestLog} = context;
         const tools = poolTools(context);
         const {pools, setPools, launch, reset, cleanup, signal, processes} = tools;
+        await check('memory.pools.reclaim-after-migration', ['persistent low pressure continues victim selection after migration and subsequent launches'], async () => {
+            try {
+                const migrator = await launch('pool-recovery', 'POOL RECOVERY READY');
+                const first = await launch('hold-small', 'RECLAIM HOLD READY');
+                const [low] = await pools();
+                const offset = guestLog().length;
+                // Even migration plus one victim cannot resolve this watermark.
+                await setPools(low.published + 1, low.published + 1, 0, 0, '2 0');
+                await until(() => victims(guestLog().slice(offset)).some(v => v.pid === first));
+                assert.equal((await pools())[0].free, low.free + victims(guestLog().slice(offset))[0].low + 2,
+                    'two low anonymous pages migrated before selecting the first victim');
+                const out = await command('run -s /boot/reclaim.snx hold-small');
+                const second = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);
+                assert(second, out);
+                await until(() => victims(guestLog().slice(offset)).some(v => v.pid === second));
+                assert((await processes()).has(migrator), 'protected migration owner survives');
+                assert.doesNotMatch(guestLog().slice(offset), /MEM reclaim no eligible process/);
+            } finally { await cleanup(); }
+        });
         await check('memory.pools.independent-watermarks', ['pool thresholds, independent transitions and atomic overrides',
             'low-first pool discard, physical victim yield and high-only unlock rearm'], async () => {
             const original = await pools();

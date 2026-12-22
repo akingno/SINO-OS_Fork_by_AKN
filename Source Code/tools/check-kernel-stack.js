@@ -61,11 +61,13 @@ function indirectBound(node) {
 // resource paths form cycles in the compiler graph even though guards and
 // ownership eliminate repeated dispatches at runtime.
 function recursionLimit(name) {
+    if (name.includes('void list_tree(')) return 17; // depth > 16 returns before visiting children
+    if (name.includes('int execute(')) return 5; // four script levels plus rejected entry
+    if (name.includes('int execute_segment(') || name.includes('int command(')) return 4;
     if (name === 'void panic(const char*, u32, u32)') return 2;
     if (name === 'void con_put(char)' || name === 'void put_codepoint(u32)') return 2; // a tab emits spaces
     if (name.includes('object_unref(')) return 3;
     if (name.includes('object_cleanup_step(')) return 2;
-    if (name.includes('resumeMemory(')) return 2;
     if (name.includes('::clipped(') || name.includes('::search_gap(')) return 32;
     return 1;
 }
@@ -73,6 +75,10 @@ function recursionLimit(name) {
 const memo = new Map();
 function depth(id, active = new Map()) {
     if (id === 'task_switch') return {bytes:20, chain:[id]}; // return address and four registers
+    // Only immutable /boot/hello.f32 reaches this thunk. hello.asm pushes a
+    // return address and uses INT80 write/exit; neither dispatches a user syscall.
+    if (id === 'run_native') return {bytes:20 + 4 + 64 + depth(find('void native_write(')).bytes, chain:['trusted hello.asm']};
+    if (id === 'native_exit') return {bytes:0, chain:[id]}; // restores the thunk's saved ESP
     // GCC emits complete/base constructor and destructor aliases for these classes.
     if (!graph.nodes.has(id)) id = id.replace(/([CD])1(?=E)/, '$12');
     const node = graph.nodes.get(id);
@@ -107,10 +113,14 @@ function depth(id, active = new Map()) {
 const irq = depth(find('dispatch_device_irq('));
 const contexts = [
     ['Ring 3 interrupt', 'void irq_dispatch(', 64], // hardware frame, stub, pushad and C argument
-    ['thread restart', 'task_prepare_thread()', 24], // synthetic context and C entry
+    ['thread first entry', 'task_first_entry()', 24], // synthetic context and C entry
     ['interrupt switch', 'task_irq_tail()', 64],
     ['VFS executor', 'vfs::execute_request(', 0]
 ];
+contexts.push(['kernel init thread', 'void init_thread()', 32]);
+if ([...graph.nodes.values()].some(node => node.name.includes('void command_thread()'))) {
+    contexts.push(['ShellBridge command thread', 'void command_thread()', 32]);
+}
 const nested = irq.bytes + graph.nodes.get(find('void irq_dispatch(')).bytes + 64;
 for (const [label, root, entry] of contexts) {
     const usage = depth(find(root));

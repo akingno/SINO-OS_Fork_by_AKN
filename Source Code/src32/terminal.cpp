@@ -730,6 +730,24 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
       }
     return S_NOTFOUND;
   }
+  u32 prepareBytes = 0;
+  UserAccess prepareAccess = UserAccess::WRITE;
+  switch (r->op) {
+    case TERM_DESKTOP_RUN: prepareBytes = sizeof(DesktopRun); prepareAccess = UserAccess::READ; break;
+    case TERM_EDIT: prepareAccess = UserAccess::READ; [[fallthrough]];
+    case TERM_EDIT_VIEW: prepareBytes = sizeof(TerminalEdit); break;
+    case IX_SUBMIT: case IX_START: prepareAccess = UserAccess::READ; [[fallthrough]];
+    case IX_REQUEST: prepareBytes = sizeof(InteractiveSpec); break;
+    case IX_RESULT: prepareBytes = sizeof(InteractiveResult); break;
+    case TERM_INFO: prepareBytes = sizeof(TerminalInfo); break;
+    case TERM_EVENT: prepareBytes = sizeof(TerminalEvent); break;
+    case TERM_FEED: case TERM_WRITE: prepareAccess = UserAccess::READ; [[fallthrough]];
+    case TERM_READ: case TERM_DRAIN: prepareBytes = r->bytes <= 1024 ? r->bytes : 0; break;
+    default: break;
+  }
+  if (prepareBytes && r->bytes >= prepareBytes) {
+    UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, prepareBytes, prepareAccess));
+  }
   Object* control = handle_get(owner, r->handle, ObjType::TERM_CONTROL, 1);
   Client* c = client(owner, r->handle, pid);
   Terminal* t = control ? (Terminal*)control->value : c ? c->terminal : 0;

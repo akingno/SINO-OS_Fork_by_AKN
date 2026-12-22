@@ -19,12 +19,14 @@ void Thread::initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initia
   tid = token;
   joinObject = record;
   state = ThreadState::READY;
-  restart = true;
-  saved.frame.eip = entry;
-  saved.frame.cs = 0x1b;
-  saved.frame.eflags = 0x202;
-  saved.useresp = top - initialBytes;
-  saved.ss = 0x23;
+  firstDispatch = true;
+  auto& frame = *reinterpret_cast<UserFrame*>(kernelStack.top() - sizeof(UserFrame));
+  frame = {};
+  frame.frame.eip = entry;
+  frame.frame.cs = 0x1b;
+  frame.frame.eflags = 0x202;
+  frame.useresp = top - initialBytes;
+  frame.ss = 0x23;
   enqueueReady(*this);
 }
 int Thread::waitExpired(u32 now) const {

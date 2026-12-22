@@ -38,6 +38,7 @@ void waitFor(bool starting, u32 count) {
 }
 
 int run() {
+  require(api(SYS_TICKS, 0x912, 0, 0) >= 0, "IRQ advances inside syscall");
   require(PipeCreate(2, &pipe) == S_OK, "pipe create");
   require(sino::thread::create(firstReader, nullptr, ThreadCreateFlags::Detached) > 0 &&
           sino::thread::create(secondReader, nullptr, ThreadCreateFlags::Detached) > 0,

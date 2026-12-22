@@ -1,5 +1,6 @@
 #if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
 #include "kernel.h"
+#include "task/kernel_wait.h"
 #include "klog.h"
 #include "work.h"
 #include "run_bridge.h"
@@ -8,6 +9,7 @@
 #include "vfs/legacy.h"
 #include "task/task.h"
 #include "storage.h"
+#include "disk.h"
 #include "lib/kstring.h"
 #include "mm/page.h"
 #include "mm/test_fault.h"
@@ -37,6 +39,8 @@ static int last_status, previous_cwd;
 void shell_command_init(void) { previous_cwd = cwd; }
 static u8 work[MAX_FILE + 1], pipes[SCRIPT_DEPTH][2][PIPE_SIZE + 1];
 static char scripts[SCRIPT_DEPTH][4096];
+struct CommandScratch { char segment[LINE_SIZE], scriptLine[LINE_SIZE], redirect[VFS_PATH]; char* argv[TOKENS]; };
+static CommandScratch commandScratch[SCRIPT_DEPTH]; // exclusively owned by the command worker
 u32 native_base, native_size;
 int native_running;
 static Sink* native_sink;
@@ -238,7 +242,7 @@ static int tokenize(const char* s, Token* t) {
   }
   return count;
 }
-static int execute(const char*, Sink*, int);
+[[gnu::noinline, gnu::noclone]] static int execute(const char*, Sink*, int);
 static int read_input(Context* c, const char* path, const u8** data,
                       u32* size) {
   if (!path) {
@@ -955,7 +959,7 @@ static int clock_output(Sink* out, int date) {
     u32 p = 0;
     int status = 0;
     while (p < (u32)size) {
-      char script_line[LINE_SIZE];
+      char* script_line = commandScratch[c->depth].scriptLine;
       u32 n = 0;
       while (p < (u32)size && scripts[c->depth][p] != '\n') {
         char ch = scripts[c->depth][p++];
@@ -977,13 +981,21 @@ static int clock_output(Sink* out, int date) {
     if (argc != 2 || !parse_number(argv[1], &seconds) || seconds > 3600)
       return error(out, cmd, "use 0-3600 seconds");
     u32 start = ticks;
+    task::WaitQueue pause{};
     while (ticks - start < seconds * 100) {
       if (key_read() == 3)
         return 130;
-      halt();
+      pause.wait(pause.epoch(), ticks + 1);
     }
     return 0;
   }
+#ifdef SINO_SHELL_BRIDGE
+  if (streq(cmd, "disktest")) {
+    u32 mode, duration;
+    if (argc != 3 || !parse_number(argv[1], &mode) || !parse_number(argv[2], &duration)) return 2;
+    return disk_test(mode, duration) < 0 ? 1 : 0;
+  }
+#endif
   if (streq(cmd, "sync")) {
     if (!storage_sync())
       return error(out, cmd, storage_error);
@@ -1022,9 +1034,9 @@ static int clock_output(Sink* out, int date) {
       finish++;
     if (finish == begin)
       return error(outer, "syntax", "empty pipeline stage");
-    char* argv[TOKENS];
+    char** argv = commandScratch[depth].argv;
     int argc = 0, append = 0;
-    char redirect[VFS_PATH];
+    char* redirect = commandScratch[depth].redirect;
     redirect[0] = 0;
     Context context = {input, input_length, input_present, outer, depth};
     for (int i = begin; i < finish; i++) {
@@ -1091,13 +1103,13 @@ static int clock_output(Sink* out, int date) {
   }
   return status;
 }
-static int execute(const char* s, Sink* out, int depth) {
+[[gnu::noinline, gnu::noclone]] static int execute(const char* s, Sink* out, int depth) {
   if (depth >= SCRIPT_DEPTH)
     return error(out, "source", "nesting limit exceeded");
-  // Commands run only on the scheduler stack, and sourced scripts borrow the next depth.
+  // The command worker owns these buffers; sourced scripts borrow the next depth.
   static Token tokensByDepth[SCRIPT_DEPTH][TOKENS];
   Token* tokens = tokensByDepth[depth];
-  char segment[LINE_SIZE];
+  char* segment = commandScratch[depth].segment;
   u32 used = 0;
   char quote = 0;
   int escaped = 0, status = 0, comment = 0;
@@ -1163,6 +1175,22 @@ static u8 bridge_output[PIPE_SIZE + 1];
 static u32 bridge_reply[5];
 static u32 bridge_received, bridge_needed, bridge_sent, bridge_size,
     bridge_updated;
+static task::WaitQueue command_ready;
+static bool command_busy, command_done, command_aborted;
+static u32 command_id, command_length, command_flags;
+static int command_status;
+static char command_text[LINE_SIZE];
+static u8 command_output[PIPE_SIZE + 1];
+static void command_thread() {
+  for (;;) {
+    const u32 epoch = command_ready.epoch();
+    if (!command_busy || command_done) { command_ready.wait(epoch); continue; }
+    Sink captured = {command_output, 0, PIPE_SIZE, 0};
+    command_status = execute(command_text, &captured, 0);
+    command_length = captured.length; command_flags = captured.overflow ? 1u : 0u;
+    command_done = true;
+  }
+}
 
 bool shellbridge::hasWork(u32 now) {
   if (!bridge_request) {
@@ -1181,6 +1209,7 @@ bool shellbridge::hasWork(u32 now) {
     }
     return (status & 0x20) != 0;
   }
+  if (command_done) return true;
   // 未进入软件环的 RX 由 UART IRQ（或保留的周期轮询）推进。
   return bridge_rx_tail != bridge_rx_head ||
          (bridge_received && now - bridge_updated > 200);
@@ -1197,6 +1226,7 @@ void shell_bridge_init(void) {
   }
   bridge_rx_head = bridge_rx_tail = bridge_rx_overflow = 0;
   run_bridge_init();
+  if (task::startKernel(command_thread) < 0) { panic("Shell worker allocation failed", 0, 0); }
   outb(BRIDGE_UART + 1, 0);
   outb(BRIDGE_UART + 3, 0x80);
   outb(BRIDGE_UART, 1); /* 115200 baud, 8N1. */
@@ -1251,6 +1281,7 @@ void shell_bridge_poll(void) {
     bridge_rx_tail = bridge_rx_head; bridge_rx_overflow = 0;
     if (flags & 0x200) sti();
     bridge_received = bridge_size = bridge_sent = 0; bridge_needed = 12;
+    if (command_busy) command_aborted = true;
     run_bridge_abort(); pr_debug("SHELL BRIDGE RX overflow; session aborted\n");
     return;
   }
@@ -1272,6 +1303,17 @@ void shell_bridge_poll(void) {
     }
     if (bridge_sent == bridge_size)
       bridge_size = 0;
+    return;
+  }
+  if (command_done) {
+    if (!command_aborted) {
+      bridge_reply[0] = 0x31524353u; bridge_reply[1] = command_id;
+      bridge_reply[2] = (u32)command_status; bridge_reply[3] = command_flags;
+      bridge_reply[4] = command_length;
+      memcpy(bridge_output, command_output, command_length);
+      bridge_size = sizeof(bridge_reply) + command_length; bridge_sent = 0;
+    }
+    command_busy = command_done = command_aborted = false;
     return;
   }
   /* Discard an incomplete frame after two seconds. Host timeout remains
@@ -1318,10 +1360,12 @@ void shell_bridge_poll(void) {
           return;
         }
       }
-      bridge_request[12 + size] = 0;
-      Sink captured = {bridge_output, 0, PIPE_SIZE, 0};
-      int status = execute((char*)bridge_request + 12, &captured, 0);
-      bridge_complete(status, captured.overflow ? 1u : 0u, captured.length);
+      if (command_busy) { bridge_complete(S_AGAIN, 0, 0); return; }
+      memcpy(command_text, bridge_request + 12, size); command_text[size] = 0;
+      command_id = *(u32*)(bridge_request + 4);
+      command_busy = true; command_done = command_aborted = false;
+      bridge_received = 0; bridge_needed = 12;
+      command_ready.notifyAll();
       return;
     }
   }

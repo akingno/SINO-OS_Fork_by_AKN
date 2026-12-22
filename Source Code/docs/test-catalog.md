@@ -47,7 +47,7 @@
 | `test-volume-isolation.js --build-dir <ShellBridge 目录>` | 4 | 新旧卷并存、旧接口保存/冷恢复、目标/保护卷完整哈希、缺卷/类型/用途拒绝、失败获取和共享预算释放；5次私有VM启动，支持 --list；详见 [卷隔离契约](volume-isolation.md) |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |
 | `test-thread-waits.js <ShellBridge 目录>` | 8 | SNX v2 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、参数/配额回滚、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |
-| `test-memory-waits.js <ShellBridge 目录>` | 12 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照；支持 --list，独立私有 VM，不自动加入 core |
+| `test-memory-waits.js <ShellBridge 目录>` | 13 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照、多缓冲区调用睡醒后重查；支持 --list，独立私有 VM，不自动加入 core |
 | `test-maintenance.js <ShellBridge 目录>` | 4 | 共享维护预算、稀疏页表跳过、无关 VMA 缺页不重置游标、高低池公平、失效候选轮转；密集提交/清理由 cleanup 覆盖；支持 --list，独立私有 VM，不自动加入 core |
 | `test-pids.js <ShellBridge 目录>` | 8 | PID 槽复用/旧 kill 拒绝、容量/畸形标识、历史完成记录取消隔离、映像失败回滚；Shell/文件/管道/Event/线程实际编号消耗；支持 --list，不自动加入 core |
 | `test-ranges.js <ShellBridge 目录>` | 2 | 范围事务准备/提交/元数据替换、通知与原期限、回滚和退出接管；--list 预览，不自动加入 core |
@@ -55,10 +55,12 @@
 | `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、SNX v2 启动与参数、线程栈复用 |
 | `test-memory.js anonymous <ShellBridge 目录>` | 7 | 匿名映射、整窗稀疏预留、跨页 I/O、定向 OOM/首次触页故障及可写副本注入隔离 |
 | `test-memory.js heap <ShellBridge 目录>` | 7 | SDK 分配与容量、四线程、独立大块、`realloc`、预留失败重试、hot/cold 缓存及内核实际丢弃后的重建 |
-| `test-memory.js reclaim <ShellBridge 目录>` | 5 | 水位与准入、按评分和驻留页排序、回收后补页、low-only 页表恢复、有限失败、并发/竞争与取消预留、受管进程组与真实 Shell 会话的同组回收 |
+| `test-disk-waits.js <ShellBridge 目录> <普通目录>` | 4 | 并发快照/冷恢复、IRQ 等待进展与终止/输出寿命、无盘启动、忙命令与租约控制隔离；显式 --list，不加入 core |
+| `test-memory.js reclaim <ShellBridge 目录>` | 9 | 水位与准入、按评分和驻留页排序、回收后补页、low-only 页表恢复、有限失败、并发/竞争与取消预留、受管进程组与真实 Shell 会话的同组回收 |
 | `test-memory.js purgeable <ShellBridge 目录>` | 5 | 可丢弃 ABI、锁计数、LOW 丢弃和重建、CRITICAL 回收顺序及最后解锁重启丢弃 |
-| `test-memory.js pools <ShellBridge 目录>` | 4 | 双池阈值和定向回收、低端数据页迁移及目标分配失败重试、纯低端兜底与回收、全局匿名准入 |
+| `test-memory.js pools <ShellBridge 目录>` | 5 | 双池阈值和定向回收、低端数据页迁移及目标分配失败重试、纯低端兜底与回收、全局匿名准入 |
 | `test-kernel-stack.js <ShellBridge 目录>` | 1 | 独立 VM 核对内核栈溢出进入双重故障任务门，打印线程与栈槽后停机 |
+| `test-kernel-sleep.js <ShellBridge 目录>` | 3 | 六类睡眠终止解栈、同组回收先撤销后关闭、长系统调用内 IRQ 进展 |
 | `test-memory.js vma <ShellBridge 目录>` | 2 | 映像和工作线程栈的 VMA 登记失败回滚及资源复用 |
 | `test-memory.js mprotect <ShellBridge 目录>` | 6 | 整区权限校验和恢复、未驻留与驻留页的写保护故障、跨页 I/O、缺页重试 |
 | `test-memory.js e1 <ShellBridge 目录>` | 6 | 匿名权限拆分与合并、分配身份、旧基址要求、片段上限、VMA 节点分配失败回滚及可丢弃条件 |

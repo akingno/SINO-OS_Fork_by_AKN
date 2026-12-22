@@ -149,6 +149,10 @@
     }
   ],
   "reclaim": [
+    {"id":"memory.reclaim.wait-for-unwind","name":"busy ready queue does not cause excess victims before stack unwind"},
+    {"id":"memory.reclaim.sleeping-workers-are-pending","name":"last victim remains pending until all sleeping workers unwind"},
+    {"id":"memory.reclaim.repeated-pressure","name":"separate Critical episodes select current candidates without a stale scan"},
+    {"id":"memory.reclaim.late-candidate-and-idle","name":"unchanged Critical pressure reclaims a later launch and permits idle with no candidate"},
     {
       "id": "memory.reclaim.pool-and-reservation-boundaries",
       "name": "published pool, exact watermarks and anonymous reservation rules"
@@ -178,6 +182,7 @@
     {"id": "memory.purgeable.last-unlock-rearms-pressure", "name": "last unlock schedules discard again under unchanged LOW pressure"}
   ],
   "pools": [
+    {"id":"memory.pools.reclaim-after-migration","name":"persistent low pressure continues victim selection after migration and subsequent launches"},
     {"id": "memory.pools.independent-watermarks", "name": "pool thresholds, independent transitions and atomic overrides"},
     {"id": "memory.pools.high-preferred", "name": "high supplies data when low is Critical"},
     {"id": "memory.pools.single-pool-fallback", "name": "low-only fallback works at Low, denies at Critical and recovers"},

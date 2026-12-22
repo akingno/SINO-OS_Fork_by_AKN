@@ -12,6 +12,7 @@
 
 extern "C" {
   task::ScheduleStats task_schedule_stats;
+  u32 task_sleep_stats[16]; // Eight sites: suspensions, then terminated returns.
   mm::MaintenanceStats memory_maintenance_stats;
 }
 
@@ -20,15 +21,27 @@ namespace task {
   namespace {
   u32 schedulerContext;
   bool dispatchedUser;
+  bool needReschedule;
 
   UserFrame* entryFrame(Thread& t) {
     return reinterpret_cast<UserFrame*>(t.kernelStack.top() - sizeof(UserFrame));
   }
 
+  [[noreturn]] void kernelEntry() {
+    auto& t = current->thread[currentThread];
+    t.firstDispatch = false; dispatchedUser = true;
+    sti(); t.kernelEntry();
+    if (t.heldLocks) { panic("Kernel thread exits holding mutex", t.index, t.heldLocks); }
+    cli(); t.inKernel = false; t.cancel();
+    task_switch(&t.context, schedulerContext);
+    panic("Finished kernel thread resumed", 0, 0);
+    __builtin_unreachable();
+  }
+
   void prepareContext(Thread& t) {
     auto* context = reinterpret_cast<u32*>(entryFrame(t)) - 5;
     context[0] = context[1] = context[2] = context[3] = 0;
-    context[4] = reinterpret_cast<u32>(&task_thread_entry);
+    context[4] = reinterpret_cast<u32>(t.kernelEntry ? &kernelEntry : &task_thread_entry);
     t.context = reinterpret_cast<u32>(context);
   }
 #ifdef SINO_SHELL_BRIDGE
@@ -41,17 +54,51 @@ namespace task {
 #endif
   }
 
+  u32 userAccessEpoch() { return current && currentThread >= 0 ? current->thread[currentThread].sleepEpoch : 0; }
+
+  SleepResult suspendCurrent(SleepClass kind) {
+    const auto flags = sync::saveAndDisable();
+    Thread& t = current->thread[currentThread];
+    const u32 site = t.memory.active() ? 5 : accessClosed(*current) ? 6 :
+      t.waitOp == WaitReason::PIPE_READ || t.waitOp == WaitReason::PIPE_WRITE ? 1 :
+      t.waitOp == WaitReason::COMPLETION ? 2 : t.waitOp == WaitReason::JOIN ? 4 :
+      t.waitOp == WaitReason::EVENT ? 7 : t.waitOp != WaitReason::NONE ? 3 : 0;
+    const bool objectWait = t.waitOp != WaitReason::NONE;
+    t.sleepClass = kind;
+    if (current->life == ProcessLife::Live || kind == SleepClass::Uninterruptible) {
+      if (!consumeWake(t)) {
+        ++task_sleep_stats[site];
+        ++t.sleepEpoch;
+        task_switch(&t.context, schedulerContext);
+      }
+    }
+    if (current->life != ProcessLife::Live) { ++task_sleep_stats[8 + site]; }
+    t.sleepClass = SleepClass::Interruptible;
+    sync::restore(flags);
+    return current->life != ProcessLife::Live ? SleepResult::Terminated :
+      objectWait && t.waitResult == S_TIMEOUT ? SleepResult::Timeout :
+      objectWait && (t.waitResult == S_BADHANDLE || t.waitResult == S_CLOSED) ? SleepResult::Closed : SleepResult::Woken;
+  }
+
   // Called after the interrupt handler has finished, including the PIC EOI.
   extern "C" void task_irq_tail() {
     Thread& t = current->thread[currentThread];
+    if (current->life != ProcessLife::Live) { t.switchRequested = true; }
+    if (needReschedule) { t.switchRequested = true; }
     if (!t.switchRequested) { return; }
-    t.restart = t.state != ThreadState::RUNNING;
+    t.inKernel = false;
+    t.firstDispatch = false;
+    if (current->life == ProcessLife::Terminating) { t.cancel(); }
     task_switch(&t.context, schedulerContext);
   }
 
-  // Initial dispatch and the temporary entry for resuming blocked syscalls.
-  extern "C" UserFrame* task_prepare_thread() {
+  // First dispatch only. Suspended activations return through task_switch.
+  extern "C" UserFrame* task_first_entry() {
     Thread& t = current->thread[currentThread];
+    if (current->life != ProcessLife::Live) {
+      t.cancel(); task_switch(&t.context, schedulerContext);
+      panic("Terminated first entry resumed", current->pid, t.index);
+    }
 #ifdef SINO_SHELL_BRIDGE
     if (t.overflowProbe) {
       pr_debug("TASK kernel stack overflow probe armed\n");
@@ -59,21 +106,8 @@ namespace task {
       panic("Kernel stack overflow probe returned", t.index, t.tid);
     }
 #endif
-    bool ready = true;
-    if (t.memory.active()) {
-      ready = resumeMemory(t);
-    } else if (t.waitOp != WaitReason::NONE) {
-      ready = retryWait(&t);
-      if (!ready) { task_schedule_stats.retriesBlocked++; }
-    }
-    if (!ready) {
-      t.restart = true;
-      task_switch(&t.context, schedulerContext);
-      panic("Resumed discarded kernel context", t.index, t.tid);
-    }
     if (accessClosed(*current)) { panic("Closed address space at user entry", current->pid, t.index); }
-    *entryFrame(t) = t.saved;
-    t.restart = false;
+    t.firstDispatch = false;
     dispatchedUser = true;
     return entryFrame(t);
   }
@@ -84,9 +118,8 @@ namespace task {
     phys_t kernelDirectory;
     mm::PageWatermark observedWatermark, observedLowWatermark, observedHighWatermark;
     bool reclaimPending;
-    bool urgentReclaim;
-    bool lowReclaimPending, highReclaimPending, lowTerminate;
-    u32 poolRequests;
+    bool lowReclaimPending, highReclaimPending;
+    bool victimPending[2], noVictimReported;
     u32 maintenanceLane;
     enum class MigrationState : u8 { Idle, Scanning, Exhausted, DestinationFailed };
     MigrationState migrationState;
@@ -129,15 +162,13 @@ namespace task {
         pr_debug("\n");
         observedWatermark = watermark;
         reclaimPending = watermark != mm::PageWatermark::Normal;
+        if (watermark != mm::PageWatermark::Critical) { noVictimReported = false; }
       }
       if (observePoolWatermark("low", mm::page_pool_low(), observedLowWatermark)) {
         lowReclaimPending = observedLowWatermark != mm::PageWatermark::Normal;
-        lowTerminate = false;
-        ++poolRequests;
       }
       if (observePoolWatermark("high", mm::page_pool_high(), observedHighWatermark)) {
         highReclaimPending = observedHighWatermark != mm::PageWatermark::Normal;
-        ++poolRequests;
       }
     }
 
@@ -204,31 +235,41 @@ namespace task {
       if (!migrationRemaining) { migrationState = MigrationState::Exhausted; }
     }
 
-    bool reclaimGlobal() {
-      reclaimPending = urgentReclaim = false;
-      if (observedWatermark == mm::PageWatermark::Normal) { return false; }
-      auto progress = purgeOneRegion(ReclaimScope::Global);
-      if (progress == ReclaimProgress::Exhausted && observedWatermark == mm::PageWatermark::Critical) {
-        progress = reclaimLowest(ReclaimScope::Global);
-        if (progress == ReclaimProgress::Exhausted) { pr_debug("MEM reclaim no eligible process\n"); }
+    bool endLowest(ReclaimScope scope, mm::PageWatermark level) {
+      const bool critical = level == mm::PageWatermark::Critical;
+      const auto progress = critical ? reclaimLowest(scope) : ReclaimProgress::Exhausted;
+      // Exhaustion must allow HLT. The next interrupt rechecks the current
+      // candidates, even when the watermark has not changed.
+      victimPending[(u32)scope] = progress == ReclaimProgress::ScanPending && !deviceExitPending();
+      return critical && progress == ReclaimProgress::Exhausted;
+    }
+
+    void reportGlobalExhaustion() {
+      const bool critical = mm::page_watermark() == mm::PageWatermark::Critical;
+      if (critical && noVictimReported) { return; }
+      pr_debug("MEM reclaim no eligible process\n");
+      if (critical) { noVictimReported = true; }
+    }
+
+    void reclaimGlobal() {
+      victimPending[(u32)ReclaimScope::Global] = false;
+      if (reclaimPending) {
+        reclaimPending = purgeOneRegion(ReclaimScope::Global) != ReclaimProgress::Exhausted;
+        if (reclaimPending) { return; }
       }
-      reclaimPending = progress != ReclaimProgress::Exhausted;
-      return reclaimPending;
+      if (endLowest(ReclaimScope::Global, mm::page_watermark())) { reportGlobalExhaustion(); }
     }
 
     void reclaimLow() {
-      if (!lowReclaimPending) { return; }
+      victimPending[(u32)ReclaimScope::Low] = false;
+      if (!lowReclaimPending && mm::page_watermark_low() != mm::PageWatermark::Critical) { return; }
       ++memory_maintenance_stats.lowTurns;
-      if (!lowTerminate) {
-        if (purgeOneRegion(ReclaimScope::Low, poolRequests) != ReclaimProgress::Exhausted) { return; }
-        lowTerminate = observedLowWatermark == mm::PageWatermark::Critical && migrationState != MigrationState::Scanning;
-        if (lowTerminate) { return; }
-      } else {
-        const auto progress = reclaimLowest(ReclaimScope::Low);
-        if (progress != ReclaimProgress::Exhausted) { return; }
-        lowTerminate = false;
+      if (lowReclaimPending) {
+        lowReclaimPending = purgeOneRegion(ReclaimScope::Low) != ReclaimProgress::Exhausted;
+        if (lowReclaimPending) { return; }
       }
-      lowReclaimPending = false;
+      migrateLowPages();
+      if (migrationState != MigrationState::Scanning) { endLowest(ReclaimScope::Low, mm::page_watermark_low()); }
     }
 
     void containFault(u32 vector) {
@@ -254,39 +295,31 @@ namespace task {
 
     const bool low = domain == MemoryDomain::Low ||
       (!mm::page_pool_high().free && mm::page_watermark_low() == mm::PageWatermark::Critical);
+    const auto scope = low ? ReclaimScope::Low : ReclaimScope::Global;
+    const auto purge = purgeOneRegion(scope);
+    if (purge != ReclaimProgress::Exhausted) { return purge; }
     if (low) {
       const u32 epoch = mm::lowReleaseEpoch();
       migrateLowPages(true);
       if (mm::lowReleaseEpoch() != epoch) { return ReclaimProgress::Released; }
       if (migrationState == MigrationState::Scanning) { return ReclaimProgress::ScanPending; }
     }
-    const auto scope = low ? ReclaimScope::Low : ReclaimScope::Global;
-    const auto purge = purgeOneRegion(scope, poolRequests);
-    if (purge != ReclaimProgress::Exhausted) { return purge; }
     const auto result = reclaimLowest(scope);
-    if (result == ReclaimProgress::Exhausted) { pr_debug("MEM reclaim no eligible process\n"); }
+    if (!low && result == ReclaimProgress::Exhausted) { reportGlobalExhaustion(); }
     return result;
   }
 
-  void requestReclaim(bool urgent) {
-    reclaimPending = true;
-    urgentReclaim = urgentReclaim || urgent;
-  }
-  void requestPoolReclaim() {
-    const bool low = mm::page_watermark_low() != mm::PageWatermark::Normal;
-    const bool high = mm::page_watermark_high() != mm::PageWatermark::Normal;
-    if (low) {
-      lowReclaimPending = true;
-      lowTerminate = false;
-    }
-    if (high) { highReclaimPending = true; }
-    if (low || high) { ++poolRequests; }
+  void requestPurge() {
+    if (mm::page_watermark() != mm::PageWatermark::Normal) { reclaimPending = true; }
+    if (mm::page_watermark_low() != mm::PageWatermark::Normal) { lowReclaimPending = true; }
+    if (mm::page_watermark_high() != mm::PageWatermark::Normal) { highReclaimPending = true; }
   }
   bool hasWork(u32 now) {
 #ifdef SINO_SHELL_BRIDGE
     if (vfs::fixture::hasWork(now)) { return true; }
 #endif
     return reclaimPending || lowReclaimPending || highReclaimPending ||
+           victimPending[0] || victimPending[1] ||
            migrationState == MigrationState::Scanning || memoryHasWork() || transactionWork() || object_cleanup_work() || queuedWork(now);
   }
 
@@ -346,43 +379,50 @@ namespace task {
     if (f->vector < 32) {
       if (f->vector == 14 && (f->error & ~3u) == 4u) {
         u32 address = read_cr2();
+        sti();
         const u32 page = page_floor(address);
         const auto status = resolveUserPage(*current, page, (f->error & 2u) != 0, true);
         if (status == UserPageStatus::Ok) {
           return 1;
         }
         logAnonOom(status, address);
-        if (parkMemoryFault(f, page, (f->error & 2u) != 0, status)) {
-          return 1;
-        }
+        Thread& thread = current->thread[currentThread];
+        thread.inKernel = true;
+        const auto recovered = recoverUserPage(page, (f->error & 2u) != 0, status);
+        thread.inKernel = false;
+        if (recovered == UserPageStatus::Ok && current->life == ProcessLife::Live) { return 1; }
       }
-      containFault(f->vector);
-      leave(f);
+      // A process ended while its fault slept for memory is not a user fault.
+      if (current->life == ProcessLife::Live) { containFault(f->vector); }
+      leave();
       return 1;
     }
     if (f->vector == 0x80) {
       Thread& t = current->thread[currentThread];
+      t.inKernel = true;
+      t.deferMemory = false;
+      sti();
       cancelMemory(t);
       if (current->caps & CAP_NETWORK) {
         net_poll();
       }
       const u32 result = dispatchSyscall(f);
-      if (parkMemorySyscall(f, result)) { return 1; }
-      if (!t.memory.active()) { cancelMemory(t); }
-      if (current->life == ProcessLife::Cleaning && !t.switchRequested) { leave(f); }
+      if (t.heldLocks) { panic("Syscall returns holding mutex", current->pid, t.heldLocks); }
+      cancelMemory(t);
+      if (current->life != ProcessLife::Live && !t.switchRequested) { leave(); }
       f->eax = result;
-      if (t.switchRequested) {
-        /* A parked syscall keeps its number for the retry. */
-        if (t.state != ThreadState::BLOCKED) {
-          t.saved.frame.eax = result;
-        }
-      }
+      t.inKernel = false;
       return 1;
     }
     return 0;
   }
   void tick(Frame* frame) {
-    if ((frame->cs & 3) == 3 && (i32)(ticks - quantum_end) >= 0) { leave(frame); }
+    if (!current || (i32)(ticks - quantum_end) < 0) { return; }
+    needReschedule = true;
+    if ((frame->cs & 3) == 3) { leave(); }
+  }
+  void reschedulePoint() {
+    if (current && needReschedule) { suspendCurrent(); }
   }
   // FIFO 就绪队列；候选预算取本轮队列快照，重试失败后不会在本轮无限重访。
   StepResult step() {
@@ -406,17 +446,18 @@ namespace task {
           break;
         case 2: serviceTransactions(); break;
         case 3: serviceMemory(); break;
-        case 4: migrateLowPages(); break;
+        case 4: if (!lowReclaimPending) { migrateLowPages(); } break;
         case 5: reclaimLow(); break;
         case 6:
-          if (reclaimPending || urgentReclaim) { ++memory_maintenance_stats.globalTurns; reclaimGlobal(); }
+          if (reclaimPending || mm::page_watermark() == mm::PageWatermark::Critical) { ++memory_maintenance_stats.globalTurns; }
+          reclaimGlobal();
           break;
         case 7:
           if (highReclaimPending) {
             const u32 before = maintenanceBudget.used;
             const bool lowActive = lowReclaimPending || migrationState == MigrationState::Scanning;
             ++memory_maintenance_stats.highTurns;
-            highReclaimPending = purgeOneRegion(ReclaimScope::High, poolRequests) != ReclaimProgress::Exhausted;
+            highReclaimPending = purgeOneRegion(ReclaimScope::High) != ReclaimProgress::Exhausted;
             if (lowActive && maintenanceBudget.used != before) { ++memory_maintenance_stats.highWhileLow; }
           }
           break;
@@ -434,19 +475,20 @@ namespace task {
       if (!t) { sti(); break; }
       attempts++;
       Process* p = t->process;
-      if (p->life != ProcessLife::Live) { panic("Retired process in ready queue", p->pid, 0); }
-      if (accessClosed(*p)) { parkAccess(*t); sti(); continue; }
+      if (p->life != ProcessLife::Live && p->life != ProcessLife::Terminating) { panic("Retired process in ready queue", p->pid, 0); }
+      if (p->life == ProcessLife::Live && accessClosed(*p)) { parkAccess(*t); sti(); continue; }
       current = p;
       currentThread = (int)t->index;
       t->switchRequested = false;
-      paging_activate(p->space.pd);
+      if (p == &kernelProcess) { paging_activate_kernel(); } else { paging_activate(p->space.pd); }
       setEntryStack(t->kernelStack.top());
-      if (t->restart) { prepareContext(*t); }
-      dispatchedUser = !t->restart;
+      if (t->firstDispatch) { prepareContext(*t); }
+      dispatchedUser = !t->firstDispatch;
+      needReschedule = false;
       quantum_end = ticks + 2;
       task_switch(&schedulerContext, t->context);
       if (dispatchedUser) {
-        process_switches++;
+        if (p != &kernelProcess) { process_switches++; }
         task_schedule_stats.dispatches++;
         result = StepResult::Ran;
       }
@@ -454,6 +496,7 @@ namespace task {
       setEntryStack(0);
       current = nullptr;
       currentThread = -1;
+      finishTermination(*p);
       if (p->life == ProcessLife::Live) {
         if (t->state == ThreadState::EXITED || t->state == ThreadState::UNUSED) { t->kernelStack.release(); }
         if (t->state == ThreadState::RUNNING) { enqueueReady(*t); }

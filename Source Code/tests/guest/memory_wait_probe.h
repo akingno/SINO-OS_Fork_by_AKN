@@ -18,6 +18,9 @@ int run(void* raw) {
   if (c.kind == 1) { c.status = WaitProcess(c.handle, (ProcessCompletion*)c.output, c.timeout); }
   else if (c.kind == 2) { c.status = sino::thread::join(c.handle, (ThreadResult*)c.output, c.timeout); }
   else if (c.kind == 3) { c.status = TerminalCall(TERM_READ, c.handle, c.output, 1, TERM_READ_BLOCK, c.timeout); }
+  else if (c.kind == 4) { c.status = DirectoryRead(c.handle, (DirPage*)c.output); }
+  else if (c.kind == 5) { c.status = StartRun((const RunSpec*)c.output); }
+  else if (c.kind == 6) { c.status = api(SYS_RECVFROM, c.handle, (u32)c.output, 0); }
   else { c.status = StreamReadBlocking(c.handle, c.output, 1, c.timeout); }
   c.elapsed = StreamTicks() - c.begin;
   c.done = 1;
@@ -164,6 +167,40 @@ int terminalParent() {
   }
   return 0;
 }
+// Each call checks its first buffer, then sleeps for the page of the second.
+// Unmapping the first meanwhile must fail the call, not fault in the kernel.
+int buffers(const char* mode) {
+  void* first = buffer(true);
+  void* second = buffer(false);
+  int handle = 0;
+  if (streq(mode, "wait-buffers-dir")) {
+    handle = GrantDirectory("/boot", FS_LOOKUP | FS_ENUM);
+    require(handle > 0, "directory for a two-buffer call");
+    *(DirPage*)first = {0, 0, (u32)second, 1, 0, 0};
+    start(0, handle, first, 4);
+  } else if (streq(mode, "wait-buffers-run")) {
+    static RunSpec spec;
+    spec = {sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1, 1, (u32)"", (u32)first, 1, (u32)second, 0, 0};
+    start(0, 0, &spec, 5);
+  } else {
+    const SockAddress self = {NET_LOOPBACK, 4600, 2};
+    handle = socket(NET_UDP);
+    require(handle > 0 && bind(handle, self.port) == S_OK && sendto(handle, "q", 1, &self) == 1,
+            "queued datagram for a two-buffer call");
+    *(SockMessage*)first = {(u32)second, 1, {0, 0, 0}};
+    start(0, handle, first, 6);
+  }
+  require(AnonUnmap(first) == S_OK, "remove the checked buffer while the later page is pending");
+  finished(0, S_INVALID);
+  if (streq(mode, "wait-buffers-net")) {
+    char data = 0;
+    SockAddress from;
+    require(select_one(handle, 1, 100) > 0 && recvfrom(handle, &data, 1, &from) == 1 && data == 'q',
+            "rejected receive keeps the datagram");
+  }
+  require((!handle || Close(handle) == S_OK) && AnonUnmap(second) == S_OK, "two-buffer call cleanup");
+  return 0;
+}
 int main(const char* mode) {
   if (streq(mode, "wait-child")) { hold(); }
   int result;
@@ -173,6 +210,9 @@ int main(const char* mode) {
     result = terminalChild(streq(mode, "wait-terminal-hard"));
   }
   else if (streq(mode, "wait-terminal-parent")) { result = terminalParent(); }
+  else if (streq(mode, "wait-buffers-dir") || streq(mode, "wait-buffers-run") || streq(mode, "wait-buffers-net")) {
+    result = buffers(mode);
+  }
   else { result = pipe(mode); }
   Log("MEMORY WAIT PASS "); Log(mode); Log("\n");
   return result;

@@ -46,6 +46,13 @@ struct MaintenanceBudget {
     stop = used + units; take(MaintenanceWork::Index, units); stop = used; return true;
   }
   bool available(u32 units = 1) const { return units <= stop - used; }
+  // Fixed-size owner selection is indivisible. Borrow from the round while
+  // preserving the lane's remainder so explicit recovery can consume Exhausted.
+  bool owners(u32 count) {
+    if (count > Limit - used) { ++stats->deferred; return false; }
+    stop = stop + count < Limit ? stop + count : Limit;
+    return take(MaintenanceWork::Owner, count);
+  }
   void finish() {
     stats->lastUnits = used;
     if (used > stats->maxUnits) { stats->maxUnits = used; }

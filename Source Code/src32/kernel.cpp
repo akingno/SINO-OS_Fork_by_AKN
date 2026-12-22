@@ -15,6 +15,9 @@
 #include "task/schedule.h"
 #include "work.h"
 #include "sync/irq.h"
+#include "sync/mutex.h"
+#include "vfs/legacy_lock.h"
+#include "task/kernel_wait.h"
 #include "vfs/legacy.h"
 #ifdef SINO_SHELL_BRIDGE
 #include "vfs/test_fixture.h"
@@ -190,6 +193,7 @@ int mouse_read(MouseEvent* event) {
 }
 [[gnu::noinline]] static void dispatch_device_irq(Frame* f) {
   u32 irq = f->vector - 32;
+  if (irq == 14 || irq == 15) { disk_irq(irq); }
   if (irq == 0) {
     ticks++;
     process_tick(f);
@@ -214,8 +218,8 @@ int mouse_read(MouseEvent* event) {
         if (next != key_tail) {
           keys[key_head] = v;
           key_head = next;
-          // 目前唯一会唤醒线程的中断。新增同类中断前，先处理两处
-          // TODO(9.6)：abandonProcess() 和 serviceMemory()。
+          // 目前唯一会唤醒线程的中断。终止进程和内存服务都在关中断段内交接线程，
+          // 所以这里可以直接唤醒。
           terminal::keyboardQueued();
         }
       }
@@ -377,6 +381,26 @@ void kernel_tests(void) {
 #endif
   paging_protect_selftest();
 }
+static void init_thread() {
+  legacy::threaded = true;
+  sync::Mutex test{};
+  { sync::Lock lock(test); if (!lock || !test.owned()) panic("Mutex selftest", 0, 0); }
+  { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }
+  pr_debug("TASK kernel init and mutex self-check passed\n");
+  disk_init();
+  storage_init();
+#ifdef SELFTEST
+  shell_tests();
+#endif
+#ifdef SINO_SHELL_BRIDGE
+  vfs::fixture::initialize();
+  terminal::consoleSelfTest();
+  shell_bridge_init();
+#else
+  if (process_launch_console() < 0) panic("Console host launch failed", 0, 0);
+#endif
+  pr_debug("SINO CLI ready\n");
+}
 extern "C" void kmain(void) {
   pr_debug("SINO 0.10 native 32-bit kernel entered, CS=0x08\n");
 #ifdef SINO_BUILD_ID
@@ -398,11 +422,6 @@ extern "C" void kmain(void) {
 #if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
   shell_command_init();
 #endif
-  disk_init();
-  storage_init();
-#ifdef SINO_SHELL_BRIDGE
-  vfs::fixture::initialize();
-#endif
   rtc_init();
   sti();
   sync::selfTest();
@@ -410,17 +429,7 @@ extern "C" void kmain(void) {
   while (ticks - begin < 3)
     halt();
   pr_debug("TIMER IRQ0 delivered in protected mode\n");
-#ifdef SELFTEST
-  shell_tests();
-#endif
-#ifdef SINO_SHELL_BRIDGE
-  terminal::consoleSelfTest();
-  shell_bridge_init();
-#else
-  if (process_launch_console() < 0)
-    panic("Console host launch failed", 0, 0);
-#endif
-  pr_debug("SINO CLI ready\n");
+  if (task::startKernel(init_thread) < 0) panic("Kernel init allocation failed", 0, 0);
   // 每轮推进一次有界后台工作、至多派发一个线程，然后依据当前状态决定空闲。
   // PIT 保持周期运行，未来期限与轮询型设备仍可由后续 tick 推进。
   for (;;) {

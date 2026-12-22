@@ -5,7 +5,7 @@ async function run(api) {
     const {check, guestLog, processes, native, resources, report, value, launch, until, gone, command, memory, symbols, channel} = api;
     async function scheduleStats() {
         const bytes = await memory(symbols.task_schedule_stats, 60);
-        const fields = ['passes', 'dispatches', 'noDispatch', 'candidates', 'retriesBlocked',
+        const fields = ['passes', 'dispatches', 'noDispatch', 'candidates', 'sleepsAgain',
             'cleanups', 'continued', 'idleHalts', 'idleWithWork', 'maxCandidates',
             'notifications', 'wakeVisited', 'finiteWakes', 'broadcastWakes', 'timerExpirations'];
         return Object.fromEntries(fields.map((name, index) => [name, bytes.readUInt32LE(index * 4)]));
@@ -75,10 +75,11 @@ async function run(api) {
     await check('user preemption permits a second process and Shell progress', async () => {
         const before = await scheduleStats();
         await native('probe', '/schedule', 'SCHEDULER PROBE PASS:');
+        assert.match(guestLog(), /TASK long syscall IRQ progress PASS/);
         const after = await scheduleStats();
         assert(after.continued > before.continued, 'runnable work continues without HLT');
         assert(after.idleHalts > before.idleHalts, 'all sleeping/blocked permits idle');
-        assert(after.retriesBlocked > before.retriesBlocked, 'stale notification reblocks after retry');
+        assert(after.sleepsAgain > before.sleepsAgain, 'stale notification sleeps again with the original deadline');
         assert(after.finiteWakes - before.finiteWakes >= 3, 'finite notification and remaining-byte handoff');
         assert.equal(after.idleWithWork, 0, 'no idle with runnable/due/reap work');
         assert(after.maxCandidates > 0 && after.maxCandidates <= 32, 'bounded ready snapshot');

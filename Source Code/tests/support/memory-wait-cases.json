@@ -10,5 +10,6 @@
   {"id":"memory.wait.typed-completion-after-oom","name":"completion"},
   {"id":"memory.wait.join-single-consumer-after-oom","name":"join"},
   {"id":"memory.wait.join-timeout-releases-consumer","name":"join-timeout"},
-  {"id":"memory.wait.terminal-request-after-oom","name":"terminal-parent"}
+  {"id":"memory.wait.terminal-request-after-oom","name":"terminal-parent"},
+  {"id":"memory.wait.earlier-buffer-unmapped","name":"buffers","modes":["buffers-dir","buffers-run","buffers-net"]}
 ]
