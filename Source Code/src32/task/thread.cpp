@@ -3,18 +3,23 @@
 #include "../panic.h"
 
 namespace task {
-void Thread::initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initialBytes, u32 token, u32 record) {
+int Thread::prepare() {
   if (schedLink.linked() || memoryWatch.link.linked() || waitOp != WaitReason::NONE ||
-      timer.slot || waitNotified || joinObject || joinTarget || joiner || stackTop) {
-    panic("Reinitialize linked thread", slot, timer.slot);
+      timer.slot || waitNotified || joinObject || joinTarget || joiner || stackTop || kernelStack.top()) {
+    panic("Reinitialize owned thread", index, timer.slot);
   }
   memset(this, 0, sizeof(*this));
+  return kernelStack.allocate();
+}
+void Thread::initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initialBytes, u32 token, u32 record) {
+  if (!kernelStack.top()) { panic("Initialize thread without stack", slot, 0); }
   process = owner;
   index = slot;
   stackTop = top;
   tid = token;
   joinObject = record;
   state = ThreadState::READY;
+  restart = true;
   saved.frame.eip = entry;
   saved.frame.cs = 0x1b;
   saved.frame.eflags = 0x202;

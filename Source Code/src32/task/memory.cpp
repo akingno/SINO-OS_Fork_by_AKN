@@ -67,11 +67,6 @@ bool park(Frame* frame, MemoryKind kind, bool fromUser) {
   pr_debug(" domain="); pr_debug_hex(static_cast<u32>(request.domain));
   pr_debug(" page="); pr_debug_hex(request.page); pr_debug("\n");
   if (fromUser) { leave(frame); }
-  else {
-    // We are already on the scheduler stack. Setting user_switch_out here
-    // would let a later IRQ jump through a stale user_enter assembly frame.
-    paging_activate_kernel();
-  }
   thread.state = ThreadState::BLOCKED;
   if (!waiting[static_cast<u32>(request.domain)].push(thread)) {
     panic("Memory request already queued", request.pid, thread.index);
@@ -158,7 +153,7 @@ bool parkMemoryFault(Frame* frame, u32 page, bool write, UserPageStatus status, 
 
 bool parkMemorySyscall(Frame* frame, u32 result, bool fromUser) {
   Thread& thread = current->thread[currentThread];
-  return result == static_cast<u32>(S_NOMEM) && !user_switch_out &&
+  return result == static_cast<u32>(S_NOMEM) && !thread.switchRequested &&
     thread.waitOp == WaitReason::NONE && restartable(*frame) && park(frame, MemoryKind::Syscall, fromUser);
 }
 bool parkMemoryWait(Frame* frame, bool fromUser) {
@@ -275,7 +270,7 @@ bool resumeMemory(Thread& thread) {
   const u32 result = dispatchSyscall(&thread.saved.frame);
   if (current->life != ProcessLife::Live) { return false; }
   if (parkMemorySyscall(&thread.saved.frame, result, false)) { return false; }
-  const bool switched = user_switch_out != 0;
+  const bool switched = thread.switchRequested;
   cancelMemory(thread);
   if (!switched) { thread.saved.frame.eax = result; }
   return !switched;

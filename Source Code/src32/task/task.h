@@ -7,7 +7,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-extern volatile u32 user_switch_out;
 extern u32 process_faults, process_switches, process_exits;
 extern u32 process_retirements[PROCESS_TIMEOUT + 1];
 void process_init(void);
@@ -38,6 +37,7 @@ int process_alive(u32);
 int process_kill(u32, i32);
 void process_step(void);
 int process_interrupt(Frame *);
+void process_tick(Frame*);
 #ifdef __cplusplus
 }
 namespace mm { struct AddressSpace; }

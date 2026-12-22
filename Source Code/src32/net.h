@@ -12,7 +12,7 @@ typedef struct {u32 buffer,size;SockAddress address;} SockMessage;
 int net_sendto(int,const u8 *,u32,const SockAddress *);
 int net_recvfrom(int,u8 *,u32,SockAddress *);
 typedef struct {u32 tx,rx,dropped,bad_checksum,malformed,retransmits,connections,icmp_replies;} NetStats;
-typedef struct {const char *name;u32 address,mask,mtu,flags;int (*transmit)(const u8 *,u32);void (*poll)(void);NetStats stats;} NetDevice;
+typedef struct {const char *name;u32 address,mask,mtu,flags;int (*transmit)(const u8 *header,const u8 *payload,u32 bytes);void (*poll)(void);NetStats stats;} NetDevice;
 extern NetDevice net_loop;
 void net_init(void);
 void net_poll(void);

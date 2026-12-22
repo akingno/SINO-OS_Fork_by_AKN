@@ -3,11 +3,10 @@
 #include "../mm/paging.h"
 
 namespace task {
-// 显式管理生命周期：不能在正在使用的入口栈上析构/释放自身。
-// 零初始化后才能 allocate；活动对象地址必须稳定，KernelGuard 绑定此对象。
+// A live stack is released by the scheduler after switching off it.
 class KernelStack {
 public:
-  static constexpr u32 UsableBytes = 32u * 1024u;
+  static constexpr u32 UsableBytes = 8u * 1024u;
   static constexpr u32 GuardPages = 1u;
   static constexpr u32 UsablePages = UsableBytes / PAGE_SIZE;
   static constexpr u32 TotalPages = GuardPages + UsablePages;
@@ -20,17 +19,17 @@ public:
   void release();
   u32 bottom() const;
   u32 top() const;
-  u32 pageCount() const { return allocationPages; }
+  u32 pageCount() const { return slot ? UsablePages : 0; }
+  u32 lowPageCount() const;
+  u32 slotNumber() const { return slot; }
   static void selfTest();
 
 private:
-  void* allocation;
-  // 实际分配描述独立于可用大小；以后 buddy 返回更大有序块时记录实际页数。
-  u32 allocationPages;
-  KernelGuard guard;
+  u32 slot;
+  phys_t pages[UsablePages];
 };
 static_assert(KernelStack::UsableBytes % PAGE_SIZE == 0, "whole usable stack pages");
-static_assert(KernelStack::TotalPages == 9, "32 KiB stack plus one guard page");
+static_assert(KernelStack::TotalPages * PAGE_SIZE == mm::KernelStackSlotBytes, "stack slot layout");
 static_assert(__is_trivially_copyable(KernelStack), "zero state needs no runtime construction");
 }
 #endif

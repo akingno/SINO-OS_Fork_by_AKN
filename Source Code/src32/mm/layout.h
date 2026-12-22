@@ -1,6 +1,7 @@
 #ifndef SINO_MM_LAYOUT_H
 #define SINO_MM_LAYOUT_H
 #include "../types.h"
+#include "../task/limits.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -60,6 +61,14 @@ extern "C" {
 #define KMAP_SLOTS 8u
 
 #ifdef __cplusplus
+}
+
+namespace mm {
+inline constexpr u32 KernelStackSlots = task::MaxProcesses * task::MaxThreads;
+inline constexpr u32 KernelStackSlotBytes = 3u * 4096;
+inline constexpr u32 KernelStackEnd = 0x40000000u;
+inline constexpr u32 KernelStackAreaBytes = (KernelStackSlots * KernelStackSlotBytes + 0x3fffffu) & ~0x3fffffu;
+inline constexpr u32 KernelStackBase = KernelStackEnd - KernelStackAreaBytes;
 }
 #endif
 #endif

@@ -1,0 +1,122 @@
+const fs = require('node:fs');
+
+const Limit = 6 * 1024;
+const MaxFrame = 1024;
+
+function readGraph(files) {
+    const nodes = new Map();
+    const edges = new Map();
+    for (const file of files) {
+        for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+            const node = line.match(/^node: \{ title: "([^"]+)" label: "(.*)"(?: shape : ellipse)? \}$/);
+            if (node) {
+                const [, id, label] = node;
+                if (line.endsWith('shape : ellipse }')) continue;
+                const nameEnd = label.indexOf('\\n');
+                const frameStart = label.lastIndexOf('\\n');
+                const name = label.slice(0, nameEnd);
+                const source = label.slice(nameEnd + 2, frameStart);
+                const frame = label.slice(frameStart + 2).match(/^(\d+) bytes \(([^)]+)\)$/);
+                if (!frame) throw Error('Unreadable stack usage for ' + name);
+                const previous = nodes.get(id);
+                if (!previous || previous.bytes < Number(frame[1]) || frame[2] === 'dynamic') {
+                    nodes.set(id, {id, name, source, bytes:Number(frame[1]), kind:frame[2]});
+                }
+                continue;
+            }
+            const edge = line.match(/^edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"/);
+            if (!edge) continue;
+            const [, caller, callee] = edge;
+            if (!edges.has(caller)) edges.set(caller, new Set());
+            edges.get(caller).add(callee);
+        }
+    }
+    return {nodes, edges};
+}
+
+const graph = readGraph(process.argv.slice(2));
+function find(fragment) {
+    const matches = [...graph.nodes.values()].filter(item => item.name.includes(fragment));
+    if (matches.length !== 1) throw Error('Expected one stack audit symbol for ' + fragment + ', found ' + matches.length);
+    return matches[0].id;
+}
+
+// These entries are contracts for bounded indirect calls. A new indirect caller
+// must document the callback family and its complete callee budget here.
+function indirectBound(node) {
+    const {name, source} = node;
+    const file = source.replaceAll('\\', '/');
+    if (name.includes('ip_output(')) return depth(find('int loop_tx(')).bytes;
+    if (name === 'void net_poll()') return 0; // loopback never installs a poll callback
+    if (file.includes('/fs/block_device.cpp:')) {
+        return Math.max(...['::ata_read(', '::ata_write(', '::ata_flush('].map(method => depth(find(method)).bytes));
+    }
+    if (file.includes('/vfs/request.cpp:')) return 512; // synchronous codec, handle and copy adapters
+    if (file.includes('/vfs/') && file.includes('.cpp:')) return 1024; // in-kernel backend operations
+    if (name.includes('range_step(')) return 256; // scheduler VMA reclaim index hooks
+    throw Error('Unbudgeted indirect call from ' + name + ' at ' + source);
+}
+
+// The kernel has no ordinary unbounded recursion on a thread stack. Some
+// resource paths form cycles in the compiler graph even though guards and
+// ownership eliminate repeated dispatches at runtime.
+function recursionLimit(name) {
+    if (name === 'void panic(const char*, u32, u32)') return 2;
+    if (name === 'void con_put(char)' || name === 'void put_codepoint(u32)') return 2; // a tab emits spaces
+    if (name.includes('object_unref(')) return 3;
+    if (name.includes('object_cleanup_step(')) return 2;
+    if (name.includes('resumeMemory(')) return 2;
+    if (name.includes('::clipped(') || name.includes('::search_gap(')) return 32;
+    return 1;
+}
+
+const memo = new Map();
+function depth(id, active = new Map()) {
+    if (id === 'task_switch') return {bytes:20, chain:[id]}; // return address and four registers
+    // GCC emits complete/base constructor and destructor aliases for these classes.
+    if (!graph.nodes.has(id)) id = id.replace(/([CD])1(?=E)/, '$12');
+    const node = graph.nodes.get(id);
+    if (!node) throw Error('Missing stack usage for ' + id);
+    const count = active.get(id) || 0;
+    if (id === 'panic' && count) return {bytes:node.bytes, chain:[node.name]}; // reporting guard
+    if (node.name.includes('object_cleanup_step(') && count) return {bytes:0, chain:[]}; // servicing guard
+    if (count && recursionLimit(node.name) === 1) {
+        const cycle = [...active.keys()].slice([...active.keys()].indexOf(id));
+        throw Error('Unbounded stack cycle: ' + [...cycle, id].map(key => graph.nodes.get(key).name).join(' -> '));
+    }
+    if (count >= recursionLimit(node.name)) return {bytes:0, chain:[]};
+    if (node.kind === 'dynamic' || node.bytes > MaxFrame) throw Error('Unbudgeted frame for ' + node.name);
+    const cacheKey = id + '|' + [...active].filter(([key]) => recursionLimit(graph.nodes.get(key).name) > 1)
+        .map(([key, visits]) => key + ':' + visits).join('|');
+    if (memo.has(cacheKey)) return memo.get(cacheKey);
+    active.set(id, count + 1);
+    let longest = {bytes:0, chain:[]};
+    for (const target of graph.edges.get(id) || []) {
+        if (graph.nodes.get(target)?.name.includes('overflowStackProbe(')) continue; // isolated destructive boot probe
+        const usage = target === '__indirect_call'
+            ? {bytes:indirectBound(node), chain:['indirect call']} : depth(target, active);
+        if (usage.bytes > longest.bytes) longest = usage;
+    }
+    if (count) active.set(id, count);
+    else active.delete(id);
+    const result = {bytes:node.bytes + longest.bytes, chain:[node.name, ...longest.chain]};
+    memo.set(cacheKey, result);
+    return result;
+}
+
+const irq = depth(find('dispatch_device_irq('));
+const contexts = [
+    ['Ring 3 interrupt', 'void irq_dispatch(', 64], // hardware frame, stub, pushad and C argument
+    ['thread restart', 'task_prepare_thread()', 24], // synthetic context and C entry
+    ['interrupt switch', 'task_irq_tail()', 64],
+    ['VFS executor', 'vfs::execute_request(', 0]
+];
+const nested = irq.bytes + graph.nodes.get(find('void irq_dispatch(')).bytes + 64;
+for (const [label, root, entry] of contexts) {
+    const usage = depth(find(root));
+    const bytes = entry + usage.bytes + nested;
+    const description = label + ': ' + bytes + ' / ' + Limit + ' bytes (includes ' + nested + ' bytes for IRQ)';
+    if (bytes > Limit) throw Error(description + '\n' + usage.chain.join('\n'));
+    console.log('Kernel stack budget ' + description);
+}
+

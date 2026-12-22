@@ -372,7 +372,7 @@ static int clock_output(Sink* out, int date) {
   put(out, "\n");
   return 0;
 }
-static int command(Context* c, int argc, char** argv) {
+[[gnu::noinline]] static int command(Context* c, int argc, char** argv) {
   Sink* out = c->out;
   for (char* p = argv[0]; *p; p++)
     if (*p >= 'A' && *p <= 'Z')
@@ -863,7 +863,7 @@ static int command(Context* c, int argc, char** argv) {
     return 0;
   }
   if (streq(cmd, "ps")) {
-    ProcessInfo list[64];
+    static ProcessInfo list[64];
     int count = process_list(list, 64);
     put(out, "PID  THREADS  PAGES  NATIVE APP\n");
     for (int i = 0; i < count; i++) {
@@ -1010,7 +1010,7 @@ static int command(Context* c, int argc, char** argv) {
   }
   return error(out, cmd, "command not found; type help");
 }
-static int execute_segment(Token* tokens, int begin, int end, Sink* outer,
+[[gnu::noinline]] static int execute_segment(Token* tokens, int begin, int end, Sink* outer,
                            int depth) {
   u32 input_length = 0;
   const u8* input = 0;
@@ -1094,7 +1094,9 @@ static int execute_segment(Token* tokens, int begin, int end, Sink* outer,
 static int execute(const char* s, Sink* out, int depth) {
   if (depth >= SCRIPT_DEPTH)
     return error(out, "source", "nesting limit exceeded");
-  Token tokens[TOKENS];
+  // Commands run only on the scheduler stack, and sourced scripts borrow the next depth.
+  static Token tokensByDepth[SCRIPT_DEPTH][TOKENS];
+  Token* tokens = tokensByDepth[depth];
   char segment[LINE_SIZE];
   u32 used = 0;
   char quote = 0;

@@ -20,9 +20,6 @@ void* kpage_alloc_contiguous(u32 count);
 int kpage_free(void* page);
 // 归还整次内核页分配，page 和 count 必须与原始分配匹配。
 int kpage_free_contiguous(void* page, u32 count);
-/* Internal guard ownership transition; only paging may call these. */
-int kpage_guard_claim(void* page);
-void kpage_guard_release(void* page);
 phys_t page_alloc(void);
 int page_free(phys_t page);
 
@@ -32,8 +29,12 @@ extern u32 phys_pfn_end;  // E820 可用区间中最大的 end_pfn，不含该 P
 #ifdef __cplusplus
 }
 
+// Kernel stack frames may reside in either physical pool.
+phys_t page_alloc_kernel_stack();
+bool page_free_kernel_stack(phys_t page);
+
 namespace mm {
-enum class PageState : u8 { Free, Used, Reserved, Kernel, Guarded, Heap };
+enum class PageState : u8 { Free, Used, Reserved, Kernel, Stack, Heap };
 inline constexpr u32 MaxContiguousAllocPages = 128;
 inline constexpr u32 SlabCacheCount = 8;
 
@@ -61,7 +62,7 @@ struct PageFrame {
   u32 next() const { return hi & PfnMask; }
   void setPrev(u32 pfn) { lo = (lo & ~PfnMask) | pfn; }
   void setNext(u32 pfn) { hi = (hi & ~PfnMask) | pfn; }
-  // Kernel/Guarded 页复用空闲链 prev 的位。首帧记录页数，其余帧为 0。
+  // Kernel 页复用空闲链 prev 的位。首帧记录页数，其余帧为 0。
   u32 kernelPageCount() const { return lo & PfnMask; }
   void setKernelPageCount(u32 count) { lo = (lo & ~PfnMask) | count; }
 

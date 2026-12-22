@@ -17,6 +17,66 @@ extern "C" {
 
 
 namespace task {
+  namespace {
+  u32 schedulerContext;
+  bool dispatchedUser;
+
+  UserFrame* entryFrame(Thread& t) {
+    return reinterpret_cast<UserFrame*>(t.kernelStack.top() - sizeof(UserFrame));
+  }
+
+  void prepareContext(Thread& t) {
+    auto* context = reinterpret_cast<u32*>(entryFrame(t)) - 5;
+    context[0] = context[1] = context[2] = context[3] = 0;
+    context[4] = reinterpret_cast<u32>(&task_thread_entry);
+    t.context = reinterpret_cast<u32>(context);
+  }
+#ifdef SINO_SHELL_BRIDGE
+  [[gnu::noinline]] void overflowStackProbe(u32 depth) {
+    volatile u8 frame[512];
+    frame[0] = (u8)depth;
+    if (depth) { overflowStackProbe(depth - 1); }
+    frame[511] = frame[0];
+  }
+#endif
+  }
+
+  // Called after the interrupt handler has finished, including the PIC EOI.
+  extern "C" void task_irq_tail() {
+    Thread& t = current->thread[currentThread];
+    if (!t.switchRequested) { return; }
+    t.restart = t.state != ThreadState::RUNNING;
+    task_switch(&t.context, schedulerContext);
+  }
+
+  // Initial dispatch and the temporary entry for resuming blocked syscalls.
+  extern "C" UserFrame* task_prepare_thread() {
+    Thread& t = current->thread[currentThread];
+#ifdef SINO_SHELL_BRIDGE
+    if (t.overflowProbe) {
+      pr_debug("TASK kernel stack overflow probe armed\n");
+      overflowStackProbe(KernelStack::UsableBytes / 512 + 1);
+      panic("Kernel stack overflow probe returned", t.index, t.tid);
+    }
+#endif
+    bool ready = true;
+    if (t.memory.active()) {
+      ready = resumeMemory(t);
+    } else if (t.waitOp != WaitReason::NONE) {
+      ready = retryWait(&t);
+      if (!ready) { task_schedule_stats.retriesBlocked++; }
+    }
+    if (!ready) {
+      t.restart = true;
+      task_switch(&t.context, schedulerContext);
+      panic("Resumed discarded kernel context", t.index, t.tid);
+    }
+    if (accessClosed(*current)) { panic("Closed address space at user entry", current->pid, t.index); }
+    *entryFrame(t) = t.saved;
+    t.restart = false;
+    dispatchedUser = true;
+    return entryFrame(t);
+  }
   mm::MaintenanceBudget maintenanceBudget;
   bool maintenanceCommitted;
   namespace {
@@ -301,28 +361,28 @@ namespace task {
       return 1;
     }
     if (f->vector == 0x80) {
-      cancelMemory(current->thread[currentThread]);
+      Thread& t = current->thread[currentThread];
+      cancelMemory(t);
       if (current->caps & CAP_NETWORK) {
         net_poll();
       }
       const u32 result = dispatchSyscall(f);
       if (parkMemorySyscall(f, result)) { return 1; }
-      if (!current->thread[currentThread].memory.active()) { cancelMemory(current->thread[currentThread]); }
-      if (current->life == ProcessLife::Cleaning && !user_switch_out) { leave(f); }
+      if (!t.memory.active()) { cancelMemory(t); }
+      if (current->life == ProcessLife::Cleaning && !t.switchRequested) { leave(f); }
       f->eax = result;
-      if (user_switch_out) {
-        Thread* t = &current->thread[currentThread];
+      if (t.switchRequested) {
         /* A parked syscall keeps its number for the retry. */
-        if (t->state != ThreadState::BLOCKED) {
-          t->saved.frame.eax = result;
+        if (t.state != ThreadState::BLOCKED) {
+          t.saved.frame.eax = result;
         }
       }
       return 1;
     }
-    if (f->vector == 32 && (i32)(ticks - quantum_end) >= 0) {
-      leave(f);
-    }
     return 0;
+  }
+  void tick(Frame* frame) {
+    if ((frame->cs & 3) == 3 && (i32)(ticks - quantum_end) >= 0) { leave(frame); }
   }
   // FIFO 就绪队列；候选预算取本轮队列快照，重试失败后不会在本轮无限重访。
   StepResult step() {
@@ -378,32 +438,30 @@ namespace task {
       if (accessClosed(*p)) { parkAccess(*t); sti(); continue; }
       current = p;
       currentThread = (int)t->index;
-      user_switch_out = 0;
+      t->switchRequested = false;
       paging_activate(p->space.pd);
-      bool ready = true;
-      if (t->memory.active()) {
-        ready = resumeMemory(*t);
-      } else if (t->waitOp != WaitReason::NONE) {
-        ready = retryWait(t);
-        if (!ready) { task_schedule_stats.retriesBlocked++; }
-      }
-      if (ready) {
-        if (accessClosed(*p)) { panic("Closed address space at user entry", p->pid, t->index); }
-        quantum_end = ticks + 2;
-        setEntryStack(*p);
+      setEntryStack(t->kernelStack.top());
+      if (t->restart) { prepareContext(*t); }
+      dispatchedUser = !t->restart;
+      quantum_end = ticks + 2;
+      task_switch(&schedulerContext, t->context);
+      if (dispatchedUser) {
         process_switches++;
-        user_enter(&t->saved);
         task_schedule_stats.dispatches++;
         result = StepResult::Ran;
       }
       paging_activate_kernel();
+      setEntryStack(0);
       current = nullptr;
       currentThread = -1;
-      if (p->life == ProcessLife::Live && t->state == ThreadState::RUNNING) { enqueueReady(*t); }
+      if (p->life == ProcessLife::Live) {
+        if (t->state == ThreadState::EXITED || t->state == ThreadState::UNUSED) { t->kernelStack.release(); }
+        if (t->state == ThreadState::RUNNING) { enqueueReady(*t); }
+      }
       requireUnbound(false);
       task_schedule_stats.cleanups++;
       sti();
-      if (ready) { break; }
+      if (dispatchedUser) { break; }
     }
     task_schedule_stats.candidates += attempts;
     if (attempts > task_schedule_stats.maxCandidates) {

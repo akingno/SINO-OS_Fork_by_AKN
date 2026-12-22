@@ -158,7 +158,7 @@ void handles_close(Handle* t) {
 #ifdef SINO_SHELL_BRIDGE
 static void identifierBoundaryTests() {
   // 启动、无用户对象时暂存元数据；从不回退已经发布给用户的编号。
-  Object saved[OBJECTS];
+  static Object saved[OBJECTS];
   for (const auto& object : objects) {
     if (object.refs) { panic("Identifier test needs empty objects", 0, 0); }
   }

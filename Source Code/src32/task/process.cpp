@@ -93,7 +93,28 @@ namespace task {
     const u32 index = (u32)(&object - objects) + 1;
     return process && process->completion_object == index ? process : nullptr;
   }
-  static u32 gdt[12], tss[26];
+  struct Tss {
+    u32 backlink, esp0, ss0, esp1, ss1, esp2, ss2, cr3, eip, eflags;
+    u32 eax, ecx, edx, ebx, esp, ebp, esi, edi, es, cs, ss, ds, fs, gs, ldt;
+    u16 trap, ioMap;
+  };
+  static_assert(sizeof(Tss) == 104, "i386 TSS layout");
+  static u32 gdt[14];
+  static Tss tss, doubleFaultTss;
+  alignas(16) static u8 doubleFaultStack[PAGE_SIZE];
+  extern "C" void task_double_fault_entry();
+  extern "C" void task_double_fault() {
+    pr_debug("TASK double fault pid="); pr_debug_hex(current ? current->pid : 0);
+    const Thread* thread = current && currentThread >= 0 ? &current->thread[currentThread] : nullptr;
+    pr_debug(" tid="); pr_debug_hex(thread ? thread->tid : 0);
+    pr_debug(" thread="); pr_debug_hex(thread ? thread->index : ~0u);
+    pr_debug(" stack_slot="); pr_debug_hex(thread ? thread->kernelStack.slotNumber() : 0);
+    pr_debug(" esp="); pr_debug_hex(tss.esp);
+    pr_debug(" eip="); pr_debug_hex(tss.eip);
+    pr_debug(" cr2="); pr_debug_hex(read_cr2()); pr_debug("\n");
+    pr_debug("TASK double fault halted\n");
+    for (;;) { halt(); }
+  }
   static void descriptor(int i, u32 base, u32 limit, u32 access, u32 flags) {
     gdt[i * 2] = (limit & 65535) | (base << 16);
     gdt[i * 2 + 1] = (base & 0xff000000) | ((base >> 16) & 255) | (access << 8) |
@@ -107,22 +128,30 @@ namespace task {
     descriptor(2, 0, 0xfffff, 0x92, 12);
     descriptor(3, 0, 0xfffff, 0xfa, 12);
     descriptor(4, 0, 0xfffff, 0xf2, 12);
-    tss[2] = 16;
-    tss[25] = sizeof(tss) << 16;
-    descriptor(5, (u32)tss, sizeof(tss) - 1, 0x89, 0);
+    tss.ss0 = 0x10;
+    tss.ioMap = sizeof(tss);
+    descriptor(5, (u32)&tss, sizeof(tss) - 1, 0x89, 0);
+    doubleFaultTss.cr3 = read_cr3();
+    doubleFaultTss.eip = (u32)task_double_fault_entry;
+    doubleFaultTss.eflags = 2;
+    doubleFaultTss.esp = (u32)(doubleFaultStack + sizeof(doubleFaultStack));
+    doubleFaultTss.cs = 0x08;
+    doubleFaultTss.ss = doubleFaultTss.ds = doubleFaultTss.es = doubleFaultTss.fs = doubleFaultTss.gs = 0x10;
+    doubleFaultTss.ioMap = sizeof(doubleFaultTss);
+    descriptor(6, (u32)&doubleFaultTss, sizeof(doubleFaultTss) - 1, 0x89, 0);
     struct PACKED {
       u16 limit;
       u32 base;
     } p = {sizeof(gdt) - 1, (u32)gdt};
     __asm__ volatile("lgdt %0; mov $0x28,%%ax; ltr %%ax" ::"m"(p)
       : "eax", "memory");
+    arch_double_fault_gate(0x30);
     object_tests();
     pr_debug("USER GDT/TSS ready, CPL3 selectors 1B/23, I/O denied\n");
   }
   static void serviceCleanupBudget(mm::MaintenanceBudget& budget, Process* selected = nullptr);
   // TODO(9.12)：开放系统调用中断前，让进入 Cleaning 和摘除线程在同一同步边界内完成。
   void abandonProcess(Process& p) {
-    const bool building = p.life == ProcessLife::Building;
     if (p.life == ProcessLife::Cleaning) { return; }
     p.life = ProcessLife::Cleaning; p.space.closing = true;
     p.cleanup.phase = CleanupPhase::Transaction;
@@ -134,12 +163,16 @@ namespace task {
     memory_maintenance_stats.releasedHigh += p.space.transaction.releasedHigh;
     p.space.transaction.releasedLow = p.space.transaction.releasedHigh = 0; transactionIndex(p, false);
     revokeReclaim(p); detachProcess(p); queueReap(p);
-    if (building) {
-      mm::MaintenanceStats stats{}; mm::MaintenanceBudget batch{}; batch.begin(stats);
-      serviceCleanupBudget(batch, &p);
-      object_cleanup_step(batch);
-      if (p.life == ProcessLife::Cleaning) { serviceCleanupBudget(batch, &p); }
-    }
+  }
+  static void abortBuild(Process& p) {
+    // The unpublished initial thread cannot be running. Return its prepared
+    // stack before handing address-space rollback to the bounded cleanup path.
+    p.thread[0].kernelStack.release();
+    abandonProcess(p);
+    mm::MaintenanceStats stats{}; mm::MaintenanceBudget batch{}; batch.begin(stats);
+    serviceCleanupBudget(batch, &p);
+    object_cleanup_step(batch);
+    if (p.life == ProcessLife::Cleaning) { serviceCleanupBudget(batch, &p); }
   }
   static void publishCleanup(Process& p) {
     const u32 record = p.completion_object;
@@ -184,8 +217,11 @@ namespace task {
           c.phase = CleanupPhase::Threads; break;
         case CleanupPhase::Threads:
           if (c.slot == MaxThreads) { c.slot = 0; c.phase = CleanupPhase::Handles; break; }
+          if (!budget.available(4 + p.thread[c.slot].kernelStack.pageCount())) { return false; }
           if (auto& r = c.reservations[c.slot]; r.data) { budget.take(Work::Unmap); page_free(r.data); r.data = 0; }
           if (auto& r = c.reservations[c.slot]; r.table) { budget.take(Work::Unmap); kpage_free(r.table); r.table = nullptr; }
+          budget.take(Work::Unmap, p.thread[c.slot].kernelStack.pageCount());
+          p.thread[c.slot].kernelStack.release();
           p.thread[c.slot++].dropJoinRecord(); break;
         case CleanupPhase::Handles:
           if (c.slot == HANDLES) { c.slot = 0; c.phase = CleanupPhase::Interactive; break; }
@@ -224,11 +260,7 @@ namespace task {
             panic("Cleanup mapping ownership", c.expectedLow, c.pages.freed.low);
           }
           p.space.lowUserPages = p.space.lowAnonPages = p.space.pages_used = 0;
-          c.phase = CleanupPhase::Stack; break;
-        case CleanupPhase::Stack:
-          if (!budget.available(KernelStack::TotalPages + 1)) { return false; }
-          budget.take(Work::Unmap, p.kernelStack.pageCount()); budget.take(Work::Validate);
-          p.kernelStack.release(); c.phase = CleanupPhase::Objects; break;
+          c.phase = CleanupPhase::Objects; break;
         case CleanupPhase::Objects:
           if (c.objects.pending) { return false; }
           c.phase = CleanupPhase::Publish; break;
@@ -655,10 +687,10 @@ namespace task {
     p->reclaim_priority = (i16)(policy == PROCESS_STRICT ? ReclaimClass::Background
                                                        : ReclaimClass::InteractiveBackground);
     if (console) { p->reclaim_priority = (i16)ReclaimClass::Service; }
-    if (!p->space.initialize()) { abandonProcess(*p); return S_LIMIT; }
+    if (!p->space.initialize()) { abortBuild(*p); return S_LIMIT; }
     p->space.pd = paging_user_create();
-    if (!p->space.pd || p->kernelStack.allocate() != S_OK) {
-      abandonProcess(*p);
+    if (!p->space.pd || p->thread[0].prepare() != S_OK) {
+      abortBuild(*p);
       return S_NOMEM;
     }
     RunData* run = completion >= 0 ? completions[objects[completion].value].run : 0;
@@ -693,7 +725,7 @@ namespace task {
     for (u32 offset = 0; offset < h->memory_bytes; offset += PAGE_SIZE) {
       phys_t page = allocateStartupPage(p, USER_BASE + offset, offset >= h->data_offset).page;
       if (!page) {
-        abandonProcess(*p);
+        abortBuild(*p);
         return S_NOMEM;
       }
       u32 length = h->image_bytes > offset ? h->image_bytes - offset : 0;
@@ -712,23 +744,23 @@ namespace task {
     if (status == S_OK && imageBytes > h->data_offset) {
       status = register_mapping(p, USER_BASE + h->data_offset, imageBytes - h->data_offset, VmaType::Image, true);
     }
-    if (status != S_OK) { abandonProcess(*p); return status; }
+    if (status != S_OK) { abortBuild(*p); return status; }
     phys_t params_page = allocateStartupPage(p, USER_ARGUMENTS, 0).page;
     if (!params_page) {
-      abandonProcess(*p);
+      abortBuild(*p);
       return S_NOMEM;
     }
     char executable[128];
     vfs_path(n, executable);
     status = register_mapping(p, USER_ARGUMENTS, PAGE_SIZE, VmaType::Params, false);
-    if (status != S_OK) { abandonProcess(*p); return status; }
+    if (status != S_OK) { abortBuild(*p); return status; }
     u8* params = (u8*)kmap(params_page);
     memcpy(params, arguments, strlen(arguments) + 1);
     memcpy(params + 256, executable, strlen(executable) + 1);
     kunmap(params);
     status = alloc_user_stack(p, USER_MAIN_STACK_TOP);
     if (status != S_OK) {
-      abandonProcess(*p);
+      abortBuild(*p);
       return status;
     }
 #ifdef SINO_SHELL_BRIDGE
@@ -797,7 +829,7 @@ namespace task {
       streq(arguments, "paging-c-oom"))) {
       int status = paging_probe_setup(p, streq(arguments, "paging-c-oom"));
       if (status != S_OK) {
-        abandonProcess(*p);
+        abortBuild(*p);
         return status;
       }
       check_launch_mappings(p);
@@ -814,7 +846,7 @@ namespace task {
     if (run) {
       if (run->pending_directory) {
         int h = handle_open(p->handles, (int)run->pending_directory - 1, run->directory_rights);
-        if (h < 0) { abandonProcess(*p); return h; }
+        if (h < 0) { abortBuild(*p); return h; }
         p->directory = (u32)h;
         run->pending_directory = 0; /* Transfer the pending reference to the child. */
       }
@@ -823,7 +855,7 @@ namespace task {
         int bound = run->pending_pipe[i] != 0;
         int stream = bound ? (int)run->pending_pipe[i] - 1
         : object_new(ObjType::STREAM, completion * 3 + i);
-        if (stream < 0) { abandonProcess(*p); return stream; }
+        if (stream < 0) { abortBuild(*p); return stream; }
         if (!bound) {
           objects[completion].refs++;
         } /* Finite streams pin the run. */
@@ -832,7 +864,7 @@ namespace task {
           if (!bound) {
             object_unref(stream);
           }
-          abandonProcess(*p); return handle;
+          abortBuild(*p); return handle;
         }
         if (bound) {
           run->pending_pipe[i] = 0;
@@ -862,6 +894,10 @@ namespace task {
       j++;
     }
     p->thread[0].initialize(p, 0, USER_BASE + h->entry, USER_MAIN_STACK_TOP);
+#ifdef SINO_SHELL_BRIDGE
+    p->thread[0].overflowProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") &&
+      streq(arguments, "/kernel-stack-overflow");
+#endif
     if (run && run->timed) {
       armTimer(p->timer, run->deadline, TimerKind::Run, p);
     }
@@ -1248,9 +1284,8 @@ namespace task {
   }
   void leave(Frame* f) {
     Thread* t = &current->thread[currentThread];
-    memcpy(&t->saved, f, sizeof(UserFrame));
-    user_switch_out = 1;
-    paging_activate_kernel();
+    if (f != &t->saved.frame) { memcpy(&t->saved, f, sizeof(UserFrame)); }
+    t->switchRequested = true;
   }
   static Object* pipe_handle(u32 handle, int reading) {
     return handle_get(current->handles, handle, reading ? ObjType::PIPE_READ : ObjType::PIPE_WRITE,
@@ -1330,6 +1365,7 @@ namespace task {
       if (result != S_OK) { return result; }
       const u32 initial[] = {0, spec.entry, spec.argument};
       result = copy_to_user(current->space.pd, top - sizeof(initial), initial, sizeof(initial));
+      if (result == S_OK) { result = t.prepare(); }
       int object = -1;
       if (result == S_OK && spec.flags == (u32)ThreadCreateFlags::Joinable) {
 #ifdef SINO_SHELL_BRIDGE
@@ -1340,6 +1376,7 @@ namespace task {
         if (object < 0) { result = object; }
       }
       if (result != S_OK) {
+        t.kernelStack.release();
         release_user_stack(current, top);
         return result;
       }
@@ -2461,7 +2498,11 @@ namespace task {
       if (low && p.poolProbeProtected) { eligible = false; }
 #endif
       if (!eligible) { continue; }
-      const u32 pages = low ? p.space.lowUserPages + paging_user_table_count(p.space.pd) + 1 + p.kernelStack.pageCount() : p.space.pages_used;
+      u32 pages = p.space.pages_used;
+      if (low) {
+        pages = p.space.lowUserPages + paging_user_table_count(p.space.pd) + 1;
+        for (const auto& thread : p.thread) { pages += thread.kernelStack.lowPageCount(); }
+      }
       if (!scan.pid || p.reclaim_priority > scan.priority ||
           (p.reclaim_priority == scan.priority && pages > scan.pages)) {
         scan.pid = p.pid; scan.pages = pages; scan.priority = p.reclaim_priority;
@@ -2482,8 +2523,8 @@ namespace task {
 
   }
 
-  void setEntryStack(const Process& process) {
-    tss[1] = process.kernelStack.top();
+  void setEntryStack(u32 top) {
+    tss.esp0 = top;
   }
 
 }

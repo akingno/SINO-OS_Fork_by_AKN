@@ -25,6 +25,8 @@ static_assert(KMAP_PDE_INDEX* TABLE_BYTES == KMAP_BASE,
                "KMAP_BASE matches its PDE index");
 static_assert(USER_BASE % TABLE_BYTES == 0 && USER_END == KMAP_BASE,
               "private user PDEs end before the shared KMAP PDE");
+static_assert(mm::KernelStackEnd == USER_BASE && mm::KernelStackBase >= BOOT_IDENTITY_BYTES,
+              "kernel stack area sits below user space and outside bootstrap");
 static_assert(USER_DYNAMIC_BASE % PAGE_SIZE == 0, "anonymous window starts at a page boundary");
 
 // 1GiB以下的恒等映射
@@ -104,8 +106,8 @@ static u32 direct_map_page_count(u32 page_limit) {
     dm_pages = BOOT_IDENTITY_BYTES / PAGE_SIZE;
   }
   // 保证内核直接映射区不会进入从 USER_BASE 开始的用户地址空间，比如截断到 1 GiB
-  if (dm_pages > USER_BASE / PAGE_SIZE) {
-    dm_pages = USER_BASE / PAGE_SIZE;
+  if (dm_pages > mm::KernelStackBase / PAGE_SIZE) {
+    dm_pages = mm::KernelStackBase / PAGE_SIZE;
   }
   return dm_pages;
 }
@@ -118,7 +120,7 @@ void init_kernel_page_tables(void) {
   // B8: 检查启动 buddy 池能否提供建立正式分页结构所需的 4 KiB 物理页。
   // 每张直映页表占一页，正式内核页目录和 KMAP 页表也各占一页。
   // 例如直映区跨度为 1 GiB 时，需要 256 张直映页表，共 258 页。
-  const u32 required_pages = direct_map_tables + 2;
+  const u32 required_pages = direct_map_tables + mm::KernelStackAreaBytes / TABLE_BYTES + 2;
   const u32 boot_free_pages = mm::page_pool_low().free;
   if (boot_free_pages < required_pages) {
     panic("Not enough boot pages for permanent paging", boot_free_pages,
@@ -165,6 +167,12 @@ void init_kernel_page_tables(void) {
   pd[KMAP_PDE_INDEX] =
       make_entry(virt_to_phys(kmap_pt), PAGE_PRESENT | PAGE_WRITE);
 
+  for (u32 i = pde_index(mm::KernelStackBase); i < pde_index(mm::KernelStackEnd); ++i) {
+    auto* pt = static_cast<u32*>(kpage_alloc());
+    if (!pt) { panic("No memory for kernel stack page table", i, free_pages); }
+    pd[i] = make_entry(virt_to_phys(pt), PAGE_PRESENT | PAGE_WRITE);
+  }
+
   // 把pd写进CR3，意味着从启动时的临时页目录切换到刚刚建立的正式内核页目录
   paging_activate(pd);
   // 新分配的 KMAP 页表交给 KMAP 模块初始化
@@ -197,55 +205,19 @@ void paging_activate_kernel(void) {
   paging_activate(kernel_pd);
 }
 
-/* Up to 64 process stacks plus boot-time checks; no allocation in guard paths.
- * The kernel is single-core and non-preemptible while these records change. */
-enum { KERNEL_GUARDS = 72 };
-typedef struct { KernelGuard* owner; u32 id, va, saved; } GuardRecord;
-static GuardRecord guards[KERNEL_GUARDS];
-static u32 next_guard_id;
-int paging_kernel_guard(void* page, KernelGuard* owner) {
-  u32 va = reinterpret_cast<u32>(page);
-  const u32 owner_va = reinterpret_cast<u32>(owner);
-  if (!kernel_pd || !owner || owner->id || !page_aligned(va) || va >= direct_map_end ||
-      (owner_va < va + PAGE_SIZE && (owner_va >= va || va - owner_va < sizeof(*owner))))
-    return S_INVALID;
-  u32 pde = kernel_pd[pde_index(va)];
-  if (!(pde & PAGE_PRESENT) || (pde & PAGE_USER)) return S_INVALID;
-  u32* pt = static_cast<u32*>(phys_to_virt(entry_address(pde)));
-  u32* pte = &pt[pte_index(va)];
-  if (!(*pte & PAGE_PRESENT) || (*pte & PAGE_USER) || entry_address(*pte) != va)
-    return S_INVALID;
-  GuardRecord* record = 0;
-  for (u32 i = 0; i < KERNEL_GUARDS; i++) {
-    if (guards[i].owner == owner || (guards[i].owner && guards[i].va == va))
-      return S_INVALID;
-    if (!guards[i].owner && !record) record = &guards[i];
+void paging_kernel_stack_map(u32 address, phys_t page) {
+  const u32 offset = address - mm::KernelStackBase;
+  if (!page_aligned(address) || !page_aligned(page) || offset >= mm::KernelStackSlots * mm::KernelStackSlotBytes ||
+      offset % mm::KernelStackSlotBytes == 0) {
+    panic("Invalid kernel stack mapping", address, page);
   }
-  if (!record || next_guard_id == 0xffffffffu) return S_LIMIT;
-  if (!kpage_guard_claim(page)) return S_INVALID;
-  u32 id = ++next_guard_id;
-  *record = GuardRecord{owner, id, va, *pte};
-  owner->id = id;
-  *pte = 0;
-  invlpg(va);
-  return S_OK;
+  auto* pt = static_cast<u32*>(phys_to_virt(entry_address(kernel_pd[pde_index(address)])));
+  u32& entry = pt[pte_index(address)];
+  if (!!entry == !!page) { panic("Kernel stack PTE ownership", address, entry); }
+  entry = page ? make_entry(page, PAGE_PRESENT | PAGE_WRITE) : 0;
+  invlpg(address);
 }
-int paging_kernel_unguard(KernelGuard* owner) {
-  if (!owner || !owner->id) return S_INVALID;
-  for (u32 i = 0; i < KERNEL_GUARDS; i++) {
-    GuardRecord* record = &guards[i];
-    if (record->owner != owner || record->id != owner->id) continue;
-    u32* pt = static_cast<u32*>(phys_to_virt(entry_address(kernel_pd[pde_index(record->va)])));
-    if (pt[pte_index(record->va)]) return S_CHANGED;
-    pt[pte_index(record->va)] = record->saved;
-    invlpg(record->va);
-    kpage_guard_release(reinterpret_cast<void*>(record->va));
-    owner->id = 0;
-    *record = GuardRecord{};
-    return S_OK;
-  }
-  return S_INVALID;
-}
+
 int paging_is_active(const u32* pd) {
   return pd && page_floor(read_cr3()) == virt_to_phys(pd);
 }
@@ -504,9 +476,7 @@ static void user_table_count_selftest() {
     }
   }
   const auto counts = paging_user_table_info(pd, va);
-  KernelGuard guard{};
   if (counts.present != 2 || paging_user_table_count(pd) != 2 || kpage_free(pd) ||
-      paging_kernel_guard(pd, &guard) != S_INVALID ||
       paging_user_unmap(pd, va, va + PAGE_SIZE).total() != 1 ||
       paging_user_table_info(pd, va).present != 1 || paging_user_table_count(pd) != 2 ||
       paging_user_unmap(pd, va + PAGE_SIZE, va + 2 * PAGE_SIZE).total() != 1 ||
@@ -521,66 +491,7 @@ static void user_table_count_selftest() {
 
 void paging_protect_selftest(void) {
   user_table_count_selftest();
-  u32 saved_free = free_pages;
-  void* page_base = kpage_alloc_contiguous(2);
-  if (!page_base)
-    panic("paging_protect_selftest: alloc", 0, free_pages);
-  KernelGuard guard = {}, other = {};
-  if (paging_kernel_guard(reinterpret_cast<void*>(VGA_TEXT_BASE), &guard) != S_INVALID ||
-      paging_kernel_guard(static_cast<u8*>(page_base) + 1, &guard) != S_INVALID ||
-      paging_kernel_guard(page_base, &guard) != S_OK ||
-      paging_kernel_guard(page_base, &other) != S_INVALID ||
-      paging_kernel_guard(static_cast<u8*>(page_base) + PAGE_SIZE, &guard) != S_INVALID ||
-      kpage_free_contiguous(page_base, 2) || page_free(reinterpret_cast<phys_t>(page_base)))
-    panic("Guard ownership self-check", 0, 0);
-  KernelGuard copied = guard;
-  if (paging_kernel_unguard(&copied) != S_INVALID)
-    panic("Copied guard token accepted", 0, 0);
-
-  u32 fc = fault_count;
-  __asm__ volatile(
-      "movl $1f, %[res]\n\t"
-      "movl $14, %[exp]\n\t"
-      "movl $0xDEAD, (%[a])\n\t"
-      "1:"
-      : [res] "=m"(fault_resume), [exp] "=m"(fault_expected)
-      : [a] "r"(page_base)
-      : "memory");
-  fault_expected = 0;
-  fault_resume = 0;
-  if (fault_count != fc + 1)
-    panic("paging_protect_selftest: guard", fault_count, fc + 1);
-
-  if (paging_kernel_unguard(&guard) != S_OK ||
-      paging_kernel_unguard(&guard) != S_INVALID)
-    panic("Guard restore self-check", 0, 0);
-  fc = fault_count;
-  __asm__ volatile(
-      "movl $1f, %[res]\n\t"
-      "movl $14, %[exp]\n\t"
-      "movl $0xBEEF, (%[a])\n\t"
-      "1:"
-      : [res] "=m"(fault_resume), [exp] "=m"(fault_expected)
-      : [a] "r"(page_base)
-      : "memory");
-  fault_expected = 0;
-  fault_resume = 0;
-  if (fault_count != fc)
-    panic("paging_protect_selftest: unprotect", fault_count, fc);
-  u32 va = reinterpret_cast<u32>(page_base);
-  u32* pt = static_cast<u32*>(phys_to_virt(entry_address(kernel_pd[pde_index(va)])));
-  pt[pte_index(va)] &= ~PAGE_WRITE;
-  invlpg(va);
-  u32 original = pt[pte_index(va)];
-  if (paging_kernel_guard(page_base, &guard) != S_OK ||
-      paging_kernel_unguard(&guard) != S_OK || pt[pte_index(va)] != original)
-    panic("Guard lost original PTE", va, original);
-  pt[pte_index(va)] |= PAGE_WRITE;
-  invlpg(va);
-  if (!kpage_free_contiguous(page_base, 2)) panic("Guard allocation free", va, 0);
-  if (free_pages != saved_free)
-    panic("paging_protect_selftest: leak", free_pages, saved_free);
-
+  u32 fc;
   fc = fault_count;
   __asm__ volatile(
       "movl $1f, %[res]\n\t"

@@ -1,143 +1,138 @@
 #include "kernel_stack.h"
-#include "../mm/page.h"
-#include "../x86.h"
 #include "../api.h"
-#include "../panic.h"
+#include "../kernel.h"
+#include "../lib/kstring.h"
 #include "../klog.h"
+#include "../panic.h"
+#include "../x86.h"
 
 namespace task {
+namespace {
+bool occupied[mm::KernelStackSlots];
+
+u32 kernelEntry(const u32* pd, u32 address) {
+  const u32 pde = pd[pde_index(address)];
+  if (!(pde & PAGE_PRESENT) || (pde & PAGE_USER)) {
+    panic("Kernel stack PDE invalid", address, pde);
+  }
+  return static_cast<const u32*>(phys_to_virt(entry_address(pde)))[pte_index(address)];
+}
+}
+
 int KernelStack::allocate() {
-  if (allocation || allocationPages || guard.id) {
-    return S_INVALID;
+  if (slot) { return S_INVALID; }
+  u32 index = 0;
+  while (index < mm::KernelStackSlots && occupied[index]) { ++index; }
+  if (index == mm::KernelStackSlots) { return S_LIMIT; }
+  occupied[index] = true;
+  slot = index + 1;
+  for (u32 i = 0; i < UsablePages; ++i) {
+    pages[i] = page_alloc_kernel_stack();
+    if (!pages[i]) {
+      release();
+      return S_NOMEM;
+    }
+    paging_kernel_stack_map(bottom() + i * PAGE_SIZE, pages[i]);
   }
-  allocation = kpage_alloc_contiguous(TotalPages);
-  if (!allocation) {
-    return S_NOMEM;
-  }
-  allocationPages = TotalPages;
-  int status = paging_kernel_guard(allocation, &guard);
-  if (status != S_OK) {
-    release();
-    return status;
-  }
+  memset(reinterpret_cast<void*>(bottom()), 0, UsableBytes);
   return S_OK;
 }
 
 void KernelStack::release() {
-  if (!allocation) {
-    return;
+  if (!slot) { return; }
+  u32 esp;
+  __asm__ volatile("mov %%esp,%0" : "=r"(esp));
+  if (esp >= bottom() && esp < top()) { panic("Releasing active kernel stack", esp, slot); }
+  for (u32 i = 0; i < UsablePages; ++i) {
+    if (!pages[i]) { continue; }
+    paging_kernel_stack_map(bottom() + i * PAGE_SIZE, PHYS_NULL);
+    if (!page_free_kernel_stack(pages[i])) { panic("Kernel stack frame ownership", pages[i], slot); }
+    pages[i] = PHYS_NULL;
   }
-  if (guard.id && paging_kernel_unguard(&guard) != S_OK) {
-    panic("Kernel stack guard restore failed", (u32)allocation, guard.id);
-  }
-  if (!kpage_free_contiguous(allocation, allocationPages)) {
-    panic("Kernel stack release failed", (u32)allocation, allocationPages);
-  }
-  allocation = 0;
-  allocationPages = 0;
+  occupied[slot - 1] = false;
+  slot = 0;
 }
 
 u32 KernelStack::bottom() const {
-  return allocation ? (u32)allocation + GuardPages * PAGE_SIZE : 0;
+  return slot ? mm::KernelStackBase + (slot - 1) * mm::KernelStackSlotBytes + PAGE_SIZE : 0;
 }
 
 u32 KernelStack::top() const {
-  return allocation ? bottom() + UsableBytes : 0;
+  return slot ? bottom() + UsableBytes : 0;
 }
 
-namespace {
-u32 kernelFlags(const u32* pd, u32 address) {
-  u32 pde = pd[pde_index(address)];
-  if (!(pde & PAGE_PRESENT) || (pde & PAGE_USER)) {
-    panic("Kernel stack PDE invalid", address, pde);
-  }
-  const u32* table = (const u32*)phys_to_virt(entry_address(pde));
-  return table[pte_index(address)];
-}
+u32 KernelStack::lowPageCount() const {
+  u32 count = 0;
+  for (phys_t page : pages) { count += page && page < direct_map_end; }
+  return count;
 }
 
-// 启动时尚无进程，检验真实分配/保护/释放，并用保护记录耗尽覆盖失败回滚。
-// 不访问未映射的保护页：溢出时尚无独立异常栈，不能承诺恢复。
 void KernelStack::selfTest() {
   const u32 before = free_pages;
+  const u32 lowBefore = mm::page_pool_low().free;
+  const u32 highBefore = mm::page_pool_high().free;
   KernelStack stack{};
-  stack.release();
-  if (stack.bottom() || stack.top() || stack.allocate() != S_OK ||
-      free_pages + TotalPages != before || stack.allocationPages != TotalPages ||
-      stack.bottom() != (u32)stack.allocation + GuardPages * PAGE_SIZE ||
-      stack.top() != (u32)stack.allocation + TotalPages * PAGE_SIZE ||
-      stack.top() - stack.bottom() != UsableBytes) {
-    panic("Kernel stack layout", free_pages, before);
-  }
-  if (stack.allocate() != S_INVALID || free_pages + TotalPages != before) {
-    panic("Kernel stack duplicate allocation", free_pages, before);
-  }
   u32* pd = paging_user_create();
-  const u32* kernel = (const u32*)phys_to_virt(page_floor(read_cr3()));
-  if (!pd || kernelFlags(kernel, (u32)stack.allocation) & PAGE_PRESENT ||
-      kernelFlags(pd, (u32)stack.allocation) & PAGE_PRESENT) {
-    panic("Kernel stack guard mapping", (u32)stack.allocation, 0);
+  const u32* kernel = static_cast<const u32*>(phys_to_virt(page_floor(read_cr3())));
+  if (!pd || stack.allocate() != S_OK || stack.allocate() != S_INVALID ||
+      stack.top() - stack.bottom() != UsableBytes || free_pages + UsablePages + 1 != before ||
+      mm::page_pool_low().free + stack.lowPageCount() + 1 != lowBefore ||
+      mm::page_pool_high().free + UsablePages - stack.lowPageCount() != highBefore) {
+    panic("Kernel stack allocation self-check", free_pages, before);
   }
-  for (u32 page = 0; page < UsablePages; page++) {
-    u32 address = stack.bottom() + page * PAGE_SIZE;
-    constexpr u32 flags = PAGE_PRESENT | PAGE_WRITE | PAGE_USER;
-    if ((kernelFlags(kernel, address) & flags) != (PAGE_PRESENT | PAGE_WRITE) ||
-        (kernelFlags(pd, address) & flags) != (PAGE_PRESENT | PAGE_WRITE)) {
-      panic("Kernel stack usable mapping", address, page);
+  const u32 guard = stack.bottom() - PAGE_SIZE;
+  if (kernelEntry(kernel, guard) || kernelEntry(pd, guard)) {
+    panic("Kernel stack guard present", guard, stack.slot);
+  }
+  for (u32 i = 0; i < UsablePages; ++i) {
+    const u32 address = stack.bottom() + i * PAGE_SIZE;
+    const u32 entry = make_entry(stack.pages[i], PAGE_PRESENT | PAGE_WRITE);
+    // Zeroing the stack lets the CPU set the accessed and dirty bits.
+    constexpr u32 AccessedDirty = (1u << 5) | (1u << 6);
+    if ((kernelEntry(kernel, address) & ~AccessedDirty) != entry ||
+        (kernelEntry(pd, address) & ~AccessedDirty) != entry) {
+      panic("Kernel stack shared mapping", address, i);
     }
-  }
-  volatile u32* low = (volatile u32*)stack.bottom();
-  volatile u32* high = (volatile u32*)(stack.top() - sizeof(u32));
-  *low = 0x13579bdfu;
-  *high = 0x2468ace0u;
-  if (*low != 0x13579bdfu || *high != 0x2468ace0u) {
-    panic("Kernel stack boundary access", *low, *high);
-  }
-  paging_user_destroy(pd);
-  stack.release();
-  stack.release();
-  if (stack.bottom() || stack.top() || free_pages != before) {
-    panic("Kernel stack reclaim", free_pages, before);
   }
 
-  // 96 是此自检的探测上界，不依赖页表模块私有的记录数量；当前上限为 72。
-  constexpr u32 ProbePages = 96;
-  KernelGuard tokens[ProbePages]{};
-  u8* pages = (u8*)kpage_alloc_contiguous(ProbePages);
-  if (!pages) {
-    panic("Kernel stack guard probe allocation", free_pages, before);
+  const u32 faults = fault_count;
+  __asm__ volatile(
+      "movl $1f, %[resume]\n\t"
+      "movl $14, %[expected]\n\t"
+      "movl $0, (%[guard])\n\t"
+      "1:"
+      : [resume] "=m"(fault_resume), [expected] "=m"(fault_expected)
+      : [guard] "r"(guard) : "memory");
+  if (fault_count != faults + 1 || fault_resume || fault_expected) {
+    panic("Kernel stack guard did not fault", guard, fault_count);
   }
-  u32 count = 0;
-  for (; count < ProbePages; count++) {
-    int status = paging_kernel_guard(pages + count * PAGE_SIZE, &tokens[count]);
-    if (status == S_LIMIT) {
-      break;
-    }
-    if (status != S_OK) {
-      panic("Kernel stack guard probe", count, (u32)status);
-    }
+  auto* bottom = reinterpret_cast<volatile u32*>(stack.bottom());
+  auto* top = reinterpret_cast<volatile u32*>(stack.top() - sizeof(u32));
+  *bottom = 0x13579bdf;
+  *top = 0x2468ace0;
+  if (*bottom != 0x13579bdf || *top != 0x2468ace0) { panic("Kernel stack boundaries", *bottom, *top); }
+  const u32 address = stack.bottom();
+  stack.release();
+  stack.release();
+  if (stack.top() || kernelEntry(pd, address) || kernelEntry(pd, address + PAGE_SIZE)) {
+    panic("Kernel stack release mapping", address, stack.slot);
   }
-  if (!count || count == ProbePages) {
-    panic("Kernel stack guard probe bound", count, ProbePages);
+  paging_user_destroy(pd);
+
+  // Reserve the bitmap synthetically to verify slot exhaustion without consuming pages.
+  for (bool& used : occupied) { used = true; }
+  if (stack.allocate() != S_LIMIT || stack.top() || free_pages != before) {
+    panic("Kernel stack slot exhaustion", free_pages, before);
   }
-  const u32 guarded = free_pages;
-  if (stack.allocate() != S_LIMIT || free_pages != guarded ||
-      stack.allocation || stack.allocationPages || stack.guard.id) {
-    panic("Kernel stack guard rollback", free_pages, guarded);
-  }
-  for (u32 i = 0; i < count; i++) {
-    if (paging_kernel_unguard(&tokens[i]) != S_OK) {
-      panic("Kernel stack guard probe restore", i, count);
-    }
-  }
-  if (!kpage_free_contiguous(pages, ProbePages) || free_pages != before ||
-      stack.allocate() != S_OK) {
-    panic("Kernel stack retry allocation", free_pages, before);
+  for (bool& used : occupied) { used = false; }
+  if (stack.allocate() != S_OK || stack.bottom() != address ||
+      *bottom || *top) {
+    panic("Kernel stack slot reuse", stack.bottom(), address);
   }
   stack.release();
-  if (free_pages != before) {
-    panic("Kernel stack retry reclaim", free_pages, before);
+  if (free_pages != before || mm::page_pool_low().free != lowBefore || mm::page_pool_high().free != highBefore) {
+    panic("Kernel stack frame leak", free_pages, before);
   }
-  pr_debug("TASK kernel stack self-check passed (32 KiB usable + 4 KiB guard)\n");
+  pr_debug("TASK kernel stack area self-check passed (8 KiB usable + 4 KiB guard)\n");
 }
 }

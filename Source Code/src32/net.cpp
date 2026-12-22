@@ -82,11 +82,11 @@ static u16 transport(const u8* p, u32 size, u8 protocol) {
   put16(pseudo + 10, (u16)size);
   return (u16)~sum(p, size, sum(pseudo, 12, 0));
 }
-static int loop_tx(const u8* p, u32 size) {
-  if (size < 20 || size > 1500)
+static int loop_tx(const u8* header, const u8* payload, u32 bytes) {
+  if (bytes > 1480)
     return S_INVALID;
 #ifdef SELFTEST
-  if (drop_ack && size >= 40 && p[9] == 6 && p[33] == ACK) {
+  if (drop_ack && bytes >= 20 && header[9] == 6 && payload[13] == ACK) {
     drop_ack = 0;
     net_loop.stats.dropped++;
     return 0;
@@ -100,9 +100,10 @@ static int loop_tx(const u8* p, u32 size) {
   u8* page = (u8*)kpage_alloc();
   if (!page)
     return S_NOMEM;
-  memcpy(page, p, size);
+  memcpy(page, header, 20);
+  memcpy(page + 20, payload, bytes);
   packets[head] = page;
-  lengths[head] = size;
+  lengths[head] = 20 + bytes;
   head = next;
   net_loop.stats.tx++;
   return 0;
@@ -174,7 +175,7 @@ int net_bind(int n, const SockAddress* a) {
 static int ip_output(u8 protocol, const u8* payload, u32 size) {
   if (size > 1480)
     return S_LIMIT;
-  u8 frame[1500];
+  u8 frame[20];
   memset(frame, 0, 20);
   frame[0] = 0x45;
   put16(frame + 2, (u16)(size + 20));
@@ -184,8 +185,7 @@ static int ip_output(u8 protocol, const u8* payload, u32 size) {
   put32(frame + 12, NET_LOOPBACK);
   put32(frame + 16, NET_LOOPBACK);
   put16(frame + 10, check(frame, 20));
-  memcpy(frame + 20, payload, size);
-  return net_loop.transmit(frame, size + 20);
+  return net_loop.transmit(frame, payload, size);
 }
 static int tcp_emit(Socket* s, u32 sequence, u8 flags, const u8* data,
                     u32 size) {

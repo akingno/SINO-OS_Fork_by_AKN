@@ -188,6 +188,44 @@ int mouse_read(MouseEvent* event) {
     sti();
   return ready;
 }
+[[gnu::noinline]] static void dispatch_device_irq(Frame* f) {
+  u32 irq = f->vector - 32;
+  if (irq == 0) {
+    ticks++;
+    process_tick(f);
+  }
+#ifdef SINO_SHELL_BRIDGE
+  if (irq == 4)
+    shell_bridge_irq();
+#endif
+  if (irq == 1 || irq == 12) {
+    u8 s = inb(0x64);
+    if (s & 1) {
+      u8 v = inb(0x60);
+      if (s & 0x20) {
+        mouse_irqs++;
+        if (mouse_absolute)
+          mouse_poll();
+        else
+          mouse_byte(v);
+      } else {
+        keyboard_irqs++;
+        u32 next = (key_head + 1) & 127;
+        if (next != key_tail) {
+          keys[key_head] = v;
+          key_head = next;
+          // 目前唯一会唤醒线程的中断。新增同类中断前，先处理两处
+          // TODO(9.6)：abandonProcess() 和 serviceMemory()。
+          terminal::keyboardQueued();
+        }
+      }
+    }
+  }
+  if (irq >= 8)
+    outb(0xa0, 0x20);
+  outb(0x20, 0x20);
+}
+
 extern "C" void irq_dispatch(Frame* f) {
   if (f->vector < 32 || f->vector == 0x80)
     if (process_interrupt(f))
@@ -241,45 +279,15 @@ extern "C" void irq_dispatch(Frame* f) {
     return;
   }
   if (f->vector >= 32 && f->vector < 48) {
-    u32 irq = f->vector - 32;
-    if (irq == 0) {
-      ticks++;
-      process_interrupt(f);
-    }
-#ifdef SINO_SHELL_BRIDGE
-    if (irq == 4)
-      shell_bridge_irq();
-#endif
-    if (irq == 1 || irq == 12) {
-      u8 s = inb(0x64);
-      if (s & 1) {
-        u8 v = inb(0x60);
-        if (s & 0x20) {
-          mouse_irqs++;
-          if (mouse_absolute)
-            mouse_poll();
-          else
-            mouse_byte(v);
-        } else {
-          keyboard_irqs++;
-          u32 next = (key_head + 1) & 127;
-          if (next != key_tail) {
-            keys[key_head] = v;
-            key_head = next;
-            // 目前唯一会唤醒线程的中断。新增同类中断前，先处理两处
-            // TODO(9.6)：abandonProcess() 和 serviceMemory()。
-            terminal::keyboardQueued();
-          }
-        }
-      }
-    }
-    if (irq >= 8)
-      outb(0xa0, 0x20);
-    outb(0x20, 0x20);
+    dispatch_device_irq(f);
     return;
   }
   panic("Unexpected interrupt", f->vector, f->eip);
 }
+void arch_double_fault_gate(u16 selector) {
+  idt[8] = Gate{0, selector, 0, 0x85, 0};
+}
+
 void arch_init(void) {
   cli();
   outb(0x21, 0xff);

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const memoryMiB = 4096;
 const cpuCount = 1;
 function args(memory = memoryMiB) {
-    assert([1024, 2048, 4096].includes(memory), 'Unsupported test VM memory size.');
+    assert([1020, 1024, 2048, 4096].includes(memory), 'Unsupported test VM memory size.');
     return ['-smp', String(cpuCount), '-m', `${memory}M`];
 }
 async function verify(qmp, memory = memoryMiB) {

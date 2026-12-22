@@ -57,47 +57,53 @@ interrupt_common:
     push esp
     call _irq_dispatch
     add esp, 4
-    cmp dword [_user_switch_out], 0
-    jne user_leave
     test byte [esp+44], 3
-    jz .kernel_segments
+    jz restore_kernel
+    call _task_irq_tail
+restore_user:
     mov ax, 0x23
     mov ds, ax
     mov es, ax
     mov fs, ax
     mov gs, ax
-.kernel_segments:
+restore_kernel:
     popad
     add esp, 8
     iretd
 
-extern _user_switch_out
-global _user_enter
-_user_enter:
-    pushfd
+extern _task_prepare_thread, _task_irq_tail
+global _task_thread_entry
+_task_thread_entry:
+    call _task_prepare_thread
+    mov esp, eax
+    jmp restore_user
+
+; cdecl: task_switch(u32* saved_esp, u32 next_esp). Both contexts have IF=0.
+global _task_switch
+_task_switch:
+    mov eax, [esp+4]
+    mov edx, [esp+8]
     push ebp
     push ebx
     push esi
     push edi
-    mov [user_kernel_stack], esp
-    mov esp, [esp+24]
-    mov ax, 0x23
-    mov ds, ax
-    mov es, ax
-    mov fs, ax
-    mov gs, ax
-    popad
-    add esp, 8
-    iretd
-user_leave:
-    mov dword [_user_switch_out], 0
-    mov esp, [user_kernel_stack]
+    mov [eax], esp
+    mov esp, edx
     pop edi
     pop esi
     pop ebx
     pop ebp
-    popfd
     ret
+
+extern _task_double_fault
+global _task_double_fault_entry
+_task_double_fault_entry:
+    cld
+    call _task_double_fault
+.stop:
+    cli
+    hlt
+    jmp .stop
 
 global _run_native, _native_exit, _test_page_fault, _test_invalid_opcode
 _run_native:
@@ -140,4 +146,3 @@ _isr_table:
 section .bss
 align 4
 native_stack resd 1
-user_kernel_stack resd 1

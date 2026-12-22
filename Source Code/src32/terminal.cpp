@@ -318,41 +318,43 @@ static int feed_status(const Terminal& t, u32 type, u32 bytes) {
   return editing_input(t) && bytes > 8 - t.events ? S_AGAIN : S_OK;
 }
 struct TextInput {
-  u8 line[256], committed[512], echo[256];
+  // Pending text follows the committed prefix in the same bounded buffer.
+  u8 text[512], echo[256];
   u32 line_size, committed_size, echo_size;
+  u8* line() { return text + committed_size; }
 };
 static int prepare_text(const Terminal& t, const u8* text, u32 bytes, TextInput& input) {
   input.line_size = t.line_size;
   input.committed_size = input.echo_size = 0;
-  memcpy(input.line, t.line, input.line_size);
   if (t.mode & TERM_LINE) {
+    memcpy(input.line(), t.line, input.line_size);
     for (u32 i = 0; i < bytes; i++) {
       u8 ch = text[i];
       if (ch == 8 || ch == 127) {
         if (input.line_size) {
           input.line_size--;
-          while (input.line_size && (input.line[input.line_size] & 0xc0) == 0x80) {
+          while (input.line_size && (input.line()[input.line_size] & 0xc0) == 0x80) {
             input.line_size--;
           }
           input.echo[input.echo_size++] = 8;
         }
         continue;
       }
-      if (input.line_size == sizeof(input.line)) {
+      if (input.line_size == sizeof(t.line)) {
         return S_LIMIT;
       }
-      input.line[input.line_size++] = ch;
+      input.line()[input.line_size++] = ch;
       input.echo[input.echo_size++] = ch;
       if (ch == '\n') {
-        memcpy(input.committed + input.committed_size, input.line, input.line_size);
         input.committed_size += input.line_size;
         input.line_size = 0;
       }
     }
   } else {
-    memcpy(input.committed, text, bytes);
+    memcpy(input.text, text, bytes);
     memcpy(input.echo, text, bytes);
     input.committed_size = input.echo_size = bytes;
+    memcpy(input.line(), t.line, input.line_size);
   }
   if (input.committed_size > sizeof(t.input) - t.input_size ||
       ((t.mode & TERM_ECHO) && input.echo_size > sizeof(t.output) - t.output_size)) {
@@ -500,9 +502,9 @@ static int feed(Terminal* t, const TerminalRequest* r) {
   if (prepared) {
     return prepared;
   }
-  memcpy(t->input + t->input_size, input.committed, input.committed_size);
+  memcpy(t->input + t->input_size, input.text, input.committed_size);
   t->input_size += input.committed_size;
-  memcpy(t->line, input.line, input.line_size);
+  memcpy(t->line, input.line(), input.line_size);
   t->line_size = input.line_size;
   if ((t->mode & TERM_ECHO) && input.echo_size) {
     memcpy(t->output + t->output_size, input.echo, input.echo_size);

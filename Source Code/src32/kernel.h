@@ -14,6 +14,7 @@ extern volatile u8 mouse_buttons, mouse_dirty;
 extern u32 fault_resume, fault_expected, fault_count;
 extern int mouse_present;
 void arch_init(void);
+void arch_double_fault_gate(u16 selector);
 int key_read(void);
 bool key_pending(void);
 typedef struct {

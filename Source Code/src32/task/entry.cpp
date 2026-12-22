@@ -2,7 +2,6 @@
 
 // 只在 ABI 边界保留旧链接符号，算法和私有状态均在 namespace task。
 extern "C" {
-  volatile u32 user_switch_out;
   u32 process_faults, process_switches, process_exits;
   u32 process_retirements[PROCESS_TIMEOUT + 1];
   void process_init() { task::init(); }
@@ -38,4 +37,5 @@ extern "C" {
   int process_kill(u32 a0, i32 a1) { return task::kill(a0, a1); }
   void process_step() { task::step(); }
   int process_interrupt(Frame * a0) { return task::interrupt(a0); }
+  void process_tick(Frame* frame) { task::tick(frame); }
 }

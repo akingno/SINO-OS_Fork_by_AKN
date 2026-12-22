@@ -3,6 +3,7 @@
 #include "task.h"
 #include "../mm/paging.h"
 #include "kernel_stack.h"
+#include "limits.h"
 #include "schedule.h"
 #include "collections.h"
 #include "wait.h"
@@ -14,8 +15,6 @@ namespace mm { struct VmaNode; }
 
 // 仅 task 实现使用；其他子系统通过 task.h 的窄接口访问。
 namespace task {
-inline constexpr int MaxProcesses = 64;
-inline constexpr int MaxThreads = 4;
 static_assert(MaxThreads < 8, "TID ABI reserves three low bits for slot + 1");
 inline constexpr u32 UserStackBytes = 16384u;
 inline constexpr u32 UserStackGuardBytes = 16384u;
@@ -26,7 +25,7 @@ struct UserFrame {
   Frame frame;
   u32 useresp, ss;
 };
-static_assert(sizeof(UserFrame) == 60, "user_enter frame size");
+static_assert(sizeof(UserFrame) == 60, "Ring 3 trap frame size");
 static_assert(__builtin_offsetof(UserFrame, useresp) == 52, "iret user ESP offset");
 static_assert(__builtin_offsetof(Frame, cs) == 44, "interrupt_common CS offset");
 
@@ -75,6 +74,12 @@ struct Thread {
     ConsoleWaitRequest waitConsole;
   };
   UserFrame saved;
+  KernelStack kernelStack;
+  u32 context;
+  bool switchRequested, restart;
+#ifdef SINO_SHELL_BRIDGE
+  bool overflowProbe;
+#endif
   MemoryRequest memory;
   MemoryWatch memoryWatch;
   HandleWatch handleWatches[3]; // ConsoleWait: control, shell and optional child.
@@ -90,6 +95,7 @@ struct Thread {
 
   QueueLink<Thread>& queueLink() { return schedLink; }
   WaitKey waitKey() const { return {waitObject, waitGeneration, waitOp}; }
+  int prepare();
   void initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initialBytes = 0, u32 token = 0, u32 record = 0);
   void releaseJoinClaim();
   void dropJoinRecord();
@@ -107,7 +113,7 @@ enum class ReclaimClass : i16 {
   Background = 400
 };
 enum class ProcessLife : u8 { Empty, Building, Live, Cleaning };
-enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Stack, Objects, Publish, Final };
+enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Objects, Publish, Final };
 using TransactionPhase = mm::TransactionPhase;
 struct DeferredReservation { phys_t data; u32* table; };
 struct CleanupCursor {
@@ -130,7 +136,6 @@ struct Process {
   IntrusiveQueue<Thread> gated;
   u32 group_id;
   int code;
-  KernelStack kernelStack;
   Thread thread[MaxThreads];
   Handle handles[HANDLES];
   char name[32];
@@ -198,7 +203,7 @@ bool queuedWork(u32 now);
 bool cleanupWork();
 Process* takeReap();
 void detachProcess(Process& process);
-void setEntryStack(const Process& process);
+void setEntryStack(u32 top);
 void leave(Frame* frame);
 int retryWait(Thread* thread);
 void cancelMemory(Thread& thread);
@@ -215,7 +220,8 @@ bool memoryHasWork();
 ReclaimProgress recoverMemoryResource(MemoryDomain domain);
 u32 dispatchSyscall(Frame* frame);
 int joinResult(Thread& caller, Frame& frame);
-extern "C" void user_enter(UserFrame*);
+extern "C" void task_switch(u32* savedEsp, u32 nextEsp);
+extern "C" void task_thread_entry();
 
 // 仅供薄 C ABI 桥接与 task 内部调用。
 void init();
@@ -244,6 +250,7 @@ int list(ProcessInfo * a0, u32 a1);
 int alive(u32 a0);
 int kill(u32 a0, i32 a1);
 int interrupt(Frame * a0);
+void tick(Frame* frame);
 UserPageStatus resolveUserPage(Process& process, u32 page, bool write, bool populate = true);
 }
 #endif

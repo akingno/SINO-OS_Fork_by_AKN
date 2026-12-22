@@ -74,10 +74,8 @@ static void check_release() {
     panic("KMALLOC ownership setup", free_pages, before);
   }
 
-  KernelGuard guard{};
   if (kpage_free_contiguous(block, blockPages) || kpage_free(block + PAGE_SIZE) ||
-      page_free(virt_to_phys(block)) || paging_kernel_guard(block, &guard) != S_INVALID ||
-      paging_kernel_guard(block + PAGE_SIZE, &guard) != S_INVALID || guard.id ||
+      page_free(virt_to_phys(block)) ||
       release_allocation(block + 1) || release_allocation(block + PAGE_SIZE) ||
       release_allocation(ordinary) || release_allocation(small + 1) ||
       release_allocation(reinterpret_cast<void*>(0xfffff000u)) ||

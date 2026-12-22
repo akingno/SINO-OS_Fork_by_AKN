@@ -46,7 +46,12 @@ static inline void* phys_to_virt(phys_t address) {
   return reinterpret_cast<void*>(address);
 }
 static inline phys_t virt_to_phys(const void* pointer) {
-  return static_cast<phys_t>(reinterpret_cast<__UINTPTR_TYPE__>(pointer));
+  extern u32 direct_map_end;
+  const auto address = reinterpret_cast<__UINTPTR_TYPE__>(pointer);
+  if (direct_map_end && address >= direct_map_end) {
+    panic("virt_to_phys outside direct mapping", static_cast<phys_t>(address), direct_map_end);
+  }
+  return static_cast<phys_t>(address);
 }
 
 #ifdef __cplusplus

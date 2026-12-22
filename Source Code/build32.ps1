@@ -42,20 +42,24 @@ if ($ShellBridge) { $kernelSources += 'vfs/test_fixture' }
 foreach ($variant in $variants) {
     # The kernel owns its mapped stack; Windows stack-guard probing is inapplicable.
     # Emit per-function stack reports beside objects for entry-stack audits.
-    $stackFlags = @('-fstack-usage')
+    $stackFlags = @('-fstack-usage','-fcallgraph-info=su','-Wframe-larger-than=1024')
     $cflags = @('-m32','-march=i386','-std=c++17','-Os','-ffreestanding','-fno-builtin','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics','-fno-pic','-fno-pie','-fno-stack-protector','-fno-asynchronous-unwind-tables','-mno-stack-arg-probe','-mno-sse','-mno-mmx','-msoft-float','-mpreferred-stack-boundary=2','-mincoming-stack-boundary=2','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-register','-Wno-missing-field-initializers')
     if ($variant -eq 'test') { $cflags += '-DSELFTEST=1' }
     if ($ShellBridge) { $cflags += '-DSINO_SHELL_BRIDGE=1' }
     if ($variant -eq 'test' -and $ShellBridge) { $cflags += '-DSINO_KMAP_FORCE_SLOT=1' }
     if ($BuildId) { $cflags += @('-include',(Join-Path $buildPath 'build-id.h')) }
     $kernelObjects = @()
+    $kernelGraphs = @()
     foreach ($source in $kernelSources) {
         $object = ($source -replace '/', '-')
         $objectPath = Join-Path $buildPath "$object-$variant.o"
         & $gcc @cflags @stackFlags -c (Join-Path $sourcePath "$source.cpp") -o $objectPath
         if ($LASTEXITCODE -ne 0) { throw "C compilation failed: $source ($variant)" }
         $kernelObjects += $objectPath
+        $kernelGraphs += Join-Path $buildPath "$object-$variant.ci"
     }
+    & node (Join-Path $taskRoot 'tools/check-kernel-stack.js') @kernelGraphs
+    if ($LASTEXITCODE -ne 0) { throw "Kernel stack budget check failed ($variant, ShellBridge=$ShellBridge)" }
     & $ld -m i386pe --image-base 0x10000 --file-alignment 0x200 --section-alignment 0x1000 --disable-reloc-section --disable-dynamicbase --no-insert-timestamp -T (Join-Path $sourcePath 'linker.ld') (Join-Path $buildPath 'entry.o') @kernelObjects -Map (Join-Path $buildPath "kernel-$variant.map") -o (Join-Path $buildPath "kernel-$variant.exe")
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
     & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")

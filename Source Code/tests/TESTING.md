@@ -99,7 +99,7 @@
 
 task 子系统内部结构变化按实际接口选测：process 8 项、policy 2 项；Thread 等待成员变化追加 shell-waits 5 项，普通启动 1 项。IRQ 嵌套恢复由启动自检覆盖；契约见 [task-subsystem.md](../docs/task-subsystem.md)。
 
-内核入口栈大小/生命周期变化选 process 8 项及 images 7 项，普通启动追加 1 项。KernelStack 的 9 页布局、共享内核 PTE 权限、边界读写、重复分配/释放、保护记录耗尽后的失败回滚与重试由启动自检覆盖，process / boot 用例断言其标记。编译器逐函数栈用量见 build32/*-normal.su；需要连同中断帧和实际调用链评估，不能当作整条调用链上界。
+每线程内核栈大小或生命周期变化选 process 8 项、thread-waits 8 项、images 7 项和普通启动 1 项。启动自检覆盖 8 KiB 栈和未映射保护页、共享内核 PTE、槽耗尽与复用、分池页数及回收。低端回收估算变化选 pools 4 项。双重故障任务门、保护页溢出或诊断变化选 `node 'Source Code/tests/host/test-kernel-stack.js' '<ShellBridge 构建目录>'` 1 项，先以 `--list` 预览。该专项使用独立 VM 并验证诊断后 CPU 停机。普通与 ShellBridge 构建都检查 6 KiB 栈预算。
 
 仅变更 VMA 区间树（`mm/vma.cpp`）时选普通启动 1 项。启动自检覆盖区间边界、插入和删除后的 AVL 不变量、节点身份及资源归还，现有 `boot.ordinary` 断言自检标记。
 
@@ -119,7 +119,7 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 ## VM 配置基线
 
-开发、发行与普通/接口验收默认 4096 MiB RAM、单核；QMP 报告实际配置。`images` 另起 2048 MiB VM 验证高页和栈复用，`pools` 另起 1024 MiB VM 验证纯低端兜底。
+开发、发行与普通/接口验收默认 4096 MiB RAM、单核；QMP 报告实际配置。`images` 另起 2048 MiB VM 验证高页和栈复用，`pools` 另起 1020 MiB VM 验证纯低端兜底。
 `node 'Source Code/tests/host/test-vm-config.js' --list` 预览，去掉 --list 执行 4 项配置宿主检查；仅 VM 参数/身份验证变化时运行，不默认追加全部基础设施测试。
 OOM 探针使用 ShellBridge 内限定只读节点与页目录的映像/页表/匿名页失败注入，退出或启动失败时清理；不耗尽整台 VM。
 

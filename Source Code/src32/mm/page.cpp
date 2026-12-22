@@ -257,40 +257,26 @@ void* kpage_alloc(void) {
 }
 
 int kpage_free_contiguous(void* page, u32 count) {
-  const phys_t address = virt_to_phys(page);
-  if (address / PAGE_SIZE >= low.end) {
+  if (reinterpret_cast<__UINTPTR_TYPE__>(page) / PAGE_SIZE >= low.end) {
     return 0;
   }
-  return release_physical_pages(address, count, mm::PageState::Kernel);
+  return release_physical_pages(virt_to_phys(page), count, mm::PageState::Kernel);
 }
 
 int kpage_free(void* page) {
   return kpage_free_contiguous(page, 1);
 }
 
-/* Guard transitions preserve ownership. Paging restores the PTE before
- * changing Guarded back to Kernel so the owner can free the original allocation. */
-int kpage_guard_claim(void* page) {
-  const phys_t address = virt_to_phys(page);
-  const u32 pfn = address / PAGE_SIZE;
-  if (!page_aligned(address) || !direct_map_end || !low.contains(pfn, 1) ||
-      page_frames[pfn].state() != mm::PageState::Kernel ||
-      page_frames[pfn].isSlab() || page_frames[pfn].isUserTable() ||
-      page_frames[pfn].isUserDirectory()) {
-    return 0;
-  }
-  page_frames[pfn].setState(mm::PageState::Guarded);
-  return 1;
+phys_t page_alloc_kernel_stack() {
+  u32 pfn = high.allocate(1, mm::PageState::Stack);
+  if (!pfn) { pfn = low.allocate(1, mm::PageState::Stack); }
+  if (!pfn) { return PHYS_NULL; }
+  --free_pages;
+  return pfn * PAGE_SIZE;
 }
 
-void kpage_guard_release(void* page) {
-  const phys_t address = virt_to_phys(page);
-  const u32 pfn = address / PAGE_SIZE;
-  if (!page_aligned(address) || !low.contains(pfn, 1) ||
-      page_frames[pfn].state() != mm::PageState::Guarded) {
-    panic("Invalid guarded page release", address, pfn);
-  }
-  page_frames[pfn].setState(mm::PageState::Kernel);
+bool page_free_kernel_stack(phys_t page) {
+  return release_physical_pages(page, 1, mm::PageState::Stack);
 }
 
 static phys_t allocate_user_page(bool tryHigh) {
@@ -665,7 +651,7 @@ void* slab_page_alloc(u32 cache) {
 }
 
 int slab_page_cache(const void* address) {
-  const u32 pfn = virt_to_phys(address) / PAGE_SIZE;
+  const u32 pfn = reinterpret_cast<__UINTPTR_TYPE__>(address) / PAGE_SIZE;
   if (!low.contains(pfn, 1) || !page_frames[pfn].isSlab()) {
     return -1;
   }
@@ -673,7 +659,7 @@ int slab_page_cache(const void* address) {
 }
 
 bool slab_page_free(void* base, u32 cache) {
-  const phys_t address = virt_to_phys(base);
+  const auto address = reinterpret_cast<__UINTPTR_TYPE__>(base);
   if (!page_aligned(address) || cache >= SlabCacheCount ||
       slab_page_cache(base) != static_cast<int>(cache)) {
     return false;
@@ -695,8 +681,8 @@ void* heap_page_alloc(u32 pages) {
 }
 
 bool heap_page_free(void* base) {
-  const phys_t address = virt_to_phys(base);
-  if (!page_aligned(address)) {
+  const auto address = reinterpret_cast<__UINTPTR_TYPE__>(base);
+  if (!page_aligned(address) || !low.contains(address / PAGE_SIZE, 1)) {
     return false;
   }
   const u32 pages = low.releaseHeap(address / PAGE_SIZE);
@@ -715,17 +701,17 @@ u32 mm::BuddyZone::check() const {
   for (u32 pfn = start; pfn < end;) {
     const PageFrame& head = frame(pfn);
     const PageState state = head.state();
-    if (state == PageState::Kernel || state == PageState::Guarded) {
+    if (state == PageState::Kernel) {
       const u32 count = head.kernelPageCount();
       if (!count || count > (1u << MaxOrder) || !contains(pfn, count) ||
           head.isHead() ||
-          ((count != 1 || state == PageState::Guarded) &&
+          (count != 1 &&
            (head.isSlab() || head.isUserTable() || head.isUserDirectory()))) {
         panic("PAGE invalid kernel allocation head", pfn, count);
       }
       for (u32 offset = 1; offset < count; ++offset) {
         const PageFrame& tail = frame(pfn + offset);
-        if ((tail.state() != PageState::Kernel && tail.state() != PageState::Guarded) ||
+        if (tail.state() != PageState::Kernel ||
             tail.kernelPageCount() || tail.isHead() || tail.isSlab() ||
             tail.isUserTable() || tail.isUserDirectory()) {
           panic("PAGE invalid kernel allocation interior", pfn, offset);
@@ -795,10 +781,10 @@ u32 mm::BuddyZone::check() const {
 namespace mmtest {
 static void page_frame_test() {
   mm::PageFrame frame;
-  frame.reset(mm::PageState::Guarded);
+  frame.reset(mm::PageState::Stack);
   frame.setPrev(mm::PageFrame::PfnMask);
   frame.setNext(0xabcdeu);
-  if (frame.state() != mm::PageState::Guarded || frame.isHead() ||
+  if (frame.state() != mm::PageState::Stack || frame.isHead() ||
       frame.prev() != mm::PageFrame::PfnMask || frame.next() != 0xabcdeu) {
     panic("PAGE frame state and links", frame.prev(), frame.next());
   }

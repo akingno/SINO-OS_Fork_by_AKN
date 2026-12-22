@@ -5,6 +5,9 @@
 
 void panic(const char* s, u32 v, u32 e) {
   cli();
+  static bool reporting;
+  if (reporting) { for (;;) { halt(); } }
+  reporting = true;
   pr_debug("KERNEL PANIC: ");
   pr_debug(s);
   pr_debug(" ");

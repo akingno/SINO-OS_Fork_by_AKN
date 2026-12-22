@@ -127,8 +127,8 @@ async function geometry(qmp, directory, log, baseline) {
         metadataStart + metadataPages <= bootEnd, 'metadata fits inside the boot pool');
     assert(pages.subarray(metadataStart, metadataStart + metadataPages).every(page => page === 1),
         'metadata occupies one usable E820 span');
-    assert.match(log, /Direct mapping: \[0, 0x40000000\)/i);
-    const directEnd = 0x40000;
+    const directEnd = Number(log.match(/Direct mapping: \[0, (0x[0-9a-f]+)\)/i)?.[1]) / 4096;
+    assert.equal(directEnd, (0x40000000 - 4 * 1024 * 1024) / 4096, 'stack area reserves one shared PDE below user space');
     const lowPublished = pages.subarray(bootStart, directEnd).reduce((sum, n) => sum + n, 0) - metadataPages;
     const highPublished = pages.subarray(directEnd).reduce((sum, n) => sum + n, 0);
     const publishedPages = lowPublished + highPublished;
@@ -138,9 +138,9 @@ async function geometry(qmp, directory, log, baseline) {
         assert.deepEqual(watermarks.slice(1).map(Number), [published, Math.ceil(published * 5 / 100),
             Math.floor(published * 15 / 100)], `${pool} watermarks include pages already allocated`);
     }
-    assert(endPFN > 0x40000 && baseline > 0x40000, 'real pages above the direct map are available');
+    assert(endPFN > directEnd && baseline > directEnd, 'real pages above the direct map are available');
     assert(baseline < endPFN, 'reserved and kernel-owned pages are not free');
-    return {e820Entries:count, endPFN, extendedPages, publishedPages, freePages:baseline};
+    return {e820Entries:count, endPFN, extendedPages, publishedPages, freePages:baseline, directEnd:directEnd * 4096};
 }
 
 async function imageContracts(source) {
@@ -186,7 +186,7 @@ async function imageContracts(source) {
             assert(header.readUInt32LE(20) > 15 * 1024 * 1024);
             await probe('run -s /boot/memv2.snx wide', /SNX V2 LARGE HEAP READY/, 0, async ({log}) => {
                 const allocated = Number(guestLog().match(/PAGE first high allocation=(0x[0-9a-f]+)/i)?.[1]);
-                assert(allocated >= 1024 * 1024 * 1024);
+                assert(allocated >= report.memoryGeometry.directEnd);
                 assert(baseline - free(await command('mem')) > 7000, 'wide image and heap not resident together');
             });
             assert.match(guestLog(), /SNX V2 PASS/);
@@ -203,7 +203,7 @@ async function imageContracts(source) {
             assert.match(await command('mem'), new RegExp(`^Mapped usable range: ${memory.endPFN * 4} KiB$`, 'm'));
             await probe('run -s /boot/poltest.snx paging-a', /PAGING STRICT A PASS/);
             const allocated = Number(guestLog().match(/PAGE first high allocation=(0x[0-9a-f]+)/i)?.[1]);
-            assert(allocated >= 1024 * 1024 * 1024 && allocated < memory.endPFN * 4096, 'first high page is in the 2 GiB VM');
+            assert(allocated >= memory.directEnd && allocated < memory.endPFN * 4096, 'first high page is in the 2 GiB VM');
             report.memoryGeometry = memory;
         });
     });
@@ -417,7 +417,7 @@ async function reclaimContracts(source) {
                 assert.equal(reaped[1].before, before);
                 assert(reaped[1].after >= critical && reaped[1].after <= critical + 256, 'second victim restores LOW');
                 for (const victim of reaped) {
-                    assert(victim.low >= 9 && victim.high >= victim.pages, 'exit returns low kernel resources and high data');
+                    assert(victim.low >= 1 && victim.high >= victim.pages + 2, 'exit returns the low directory and high data and stack');
                     assert.equal(victim.low + victim.high, victim.after - victim.before, 'pool deltas reconcile with the global delta');
                 }
                 assert.deepEqual(await processes(), new Map([[protectedPid, 24], [medium, 16], [secondSmall, 2]]));
@@ -567,7 +567,7 @@ async function reclaimContracts(source) {
                 assert(!extraPeer && peer);
                 assert.deepEqual([peer.pid, peer.group], [parent, parent]);
                 assert.notEqual(peer.pass, reaped[0].pass, 'each member completes in its own cleanup turn');
-                assert(peer.low >= 9 && peer.high >= 1);
+                assert(peer.low >= 1 && peer.high >= 3);
                 assert.equal(peer.low + peer.high, unrelatedFree - reaped[0].after);
                 assert.deepEqual(await processes(), new Map([[unrelated, 2]]));
             } finally { await cleanup(); }
@@ -921,7 +921,7 @@ async function poolContracts(source) {
                 const [victim] = victims(reclaimLog());
                 assert.deepEqual([isolated.pid, isolated.pages, isolated.low, isolated.high], [cache, 1, 1, 1]);
                 assert.deepEqual([victim.pid, victim.pages], [lowOwner, 2], 'same score favors low yield over more anonymous pages');
-                assert(victim.low >= 1 + 9 + 2, 'directory, stack including guard, and low data are returned');
+                assert(victim.low >= 1 + 2 && victim.high >= 2, 'directory and low data return to low, stack frames return to high');
                 assert.equal(victim.low + victim.high, victim.after - victim.before);
                 assert.deepEqual([shared.pid, shared.pages, shared.low, shared.high], [cache, 2, 0, 2]);
                 assert(isolated.pass < victim.pass, 'low discard precedes low process reclaim');
@@ -991,7 +991,7 @@ async function poolContracts(source) {
         });
     });
 
-    await boot(source, 'pools-low-only', 1024, async context => {
+    await boot(source, 'pools-low-only', 1020, async context => {
         const {check, until, guestLog} = context;
         const {pools, setPools, launch, reset, cleanup, signal, processes} = poolTools(context);
         await check('memory.pools.single-pool-fallback', ['low-only fallback works at Low, denies at Critical and recovers'], async () => {
@@ -1035,7 +1035,7 @@ async function poolContracts(source) {
                 await until(() => victims(log()).length === 1);
                 const [victim] = victims(log());
                 assert.equal(victim.pid, pid);
-                assert(victim.low >= 1 + 9 + 2);
+                assert(victim.low >= 1 + 2 + 2, 'without a high pool, the directory, data and both stack frames return to low');
                 assert.equal(victim.high, 0);
                 assert.deepEqual(await pools(), original);
             } finally { await cleanup(); }

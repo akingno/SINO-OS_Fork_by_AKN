@@ -222,7 +222,7 @@ class PreparedRequest {
     }
     result.bytes = transfer.bytes; return transfer.status;
   }
-  Status execute() {
+  [[gnu::noinline]] Status execute() {
     RequestBinding* primary = nullptr;
     Status status = acquire(input.kind == RequestKind::Rename && spec.source_handle ? spec.source_handle : input.handle, primary);
     if (status != Status::Ok) { return status; }

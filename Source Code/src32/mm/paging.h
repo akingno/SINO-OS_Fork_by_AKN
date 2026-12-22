@@ -58,17 +58,14 @@ u32 paging_user_flags(const u32* pd, u32 va);
 u32 paging_user_count(const u32* pd, u32 base, u32 end);
 void paging_activate(const u32* pd);
 
-/* Kernel guards require a live kpage allocation. Initialize the token to zero
- * and keep it at the same address until unguard succeeds. Copying a token does
- * not transfer ownership. Guarded allocations cannot be freed/reused. */
-typedef struct { u32 id; } KernelGuard;
-int paging_kernel_guard(void* page, KernelGuard* owner);
-int paging_kernel_unguard(KernelGuard* owner);
 int paging_is_active(const u32* pd);
 void paging_protect_selftest(void);
 
 #ifdef __cplusplus
 }
+
+// Map or clear one usable PTE in the shared kernel-stack area. Guards have no PTE.
+void paging_kernel_stack_map(u32 address, phys_t page);
 
 enum class UserMapResult : u8 { Ok, TableNoMemory, Invalid };
 // The same low-only allocation path is used by map and scheduler reservations.
