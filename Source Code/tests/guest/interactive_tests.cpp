@@ -30,16 +30,16 @@ static void output(CliInfo* c, const char* text) {
 }
 static int hold_process_slot() {
   const u32 start = StreamTicks();
-  char byte;
+  char gate[16];
   int status;
-  while ((status = Read(quota_gate, &byte, 1)) == 1 && StreamTicks() - start < 1000) {
+  while ((status = Read(quota_gate, gate, sizeof(gate))) >= 0 && StreamTicks() - start < 1000) {
     Yield(5);
   }
   require(status == S_NOTFOUND, "process quota gate removed");
   return 0;
 }
 enum { GSH_SMOKE, GSH_HOLD_RESULT, GSH_REJECT_START, GSH_HANGUP,
-       GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED };
+       GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED, GSH_RECLAIM };
 static void check_sleep(int scenario, int child, u32 started) {
   SystemInfo info;
   require(QuerySystemInfo(&info) == S_OK && info.ticks_hz, "query sleep clock");
@@ -69,6 +69,7 @@ static int gsh_smoke(int scenario) {
   if (testing_sleep) {
     command = scenario == GSH_SLEEP_ZERO ? "sleep 0\n" : "sleep 11\n";
   }
+  if (scenario == GSH_RECLAIM) { command = "sleep 11\n"; }
   const u32 command_bytes = strlen(command);
   const char* marker = testing_sleep ? "" : scenario == GSH_REJECT_START ? "start failed " : "shell-ok\n";
   u32 marker_bytes = strlen(marker);
@@ -132,6 +133,18 @@ static int gsh_smoke(int scenario) {
           finished = 1;
         } else {
           require(child > 0, "headless command worker launch");
+          if (scenario == GSH_RECLAIM) {
+            Log("SHELL RECLAIM READY\n");
+            ProcessCompletion commandResult, shellResult;
+            require(ProcessWaitFor(child, &commandResult, 500) == S_OK &&
+                    ProcessWaitFor(shell, &shellResult, 500) == S_OK &&
+                    commandResult.reason == PROCESS_KILLED && shellResult.reason == PROCESS_KILLED,
+                    "reclaim ends both members of the interactive group");
+            require(Close(child) == S_OK && Close(shell) == S_OK && Close(term) == S_OK && Close(dir) == S_OK,
+                    "interactive reclaim resources released");
+            Log("SHELL RECLAIM PASS\n");
+            return 0;
+          }
           if (testing_sleep) {
             check_sleep(scenario, child, started);
             begin = StreamTicks();
@@ -157,6 +170,10 @@ int main(void) {
   }
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-smoke"))
     return gsh_smoke(GSH_SMOKE);
+  if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-reclaim")) {
+    hold_process_slot();
+    return gsh_smoke(GSH_RECLAIM);
+  }
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-wait")) {
     gsh_smoke(GSH_HOLD_RESULT);
     gsh_smoke(GSH_SLEEP_ZERO);

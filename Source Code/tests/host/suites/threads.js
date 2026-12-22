@@ -5,6 +5,7 @@ async function run(api) {
     async function probe(mode, outcome = 'exit') {
         const baseline = await resources();
         const faults = await value('process_faults');
+        const exits = mode === 'last' ? await value('process_exits') : null;
         const offset = guestLog().length;
         // 严格进程尚无通用子进程委托；这两项用兼容父进程创建严格子进程。
         const strict = mode !== 'compete' && mode !== 'last';
@@ -18,6 +19,9 @@ async function run(api) {
         await gone(pid);
         const log = guestLog().slice(offset);
         assert.equal(await value('process_faults'), faults + (outcome === 'fault' ? 1 : 0));
+        if (exits !== null) {
+            assert.equal(await value('process_exits'), exits + 2, 'the last worker and its parent both exit normally');
+        }
         if (outcome === 'exit') { assert(log.includes('THREAD PROBE PASS /thread-' + mode), log); }
         if (outcome === 'fault') { assert.match(log, /THREAD EXPECT FAULT[\s\S]*USER fault contained.*vector=0x0000000e/i); }
         assert.deepEqual(await resources(), baseline, 'thread stacks, records and wait ownership reclaimed');

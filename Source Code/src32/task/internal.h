@@ -55,15 +55,20 @@ struct MemoryWatch {
   Thread* thread;
   QueueLink<MemoryWatch>& queueLink() { return link; }
 };
+struct HandleWatch {
+  QueueLink<HandleWatch> link;
+  Thread* thread;
+  u32 handle;
+  int result;
+  QueueLink<HandleWatch>& queueLink() { return link; }
+};
 struct Thread {
   ThreadState state;
-  u32 wake;
   u32 waitObject;
   u32 waitGeneration;
   bool waitNotified;
   WaitReason waitOp;
   u32 waitDeadline;
-  u32 waitHandle;
   int waitTimed;
   union {
     TerminalRequest waitTerminal;
@@ -71,7 +76,8 @@ struct Thread {
   };
   UserFrame saved;
   MemoryRequest memory;
-  MemoryWatch memoryWatch, handleWatch;
+  MemoryWatch memoryWatch;
+  HandleWatch handleWatches[3]; // ConsoleWait: control, shell and optional child.
   QueueLink<Thread> schedLink;
   TimerNode timer;
   Process* process;
@@ -91,7 +97,7 @@ struct Thread {
   void reblock();
   void sleep(u32 delay);
   void cancel(bool pass = true);
-  void finishWait(int result, u32 now);
+  void finishWait(int result);
   int waitExpired(u32 now) const;
 };
 static_assert(__is_trivially_copyable(Thread), "thread state needs no runtime construction");
@@ -101,7 +107,7 @@ enum class ReclaimClass : i16 {
   Background = 400
 };
 enum class ProcessLife : u8 { Empty, Building, Live, Cleaning };
-enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Stack, Leases, Objects, Publish, Final };
+enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Stack, Objects, Publish, Final };
 using TransactionPhase = mm::TransactionPhase;
 struct DeferredReservation { phys_t data; u32* table; };
 struct CleanupCursor {
@@ -117,7 +123,7 @@ struct CleanupCursor {
 };
 struct Process {
   terminal::ControlIdentity consoleCompletion;
-  u32 pid, state, caps;
+  u32 pid, caps;
   ProcessLife life;
   CleanupCursor cleanup;
   mm::AddressSpace space;
@@ -128,7 +134,8 @@ struct Process {
   Thread thread[MaxThreads];
   Handle handles[HANDLES];
   char name[32];
-  u32 policy, workspace_frontend, input_frontend;
+  u32 policy;
+  bool workspace_frontend;
   u32 completion_object;
   u32 reason, fault_vector;
   CliInfo* interactive;
@@ -238,6 +245,5 @@ int alive(u32 a0);
 int kill(u32 a0, i32 a1);
 int interrupt(Frame * a0);
 UserPageStatus resolveUserPage(Process& process, u32 page, bool write, bool populate = true);
-void tests();
 }
 #endif

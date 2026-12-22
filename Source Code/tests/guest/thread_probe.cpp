@@ -154,35 +154,67 @@ bool prefix(const char* value, const char* text) {
   while (*text) { if (*value++ != *text++) { return false; } }
   return true;
 }
+int eventMatchingFirstWorkerSlot() {
+  int held[24];
+  u32 count = 0;
+  int matching = S_LIMIT;
+  // The first worker uses slot 1, so its TID ends in slot + 1 in the low three bits.
+  while (count < sizeof(held) / sizeof(held[0])) {
+    const int handle = event::create();
+    require(handle > 0, "allocate independent event for handle/TID collision");
+    if ((handle & 7) == 2) {
+      matching = handle;
+      break;
+    }
+    held[count++] = handle;
+  }
+  while (count) { require(Close(held[--count]) == S_OK, "close temporary event"); }
+  require(matching > 0, "event handle matches the first worker slot bits");
+  return matching;
+}
 void competition() {
-  configs[0].gate = event::create(); configs[0].code = 42; configs[0].self = true;
-  int target = thread::create(worker, &configs[0]);
-  require(target > 0 && configs[0].gate > 0, "competing target");
-  configs[0].tid = target;
+  const int collision = eventMatchingFirstWorkerSlot();
+  auto& config = configs[0];
+  config.gate = event::create(); config.code = 42;
+  require(config.gate > 0 && config.gate != collision, "separate worker gate");
+  int target = 0;
+  for (u32 attempt = 0; attempt < 512; ++attempt) {
+    target = thread::create(worker, &config);
+    require(target > 0 && target <= collision, "advance first-slot TID to event handle");
+    if (target == collision) { break; }
+    require(event::set(config.gate, true) == S_OK, "release temporary worker");
+    joined(target, 42);
+    require(event::set(config.gate, false) == S_OK, "reset worker gate");
+  }
+  require(target == collision, "full event handle and target TID must collide");
+  config.self = true;
+  config.tid = target;
   joining.target = target;
   int consumer = thread::create(joiner, &joining);
   require(consumer > 0, "join consumer");
-  while (!joining.entered) { Yield(0); }
   ThreadResult out;
-  require(thread::join(target, &out, 1) == S_BUSY && thread::query(target, &out) == S_BUSY &&
-          thread::detach(target) == S_BUSY, "single pending consumer");
+  const u32 begin = (u32)api(SYS_TICKS, 0, 0, 0);
+  for (;;) {
+    const int status = thread::query(target, &out);
+    if (status == S_BUSY) { break; }
+    require(status == S_AGAIN && (u32)api(SYS_TICKS, 0, 0, 0) - begin < 100,
+            "consumer claims join before collision check");
+    Yield(1);
+  }
+  require(Close(collision) == S_OK, "close the independent handle equal to target TID");
+  require(thread::query(target, &out) == S_BUSY, "colliding handle close leaves join pending");
+  require(thread::join(target, &out, 1) == S_BUSY && thread::detach(target) == S_BUSY,
+          "single pending consumer");
   char args[48]; copy(args, "/thread-foreign "); number((u32)target, args + strlen(args));
   int child = SpawnTracked("/boot/probe.snx", args);
   ProcessCompletion result;
   require(child > 0 && WaitProcess(child, &result, 100) == S_OK &&
           result.reason == PROCESS_EXITED && result.code == 0 && Close(child) == S_OK,
           "foreign TID rejected in child");
-  require(event::set(configs[0].gate, true) == S_OK, "release competing target");
+  require(event::set(config.gate, true) == S_OK, "release competing target");
   joined(consumer, 0);
-  require(thread::query(target, &out) == S_BADHANDLE && Close(configs[0].gate) == S_OK,
+  require(thread::query(target, &out) == S_BADHANDLE && Close(config.gate) == S_OK,
           "consumer wins exactly once");
-}
-void retiredCalls() {
-  StartInfo launch;
-  require(QueryStartInfo(&launch) == S_OK, "retired syscall policy");
-  const int retired = launch.policy == PROCESS_STRICT ? S_DENIED : S_INVALID;
-  require(api(0x111, (u32)worker, 0, 0) == retired && api(0x112, 0, 0, 0) == retired,
-          "retired calls do not create or exit a thread");
 }
 void wireAndQuota() {
   require(api(SYS_THREAD_EXIT_CODE, 99, 1, 0) == S_INVALID, "exit reserved argument");
@@ -202,7 +234,6 @@ void wireAndQuota() {
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "SNX header is not an entry point");
   spec.entry = (u32)worker; spec.trampoline = USER_ARGUMENTS;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "read-only parameters are not code");
-  retiredCalls();
   int ids[3];
   const int gate = event::create();
   require(gate > 0, "stack inspection gate");
@@ -257,7 +288,6 @@ void parked(bool fault) {
   require(false, "park path returned");
 }
 void lastThread() {
-  retiredCalls();
   int child = SpawnTracked("/boot/probe.snx", "/thread-last-child");
   ProcessCompletion out;
   require(child > 0 && WaitProcess(child, &out, 100) == S_OK &&

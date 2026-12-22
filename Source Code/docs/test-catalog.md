@@ -55,7 +55,7 @@
 | `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、SNX v2 启动与参数、线程栈复用 |
 | `test-memory.js anonymous <ShellBridge 目录>` | 7 | 匿名映射、整窗稀疏预留、跨页 I/O、定向 OOM/首次触页故障及可写副本注入隔离 |
 | `test-memory.js heap <ShellBridge 目录>` | 7 | SDK 分配与容量、四线程、独立大块、`realloc`、预留失败重试、hot/cold 缓存及内核实际丢弃后的重建 |
-| `test-memory.js reclaim <ShellBridge 目录>` | 5 | 水位与准入、按评分和驻留页排序、回收后补页、low-only 页表恢复、有限失败、并发/竞争与取消预留、进程组继承与回收 |
+| `test-memory.js reclaim <ShellBridge 目录>` | 5 | 水位与准入、按评分和驻留页排序、回收后补页、low-only 页表恢复、有限失败、并发/竞争与取消预留、受管进程组与真实 Shell 会话的同组回收 |
 | `test-memory.js purgeable <ShellBridge 目录>` | 5 | 可丢弃 ABI、锁计数、LOW 丢弃和重建、CRITICAL 回收顺序及最后解锁重启丢弃 |
 | `test-memory.js pools <ShellBridge 目录>` | 4 | 双池阈值和定向回收、低端数据页迁移及目标分配失败重试、纯低端兜底与回收、全局匿名准入 |
 | `test-memory.js vma <ShellBridge 目录>` | 2 | 映像和工作线程栈的 VMA 登记失败回滚及资源复用 |

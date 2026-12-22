@@ -525,7 +525,7 @@ async function reclaimContracts(source) {
             } finally { await cleanup(); }
         });
 
-        await check('memory.reclaim.process-group-lifetime', ['managed group inheritance, deferred peer cleanup and PID generation isolation'], async () => {
+        await check('memory.reclaim.process-group-lifetime', ['managed and interactive group inheritance, deferred peer cleanup and PID generation isolation'], async () => {
             async function startGroup(mode, expectedScore) {
                 const offset = guestLog().length;
                 const parent = await launch(mode, 'RECLAIM GROUP PARENT ', false);
@@ -587,6 +587,35 @@ async function reclaimContracts(source) {
                 assert.deepEqual(victims(guestLog().slice(offset)).map(item => item.pid), [child]);
                 assert.deepEqual(await processes(), new Map([[replacement, 2]]), 'reused PID slot is a different group');
             } finally { await cleanup(); }
+
+            const shellGate = '/home/user/.brokerqa-process-quota';
+            let gatePresent = false;
+            try {
+                await command(`echo wait > ${shellGate}`);
+                gatePresent = true;
+                // The broker and background Shell tie on reclaim score and resident pages.
+                // Give the Shell the first slot so reclaim selects it before the broker.
+                const holder = await launch('hold-small', 'RECLAIM HOLD READY', false);
+                const offset = guestLog().length;
+                await command('run /boot/brokerqa.snx shell-reclaim');
+                await command(`kill ${holder}`);
+                await until(async () => !(await processes()).has(holder));
+                await command(`rm ${shellGate}`);
+                gatePresent = false;
+                const log = () => guestLog().slice(offset);
+                await until(() => log().includes('SHELL RECLAIM READY'));
+                const shell = Number(log().match(/PROCESS start gsh\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                const child = Number(log().match(/PROCESS start gcmd\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                assert(shell && child, 'real Shell and a live foreground command');
+                const available = await currentFree();
+                await override(available + 1, available + 256, 2);
+                await until(() => log().includes('SHELL RECLAIM PASS') && reclaimedPeers(log()).length > 0);
+                assert.deepEqual(victims(log()).map(item => item.pid), [shell]);
+                assert.deepEqual(reclaimedPeers(log()).map(item => [item.pid, item.group]), [[child, shell]]);
+            } finally {
+                if (gatePresent) { await command(`rm ${shellGate}`); }
+                await cleanup();
+            }
         });
     });
 }

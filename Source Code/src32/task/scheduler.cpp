@@ -172,7 +172,6 @@ namespace task {
     }
 
     void containFault(u32 vector) {
-      process_faults++;
       current->retire(PROCESS_FAULTED, -(int)vector, vector);
       pr_debug("USER fault contained pid=");
       pr_debug_hex(current->pid);
@@ -237,7 +236,7 @@ namespace task {
     Thread& t = p.thread[0];
     const u32 now = ticks;
     if (hasWork(now)) { panic("Scheduler initial work", 0, 0); }
-    p.state = 1;
+    p.life = ProcessLife::Live;
     t.process = &p;
     t.state = ThreadState::RUNNING;
     t.sleep(32);
@@ -251,7 +250,7 @@ namespace task {
     t.cancel();
     armTimer(p.timer, now + 64, TimerKind::Run, &p);
     expireTimers(now + 64);
-    if (takeReap() != &p || p.state != 2 || hasWork(now + 64)) {
+    if (takeReap() != &p || p.life != ProcessLife::Cleaning || hasWork(now + 64)) {
       panic("Scheduler run/reap queue", 0, 0);
     }
     memset((void*)&p, 0, sizeof(p));
@@ -309,7 +308,7 @@ namespace task {
       const u32 result = dispatchSyscall(f);
       if (parkMemorySyscall(f, result)) { return 1; }
       if (!current->thread[currentThread].memory.active()) { cancelMemory(current->thread[currentThread]); }
-      if (current->state == 2 && !user_switch_out) { leave(f); }
+      if (current->life == ProcessLife::Cleaning && !user_switch_out) { leave(f); }
       f->eax = result;
       if (user_switch_out) {
         Thread* t = &current->thread[currentThread];
@@ -375,7 +374,7 @@ namespace task {
       if (!t) { sti(); break; }
       attempts++;
       Process* p = t->process;
-      if (p->state != 1) { panic("Retired process in ready queue", p->pid, 0); }
+      if (p->life != ProcessLife::Live) { panic("Retired process in ready queue", p->pid, 0); }
       if (accessClosed(*p)) { parkAccess(*t); sti(); continue; }
       current = p;
       currentThread = (int)t->index;
@@ -400,7 +399,7 @@ namespace task {
       paging_activate_kernel();
       current = nullptr;
       currentThread = -1;
-      if (p->state == 1 && t->state == ThreadState::RUNNING) { enqueueReady(*t); }
+      if (p->life == ProcessLife::Live && t->state == ThreadState::RUNNING) { enqueueReady(*t); }
       requireUnbound(false);
       task_schedule_stats.cleanups++;
       sti();

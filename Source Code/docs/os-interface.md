@@ -5,10 +5,23 @@ thread-level blocking waits. See the contracts for [bounded CLI](bounded-cli.md)
 [file objects](file-objects.md), [pipe streams](stream-pipes.md) and
 [text sessions](terminal-sessions.md). The Ring 3 [Shell](user-shell.md)
 uses text sessions through the [console frontend](text-console.md).
-The SNX loader accepts version 2. The policy test pins the 45 ABI 1 syscall
-numbers in `0x100..0x12e` independently of the executable format; `0x111` and
-`0x112` are unassigned. Negative errors and the
-whole-file Write success value of zero follow the syscall ABI.
+The SNX loader accepts version 2. The policy test pins the ABI 1 syscall
+numbers in `0x100..0x12e` independently of the executable format. Negative
+errors and the whole-file Write success value of zero follow the syscall ABI.
+
+Retired numbers return `S_INVALID` under both compatibility and strict policy.
+The old thread calls `0x111` and `0x112`, `SYS_LEASE`, and the GUI window, scene,
+event, clipboard, open-path and drop-zone calls all remain reserved. Live calls
+still require their normal policy and rights checks.
+
+Ring 3 programs use integer or software-emulated arithmetic. x87 instructions
+fault with vector 7 (#NM), and MMX and SSE register instructions fault with
+vector 6 (#UD). The fault terminates the process through the normal fault path.
+
+`ProcessInfo.state` uses `PROCESS_STATE_EMPTY` (0), `PROCESS_STATE_ACTIVE` (1),
+`PROCESS_STATE_CLEANING` (2) and `PROCESS_STATE_BUILDING` (3). The list includes
+published PIDs, so callers normally see only ACTIVE and CLEANING. The record
+layout and the existing numeric values are preserved.
 
 ## Versioned read-only queries
 
@@ -146,7 +159,7 @@ See the [pipe](stream-pipes.md#opt-in-blocking-pipe-calls),
 
 ## Argument-bearing threads and join/detach
 
-Call numbers `0x111` and `0x112` are reserved and unimplemented. The initial main
+Call numbers `0x111` and `0x112` are retired. The initial main
 thread has no joinable TID. The thread calls below are available to strict
 processes and operate within the calling process.
 
@@ -410,10 +423,11 @@ launcher to pass an attenuated directory grant to a strict child. RunSpecV3
 allows the launcher to bind explicit pipe endpoints to the child's stdio.
 Pointer, object-type and resource checks apply to both policies.
 
-All other known calls return S_DENIED before any operation-specific side effect
-or user-buffer access: path reads/listing/writes, Sync, Spawn, Kill, process
-enumeration, named Lease, networking and OpenPath. Strict policy denies RunStart,
-Spawn and SpawnTracked, including launches through aliases or writable copies.
+Strict policy rejects live calls outside the allowlist with `S_DENIED` before
+any operation-specific side effect or user-buffer access. This covers ambient
+file access, Sync, networking, process enumeration and management, and launches
+via RunStart, Spawn and SpawnTracked. The same checks apply to launches through
+aliases or writable copies.
 
 The strict policy confines processes launched with `PROCESS_STRICT`.
 Directory access depends on explicitly granted handles.

@@ -136,7 +136,11 @@ int main(void) {
   for (;;)
     worker_done++;
 #elif MODE == 4
-  __asm__ volatile("ud2");
+  const char* arg = Arguments();
+  if (streq(arg, "x87")) { __asm__ volatile("fnop"); }
+  else if (streq(arg, "mmx")) { __asm__ volatile("pxor %mm0, %mm0"); }
+  else if (streq(arg, "sse")) { __asm__ volatile("xorps %xmm0, %xmm0"); }
+  else { __asm__ volatile("ud2"); }
 #else
   const char *arg = Arguments();
   if (streq(arg, "/vfs-live")) {
@@ -199,7 +203,6 @@ int main(void) {
   check(Write("/etc/hacked", "bad", 3) == S_DENIED, "protected directory");
   check(Write("/home/user/../../etc/hacked", "bad", 3) == S_DENIED,
         "canonical traversal");
-  check(api(SYS_WINDOW, 0xffffffff, 300, 200) == S_INVALID, "string overflow");
   event_handle = api(SYS_EVENT_CREATE, 0, 0, 0);
   check(event_handle > 0, "event create");
   check(sino::thread::create(worker, nullptr, ThreadCreateFlags::Detached) > 0,

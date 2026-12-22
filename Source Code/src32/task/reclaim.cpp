@@ -10,7 +10,7 @@ u32 purgeOwners[OwnerWords], lowOwners[OwnerWords], lowCursor, lowEpoch;
 u64 candidateEpoch;
 void indexOwner(Process& p) {
   const u32 slot = (u32)(&p - processes), bit = 1u << (slot % 32);
-  const bool live = p.state == 1 && p.pid;
+  const bool live = p.life == ProcessLife::Live && p.pid;
   purgeOwners[slot / 32] = (purgeOwners[slot / 32] & ~bit) | (live && p.space.purgeCount ? bit : 0);
   lowOwners[slot / 32] = (lowOwners[slot / 32] & ~bit) | (live && p.space.lowAnonPages ? bit : 0);
 }
@@ -49,7 +49,7 @@ VmaNode* lookup(Process& p, u32 base) {
 }
 VmaNode* resolve(const Key& key, Process*& p) {
   p = findProcess(key.pid);
-  if (!p || p->state != 1 || accessClosed(*p) || !p->space.pd || p->reclaim_priority != key.priority) { return nullptr; }
+  if (!p || p->life != ProcessLife::Live || accessClosed(*p) || !p->space.pd || p->reclaim_priority != key.priority) { return nullptr; }
   auto* n = lookup(*p, key.base / PAGE_SIZE);
   return n && canPurge(*n) && n->identity == key.identity && n->revision == key.revision &&
     (n->startPage + n->pageCount) * PAGE_SIZE == key.end ? n : nullptr;
@@ -91,7 +91,7 @@ void refreshReclaim(Process& p, mm::VmaNode& n) {
   if (n.lock_count && linked(p, n)) { ++memory_maintenance_stats.invalidated; }
   if (canPurge(n) || linked(p, n)) { ++candidateEpoch; }
   ++n.revision;
-  if (canPurge(n) && n.linked && p.state == 1) {
+  if (canPurge(n) && n.linked && p.life == ProcessLife::Live) {
     if (!linked(p, n)) { append(p, n); }
   } else { forgetReclaim(p, n); }
   indexOwner(p);
@@ -169,7 +169,7 @@ ReclaimProgress selectPurge(ReclaimScope scope, Process*& owner, mm::VmaNode*& r
       s.owner = true;
     }
     Process& p = processes[s.slot];
-    if (p.state != 1 || accessClosed(p) || p.pid != s.pid || !p.space.purgeCount || !s.remaining) {
+    if (p.life != ProcessLife::Live || accessClosed(p) || p.pid != s.pid || !p.space.purgeCount || !s.remaining) {
       ++s.slot; s.owner = false; s.candidate = {}; s.estimating = false; continue;
     }
     if (!s.estimating) {

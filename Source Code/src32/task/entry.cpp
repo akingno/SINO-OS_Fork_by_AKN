@@ -4,6 +4,7 @@
 extern "C" {
   volatile u32 user_switch_out;
   u32 process_faults, process_switches, process_exits;
+  u32 process_retirements[PROCESS_TIMEOUT + 1];
   void process_init() { task::init(); }
   int process_launch_console() { return task::launchConsole(); }
   int process_launch(const char * a0, u32 a1) { return task::launch(a0, a1); }
@@ -37,5 +38,4 @@ extern "C" {
   int process_kill(u32 a0, i32 a1) { return task::kill(a0, a1); }
   void process_step() { task::step(); }
   int process_interrupt(Frame * a0) { return task::interrupt(a0); }
-  void process_tests() { task::tests(); }
 }

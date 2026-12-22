@@ -97,7 +97,7 @@ void wake(Thread& thread, UserPageStatus failure = UserPageStatus::Ok) {
 bool validPage(const Thread& thread, u32* visits = nullptr, mm::PageResolution* result = nullptr) {
   const auto& r = thread.memory;
   const auto& p = *thread.process;
-  if (p.pid != r.pid || &p.space != r.space || p.space.identity != r.lifetime || p.state != 1) { return false; }
+  if (p.pid != r.pid || &p.space != r.space || p.space.identity != r.lifetime || p.life != ProcessLife::Live) { return false; }
   const auto resolution = p.space.inspect(r.page, r.write, visits);
   if (result) { *result = resolution; }
   return resolution.region && resolution.region->type == mm::VmaType::Anonymous &&
@@ -243,7 +243,7 @@ bool resumeMemory(Thread& thread) {
   if (r.kind == MemoryKind::Wait) {
     if (!r.recheck && (r.failed || !validPage(thread))) {
       const int result = validPage(thread) ? S_NOMEM : S_INVALID;
-      thread.finishWait(thread.waitExpired(ticks) ? S_TIMEOUT : result, ticks);
+      thread.finishWait(thread.waitExpired(ticks) ? S_TIMEOUT : result);
       return true;
     }
     r.failure = UserPageStatus::Ok;
@@ -254,7 +254,6 @@ bool resumeMemory(Thread& thread) {
     const auto failure = validPage(thread) ? r.failure : UserPageStatus::Invalid;
     cancelMemory(thread);
     if (fault) {
-      process_faults++;
       current->retire(PROCESS_FAULTED, -14, 14);
       pr_debug("USER fault contained pid="); pr_debug_hex(current->pid);
       pr_debug(" vector=0x0000000e\n");
@@ -274,7 +273,7 @@ bool resumeMemory(Thread& thread) {
     return resumeMemory(thread);
   }
   const u32 result = dispatchSyscall(&thread.saved.frame);
-  if (current->state != 1) { return false; }
+  if (current->life != ProcessLife::Live) { return false; }
   if (parkMemorySyscall(&thread.saved.frame, result, false)) { return false; }
   const bool switched = user_switch_out != 0;
   cancelMemory(thread);

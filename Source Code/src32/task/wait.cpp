@@ -16,7 +16,7 @@ struct WaitBucket {
   IntrusiveQueue<MemoryWatch> memory;
 };
 WaitBucket buckets[OBJECTS][(u32)WaitReason::Count];
-IntrusiveQueue<MemoryWatch> handleWatches[OBJECTS];
+IntrusiveQueue<HandleWatch> handleWatches[OBJECTS];
 
 WaitBucket& bucket(WaitKey key) {
   if (!key.object || key.object > OBJECTS || key.reason == WaitReason::NONE ||
@@ -26,7 +26,7 @@ WaitBucket& bucket(WaitKey key) {
   return buckets[key.object - 1][(u32)key.reason];
 }
 void pushReady(Thread& t) {
-  if (!t.process || t.process->state != 1 ||
+  if (!t.process || t.process->life != ProcessLife::Live ||
       !(accessClosed(*t.process) ? t.process->gated.push(t) : ready.push(t))) {
     panic("Invalid ready enqueue", (u32)t.state, t.index);
   }
@@ -48,17 +48,38 @@ void dropTicket(Thread& t) {
     t.waitNotified = false;
   }
 }
+void watchHandle(Thread& thread, u32 value, int result) {
+  const u32 slot = (value & 255) - 1;
+  if (slot >= HANDLES) { panic("Invalid waited handle", value, thread.index); }
+  const auto& handle = thread.process->handles[slot];
+  if (!handle.generation || handle.cookie != (value >> 8)) {
+    panic("Stale waited handle", value, thread.index);
+  }
+  for (auto& watch : thread.handleWatches) {
+    if (watch.handle == value) { return; }
+    if (!watch.link.linked()) {
+      watch = {{}, &thread, value, result};
+      handleWatches[handle.object].push(watch);
+      return;
+    }
+  }
+  panic("Wait handle capacity", value, thread.index);
+}
 WaitKey clearWait(Thread& t) {
   WaitKey key = t.waitKey();
   unlink(t);
   disarmTimer(t.timer);
   dropTicket(t);
   cancelMemory(t);
+  for (auto& watch : t.handleWatches) {
+    if (watch.link.owner) { watch.link.owner->erase(watch); }
+    watch = {};
+  }
   if (key.reason == WaitReason::CONSOLE) {
     terminal::disarmConsoleKeyboard(key);
   }
   t.releaseJoinClaim();
-  t.waitObject = t.waitGeneration = t.waitDeadline = t.waitHandle = 0;
+  t.waitObject = t.waitGeneration = t.waitDeadline = 0;
   t.waitTimed = 0;
   t.waitOp = WaitReason::NONE;
   return key;
@@ -160,27 +181,28 @@ void objectClosed(u32 object) {
   for (u32 reason = 1; reason < (u32)WaitReason::Count; reason++) {
     notify(object, (WaitReason)reason, true);
   }
-  while (auto* watch = handleWatches[object - 1].pop()) { recheckMemoryWait(*watch->thread); }
 }
 void handleClosed(Handle* table, u32 handle, u32 object) {
   sync::IrqGuard guard;
-  auto& watches = handleWatches[object - 1];
-  for (auto* watch = watches.front(); watch;) {
-    auto* next = watch->link.next;
-    Thread& thread = *watch->thread;
-    if (thread.process->handles == table && thread.waitHandle == handle) {
-      watches.erase(*watch);
-      recheckMemoryWait(thread);
+  HandleWatch* matches[MaxThreads];
+  u32 count = 0;
+  // Finishing a wait can unlink several watches from this same object bucket.
+  for (auto* watch = handleWatches[object - 1].front(); watch; watch = watch->link.next) {
+    if (watch->thread->process->handles == table && watch->handle == handle) {
+      matches[count++] = watch;
     }
-    watch = next;
+  }
+  const u32 now = ticks;
+  for (u32 i = 0; i < count; ++i) {
+    auto& watch = *matches[i];
+    Thread& thread = *watch.thread;
+    thread.finishWait(thread.waitExpired(now) ? S_TIMEOUT : watch.result);
   }
 }
 void forgetMemoryWait(Thread& thread) {
-  MemoryWatch* watches[] = {&thread.memoryWatch, &thread.handleWatch};
-  for (auto* watch : watches) {
-    if (watch->link.owner) { watch->link.owner->erase(*watch); }
-    *watch = {};
-  }
+  auto& watch = thread.memoryWatch;
+  if (watch.link.owner) { watch.link.owner->erase(watch); }
+  watch = {};
 }
 void observeMemoryWait(Thread& thread) {
   sync::IrqGuard guard;
@@ -194,14 +216,6 @@ void observeMemoryWait(Thread& thread) {
   if (b.generation == thread.waitGeneration && objects[thread.waitObject - 1].refs) {
     thread.memoryWatch.thread = &thread;
     b.memory.push(thread.memoryWatch);
-  }
-  const u32 slot = (thread.waitHandle & 255) - 1;
-  if (slot < HANDLES) {
-    const auto& handle = thread.process->handles[slot];
-    if (handle.generation && handle.cookie == (thread.waitHandle >> 8)) {
-      thread.handleWatch.thread = &thread;
-      handleWatches[handle.object].push(thread.handleWatch);
-    }
   }
 }
 bool waitOccupied(WaitKey key) {
@@ -230,7 +244,13 @@ void Thread::block(u32 object, WaitReason op, u32 timeout, u32 handle) {
   waitObject = object;
   waitGeneration = objects[object - 1].generation;
   waitOp = op;
-  waitHandle = handle;
+  if (op == WaitReason::CONSOLE) {
+    watchHandle(*this, waitConsole.control, S_CLOSED);
+    watchHandle(*this, waitConsole.shell, S_BADHANDLE);
+    if (waitConsole.child) { watchHandle(*this, waitConsole.child, S_BADHANDLE); }
+  } else if (handle) {
+    watchHandle(*this, handle, S_BADHANDLE);
+  }
   waitTimed = timeout != 0;
   waitDeadline = ticks + timeout;
   state = ThreadState::BLOCKED;
@@ -250,24 +270,22 @@ void Thread::reblock() {
   }
   state = ThreadState::BLOCKED;
 }
-void Thread::finishWait(int result, u32 now) {
+void Thread::finishWait(int result) {
   WaitKey key;
   {
     sync::IrqGuard guard;
     const bool running = state == ThreadState::RUNNING;
     key = clearWait(*this);
     saved.frame.eax = (u32)result;
-    wake = now;
     if (!running) { pushReady(*this); }
   }
   handoff(key);
 }
 void Thread::sleep(u32 delay) {
   sync::IrqGuard guard;
-  wake = ticks + delay;
   if (delay) {
     state = ThreadState::SLEEPING;
-    armTimer(timer, wake, TimerKind::Sleep, this);
+    armTimer(timer, ticks + delay, TimerKind::Sleep, this);
   }
 }
 void Thread::cancel(bool pass) {
@@ -293,10 +311,16 @@ void detachProcess(Process& p) {
   for (const auto& key : keys) { handoff(key); }
 }
 void Process::retire(u32 why, int result, u32 vector) {
-  if (state != 1) { return; }
+  if (life != ProcessLife::Live) { return; }
+  if (!why || why > PROCESS_TIMEOUT) { panic("Invalid process retirement reason", pid, why); }
   reason = why;
   code = result;
   fault_vector = vector;
+  if (pid) {
+    ++process_retirements[why];
+    if (why == PROCESS_EXITED) { ++process_exits; }
+    if (why == PROCESS_FAULTED) { ++process_faults; }
+  }
   abandonProcess(*this);
 }
 void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
@@ -328,7 +352,7 @@ void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
       // 应区分“通知允许重试”和“成功结果已提交”，按对象语义评估条件优先或
       // 记录已获胜结果；不能简单在通知时取消定时器，否则条件失效后可能无限等。
       // 修改时同步 retryWait() 的到期检查、原期限保留、契约和回归；本轮不改语义。
-      if (node->kind == TimerKind::Wait) { t.finishWait(S_TIMEOUT, now); }
+      if (node->kind == TimerKind::Wait) { t.finishWait(S_TIMEOUT); }
       else { enqueueReady(t); }
     }
   }
@@ -337,7 +361,7 @@ void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
 // 真实队列/对象代数自检，不创建用户地址空间，也不额外持有端点引用。
 void waitSelfTest() {
   Process& p = processes[0];
-  p.state = 1;
+  p.life = ProcessLife::Live;
   int index = object_new(ObjType::EVENT, 0);
   if (index < 0) { panic("Wait test object", 0, 0); }
   u32 generation = objects[index].generation;
@@ -369,6 +393,29 @@ void waitSelfTest() {
   }
   t.cancel();
   object_unref(reused);
+
+  // Exercise the ConsoleWait registrations through the same close path used
+  // by the console host. Separate handles may refer to the same object.
+  for (u32 closed = 0; closed < 3; ++closed) {
+    int object = object_new(ObjType::EVENT, 0);
+    if (object < 0) { panic("Console wait test object", closed, 0); }
+    int control = handle_open(p.handles, object, 1);
+    int shell = handle_duplicate(p.handles, (u32)control, 1);
+    int child = handle_duplicate(p.handles, (u32)control, 1);
+    if (control < 0 || shell < 0 || child < 0) { panic("Console wait test handles", closed, 0); }
+    u32 handles[] = {(u32)control, (u32)shell, (u32)child};
+    t.state = ThreadState::RUNNING;
+    t.waitConsole = {handles[0], CONSOLE_CHILD_DONE, handles[1], handles[2], 0, 0};
+    t.block((u32)object + 1, WaitReason::CONSOLE, 0);
+    if (closed == 2) { notify((u32)object + 1, WaitReason::CONSOLE); }
+    const int expected = closed == 0 ? S_CLOSED : S_BADHANDLE;
+    if (handle_close(p.handles, handles[closed]) != S_OK || readyCount() != 1 ||
+        takeReady() != &t || t.waitOp != WaitReason::NONE || (int)t.saved.frame.eax != expected) {
+      panic("Console wait handle close", closed, t.saved.frame.eax);
+    }
+    t.cancel();
+    handles_close(p.handles);
+  }
   if (queuedWork(ticks)) { panic("Wait test leaked membership", 0, 0); }
   memset((void*)&p, 0, sizeof(p));
 }

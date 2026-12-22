@@ -170,6 +170,12 @@ static void query_tests(int strict) {
   require(ConsoleWait(&console) == S_DENIED, "console wait denied to untrusted compat and strict programs");
   for(u32 i=0;i<16;i++)buffer[i]=0xccccccccu;
   require(api(SYS_DIRECTORY_COMMIT,0,(u32)buffer,sizeof(CommitInfo))==S_BADHANDLE && buffer[0]==0xccccccccu,"directory commit requires owned authorization and preserves output");
+  const u32 retired[] = {SYS_WINDOW, SYS_SCENE, SYS_EVENT, 0x111, 0x112, SYS_LEASE,
+    SYS_CLIP_GET, SYS_CLIP_SET, SYS_WINDOW_POLICY, SYS_WINDOW_TITLE, SYS_OPEN_PATH,
+    SYS_FILE_CLIP, SYS_DROP_ZONES, SYS_WINDOW_SIZE};
+  for (u32 call : retired) {
+    require(api(call, USER_BASE, 0, 0) == S_INVALID, "retired syscall rejected under either policy");
+  }
   require(api(0xffffffffu,0,0,0)==S_INVALID,"unknown syscall");
 }
 static void reclaim_priority_tests(int strict) {
@@ -207,18 +213,16 @@ int main(void) {
     require(List("/home/user",items,1)>=0,"legacy file reads remain available");
     Log("POLICY LEGACY PASS\n"); return 0;
   }
-  const u32 denied[]={SYS_WINDOW,SYS_SCENE,SYS_EVENT,SYS_READ,SYS_WRITE,
+  const u32 denied[]={SYS_READ,SYS_WRITE,
     SYS_MKDIR,SYS_REMOVE,SYS_LIST,SYS_SPAWN,SYS_KILL,SYS_PROCESSES,SYS_SYNC,
-    SYS_LEASE,SYS_SOCKET,SYS_BIND,SYS_LISTEN,SYS_CONNECT,SYS_ACCEPT,SYS_SEND,
+    SYS_SOCKET,SYS_BIND,SYS_LISTEN,SYS_CONNECT,SYS_ACCEPT,SYS_SEND,
     SYS_RECV,SYS_NET_READY,SYS_NET_INFO,SYS_PING,SYS_SENDTO,SYS_RECVFROM,
-    SYS_MOVE,SYS_CLIP_GET,SYS_CLIP_SET,SYS_WINDOW_POLICY,SYS_WINDOW_TITLE,
-    SYS_OPEN_PATH,SYS_FILE_CLIP,SYS_DROP_ZONES,SYS_WINDOW_SIZE,SYS_SPAWN_TRACKED,SYS_RUN_START,SYS_CONSOLE};
+    SYS_MOVE,SYS_SPAWN_TRACKED,SYS_RUN_START,SYS_CONSOLE};
   for(u32 i=0;i<sizeof(denied)/sizeof(denied[0]);i++)
     require(api(denied[i],0,0,0)==S_DENIED,"old entry is denied before effects");
   require(Read("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&
           Read("/boot/readme.txt",buffer,sizeof(buffer))==S_DENIED,"no ambient file read");
-  require(Write("/home/user/policy-escape","bad",3)==S_DENIED &&
-          OpenPath("/Applications/Files.app")==S_DENIED,"write and deputy denied");
+  require(Write("/home/user/policy-escape","bad",3)==S_DENIED,"ambient write denied");
   require(SpawnArgs("/boot/poltest.snx","legacy")==S_DENIED &&
           SpawnArgs("/BOOT/../boot/POLTEST.SNX","legacy")==S_DENIED &&
           SpawnArgs("/home/user/poltest.snx","legacy")==S_DENIED,"spawn cannot downgrade");

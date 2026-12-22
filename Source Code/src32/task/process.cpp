@@ -25,8 +25,6 @@
 #include "../sync/irq.h"
 
 namespace task {
-  /* 进程和线程使用固定数组，上限 64 x 4（Stage 7 扩容）。
-  * 线性扫描在 64 进程规模下仍可接受；句柄、Object 和 PID 编码已同步调整。 */
   typedef struct {
     CliInfo cli;
     char path[128];
@@ -88,17 +86,13 @@ namespace task {
     int slot = processIds.lookup(pid);
     if (slot < 0) { return nullptr; }
     Process& p = processes[slot];
-    return p.state && p.pid == pid ? &p : nullptr;
+    return p.life != ProcessLife::Empty && p.pid == pid ? &p : nullptr;
   }
   static Process* completionProcess(const Object& object) {
     Process* process = findProcess(completions[object.value].result.pid);
     const u32 index = (u32)(&object - objects) + 1;
     return process && process->completion_object == index ? process : nullptr;
   }
-  static struct {
-    u32 pid;
-    char name[64];
-  } leases[MaxProcesses];
   static u32 gdt[12], tss[26];
   static void descriptor(int i, u32 base, u32 limit, u32 access, u32 flags) {
     gdt[i * 2] = (limit & 65535) | (base << 16);
@@ -126,13 +120,11 @@ namespace task {
     pr_debug("USER GDT/TSS ready, CPL3 selectors 1B/23, I/O denied\n");
   }
   static void serviceCleanupBudget(mm::MaintenanceBudget& budget, Process* selected = nullptr);
-  // TODO(9.6)：从下面改 state 到 detachProcess() 摘下线程，中间没有关中断。这时若有中断唤醒本进程的线程，
-  // pushReady() 会因 state != 1 而 panic。目前只有键盘中断会唤醒线程，而且只唤醒 conhost，
-  // 它不会在开中断时被结束，所以触发不到。新增会唤醒线程的中断（磁盘、串口、网卡等）之前必须先修。
+  // TODO(9.12)：开放系统调用中断前，让进入 Cleaning 和摘除线程在同一同步边界内完成。
   void abandonProcess(Process& p) {
     const bool building = p.life == ProcessLife::Building;
     if (p.life == ProcessLife::Cleaning) { return; }
-    p.life = ProcessLife::Cleaning; p.state = 2; p.space.closing = true;
+    p.life = ProcessLife::Cleaning; p.space.closing = true;
     p.cleanup.phase = CleanupPhase::Transaction;
     p.cleanup.expectedLow = p.space.lowUserPages; p.cleanup.initialPages = p.space.pages_used;
     p.cleanup.pages.address = p.space.layout.begin;
@@ -236,12 +228,7 @@ namespace task {
         case CleanupPhase::Stack:
           if (!budget.available(KernelStack::TotalPages + 1)) { return false; }
           budget.take(Work::Unmap, p.kernelStack.pageCount()); budget.take(Work::Validate);
-          p.kernelStack.release(); c.phase = CleanupPhase::Leases; break;
-        case CleanupPhase::Leases:
-          if (!p.pid || c.slot == MaxProcesses) { c.phase = CleanupPhase::Objects; break; }
-          budget.take(Work::Owner);
-          if (leases[c.slot].pid == p.pid) { leases[c.slot].pid = 0; }
-          ++c.slot; break;
+          p.kernelStack.release(); c.phase = CleanupPhase::Objects; break;
         case CleanupPhase::Objects:
           if (c.objects.pending) { return false; }
           c.phase = CleanupPhase::Publish; break;
@@ -660,9 +647,9 @@ namespace task {
     int reserved = processIds.reserve();
     if (reserved < 0) { identifier_stats.processLimits++; return S_LIMIT; }
     Process* p = &processes[reserved];
-    if (p->state) { panic("PID slot still owned", reserved, p->pid); }
+    if (p->life != ProcessLife::Empty) { panic("PID slot still owned", reserved, p->pid); }
     memset((void*)p, 0, sizeof(*p));
-    p->state = 3; p->life = ProcessLife::Building;
+    p->life = ProcessLife::Building;
     p->completion_object = (u32)(completion + 1);
     if (adopted) { *adopted = true; }
     p->reclaim_priority = (i16)(policy == PROCESS_STRICT ? ReclaimClass::Background
@@ -863,13 +850,12 @@ namespace task {
       completions[objects[completion].value].result.pid = p->pid;
     }
     p->policy = policy;
-    p->input_frontend = p->workspace_frontend = console;
-    p->state = 1; p->life = ProcessLife::Live;
+    p->workspace_frontend = console;
+    p->life = ProcessLife::Live;
     if (p->reclaim_priority >= 0 && mm::page_watermark_low() == mm::PageWatermark::Critical) {
       requestPoolReclaim();
     }
-    p->caps = caps & 7; /* Boot utilities have no write, network or management
-    grant, regardless of launcher. */
+    p->caps = caps & (CAP_HOME | CAP_NETWORK | CAP_MANAGE);
     u32 j = 0;
     while (nodes[n].name[j] && j < 31) {
       p->name[j] = nodes[n].name[j];
@@ -895,7 +881,6 @@ namespace task {
     }
     return (int)p->pid;
   }
-  /* Both old tracked launches and bounded runs use the same startup transaction. */
   int launchConsole(void) {
     return launch_policy("/boot/conhost.snx", 0, "", PROCESS_COMPAT, -1, true);
   }
@@ -981,7 +966,7 @@ namespace task {
       return S_DENIED;
     }
     const Process* shell = shellPid ? findProcess(shellPid) : nullptr;
-    if (shellPid && (!shell || shell->state != 1 || !shell->interactive)) {
+    if (shellPid && (!shell || shell->life != ProcessLife::Live || !shell->interactive)) {
       return S_CLOSED;
     }
     int grant = -1;
@@ -1062,10 +1047,7 @@ namespace task {
   int runStartDirectory(Handle* owner, const RunSpec* spec, u32 directory, u32 rights) {
     return runStartBound(owner, spec, directory, rights, 0);
   }
-  /* 【简化实现：运行记录与捕获耦合】即使三个标准流均绑定管道，仍占 RUN_COUNT
-  * （当前 2）额度并分配三页有限输入/捕获缓冲，限制了多阶段管线。
-  * 替换方向：将进程启动、完成观察与有限捕获分开，仅为使用捕获的角色分配
-  * 缓冲；管线成员先全部启动，再统一等待，启动失败时关闭端点并回收已启动成员。 */
+  // 绑定管道的运行仍占 RUN_COUNT 配额，并分配有限输入和捕获缓冲。
   int runStartBound(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
     const u32* streams, const Process* parent) {
     if (spec->size != sizeof(RunSpec) || spec->version != 1 || spec->flags ||
@@ -1202,16 +1184,16 @@ namespace task {
       return nullptr;
     }
     Process* process = completionProcess(*object);
-    return process && process->state == 1 && process->policy == PROCESS_STRICT
+    return process && process->life == ProcessLife::Live && process->policy == PROCESS_STRICT
       ? process : nullptr;
   }
   Handle* interactiveHandles(u32 pid) {
     Process* p = findProcess(pid);
-    return p && p->state == 1 && p->interactive ? p->handles : nullptr;
+    return p && p->life == ProcessLife::Live && p->interactive ? p->handles : nullptr;
   }
   void terminalForeground(u32 pid, bool foreground) {
     Process* p = findProcess(pid);
-    if (!p || p->state != 1 || !p->interactive) {
+    if (!p || p->life != ProcessLife::Live || !p->interactive) {
       return;
     }
     const i16 priority = (i16)(foreground ? ReclaimClass::Foreground
@@ -1237,7 +1219,7 @@ namespace task {
   int kill(u32 pid, i32 code) {
     Process* p = findProcess(pid);
     if (!p) { return S_NOTFOUND; }
-    if (p->state != 2) { p->retire(PROCESS_KILLED, code); }
+    p->retire(PROCESS_KILLED, code);
     return S_OK; // First terminal event wins, including pending reaping.
   }
   static int homepath(u32 address, char* path, int writing) {
@@ -1299,9 +1281,6 @@ namespace task {
       return S_INVALID;
     }
     UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
-    if (!object) {
-      return S_BADHANDLE;
-    }
     if (run_query) {
       RunResult result;
       int status = run_result(object, &result);
@@ -1502,7 +1481,7 @@ namespace task {
       } else if (t->waitOp == WaitReason::CONSOLE) {
         const auto& request = t->waitConsole;
         const Object* control = handle_get(current->handles, request.control, ObjType::TERM_CONTROL, 1);
-        if (!current->input_frontend) {
+        if (!current->workspace_frontend) {
           result = S_DENIED;
         } else if (!control || (u32)(control - objects) + 1 != t->waitObject ||
                    control->generation != t->waitGeneration) {
@@ -1536,7 +1515,7 @@ namespace task {
       t->reblock();
       return 0;
     }
-    t->finishWait(result, now);
+    t->finishWait(result);
     return 1;
   }
   /* Allow local mechanisms, public queries and explicitly authorized objects.
@@ -1564,12 +1543,24 @@ namespace task {
     default: return 0;
     }
   }
+  static bool retiredCall(u32 call) {
+    switch (call) {
+    case 0x111: case 0x112:
+    case SYS_WINDOW: case SYS_SCENE: case SYS_EVENT: case SYS_LEASE:
+    case SYS_CLIP_GET: case SYS_CLIP_SET: case SYS_WINDOW_POLICY: case SYS_WINDOW_TITLE:
+    case SYS_OPEN_PATH: case SYS_FILE_CLIP: case SYS_DROP_ZONES: case SYS_WINDOW_SIZE:
+      return true;
+    default:
+      return false;
+    }
+  }
   u32 dispatchSyscall(Frame* f) {
     u32 a = f->ebx, b = f->ecx, c = f->edx;
     u32* user_pd = current->space.pd;
     char path[VFS_PATH];
     int n, r;
     Object* o;
+    if (retiredCall(f->eax)) { return S_INVALID; }
     if (current->policy == PROCESS_STRICT && !strict_call(f->eax)) {
       return f->eax >= SYS_EXIT && f->eax < SYS_CALL_END ? S_DENIED : S_INVALID;
     }
@@ -1583,7 +1574,7 @@ namespace task {
     }
     switch (f->eax) {
     case SYS_CONSOLE: {
-        if (!current->input_frontend) {
+        if (!current->workspace_frontend) {
           return S_DENIED;
         }
         if (a == (u32)ConsoleOp::ReadKey) {
@@ -1970,39 +1961,6 @@ namespace task {
           SYSTEM_FEATURES, 0};
         return copy_to_user(user_pd, a, &info, sizeof(info));
       }
-    case SYS_LEASE: {
-        char name[64];
-        UACCESS_TRY(copy_string_from_user(user_pd, name, a, sizeof(name)));
-        if (!name[0]) {
-          return S_INVALID;
-        }
-        int free = -1;
-        for (int i = 0; i < MaxProcesses; i++) {
-          if (!leases[i].pid) {
-            free = i;
-          }
-          else {
-            if (streq(leases[i].name, name)) {
-              if (leases[i].pid != current->pid) {
-                return S_BUSY;
-              }
-              if (b) {
-                leases[i].pid = 0;
-              }
-              return 0;
-            }
-          }
-        }
-        if (b) {
-          return S_NOTFOUND;
-        }
-        if (free < 0) {
-          return S_LIMIT;
-        }
-        leases[free].pid = current->pid;
-        memcpy(leases[free].name, name, strlen(name) + 1);
-        return 0;
-      }
     case SYS_SENDTO:
     case SYS_RECVFROM:
       UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(SockMessage), (f->eax == SYS_RECVFROM) ? UserAccess::WRITE : UserAccess::READ));
@@ -2033,10 +1991,7 @@ namespace task {
         return r;
       }
       n = handle_open(current->handles, r, 3);
-      if (n < 0) {
-        net_close(objects[r].value);
-        objects[r].refs = 0;
-      }
+      if (n < 0) { object_unref(r); }
       return n;
     case SYS_BIND:
     case SYS_CONNECT:
@@ -2065,10 +2020,7 @@ namespace task {
         return r;
       }
       n = handle_open(current->handles, r, 3);
-      if (n < 0) {
-        net_close(objects[r].value);
-        objects[r].refs = 0;
-      }
+      if (n < 0) { object_unref(r); }
       return n;
     case SYS_SEND:
     case SYS_RECV:
@@ -2114,22 +2066,10 @@ namespace task {
         }
         return result;
       }
-    case SYS_OPEN_PATH:
-      return S_INVALID;
-    case SYS_FILE_CLIP:
-      return S_INVALID;
-    case SYS_DROP_ZONES:
-      return S_INVALID;
-    case SYS_WINDOW_SIZE:
-      return S_BADHANDLE;
     case SYS_UI_LANGUAGE:
       return settings_language;
-    case SYS_WINDOW_TITLE:
-      return S_BADHANDLE;
     case SYS_DUP:
       return handle_duplicate(current->handles, a, b);
-    case SYS_WINDOW_POLICY:
-      return S_BADHANDLE;
     case SYS_MOVE:
       r = homepath(a, path, 1);
       if (r) {
@@ -2147,13 +2087,8 @@ namespace task {
         }
         return 0;
       }
-    case SYS_CLIP_GET:
-      return 0;
-    case SYS_CLIP_SET:
-      return 0;
     case SYS_EXIT:
       current->retire(PROCESS_EXITED, (int)a);
-      process_exits++;
       leave(f);
       return 0;
     case SYS_YIELD:
@@ -2169,33 +2104,8 @@ namespace task {
       UACCESS_TRY(uaccess_prepare(user_pd, a, c, UserAccess::READ));
       klog_write_bytes((const void*)a, c);
       return (int)c;
-    case SYS_WINDOW:
-      return S_INVALID;
-    case SYS_SCENE:
-      return S_BADHANDLE;
-    case SYS_EVENT:
-      return S_INVALID; /* Reserved GUI event call. */
     case SYS_CLOSE:
-      r = handle_close(current->handles, a);
-      if (r == S_OK) {
-        for (int i = 0; i < MaxThreads; i++) {
-          Thread* t = &current->thread[i];
-          if (t->waitOp == WaitReason::CONSOLE) {
-            if (t->waitConsole.control == a) {
-              t->finishWait(S_CLOSED, ticks);
-            } else if (t->waitConsole.shell == a || t->waitConsole.child == a) {
-              t->finishWait(S_BADHANDLE, ticks);
-            }
-            continue;
-          }
-          u32 handle = isTerminalWait(t->waitOp)
-          ? t->waitTerminal.handle : t->saved.frame.ebx;
-          if (t->waitOp != WaitReason::NONE && handle == a) {
-            t->finishWait(S_BADHANDLE, ticks);
-          }
-        }
-      }
-      return r;
+      return handle_close(current->handles, a);
     case SYS_READ:
       r = homepath(a, path, 0);
       if (r) {
@@ -2337,9 +2247,7 @@ namespace task {
         return n;
       }
       r = handle_open(current->handles, n, 3);
-      if (r < 0) {
-        objects[n].refs = 0;
-      }
+      if (r < 0) { object_unref(n); }
       return r;
     case SYS_EVENT_SET:
       o = handle_get(current->handles, a, ObjType::EVENT, 2);
@@ -2362,7 +2270,7 @@ namespace task {
       if (o->value) {
         return S_OK;
       }
-      current->thread[currentThread].block((u32)(o - objects) + 1, WaitReason::EVENT, b);
+      current->thread[currentThread].block((u32)(o - objects) + 1, WaitReason::EVENT, b, a);
       leave(f);
       return S_AGAIN;
     case SYS_EVENT_WAIT:
@@ -2375,8 +2283,15 @@ namespace task {
       return S_INVALID;
     }
   }
-  void tests(void) {
-    pr_debug("PROCESS address spaces initialized (64 processes x 4 threads)\n");
+  static u32 processInfoState(ProcessLife life) {
+    switch (life) {
+    case ProcessLife::Empty: return PROCESS_STATE_EMPTY;
+    case ProcessLife::Building: return PROCESS_STATE_BUILDING;
+    case ProcessLife::Live: return PROCESS_STATE_ACTIVE;
+    case ProcessLife::Cleaning: return PROCESS_STATE_CLEANING;
+    }
+    panic("Invalid process lifecycle", (u32)life, 0);
+    __builtin_unreachable();
   }
 
   int list(ProcessInfo* out, u32 cap) {
@@ -2387,7 +2302,7 @@ namespace task {
         ProcessInfo* v = &out[count++];
         memset(v, 0, sizeof(*v));
         v->pid = p->pid;
-        v->state = p->state;
+        v->state = processInfoState(p->life);
         v->exit_code = p->code;
         memcpy(v->name, p->name, 32);
         for (int j = 0; j < MaxThreads; j++) {
@@ -2403,13 +2318,13 @@ namespace task {
 
   int alive(u32 pid) {
     Process* p = findProcess(pid);
-    return p && p->state == 1;
+    return p && p->life == ProcessLife::Live;
   }
 
   void reapAndExpireRuns() { expireTimers(ticks, &maintenanceBudget); }
 
   static bool reclaimEligible(const Process& process) {
-    if (process.state != 1 || accessClosed(process) || !process.space.pd || process.reclaim_priority < 0) { return false; }
+    if (process.life != ProcessLife::Live || accessClosed(process) || !process.space.pd || process.reclaim_priority < 0) { return false; }
     for (const auto& thread : process.thread) {
       if (thread.memory.active()) { return false; }
     }
@@ -2459,7 +2374,7 @@ namespace task {
     if (!p) { transactionNext = 0; return; }
     transactionNext = ((u32)(p - processes) + 1) % MaxProcesses;
     auto& tx = p->space.transaction;
-    if (p->state != 1 || tx.phase == TransactionPhase::None) { transactionIndex(*p, false); return; }
+    if (p->life != ProcessLife::Live || tx.phase == TransactionPhase::None) { transactionIndex(*p, false); return; }
     if (tx.kind != mm::TransactionKind::Purge) {
       const mm::RangeHooks hooks{p,
         [](void* owner, VmaNode& node) { forgetReclaim(*static_cast<Process*>(owner), node); },

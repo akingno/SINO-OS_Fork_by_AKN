@@ -4,7 +4,7 @@
 
 namespace task {
 void Thread::initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initialBytes, u32 token, u32 record) {
-  if (schedLink.linked() || memoryWatch.link.linked() || handleWatch.link.linked() ||
+  if (schedLink.linked() || memoryWatch.link.linked() || waitOp != WaitReason::NONE ||
       timer.slot || waitNotified || joinObject || joinTarget || joiner || stackTop) {
     panic("Reinitialize linked thread", slot, timer.slot);
   }
@@ -15,7 +15,6 @@ void Thread::initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initia
   tid = token;
   joinObject = record;
   state = ThreadState::READY;
-  wake = ticks;
   saved.frame.eip = entry;
   saved.frame.cs = 0x1b;
   saved.frame.eflags = 0x202;

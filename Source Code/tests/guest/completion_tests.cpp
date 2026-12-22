@@ -83,7 +83,8 @@ static void check_process_limit() {
   SystemInfo system;
   ProcessInfo active[2];
   require(QuerySystemInfo(&system) == S_OK && system.max_processes > 1 &&
-          api(SYS_PROCESSES, 0, (u32)active, 2) == 1, "process quota baseline");
+          api(SYS_PROCESSES, 0, (u32)active, 2) == 1 && active[0].state == PROCESS_STATE_ACTIVE,
+          "process quota baseline and active state value");
   require(Write(ProcessQuotaGate, "x", 1) == S_OK, "create process quota gate");
   // Untracked children occupy process slots without consuming completion records.
   u32 activeCount = 1;
@@ -208,13 +209,18 @@ static void blocking_case(const char* mode) {
             "both waiters observe the same cancellation");
   } else if (streq(mode, "local-close")) {
     int observer = api(SYS_DUP, handle, PROCESS_WAIT | PROCESS_CANCEL, 0);
+    ProcessCompletion other{};
     require(observer > 0, "retain alternate observer");
     begin_wait(0, handle, &reply.result);
+    begin_wait(1, observer, &other);
     require(Close(handle) == 0, "close exact waited handle");
     int replacement = handle_fixture::duplicateIntoClosedSlot(observer, PROCESS_WAIT, (u32)handle);
     require(replacement > 0 && replacement != handle, "reuse closed handle slot");
     finish_wait(0, S_BADHANDLE);
     require(reply.result.size == 0xccccccccu && Close(replacement) == 0, "closed wait leaves output untouched");
+    require(!probes[1].done && CancelProcess(observer) == S_OK, "the retained observer remains pending");
+    finish_wait(1, S_OK);
+    require(other.reason == PROCESS_CANCELED, "the retained observer sees the final result");
     handle = observer;
   } else if (streq(mode, "unmap")) {
     const u32 address = AnonMap(4096);

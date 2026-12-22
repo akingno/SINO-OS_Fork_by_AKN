@@ -23,6 +23,8 @@ async function run(api) {
         assert.match(guestLog(), /IDENTIFIERS object\/cookie exhaustion PASS/);
         assert.match(guestLog(), /CPL3 selectors 1B\/23, I\/O denied/);
         assert.equal((await processes()).length, 0);
+        assert((await memory(symbols.process_retirements, 7 * 4)).every(byte => byte === 0),
+            'scheduler startup checks do not count as process retirements');
     });
     let baseline;
     await check('headless Ring 3 ABI, permissions, threads, handles and binary VFS', async item => {
@@ -57,14 +59,17 @@ async function run(api) {
     });
     for (const [app, vector] of [['fault', 14], ['iofault', 13], ['udfault', 6]]) {
         await check(`${app} fault is contained and resources are reclaimed`, async () => {
-            const before = await value('process_faults');
-            const offset = guestLog().length;
-            const pid = await launch(app);
-            await until(async () => await value('process_faults') === before + 1, app + ' fault');
-            await gone(pid);
-            assert(guestLog().slice(offset).includes(' vector=0x' + vector.toString(16).toUpperCase().padStart(8, '0')),
-                'expected fault vector: ' + guestLog().slice(offset));
-            assert.deepEqual(await resources(), baseline);
+            const faults = app === 'udfault' ? [['', vector], ['x87', 7], ['mmx', 6], ['sse', 6]] : [['', vector]];
+            for (const [args, expected] of faults) {
+                const before = await value('process_faults');
+                const offset = guestLog().length;
+                const pid = await launch(app, args);
+                await until(async () => await value('process_faults') === before + 1, `${app} ${args} fault`);
+                await gone(pid);
+                assert(guestLog().slice(offset).includes(' vector=0x' + expected.toString(16).toUpperCase().padStart(8, '0')),
+                    'expected fault vector: ' + guestLog().slice(offset));
+                assert.deepEqual(await resources(), baseline);
+            }
         });
     }
     await check('user preemption permits a second process and Shell progress', async () => {

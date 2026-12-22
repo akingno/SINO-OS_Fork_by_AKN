@@ -55,7 +55,7 @@ enum {
   SYS_YIELD,
   SYS_LOG,
   SYS_TICKS,
-  SYS_WINDOW,
+  SYS_WINDOW, /* Retired GUI calls keep their original numbers. */
   SYS_SCENE,
   SYS_EVENT,
   SYS_CLOSE,
@@ -68,11 +68,11 @@ enum {
   SYS_KILL,
   SYS_PROCESSES,
   SYS_SYNC,
-  /* 0x111 and 0x112 are unimplemented. */
+  /* Retired thread creation/exit at 0x111 and 0x112. */
   SYS_EVENT_CREATE = 0x113,
   SYS_EVENT_SET,
   SYS_EVENT_WAIT,
-  SYS_LEASE,
+  SYS_LEASE, /* Retired. */
   SYS_SOCKET,
   SYS_BIND,
   SYS_LISTEN,
@@ -375,6 +375,12 @@ typedef struct {
   u32 hour, minute, second;
 } TimeOfDay;
 typedef struct { u32 size, version, year, month, day, hour, minute, second; } CalendarTime;
+enum {
+  PROCESS_STATE_EMPTY = 0,
+  PROCESS_STATE_ACTIVE = 1,
+  PROCESS_STATE_CLEANING = 2,
+  PROCESS_STATE_BUILDING = 3
+};
 typedef struct {
   u32 pid, state, threads, pages;
   char name[32];

@@ -22,6 +22,9 @@
 内部实现使用 namespace task / sync；必要 C ABI 由 entry.cpp 转接，不维护第二份状态。
 UserFrame 保持 60 字节，用户 ESP 位于偏移 52，Frame.cs 位于偏移 44，编译时核对汇编依赖。
 每次至多派发一个用户线程，用户时间片为 2 tick；线程容量和等待语义由相应接口契约定义。
+`ProcessLife` 是进程生命周期的唯一状态来源。进程发布前处于 Building，提交 PID 后进入 Live，撤销运行资格时进入 Cleaning，回收完毕后槽位回到 Empty。`ProcessInfo.state` 在查询边界映射成 ABI 常量。
+
+`process_exits` 统计正常退出的进程，包括最后一个活动线程自行退出。`process_faults` 统计因故障结束的进程。`process_retirements` 按 `ProcessCompletion.reason` 统计所有已生效的进程终止，每个进程只记一次，构建失败的回滚不计入。这些符号供宿主观察。
 
 ## 调度与空闲
 
@@ -58,7 +61,7 @@ Process 持有唯一 `mm::AddressSpace`，页目录、VMA、布局、驻留/候�
 
 内存维护由 `mm::MaintenanceBudget` 每轮共享 256 单位，清理、对象析构、活地址空间事务、显式恢复、迁移及 low/global/high 通常各借用最多 64 单位并轮转。单次不可分割 AVL 更新按树高从同一共享额度预留 `8 * height + 16` 单位后立即让出当前工作类型；允许超过 64，整轮仍不得超过 256。`task/reclaim.cpp` 维护同一套候选索引；`memory_maintenance_stats` 为 164 字节私有观察布局。进程资源和对象析构均由同一预算分批推进。事务门禁在绑定/恢复、retryWait、uaccess 及 user_enter 前校验，冻结线程挂在所属进程门禁队列；事务与清理待办进入 hasWork，其他获准地址空间仍得到派发机会。
 
-内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID、AddressSpace 所有者指针/64 位寿命、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审；对象桶和句柄索引中的内嵌观察节点负责关闭通知，不占用第二条调度队列。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
+内存 OOM 的 `MemoryRequest` 保留原用户帧、完整 PID、AddressSpace 所有者指针/64 位寿命、故障页和访问方式；等待队列复用 `schedLink`，与普通就绪/对象等待互斥。取消与进程退出经同一 Thread 清理归还预留，不另建调度器。来自 Ring 3 的首次切出使用 `leave`；调度器中再次失败只登记续跑，不置 `user_switch_out`，避免后续 IRQ 通过已失效的 `user_enter` 栈恢复。对象等待的 `MemoryKind::Wait` 保留原 WaitKey、绝对期限、请求快照和 join 消费者，通过同一个 retryWait 重审。内嵌对象观察节点接收广播，原有句柄依赖继续接受局部关闭。finishWait/cancel 统一清除对象和内存阶段的全部成员，详见 mm-access.md。
 
 ## 内核入口栈
 
@@ -92,10 +95,10 @@ release 可重复调用，但必须在切回主循环栈后释放，禁止在入
 
 ## 就绪、等待、定时与回收队列
 
-Thread 状态区分 UNUSED、READY、RUNNING、SLEEPING、BLOCKED、EXITED。EXITED 是已释放用户栈、尚待 join/detach 的记录，不在就绪队列，也不计入活动线程。schedLink 含前驱、后继和实际队列 owner 指针；一个节点只能属于就绪或某个对象等待 FIFO，运行中不在这两类链上。取消可直接 O(1) 摘除，不搜索前驱。
+Thread 状态区分 UNUSED、READY、RUNNING、SLEEPING、BLOCKED、EXITED。EXITED 是已释放用户栈、尚待 join/detach 的记录，不在就绪队列，也不计入活动线程。schedLink 含前驱、后继和实际队列 owner 指针，最多属于就绪、对象等待、内存恢复或门禁队列之一。取消可直接 O(1) 摘除，不搜索前驱。
 Thread 内嵌 TimerNode，slot 为 heap index + 1，零表示未登记；定时节点独立于 schedLink，因此有期限的对象阻塞/待重试就绪线程可以同时保留定时条目。
 定时堆插入/撤销为 O(log N)，统一处理 Yield 睡眠、等待超时及有限运行期限；保留有符号 tick 比较、零超时无限等待和到期优先语义。相同期限按登记次序处理。当前堆配额为 256 个线程条目加 64 个进程条目。
-Process 单独内嵌回收链和运行期限节点；retire 是唯一进入待回收状态的路径，先撤销线程的就绪/等待/定时资格，再入回收队列。回收在主循环栈执行，关闭句柄/释放内存时不持有 IrqGuard。
+Process 单独内嵌回收链和运行期限节点。活动进程由 `retire` 进入清理，构建失败直接进入同一个清理器。先撤销线程的就绪、等待和定时资格，再入回收队列。回收在主循环栈执行，关闭句柄和释放内存时由各自的操作管理同步边界。
 
 等待队列头尾存于按 Object 索引与 WaitReason 直接定位的元数据表，键包含 Object generation。Object 创建时重置对应代数；销毁前广播并摘空其等待队列，已通知的旧代数记录不影响复用后的新对象。
 等待记录不增加 Object 引用，避免额外保持管道端点存活而破坏 EOF。管道内保存双方对象索引/代数，查找对端无需扫描对象表。
@@ -111,7 +114,7 @@ Process 单独内嵌回收链和运行期限节点；retire 是唯一进入待�
 
 WaitReason::EVENT 复用同一对象代数、通知后重试、到期优先及撤销协议，不另建等待器或轮询循环。
 SYS_EVENT_WAIT_BLOCK=0x151 显式阻塞；旧 SYS_EVENT_WAIT=0x115 继续只查询。Set(true) 保持置位并广播，Set(false) 只清除状态；通知不预先认定成功，Reset 先于重试时保留原期限重新挂起。
-SYS_CLOSE 通过保存现场的 EBX 匹配精确等待句柄，因此通知后关闭也返回 S_BADHANDLE，关闭其他重复句柄不误取消。取消、故障和退出沿用统一撤销路径。
+`handle_close` 按句柄表和完整句柄值撤销等待。登记贯穿阻塞、通知后待重试和内存恢复，已到期的等待优先返回 S_TIMEOUT。关闭等待使用的局部句柄一般返回 S_BADHANDLE。`ConsoleWait` 的控制句柄关闭返回 S_CLOSED，Shell 或子进程的完成句柄关闭返回 S_BADHANDLE。join 等待依赖 TID，不登记句柄。关闭同一对象的其他副本不撤销该等待，取消、故障和退出通过同一等待清理路径摘除登记。
 SDK 使用 sino::event::{create,set,query,wait,available}，FEATURE_EVENT_WAIT 独立标识该能力；严格策略只授权当前进程持有的本地事件句柄。
 
 ### 线程创建、退出记录与 join

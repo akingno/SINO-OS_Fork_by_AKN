@@ -301,7 +301,6 @@ static inline int UiLanguage(void) {
 static inline int Close(int h) {
   return api(SYS_CLOSE, (u32)h, 0, 0);
 }
-static inline int OpenPath(const char *p) { return api(SYS_OPEN_PATH,(u32)p,0,0); }
 void copy(char *, const char *);
 void Log(const char *);
 __attribute__((cdecl,noreturn)) void sino_thread_start(int (*entry)(void*), void* argument);

@@ -4,6 +4,10 @@ global _start
 extern _kmain, ___bss_start, ___bss_end
 _start:
     cli
+    ; CR0.EM prevents Ring 3 from using floating-point state the kernel does not save.
+    mov eax, cr0
+    or eax, 1 << 2
+    mov cr0, eax
     mov ax, 0x10
     mov ds, ax
     mov es, ax
