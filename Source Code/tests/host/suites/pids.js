@@ -54,7 +54,7 @@ async function run(api) {
                         await command('kill ' + pid); await gone(pid); old = pid;
                     });
                     assert.equal(delta.processes, 1);
-                    assert.equal(delta.objects + delta.handles, 0);
+                    assert.equal(delta.objects + delta.handles, 2);
                     assert.equal(delta.userThreads, 1, "initial thread uses the common TID core");
                     assert.equal(delta.kernelThreads, 0, "persistent command worker is reused");
                 }
@@ -98,11 +98,11 @@ async function run(api) {
                 }
                 const delta = await measured(item.name, () => probe(item.name));
                 const expected = {
-                    history:{processes:3, objects:2, handles:2, userThreads:3},
-                    'shell-file':{processes:1, objects:2, handles:2, userThreads:1},
-                    pipe:{processes:1, objects:2, handles:2, userThreads:1},
+                    history:{processes:3, objects:3, handles:5, userThreads:3},
+                    'shell-file':{processes:1, objects:3, handles:3, userThreads:1},
+                    pipe:{processes:1, objects:3, handles:3, userThreads:1},
                     event:{processes:1, objects:26, handles:26, userThreads:1, handleLimits:1},
-                    thread:{processes:1, objects:0, handles:0, userThreads:3}
+                    thread:{processes:1, objects:1, handles:1, userThreads:3}
                 }[item.name];
                 for (const [field, count] of Object.entries(expected)) {
                     assert.equal(delta[field], count, item.name + ': measured ' + field);

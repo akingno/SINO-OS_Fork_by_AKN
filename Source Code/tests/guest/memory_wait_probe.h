@@ -1,3 +1,4 @@
+#include "process_create.h"
 #ifndef SINO_MEMORY_WAIT_PROBE_H
 #define SINO_MEMORY_WAIT_PROBE_H
 // Included explicitly by reclaim_probe.cpp; shares its checked allocation helpers.
@@ -19,7 +20,7 @@ int run(void* raw) {
   else if (c.kind == 2) { c.status = sino::thread::join(c.handle, (ThreadResult*)c.output, c.timeout); }
   else if (c.kind == 3) { c.status = TerminalCall(TERM_READ, c.handle, c.output, 1, TERM_READ_BLOCK, c.timeout); }
   else if (c.kind == 4) { c.status = DirectoryRead(c.handle, (DirPage*)c.output); }
-  else if (c.kind == 5) { c.status = StartRun((const RunSpec*)c.output); }
+  else if (c.kind == 5) { u32 pid; c.status = CreateProcess((const ProcessCreateSpec*)c.output, &pid); }
   else if (c.kind == 6) { c.status = api(SYS_RECVFROM, c.handle, (u32)c.output, 0); }
   else { c.status = StreamReadBlocking(c.handle, c.output, 1, c.timeout); }
   c.elapsed = StreamTicks() - c.begin;
@@ -106,7 +107,7 @@ int completion() {
   int child = startGroupChild("wait-child");
   void* p = buffer(false);
   start(0, child, p, 1);
-  require(CancelProcess(child) == S_OK, "complete child during memory wait");
+  require(TestCancel(child) == S_OK, "complete child during memory wait");
   finished(0, S_OK);
   const auto* result = (ProcessCompletion*)p;
   require(result->reason == PROCESS_CANCELED && result->pid &&
@@ -160,9 +161,9 @@ int terminalParent() {
     require(control > 0 && child > 0 && TerminalForeground(control, child) > 0, "terminal memory wait attach");
     require(TerminalFeed(control, TERM_TEXT, "t\n", 2, 0) == S_OK &&
             TerminalFeed(control, TERM_EOF, nullptr, 0, 0) == S_OK, "terminal input plus EOF broadcast");
-    RunResult out;
-    require(RunWaitFor(child, &out, 200) == S_OK && out.completion.reason == PROCESS_EXITED &&
-            !out.completion.code, "terminal memory wait child result");
+    ProcessCompletion out;
+    require(ProcessWaitFor(child, &out, 200) == S_OK && out.reason == PROCESS_EXITED &&
+            !out.code, "terminal memory wait child result");
     require(Close(child) == S_OK && Close(control) == S_OK, "terminal memory wait release");
   }
   return 0;
@@ -179,8 +180,10 @@ int buffers(const char* mode) {
     *(DirPage*)first = {0, 0, (u32)second, 1, 0, 0};
     start(0, handle, first, 4);
   } else if (streq(mode, "wait-buffers-run")) {
-    static RunSpec spec;
-    spec = {sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1, 1, (u32)"", (u32)first, 1, (u32)second, 0, 0};
+    static ProcessCreateSpec spec;
+    spec = {}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
+    spec.image_directory = StartBootDirectory(); spec.path = (u32)"reclaim.snx";
+    spec.argc = 1; spec.argv_bytes = 1; spec.offsets = (u32)first; spec.argv = (u32)second;
     start(0, 0, &spec, 5);
   } else {
     const SockAddress self = {NET_LOOPBACK, 4600, 2};

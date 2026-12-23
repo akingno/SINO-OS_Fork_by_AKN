@@ -1,3 +1,4 @@
+#include "process_create.h"
 #include "sdk.h"
 #include "thread_probe.h"
 
@@ -207,7 +208,7 @@ void competition() {
   require(thread::join(target, &out, 1) == S_BUSY && thread::detach(target) == S_BUSY,
           "single pending consumer");
   char args[48]; copy(args, "/thread-foreign "); number((u32)target, args + strlen(args));
-  int child = SpawnTracked("/boot/probe.snx", args);
+  int child = TestSpawn("/boot/probe.snx", args);
   ProcessCompletion result;
   require(child > 0 && WaitProcess(child, &result, 100) == S_OK &&
           result.reason == PROCESS_EXITED && result.code == 0 && Close(child) == S_OK,
@@ -217,17 +218,27 @@ void competition() {
   require(thread::query(target, &out) == S_BADHANDLE && Close(config.gate) == S_OK,
           "consumer wins exactly once");
 }
-ProcessInfo processSnapshot[64];
+struct { u32 pid, threads; } processSnapshot[64];
 int snapshot() {
-  const int n = api(SYS_PROCESSES, 0, (u32)processSnapshot, 64);
-  require(n > 0, "global quota process snapshot"); return n;
+  int count = 0;
+  // The probe owns its one main thread; all remaining entries are explicitly created children.
+  processSnapshot[count++] = {0, 1};
+  for (const auto& child : test_children) {
+    ProcessInfoV2 info{sizeof(ProcessInfoV2), 2};
+    if (child.handle && ProcessDetails(child.pid, &info) == S_OK) {
+      bool duplicate = false;
+      for (int i = 0; i < count; ++i) { duplicate |= processSnapshot[i].pid == info.pid; }
+      if (!duplicate) { processSnapshot[count++] = {info.pid, info.threads}; }
+    }
+  }
+  return count;
 }
 void globalQuota() {
   int handles[17]{}; u32 children[17]{}; u32 count = 0;
   for (; count < 17; ++count) {
     u32 before[64]; const int oldCount = snapshot();
     for (int i = 0; i < oldCount; ++i) { before[i] = processSnapshot[i].pid; }
-    const int handle = SpawnTracked("/boot/probe.snx", "/thread-global-child");
+    const int handle = TestSpawn("/boot/probe.snx", "/thread-global-child");
     if (handle == S_LIMIT) { break; }
     require(handle > 0, "global quota child admission"); handles[count] = handle;
     int n = snapshot();
@@ -254,7 +265,7 @@ void globalQuota() {
   const int spare = thread::create(worker, &configs[0]);
   if (spare > 0) { require(thread::create(worker, &configs[0]) == S_LIMIT, "last global slot exhausted"); }
   else { require(spare == S_LIMIT, "global thread admission refused"); }
-  for (u32 i = 0; i < count; ++i) { require(CancelProcess(handles[i]) == S_OK, "cancel full thread process"); }
+  for (u32 i = 0; i < count; ++i) { require(TestCancel(handles[i]) == S_OK, "cancel full thread process"); }
   for (u32 i = 0; i < count; ++i) {
     ProcessCompletion result;
     require(WaitProcess(handles[i], &result, 2000) == S_OK && result.reason == PROCESS_CANCELED && Close(handles[i]) == S_OK,
@@ -354,7 +365,7 @@ void parked(bool fault) {
   require(false, "park path returned");
 }
 void lastThread() {
-  int child = SpawnTracked("/boot/probe.snx", "/thread-last-child");
+  int child = TestSpawn("/boot/probe.snx", "/thread-last-child");
   ProcessCompletion out;
   require(child > 0 && WaitProcess(child, &out, 100) == S_OK &&
           out.reason == PROCESS_EXITED && out.code == 37 && Close(child) == S_OK,

@@ -134,7 +134,10 @@ async function main(arg) {
         await check(cases[1],async()=>{await type('echo helo');await key('left');await type('l');await key('ret');
             await until(async()=>/\nhello\n/.test(await screen()),'cursor edit');await key('up');await key('ret');
             await until(async()=>((await screen()).match(/\nhello\n/g)||[]).length===2,'history');});
-        await check(cases[2],async()=>{await command('echo saved > console.txt','');
+        await check(cases[2],async()=>{await command('ps','PPID');
+            await command('status','elapsed_us=');
+            assert((await screen()).includes('system_us='), 'status uses completion accounting');
+            await command('echo saved > console.txt','');
             await command('cat console.txt','\nsaved\n');await command('sync','');
             await command("echo -e '" + 'row\\n'.repeat(24) + "last' > page.txt",'');
             await type('view page.txt\n');

@@ -7,7 +7,7 @@ async function run(api) {
     const baseline=await resources();
     let session=new RunSession(channel);
     await check('v2 handshake advertises bounded limits',async()=>{
-        const limits=await session.hello();assert.deepEqual(limits,[40,1,8,16,1024,4096,4096,4096,65536,60000]);
+        const limits=await session.hello();assert.deepEqual(limits,[40,1,8,16,3072,4096,4096,4096,65536,60000]);
     });
     await check('v2 preserves argv boundaries, empty values and UTF-8',async()=>{
         const args=['args','','a b','你好','one\ntwo'];
@@ -25,7 +25,7 @@ async function run(api) {
         assert(r.stderr.equals(Buffer.from([101,0,114,10])));assert.equal(r.inputBytes,4096);
     });
     await check('v2 maximum packed arguments fit exactly',async()=>{
-        const args=['args',...Array(14).fill(''),'x'.repeat(1004)];
+        const args=['args',...Array(14).fill(''),'x'.repeat(3052)];
         const r=await session.run('/boot/clitest.snx',args,Buffer.alloc(4096));assert.equal(r.code,0);assert.equal(r.stdout.readUInt32LE(),16);
     });
     await check('v2 actual negative exit and fault output are distinct',async()=>{
@@ -49,7 +49,10 @@ async function run(api) {
         await assert.rejects(session.start('/boot/clitest.snx',['exit']),e=>e.guestStatus===-8);
         assert.equal(await session.poll(first),null);assert.equal(await command('echo responsive'),'responsive\n');
         await session.cancel(first);let r;await until(async()=>!!(r=await session.poll(first)),'cancel result');assert.equal(r.reason,3);
-        assert.equal(await session.poll(second),null);await session.release(first);await session.release(second);
+        await assert.rejects(session.start('/boot/clitest.snx',['exit']), e=>e.guestStatus===-8, 'completed capture retains its slot until close');
+        assert.equal(await session.poll(second),null);await session.release(first);
+        const replacement = await session.start('/boot/clitest.snx',['exit']); await session.release(replacement);
+        await session.release(second);
         for(const t of extra)await session.release(t);
         await until(async()=>JSON.stringify(await resources())===JSON.stringify(baseline),'release reclaims runs');
     });
@@ -57,7 +60,7 @@ async function run(api) {
         for(let i=0;i<5;i++){
             const b=RunSession.encodeStart('/boot/clitest.snx',['echo'],Buffer.alloc(0),500);
             if(i===0)b.writeUInt32LE(17,4);
-            if(i===1)b.writeUInt32LE(1025,8);
+            if(i===1)b.writeUInt32LE(3073,8);
             if(i===2)b.writeUInt32LE(4097,12);
             if(i===3)b.writeUInt32LE(1,144);
             if(i===4)b[b.length-1]=120;
@@ -75,7 +78,7 @@ async function run(api) {
     });
     await check('v2 framing recovers after a corrupt prefix',async()=>{
         const reply=await session.rpc(6,Buffer.alloc(0),{prefix:'garbage',fragment:true});assert.equal(reply.status,0);
-        for(const [payload,declaredSize] of [[words(6),4],[Buffer.alloc(0),5341]]){
+        for(const [payload,declaredSize] of [[words(6),4],[Buffer.alloc(0),7389]]){
             const r=await channel.request(++session.id,payload,5000,{magic:'SCS2',declaredSize});
             assert.equal(r.status,-1);assert.equal(r.output.length,0);
         }

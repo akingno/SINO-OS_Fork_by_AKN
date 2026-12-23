@@ -39,6 +39,8 @@
 
 ## 独立系统专项（QEMU）
 
+9.16新增稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一258项。
+
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |

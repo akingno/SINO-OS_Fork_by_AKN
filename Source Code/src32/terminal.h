@@ -12,6 +12,8 @@ int terminal_call(Handle*, u32, u32, const TerminalRequest*, u32* user_pd);
 }
 #endif
 namespace terminal {
+int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, CliInfo&, void*& session, u32& parent, u32& id, u32& manager);
+void created(void*, Handle*, const ProcessCreateSpec&, u32 pid, int status);
 struct ControlIdentity { u32 index, generation; };
 ControlIdentity controlIdentity(void* session);
 void completionPublished(ControlIdentity control, u32 pid);

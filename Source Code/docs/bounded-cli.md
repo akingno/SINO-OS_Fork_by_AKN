@@ -1,138 +1,22 @@
-# Bounded CLI execution
+# Bounded host CLI execution
 
-This is a finite-input, finite-capture runtime for SNX v2 Ring 3 programs.
-The finite backend preserves legacy run/Spawn and ABI-1 startup strings.
-Separate contracts cover [directory grants](file-objects.md),
-[pipe-backed streams](stream-pipes.md) and [interactive launches](interactive-runs.md).
+Finite input/capture is a ShellBridge-only internal option of the common process
+creation core. Ring3 RUN_START/RESULT/READ/LIMITS and their SDK wrappers are retired;
+FEATURE_BOUNDED_RUN is no longer advertised. Ring3 clients use [CreateProcess](process-management.md)
+with explicit pipe streams and wait-only completion records.
 
-## Public ABI
+The internal host RunSpec is48bytes,version1, with absolute path, packed argv,
+optional finite input and timeout. Maximum argv is3072bytes/16arguments; input,
+stdout and stderr each4096bytes. Eight capture slots are retained until their
+observer closes, including completed captures. Generic creation does not use
+this quota. Capture overflow preserves the fitting prefix and terminates with
+OUTPUT_LIMIT; deadline uses TIMEOUT. Neither is pipe backpressure.
 
-`FEATURE_BOUNDED_RUN=16` advertises bounded CLI execution.
-All structures use little-endian u32 fields, four-byte alignment, except the
-signed completion code. User pointers below are 32-bit virtual addresses.
-
-| ID | SDK wrapper | Registers after EAX |
-| --- | --- | --- |
-| 0x134 | StartRun | EBX=RunSpec*, ECX=48, EDX=0 |
-| 0x135 | QueryCliInfo | EBX=output, ECX=capacity >=1120, EDX=0 |
-| 0x136 | StreamRead | EBX=handle, ECX=output, EDX=capacity |
-| 0x137 | StreamWrite | EBX=handle, ECX=input, EDX=bytes |
-| 0x138 | GetRunResult | EBX=handle, ECX=output, EDX=capacity >=48 |
-| 0x139 | ReadRunOutput | EBX=handle, ECX=RunRead*, EDX=16 |
-| 0x13a | QueryRunLimits | EBX=output, ECX=capacity >=40, EDX=0 |
-
-Control/query success is 0; stream/capture success is the actual byte count.
-Errors retain existing negative values. Invalid flags, sizes, versions, pointers
-or bounds return S_INVALID. Wrong-type/stale/foreign/insufficient-rights handles
-return S_BADHANDLE. Capacity/record/object/process exhaustion returns S_LIMIT,
-page allocation failure S_NOMEM. Failed queries do not modify output; larger
-output capacities leave the tail untouched. These are fixed v1 layouts.
-
-### Launch and arguments
-
-RunSpec is twelve words (48 bytes): size=48, version=1, flags=0, path, argc,
-argv_bytes, argv, offsets, input_bytes, input, timeout_ticks, reserved=0.
-
-path is an absolute NUL-terminated guest path of at most 127 UTF-8 bytes. argv is
-a packed byte block, not an array of pointers; offsets points to argc u32 values.
-Each offset must equal the previous string's terminating NUL position plus one;
-the first is zero and the final NUL must end argv_bytes exactly. This permits
-empty arguments and embedded spaces/newlines, but no embedded NUL within one
-argument. UTF-8 is a convention; the kernel transports bytes without recoding.
-Zero arguments requires zero argv_bytes. The caller supplies the exact argument
-list; no executable name is prepended automatically. No second Shell parse occurs.
-
-Input is copied before the child runs and may contain any bytes, including NUL.
-All nonempty user ranges are validated and copied; no user input pointer is kept
-across scheduling. timeout_ticks is zero to disable the per-process deadline, or
-1..60000 at the current 100 Hz rate. Deadlines use bounded modular tick differences.
-
-Only compatibility launchers may StartRun. Success returns a WAIT|CANCEL process
-handle for a caps=0 strict child. Strict callers cannot use StartRun, old Spawn,
-or SpawnTracked to acquire a compatibility child. The child receives three newly
-created stream handles, not the launcher's handle table, files or network grants.
-The trusted development bridge uses the same launch transaction and limits.
-
-### Discovery and standard streams
-
-RunLimits is ten words (40 bytes): size=40, version=1, runs=8, argc=16,
-argv_bytes=1024, input_bytes=4096, out_bytes=4096, err_bytes=4096,
-io_bytes=65536, timeout_ticks=60000. These are maxima, not allocation promises.
-
-CliInfo is 1120 bytes: size=1120, version=1, argc, in, out, err, argv_bytes,
-reserved=0; then offsets[16] and bytes[1024]. Unused bytes/offsets are zero.
-QueryCliInfo copies this process's immutable launch context into caller-owned
-storage. It returns S_NOTFOUND, without output changes, for old/unbound launches.
-Arguments()/Executable() keep their original meaning and addresses; managed
-launches use an empty legacy argument string. No kernel pointers are exposed.
-
-in/out/err are opaque local handles, not the numbers 0/1/2. stdin has READ=1;
-stdout/stderr have WRITE=2. Existing Close/Dup rules apply. Duplicates share the
-input cursor or output capture. Finite stream operations check the current run
-binding. [Pipe-backed streams](stream-pipes.md) check owned endpoint type and rights.
-Closing a stream then using its stale handle is an error, not EOF.
-
-StreamRead returns up to the requested bytes, and 0 after finite input is
-consumed. Repeated EOF stays EOF. StreamWrite appends bytes independently to the
-two captures; no cross-stream ordering or text formatting is promised. Zero-byte
-operations validate the handle/direction then return 0 without accessing data.
-Nonempty operations validate the full user range and accept at most 65536 bytes
-per call, with actual progress bounded by the finite buffers.
-
-Exactly 4096 output bytes is allowed. A subsequent nonempty write beyond the
-remaining capacity captures the fitting prefix, marks PROCESS_OUTPUT_LIMIT=5,
-and terminates the process before it resumes. This is terminal capture overflow,
-not pipe backpressure; data is never silently reported as complete success.
-
-CliArguments(info, argv, capacity) queries context and builds pointers into info;
-argv needs argc+1 slots and ends with null. The caller must keep info alive.
-CliWriteAll wraps finite StreamWrite and propagates errors instead of spinning.
-Normal applications can retain main(void), for example:
-
-```c
-#include "sdk.h"
-int main(void) {
-  static CliInfo info;
-  char *argv[17];
-  if (CliArguments(&info, argv, 17) < 0) return 1;
-  u8 bytes[256];
-  for (;;) {
-    int n = StreamRead(info.in, bytes, sizeof(bytes));
-    if (n < 0) return 1;
-    if (!n) return 0;
-    if (CliWriteAll(info.out, bytes, (u32)n) != n) return 1;
-  }
-}
-```
-
-### Results, ownership and cleanup
-
-RunResult is 48 bytes: unchanged ProcessCompletion (32 bytes), followed by
-input_bytes (consumed), out_bytes, err_bytes, incomplete. Normal nonzero exits
-still have complete output. Fault/cancel/kill/overflow/timeout set incomplete=1;
-successful bytes before termination remain available. Reason 6 is PROCESS_TIMEOUT.
-The first terminal event still wins; a late cancel cannot erase exit/fault status.
-
-GetRunResult requires WAIT rights and returns S_AGAIN, without output changes,
-until execution resources have been reclaimed. It is repeatable. The kernel also
-allows the raw SYS_RUN_RESULT call to opt into [blocking](os-interface.md#completion-objects)
-with the fixed 48-byte RunResult. ReadRunOutput
-also requires WAIT rights and completion; it never drains a running program.
-RunRead is four words: role (1 stdout, 2 stderr), offset, buffer, capacity.
-It returns min(capacity, captured_length-offset) bytes, 0 at EOF, and S_INVALID
-past EOF. Captures are immutable and can be read repeatedly at explicit offsets.
-
-Each retained run owns one metadata page and three buffer pages (16 KiB), plus
-ordinary process resources. The global eight-run budget includes completed runs
-whose observation handles remain open. Completion records share the
-64-record pool and existing 256-object/24-local-handle limits. Child stream objects pin their
-backing completion; cleanup releases streams, execution pages, then execution
-ownership, while observers retain results/captures until closed.
-
-Public StartRun uses completion-object close semantics: closing an observer, or observer
-exit/fault, does not cancel a running child. The supervised host layer below
-explicitly cancels its own tasks on release/session expiry. It never grants global
-PID management.
+CliInfo is3168bytes,version2, with opaque role handles,16offsets and3072bytes.
+RunResult is88bytes:72-byte version2 ProcessCompletion followed by input_bytes,
+out_bytes,err_bytes,incomplete. Capture results and data remain repeatable after
+cleanup. The first terminal event wins; fault/cancel/overflow/timeout mark incomplete.
+Host result/read/cancel paths are internal, not Ring3 system calls.
 
 ## Host entry
 
@@ -179,8 +63,8 @@ words). Reply payload echoes that nonce, followed by the operation data:
 | 7 READ | token, role, offset, capacity<=4096 | raw captured bytes; status=byte count |
 
 START's fixed body prefix is 208 bytes, path includes a NUL and zero padding,
-unused offsets are zero. Body lengths are exact; maximum v2 payload is 5340 bytes
-(5352 including envelope). A malformed header too short to contain a nonce may
+unused offsets are zero. Body lengths are exact; maximum v2 payload is 7388 bytes
+(7400 including envelope). A malformed header too short to contain a nonce may
 return S_INVALID with no payload. An incomplete frame idle for 200 guest ticks
 is discarded; the host must not reinterpret a late reply as another request.
 
@@ -218,7 +102,7 @@ worker's buffers before it finishes.
 
 ## Validation boundary
 
-Native launchers pass an explicit directory grant through the 64-byte RunSpecV2.
+Native launchers pass an explicit directory grant through the 72-byte ProcessCreateSpec.
 See [file-objects.md](file-objects.md).
 The core regression covers directory-grant contracts. Host run.ps1 does not supply grants.
 

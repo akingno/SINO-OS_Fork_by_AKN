@@ -1,3 +1,4 @@
+#include "process_create.h"
 #include "sdk.h"
 #include "pid_probe.h"
 namespace pidprobe {
@@ -9,21 +10,21 @@ void require(bool ok, const char* why) {
 }
 int worker(void*) { return 29; }
 void history() {
-  int old = SpawnTracked("/boot/probe.snx", "/pid-child-exit");
+  int old = TestSpawn("/boot/probe.snx", "/pid-child-exit");
   ProcessCompletion before;
   require(old > 0 && WaitProcess(old, &before, 100) == S_OK && before.code == 73,
           "historical child result");
-  int next = SpawnTracked("/boot/probe.snx", "/pid-child-spin");
-  require(next > 0 && CancelProcess(old) == S_OK, "cancel completed record is harmless");
+  int next = TestSpawn("/boot/probe.snx", "/pid-child-spin");
+  require(next > 0 && TestCancel(old) == S_OK, "cancel completed record is harmless");
   ProcessCompletion after;
   require(GetProcessResult(next, &after) == S_AGAIN, "old completion cannot cancel new life");
-  require(CancelProcess(next) == S_OK && WaitProcess(next, &after, 100) == S_OK &&
+  require(TestCancel(next) == S_OK && WaitProcess(next, &after, 100) == S_OK &&
           after.reason == PROCESS_CANCELED && after.pid != before.pid &&
           (after.pid & PidSlotMask) == (before.pid & PidSlotMask), "same slot, distinct life");
   ProcessCompletion again;
   require(GetProcessResult(old, &again) == S_OK && again.pid == before.pid &&
           again.code == 73 && again.reason == PROCESS_EXITED, "history stays bound");
-  require(Close(old) == S_OK && CancelProcess(old) == S_BADHANDLE && Close(next) == S_OK,
+  require(Close(old) == S_OK && TestCancel(old) == S_BADHANDLE && Close(next) == S_OK,
           "stale completion handle denied");
 }
 void shellFile() {
@@ -49,7 +50,7 @@ void events() {
           sino::event::wait(duplicate) == S_OK && Close(handle) == S_OK &&
           Close(duplicate) == S_OK, "Event dup/set/wait/close");
   // 失败的第 25 次 Event 创建先创建 Object，再因句柄表满回滚，代数照样消耗。
-  int held[24];
+  int held[23];
   for (int& h : held) { h = sino::event::create(); require(h > 0, "fill handles"); }
   require(sino::event::create() == S_LIMIT, "object allocation followed by handle rollback");
   for (int h : held) { require(Close(h) == S_OK, "close full table"); }

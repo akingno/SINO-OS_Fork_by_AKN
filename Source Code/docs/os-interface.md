@@ -18,10 +18,7 @@ Ring 3 programs use integer or software-emulated arithmetic. x87 instructions
 fault with vector 7 (#NM), and MMX and SSE register instructions fault with
 vector 6 (#UD). The fault terminates the process through the normal fault path.
 
-`ProcessInfo.state` uses `PROCESS_STATE_EMPTY` (0), `PROCESS_STATE_ACTIVE` (1),
-`PROCESS_STATE_CLEANING` (2) and `PROCESS_STATE_BUILDING` (3). The list includes
-published PIDs, so callers normally see only ACTIVE and CLEANING. The record
-layout and the existing numeric values are preserved.
+进程创建、管理、ProcessInfoV2 状态和CPU记账见[进程契约](process-management.md)。旧创建/取消/枚举及有限运行编号全部退役。
 
 ## Versioned read-only queries
 
@@ -40,7 +37,7 @@ All fields below are little-endian u32, in listed order, aligned to four bytes.
 
 SystemInfo (48 bytes): size, version, features, ticks_hz, max_processes,
 max_threads, max_handles, max_objects, max_file, image_bytes, stack_bytes, reserved.
-Current values after the first three fields: 100, 64, 4, 24, 256, 65536, 16777216,
+Current values after the first three fields: 100, 64, 64, 24, 256, 65536, 16777216,
 16384, 0. Limits describe current hard maxima, not available capacity or a promise
 that allocation will succeed. ticks_hz is the current PIT frequency.
 
@@ -51,18 +48,18 @@ Arguments()/Executable() still use the original immutable startup strings.
 CliInfo provides structured arguments through a separate query.
 
 Feature bits: SYSTEM_INFO=1, STRICT_POLICY=2, START_INFO=4, COMPLETION=8,
-BOUNDED_RUN=16, FILE_OBJECTS=32, PIPES=64, TERMINALS=128, CALENDAR=256,
+BOUNDED_RUN=16 (retired), FILE_OBJECTS=32, PIPES=64, TERMINALS=128, CALENDAR=256,
 WORKSPACE=512, LINE_EDIT=1024, ANON_MEMORY=2048, ANON_LAZY=4096, SNX_V2=8192,
 THREAD_WAIT=16384.
 `FEATURE_EVENT_WAIT=32768` advertises explicit blocking manual-reset event waits.
 `FEATURE_THREAD_JOIN=65536` advertises argument-bearing threads and join/detach.
 `FEATURE_RECLAIM=131072` advertises per-process reclaim priority queries and updates.
-`FEATURE_PROCESS_GROUP=262144` advertises reclaim groups and the self-query.
+`FEATURE_PROCESS_GROUP=262144` advertises reclaim group mechanics; the former self-query is retired.
 `FEATURE_PURGEABLE=524288` advertises discardable anonymous regions and pins.
 `FEATURE_MPROTECT=1048576` advertises anonymous mapping protection.
 `FEATURE_MPROTECT_RANGE=2097152` extends protection to page-aligned subranges.
 `FEATURE_ANON_UNMAP_RANGE=4194304` advertises partial anonymous unmap.
-The current feature mask is 8388607. Clients detect features by testing individual bits.
+FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. The current feature mask is 16777199. Clients detect features by testing individual bits.
 These indicate implemented mechanisms, not grants to use every mechanism.
 Unknown feature bits must not be interpreted as authority. Unknown syscalls
 return S_INVALID. Add future syscall IDs before `SYS_CALL_END`, currently `0x15d`.
@@ -94,13 +91,11 @@ unchanged.
 
 ## Process groups
 
-`SYS_PROCESS_GROUP=0x157` returns the caller's positive group ID. EBX, ECX and
-EDX must be zero. Both strict and compatibility processes can use the query
-through `ProcessGroup()` in the SDK. Nonzero arguments return `S_INVALID`.
+`SYS_PROCESS_GROUP=0x157` is retired and returns S_INVALID under both policies. Group identity is kernel-owned and checked through trusted host observation.
 
 Independent launches use their full PID as the group ID. This includes ordinary
-and tracked spawn, host-managed runs, and each new interactive session root.
-Runs launched with `SYS_RUN_START` inherit the caller's group and start at the
+kernel launches, host-managed runs, and each new interactive session root.
+Ordinary children created with `SYS_PROCESS_CREATE` inherit the caller's group and start at the
 caller's reclaim score plus 100, clamped to 0–400. Interactive commands inherit
 the requesting shell's group and keep the terminal's foreground scoring rules.
 
@@ -421,15 +416,13 @@ The strict syscall allowlist is defined by `strict_call` in
 operations, Event, anonymous memory, and explicitly authorized objects.
 Directory, file, staging, pipe, completion and stream operations require the
 corresponding handle rights. `SYS_TERMINAL` also checks session authority,
-including denial of CREATE for strict callers. RunSpecV2 allows a compatibility
-launcher to pass an attenuated directory grant to a strict child. RunSpecV3
-allows the launcher to bind explicit pipe endpoints to the child's stdio.
+including denial of CREATE for strict callers. ProcessCreateSpec explicitly delegates directory grants and pipe endpoints.
 Pointer, object-type and resource checks apply to both policies.
 
 Strict policy rejects live calls outside the allowlist with `S_DENIED` before
 any operation-specific side effect or user-buffer access. This covers ambient
 file access, Sync, networking, process enumeration and management, and launches
-via RunStart, Spawn and SpawnTracked. The same checks apply to launches through
+via CreateProcess. The same checks apply to launches through
 aliases or writable copies.
 
 The strict policy confines processes launched with `PROCESS_STRICT`.
@@ -437,65 +430,17 @@ Directory access depends on explicitly granted handles.
 
 ## Completion objects
 
-IDs: SYS_SPAWN_TRACKED=0x131, SYS_PROCESS_RESULT=0x132,
-SYS_PROCESS_CANCEL=0x133. Query structures use the fixed v1 sizes below.
-The global completion pool is PROCESS_COMPLETIONS=64; it shares the existing
-256-object and 24-local-handle budgets. S_LIMIT reports full records, objects,
-handles or execution slots; S_NOMEM reports page allocation failure.
+`SYS_PROCESS_RESULT=0x132` remains the wait/query operation. ProcessCompletion is
+version2,72bytes; GetProcessResult copies exactly that prefix and leaves larger
+capacity tails untouched. EDX=1 selects blocking with ESI timeout0..60000 ticks.
+Timeout leaves output and child unchanged; closing the exact waited local handle
+returns S_BADHANDLE only to that observer. Results remain repeatable.
 
-`SpawnTracked(path, arguments)` is a narrow compatibility-launcher API, not
-SpawnEx. EBX is an absolute path, ECX a NUL-terminated string of at most 255 bytes
-(or null for empty), EDX must be zero. Success returns an owned OBJ_PROCESS
-handle with WAIT=1 and CANCEL=2. It always launches a strict caps=0 child, with
-no inherited handles, streams or file grants. Strict callers receive S_DENIED.
-The legacy Spawn and Shell run results are unchanged. A manifest or argv cannot
-select compatibility policy for the child.
+Completion objects carry only WAIT. ManageProcess uses a full PID and checks
+parent/session manager authority. Cancellation has code0; normal exit retains
+the program's signed code and faults retain their vector. CPU fields, quotas,
+publication and adoption semantics are defined in [process management](process-management.md).
 
-Inputs are copied before side effects; completion/object/observer slots are
-reserved before image allocation. A failed launch rolls back both ownership
-references and all partially allocated execution resources. No child is
-published before all fallible setup has succeeded. The execution reference is
-attached before making the process runnable; fault/exit needs no new allocation.
-
-`GetProcessResult(handle, ProcessCompletion*)`: EBX=handle, ECX=output,
-EDX=capacity (at least 32). WAIT rights and correct object type are required,
-otherwise S_BADHANDLE. An invalid output or short capacity returns S_INVALID.
-While running or awaiting cleanup, S_AGAIN leaves output unchanged. Success
-copies exactly 32 bytes and leaves any tail untouched. Results are repeatable,
-not consumed by one reader; duplicated WAIT handles observe the same result.
-
-The kernel supports opt-in blocking for SYS_PROCESS_RESULT and SYS_RUN_RESULT. Keep the
-handle in EBX and the output address in ECX, set EDX to `RESULT_BLOCK_FLAG` (1),
-and put the timeout in ESI. This selector implies the fixed v1 output size
-(32 bytes for SYS_PROCESS_RESULT or 48 bytes for SYS_RUN_RESULT). All valid
-capacities continue to select the nonblocking mode.
-
-The timeout accepts 0..60000 guest ticks, with zero selecting an indefinite
-wait. If the result is pending, the calling thread sleeps until publication or
-its deadline. On wake the kernel revalidates the handle and output range before
-copying. Wait expiry returns S_TIMEOUT and leaves the output and child intact.
-Closing the exact local handle from a sibling thread returns S_BADHANDLE to the
-waiter. A duplicate handle remains a separate observer.
-
-ProcessCompletion contains eight 32-bit fields, in order: size=32, version=1,
-pid, reason, signed code, vector, reserved[0]=0, reserved[1]=0. Reasons:
-
-| Reason | Value | code | vector |
-| --- | --- | --- | --- |
-| PROCESS_EXITED | 1 | signed program return/Exit value | 0 |
-| PROCESS_FAULTED | 2 | 0 | CPU exception vector |
-| PROCESS_CANCELED | 3 | 0 | 0 |
-| PROCESS_KILLED | 4 | 0 | 0 |
-
-Thus Exit(-14) and page fault 14 are different. The last live thread's
-THREAD_EXIT_CODE records a normal exit with the supplied code. Old ProcessInfo
-retains its legacy code representation.
-
-`CancelProcess(handle)` requires CANCEL rights; EBX=handle, ECX=EDX=0.
-Reserved flags return S_INVALID. Cancellation marks only the bound running
-child for termination; cleanup happens in process_step. Repeated cancellation
-and cancellation after completion return 0. The first terminal event wins:
-neither late cancellation nor old Kill overwrites a prior exit/fault/kill.
 PIDs are opaque positive integers, `(generation << 7) | (slot + 1)`:
 64 slots, a persistent nonwrapping 24-bit generation per slot, and zero reserved.
 A failed launch reservation does not consume a PID. A slot becomes reusable only

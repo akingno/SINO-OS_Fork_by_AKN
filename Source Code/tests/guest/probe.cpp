@@ -8,6 +8,7 @@
 #include "disk_probe.h"
 #include "task_liveness_probe.h"
 #include "stack_memory_probe.h"
+#include "process_management_probe.h"
 #endif
 static volatile int worker_done;
 static int event_handle;
@@ -93,7 +94,7 @@ static void contracts_files(int verify_only) {
 static void contracts_headless(void) {
   check(streq(Executable(), "/boot/probe.snx"), "immutable executable path");
   check(api(0xffffffffu, 0, 0, 0) == S_INVALID, "unknown syscall rejected");
-  check(api(SYS_KILL, 0xdeadbeefu, 0, 0) == S_DENIED,
+  check(api(SYS_KILL, 0xdeadbeefu, 0, 0) == S_INVALID,
         "foreign process management denied");
   check(Read("/boot/readme.txt", (void *)USER_ARGUMENTS, 4) == S_INVALID,
         "readonly launch page output denied");
@@ -114,13 +115,13 @@ static void contracts_headless(void) {
         "duplicate retains event after original close");
   check(Close(read_only) == 0 && Close(read_only) == S_BADHANDLE,
         "duplicate stale close denied");
-  int handles[24];
-  for (int i = 0; i < 24; i++) {
+  int handles[23];
+  for (int i = 0; i < 23; i++) {
     handles[i] = api(SYS_EVENT_CREATE, 0, 0, 0);
     check(handles[i] > 0, "fill local handle table");
   }
   check(api(SYS_EVENT_CREATE, 0, 0, 0) == S_LIMIT, "local handle limit");
-  for (int i = 0; i < 24; i++)
+  for (int i = 0; i < 23; i++)
     check(Close(handles[i]) == 0, "handle limit cleanup");
   Log("CONTRACT CHECK handles-rights-limit PASS\n");
   contracts_files(0);
@@ -149,8 +150,9 @@ int main(void) {
   else { __asm__ volatile("ud2"); }
 #else
   const char *arg = Arguments();
-  CliInfo sleepCli; char* sleepArgv[2];
-  if (!*arg && CliArguments(&sleepCli, sleepArgv, 2) == 1) { arg = sleepArgv[0]; }
+  static CliInfo sleepCli; char* sleepArgv[17];
+  if (!*arg && CliArguments(&sleepCli, sleepArgv, 17) > 0) { arg = sleepArgv[0]; }
+  if (arg[0] == '/' && arg[1] == 'p' && arg[2] == '1' && arg[3] == '6' && arg[4] == '-') { return processprobe::run(arg); }
   if (arg[0]=='/' && arg[1]=='s' && arg[2]=='t' && arg[3]=='a' && arg[4]=='c' && arg[5]=='k' && arg[6]=='-') { return stackmemory::run(arg); }
   if (streq(arg,"/audit-gate") || streq(arg,"/audit-fair") || streq(arg,"/audit-bulk")) { return liveness::run(arg); }
   if (streq(arg, "/disk-read") || streq(arg, "/disk-speed") || streq(arg, "/disk-a") || streq(arg, "/disk-b") || streq(arg, "/disk-output") || streq(arg, "/disk-verify")) return diskprobe::run(arg);

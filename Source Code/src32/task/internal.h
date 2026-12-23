@@ -125,7 +125,7 @@ enum class ReclaimClass : i16 {
   Background = 400
 };
 enum class ProcessLife : u8 { Empty, Building, Live, Terminating, Cleaning };
-enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Objects, Publish, Final };
+enum class CleanupPhase : u8 { None, Group, Transaction, Threads, Handles, Interactive, Vmas, Allocations, Paging, Objects, Family, Publish, Final };
 using TransactionPhase = mm::TransactionPhase;
 struct CleanupCursor {
   CleanupPhase phase;
@@ -166,10 +166,11 @@ struct Process {
   bool workspace_frontend;
   u32 completion_object;
   u32 reason, fault_vector;
-  CliInfo* interactive;
   u32 directory;
   u32 boot_directory;
-  u32 desktop_owner;
+  u32 parentPid, sessionManager, sessionId, startedTick;
+  CalendarTime started;
+  u64 retiredCycles, childCycles, userSamples, kernelSamples;
   i16 reclaim_priority;
   bool reclaimPeer;
 #ifdef SINO_SHELL_BRIDGE
@@ -264,14 +265,13 @@ int launch(const char * a0, u32 a1);
 int launchArgs(const char * a0, u32 a1, const char * a2);
 int launchStrict(const char * a0, const char * a1);
 int workspaceFrontend(u32 a0);
-int desktopRun(u32 a0, u32 a1, const DesktopRun* a2);
 void completionRelease(int a0);
 void streamRelease(int a0);
 void pipeWake(const Object* a0);
 int runStart(Handle * a0, const RunSpec * a1);
 int runStartDirectory(Handle * a0, const RunSpec * a1, u32 a2, u32 a3);
 int runStartBound(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
-                  const u32* streams, const Process* parent = nullptr);
+                  const u32* streams);
 int runResult(Handle * a0, u32 a1, RunResult * a2);
 int runRead(Handle * a0, u32 a1, u32 a2, u32 a3, void * a4, u32 a5);
 int cancelOwned(Handle * a0, u32 a1);
@@ -280,9 +280,9 @@ Handle* interactiveHandles(u32 a0);
 int terminalCancel(u32 a0);
 int interactiveResult(Handle* a0, u32 a1, ProcessCompletion* a2);
 void runLimits(RunLimits * a0);
-int list(ProcessInfo * a0, u32 a1);
+int list(ProcessSnapshot * a0, u32 a1);
 int alive(u32 a0);
-int kill(u32 a0, i32 a1);
+int kill(u32 a0);
 int interrupt(Frame * a0);
 void tick(Frame* frame);
 UserPageStatus resolveUserPage(Process& process, u32 page, bool write, bool populate = true);

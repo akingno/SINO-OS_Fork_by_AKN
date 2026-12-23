@@ -24,12 +24,15 @@ async function shell(api) {
             const echoLog = log().split('SHELL PASS', 1)[0];
             const updates = [...echoLog.matchAll(/PROCESS foreground (gsh|gcmd)\.snx pid=(0x[0-9A-F]{8}) reclaim=(0x[0-9A-F]{8})\n/g)];
             assert.deepEqual(updates.map(([, name, , score]) => [name, Number(score)]),
-                [['gsh', 0], ['gsh', 200], ['gcmd', 0], ['gsh', 0]]);
+                [['gsh', 200], ['gsh', 0]]);
             assert.equal(new Set(updates.filter(([, name]) => name === 'gsh').map(([, , pid]) => pid)).size, 1);
             const shellPid = updates[0][2];
-            const commandPid = updates[2][2];
+            const command = echoLog.match(/PROCESS start gcmd\.snx pid=(0x[0-9A-F]{8}) reclaim=0x00000000\n/);
+            assert(command, 'command published with foreground priority');
+            assert.match(echoLog, /PROCESS start gsh\.snx pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
+            const commandPid = command[1];
             assert.deepEqual([...echoLog.matchAll(/PROCESS group pid=(0x[0-9A-F]{8}) id=(0x[0-9A-F]{8})\n/g)]
-                .map(([, pid, group]) => [pid, group]), [[commandPid, shellPid]],
+                .filter(([, pid]) => pid === commandPid).map(([, pid, group]) => [pid, group]), [[commandPid, shellPid]],
                 'each session root starts a group and the command inherits the shell group');
             await quietShell(context, log, {
                 waiting: 'SHELL SLEEP WAIT', resumed: 'SHELL SLEEP WAKE', reportKey: 'sleepWait'

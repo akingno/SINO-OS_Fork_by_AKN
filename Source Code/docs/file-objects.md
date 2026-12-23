@@ -31,13 +31,10 @@ metadata queries on any owned file/directory/staging handle, including handles
 without content-read rights. Closed, stale, wrong-type or insufficient-rights
 handles return S_BADHANDLE. Dup can only reduce rights and shares the object.
 
-RunSpecV2 is 64 bytes: the original 48-byte RunSpec (size=64, version=2), followed
-by directory, directory_rights, reserved[2]=0. StartRunWithDirectory uses the same
-SYS_RUN_START with ECX=64. A zero directory requires zero rights; otherwise the
-source handle must have DELEGATE plus every requested bit. The child receives
-only the requested bits, including DELEGATE only when explicitly requested.
-No other file/directory handles or ambient caps are inherited. The child remains
-strict and cannot spawn; this is not general process delegation.
+ProcessCreateSpec explicitly names a directory handle and attenuated rights.
+The source must hold DELEGATE and every requested bit. No implicit handles or
+ambient capabilities are inherited. FS_EXECUTE=256 permits running files below
+the grant, separately from READ; workspace grants omit it and cannot add it.
 
 StartDirectory returns the child's handed-in directory handle, without making
 a duplicate. No grant returns S_NOTFOUND. Closing it makes later queries return
@@ -48,7 +45,7 @@ completion record does not retain a finished child's directory grant.
 The startup directory is an immutable per-process reference for explicit OpenAt
 operations, not POSIX cwd/chdir. There is no environment block or implicit path
 resolution. Compatibility native launchers pass a guest directory handle with
-RunSpecV2. Host run.ps1/v2 uses the separate bounded CLI protocol.
+ProcessCreateSpec. Host run.ps1/v2 uses the separate bounded CLI protocol.
 
 ## Opening and range I/O
 

@@ -1,3 +1,4 @@
+#include "process_create.h"
 #ifndef SINO_CLEANUP_PROBE_H
 #define SINO_CLEANUP_PROBE_H
 namespace cleanupprobe {
@@ -57,15 +58,12 @@ int child(const char* mode, int directory = 0) {
 }
 int start(const char* mode, int directory = 0) {
   const u32 offset = 0;
-  RunSpecV2 spec{};
-  spec.run = RunSpec{sizeof(spec), 2, 0, (u32)"/boot/reclaim.snx", 1, strlen(mode) + 1,
-    (u32)mode, (u32)&offset, 0, 0, 0, 0};
-  spec.directory = directory; spec.directory_rights = directory ? FS_RIGHTS : 0;
-  return StartRunWithDirectory(&spec);
+  return TestCreate("/boot/reclaim.snx", 1, strlen(mode) + 1, mode, &offset,
+    directory, directory ? FS_WORKSPACE_RIGHTS : 0);
 }
 int parent(const char* mode) {
   const bool dense = streq(mode, "cleanup-dense-parent");
-  const int directory = dense ? GrantDirectory("/home/user", FS_RIGHTS) : 0;
+  const int directory = dense ? GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS) : 0;
   require(!dense || directory > 0, "cleanup parent authority");
   const int terminal = dense ? 0 : TerminalCreate(80, 25);
   const int childHandle = start(dense ? "cleanup-dense" : streq(mode, "cleanup-timeout-parent") ? "cleanup-timeout" : "cleanup-gate", directory);
@@ -77,9 +75,9 @@ int parent(const char* mode) {
     require(TerminalFeed(terminal, TERM_TEXT, "Q", 1, 0) == S_OK, "feed another address space during commit");
     Log("CLEANUP FEED\n");
   }
-  RunResult result;
-  require(WaitRun(childHandle, &result, 5000) == S_OK && result.completion.reason == PROCESS_EXITED &&
-          result.completion.code == 0 && Close(childHandle) == S_OK, "completion waits for cleanup");
+  ProcessCompletion result;
+  require(WaitProcess(childHandle, &result, 5000) == S_OK && result.reason == PROCESS_EXITED &&
+          result.code == 0 && Close(childHandle) == S_OK, "completion waits for cleanup");
   if (dense) {
     PipePair pairs[8];
     for (auto& pair : pairs) { require(PipeCreate(16, &pair) == S_OK, "completion returns every pipe quota"); }

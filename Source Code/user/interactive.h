@@ -5,14 +5,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-static inline int InteractiveStart(int t, InteractiveSpec *s, int dir,
-                                   int role) {
-  return TerminalCall(IX_START, t, s, sizeof(*s), dir, role);
-}
 static inline int InteractiveSubmit(int t, InteractiveSpec *s) {
   return TerminalCall(IX_SUBMIT, t, s, sizeof(*s), 0, 0);
 }
-static inline int InteractiveRequest(int t, InteractiveSpec *s) {
+static inline int InteractiveRequest(int t, InteractiveRequestInfo *s) {
   return TerminalCall(IX_REQUEST, t, s, sizeof(*s), 0, 0);
 }
 static inline int InteractiveResultRead(int t, u32 id, InteractiveResult *s) {

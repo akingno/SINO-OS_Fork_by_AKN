@@ -128,8 +128,9 @@ static void superuser() {
   const u64 value = s.add(sub, "file", NodeKind::Regular, "safe");
   PathRef location; absolute("/work", location); DirectoryAuthority object;
   EXPECT(grant_workspace_root(location, 0, FS_RIGHTS, object), Status::Denied);
-  OK(grant_workspace_root(location, CAP_HOME, FS_RIGHTS, object)); release(location);
-  AuthorityContext context; OK(authority_context(object, FS_RIGHTS, context));
+  EXPECT(grant_workspace_root(location, CAP_HOME, FS_RIGHTS, object), Status::Denied);
+  OK(grant_workspace_root(location, CAP_HOME, FS_WORKSPACE_RIGHTS, object)); release(location);
+  AuthorityContext context; OK(authority_context(object, FS_WORKSPACE_RIGHTS, context));
   const u32 calls = s.calls, allocated = allocation_calls;
   fail_allocation = true;
   for (Operation op : {Operation::Lookup, Operation::Stat, Operation::Iterate, Operation::ReadAt,
@@ -137,6 +138,8 @@ static void superuser() {
        Operation::Stage, Operation::Publish, Operation::Commit}) { OK(authorize(context, op)); }
   fail_allocation = false; assert(s.calls == calls && allocation_calls == allocated);
   PathRef file; OK(authority_resolve(context, view("sub/file"), FS_READ | FS_WRITE, file));
+  PathRef executable;
+  EXPECT(authority_resolve(context, view("sub/file"), FS_EXECUTE, executable), Status::BadHandle);
   const auto before = metadata(file.node); char bytes[4]{};
   assert(before.uid == 777 && before.gid == 888 && before.mode == 0);
   OK(file_authority(FS_READ | FS_WRITE, Operation::ReadAt));
@@ -173,7 +176,7 @@ static void delegation() {
   EXPECT(delegate_authority(delegated, FS_READ, reduced), Status::BadHandle);
   EXPECT(attenuate_authority(delegated, FS_WRITE, reduced), Status::BadHandle);
   EXPECT(delegation_rights(FS_RIGHTS, 0), Status::Invalid);
-  EXPECT(delegation_rights(FS_RIGHTS, 0x100), Status::Invalid);
+  EXPECT(delegation_rights(FS_RIGHTS, 0x200), Status::Invalid);
   EXPECT(delegation_rights(FS_READ | FS_LOOKUP, FS_READ), Status::BadHandle);
   OK(delegate_authority(source, FS_READ | FS_LOOKUP | FS_DELEGATE, reduced));
   OK(delegate_authority(reduced, FS_READ, delegated)); assert(source.shares_directory(delegated));

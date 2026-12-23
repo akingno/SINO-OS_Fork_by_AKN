@@ -4,7 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define RUN_BRIDGE_PAYLOAD 5340u
+#define RUN_BRIDGE_PAYLOAD 7388u
 #define RUN_BRIDGE_LEASE 200u /* 2 guest seconds. */
 void run_bridge_init(void);
 void run_bridge_tick(void);

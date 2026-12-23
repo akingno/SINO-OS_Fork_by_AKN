@@ -608,8 +608,8 @@ async function reclaimContracts(source) {
                 const parent = await launch(mode, 'RECLAIM GROUP PARENT ', false);
                 await until(() => {
                     const log = guestLog().slice(offset);
-                    return log.includes(`RECLAIM GROUP PARENT ${parent}\n`) &&
-                        log.includes(`RECLAIM GROUP MEMBER ${parent}\n`);
+                    return log.includes(`RECLAIM GROUP PARENT 0\n`) &&
+                        log.includes(`RECLAIM GROUP MEMBER 0\n`);
                 });
                 const log = guestLog().slice(offset);
                 const launches = [...log.matchAll(/PROCESS start reclaim\.snx pid=(0x[\da-f]+) reclaim=(0x[\da-f]+)/gi)];
@@ -617,15 +617,21 @@ async function reclaimContracts(source) {
                 const [, childPid, score] = launches[2];
                 assert.equal(Number(score), expectedScore);
                 assert.match(log, new RegExp(`PROCESS group pid=${childPid} id=0x[\\da-f]+`, 'i'));
+                const groups = [...log.matchAll(/PROCESS group pid=(0x[\da-f]+) id=(0x[\da-f]+)/gi)].map(([,p,g])=>[Number(p),Number(g)]);
+                assert.deepEqual(groups, launches.map(([,p])=>[Number(p),parent]), 'root and both child group identities');
                 return {parent, child:Number(childPid)};
             }
 
             try {
                 const session = new RunSession(channel);
                 await session.hello();
+                const standaloneOffset = guestLog().length;
                 const standalone = await session.run('/boot/reclaim.snx', ['group-id']);
                 assert.equal(standalone.reason, 1);
-                assert.equal(standalone.code, standalone.pid, 'host-managed run starts its own group');
+                assert.equal(standalone.code, 0);
+                const standaloneGroup = guestLog().slice(standaloneOffset).match(/PROCESS group pid=(0x[\da-f]+) id=(0x[\da-f]+)/i);
+                assert(standaloneGroup);
+                assert.deepEqual(standaloneGroup.slice(1).map(Number), [standalone.pid,standalone.pid], 'host-managed run starts its own group');
 
                 const unrelated = await launch('hold-small', 'RECLAIM HOLD READY', false);
                 const unrelatedFree = await currentFree();

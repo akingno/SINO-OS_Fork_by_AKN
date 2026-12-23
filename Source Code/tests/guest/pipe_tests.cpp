@@ -1,3 +1,4 @@
+#include "process_create.h"
 /* Fixed wire requests build on Stage D too, so missing Stage E must fail. */
 #include "sdk.h"
 #include "handle_fixture.h"
@@ -10,8 +11,6 @@
 #define PEER_CLOSED (-12)
 #define WAIT_TIMEOUT (-13)
 typedef struct { u32 read, write; } Pair;
-typedef struct { RunSpec base; u32 directory, rights, dir_reserved[2], in, out, err, reserved; } Spec3;
-static_assert(sizeof(Spec3) == 80, "RunSpec v3 wire size");
 static u32 checks;
 static u8 data[512], output[512];
 static CliInfo cli;
@@ -33,30 +32,44 @@ static int waiting(int read, u32 h, void* p, u32 bytes) {
   return transfer(read, h, p, bytes);
 #endif
 }
+static struct { int child, reader; } reports[4];
 static int start(const char* mode, u32 in, u32 out, u32 err, u32 timeout, const char* path) {
-  u32 offset = 0;
-  Spec3 spec = {{80, 3, 0, (u32)path, 1, strlen(mode) + 1, (u32)mode, (u32)&offset,
-                 0, 0, timeout, 0}, 0, 0, {0, 0}, in, out, err, 0};
-  return api(SYS_RUN_START, (u32)&spec, sizeof(spec), 0);
+  (void)timeout;
+  PipePair report{};
+  bool counted = !out && (streq(mode, "consume") || streq(mode, "drain"));
+  if (counted) { int result = PipeCreate(64, &report); if (result) { return result; } out = report.write; }
+  const u32 offset = 0;
+  int child = TestCreate(path, 1, strlen(mode) + 1, mode, &offset, 0, 0, in, out, err);
+  if (counted) {
+    Close(report.write);
+    if (child < 0) { Close(report.read); }
+    else { for (auto& entry : reports) { if (!entry.child) { entry = {child, (int)report.read}; break; } } }
+  }
+  return child;
 }
-static RunResult wait_result(int h, u32 reason) {
+static ProcessCompletion wait_result(int h, u32 reason) {
   require(h > 0, "explicit standard-stream launch");
-  RunResult result; int status;
+  ProcessCompletion result; int status;
 #ifdef FEATURE_PIPES
-  status = RunWaitFor(h, &result, 2000);
+  status = ProcessWaitFor(h, &result, 2000);
 #else
   u32 begin = (u32)api(SYS_TICKS, 0, 0, 0);
-  while ((status = GetRunResult(h, &result)) == S_AGAIN &&
+  while ((status = GetProcessResult(h, &result)) == S_AGAIN &&
          (u32)api(SYS_TICKS, 0, 0, 0) - begin < 2000) Yield(1);
 #endif
-  require(status == 0 && result.completion.reason == reason && !result.completion.code,
+  require(status == 0 && result.reason == reason && !result.code,
           "owned completion reaches expected terminal reason");
   return result;
 }
-static u32 captured_count(int h) {
-  u32 count = 0; RunRead request = {1, 0, (u32)&count, sizeof(count)};
-  require(ReadRunOutput(h, &request) == 4, "separate final capture");
-  return count;
+static u32 captured_count(int child) {
+  u32 count = 0;
+  for (auto& entry : reports) {
+    if (entry.child == child) {
+      require(StreamRead(entry.reader, &count, sizeof(count)) == sizeof(count), "explicit report pipe");
+      Close(entry.reader); entry = {}; return count;
+    }
+  }
+  require(false, "missing report pipe"); return 0;
 }
 #ifdef STREAM_BLOCK_FLAG
 static int blocking_transfer(int reading, u32 handle, void* buffer, u32 bytes, u32 timeout) {
@@ -182,10 +195,13 @@ static int blocking_release_case(void) {
   require(make(1, &pair) == 0 && transfer(0, pair.write, (void*)"P", 1) == 1, "fill child pipe");
   int child = start("block-child", 0, pair.write, 0, 20, "/boot/pipetest.snx");
   require(child > 0 && Close((int)pair.write) == 0, "child owns last writer");
-  wait_result(child, PROCESS_TIMEOUT);
+  ProcessCompletion pending{};
+  require(ProcessWaitFor(child, &pending, 20) == S_TIMEOUT && TestCancel(child) == S_OK,
+          "parent wait deadline followed by authorized cancellation");
+  wait_result(child, PROCESS_CANCELED);
   require(transfer(1, pair.read, output, 1) == 1 && output[0] == 'P' &&
           transfer(1, pair.read, output, 1) == 0 && Close((int)pair.read) == 0 && Close(child) == 0,
-          "timeout of an all-blocked process releases its writer");
+          "cancel after wait timeout releases the blocked writer");
   Log("PIPE BLOCK RELEASE PASS\n");
   return 0;
 }
@@ -195,12 +211,12 @@ static int child(void) {
   const char* mode = cli.bytes + cli.offsets[0];
   StartInfo info;
   require(QueryStartInfo(&info) == 0 && info.policy == PROCESS_STRICT && !info.caps &&
-          Spawn("/boot/pipetest.snx") == S_DENIED, "pipe binding does not downgrade policy");
+          api(SYS_SPAWN,0,0,0) == S_INVALID, "pipe binding does not downgrade policy");
 #ifdef STREAM_BLOCK_FLAG
   if (streq(mode, "block-child")) {
     Log("PIPE BLOCK CHILD ENTER\n");
     blocking_transfer(0, cli.out, (void*)"X", 1, 0);
-    require(0, "blocked child must time out at process level");
+    require(0, "blocked child must be canceled by its parent");
   }
   if (mode[0] == 'b' && mode[1] == ':') return blocking_case(mode + 2);
 #endif
@@ -224,7 +240,7 @@ static int child(void) {
       require(ready(handle) == S_BADHANDLE && transfer(1, handle, output, 1) == S_BADHANDLE,
               "parent handle number is not a child grant");
     }
-    require(transfer(1, cli.in, output, 0) == 0 && ready(cli.in) == (1 | 4), "finite EOF readiness");
+    require(!cli.in && transfer(1, cli.in, output, 0) == S_BADHANDLE && ready(cli.in) == S_BADHANDLE, "unbound input is not an implicit finite stream");
     Pair local;
     require(make(2, &local) == 0 && Close((int)local.read) == 0 && Close((int)local.write) == 0,
             "strict process can create local pipe objects");
@@ -251,7 +267,7 @@ static int child(void) {
       count += (u32)n;
     }
     require(streq(mode, "drain") ? count == 31 : count == total, "EOF only after every producer byte");
-    require(StreamWrite((int)cli.out, &count, 4) == 4, "consumer finite capture remains available");
+    require(StreamWrite((int)cli.out, &count, 4) == 4, "consumer report travels through explicit pipe");
   }
   return 0;
 }
@@ -308,18 +324,16 @@ int main(void) {
   pair.read = pair.write = 0xccccccccu;
   require(make(1, &pair) == S_LIMIT && pair.read == 0xccccccccu, "quota failure is transactional");
   for (u32 i = 0; i < 8; i++) require(Close((int)quota[i].read) == 0 && Close((int)quota[i].write) == 0, "quota release");
-  for (u32 i = 0; i < 23; i++) { held[i] = api(SYS_EVENT_CREATE, 0, 0, 0); require(held[i] > 0, "fill local handles"); }
+  for (u32 i = 0; i < 22; i++) { held[i] = api(SYS_EVENT_CREATE, 0, 0, 0); require(held[i] > 0, "fill local handles"); }
   require(make(1, &pair) == S_LIMIT && pair.read == 0xccccccccu, "second endpoint allocation rolls back first");
-  for (u32 i = 0; i < 23; i++) require(Close(held[i]) == 0, "release handle pressure");
+  for (u32 i = 0; i < 22; i++) require(Close(held[i]) == 0, "release handle pressure");
   require(make(257, &pair) == 0, "pipeline capacity");
-  u32 offset = 0; const char* mode = "consume";
-  Spec3 invalid = {{80, 3, 0, (u32)"/boot/pipetest.snx", 1, strlen(mode) + 1, (u32)mode,
-                    (u32)&offset, 0, 0, 100, 0}, 0, 0, {0, 0}, pair.read, 0, 0, 1};
-  require(api(SYS_RUN_START, (u32)&invalid, 80, 0) == S_INVALID, "v3 reserved word rejected");
-  invalid.reserved = 0; invalid.base.version = 2;
-  require(api(SYS_RUN_START, (u32)&invalid, 80, 0) == S_INVALID, "v3 version selector required");
-  invalid.base.version = 3; invalid.base.input_bytes = 1; invalid.base.input = (u32)data;
-  require(api(SYS_RUN_START, (u32)&invalid, 80, 0) == S_INVALID, "pipe stdin cannot silently replace finite input");
+  ProcessCreateSpec invalid{}; invalid.size = sizeof(invalid); invalid.version = 2;
+  invalid.policy = PROCESS_STRICT; invalid.path = (u32)"pipetest.snx"; invalid.image_directory = StartBootDirectory();
+  u32 ignored = 0;
+  require(CreateProcess(&invalid, &ignored) == S_INVALID, "create version selector required");
+  invalid.version = 1; invalid.policy = PROCESS_COMPAT;
+  require(CreateProcess(&invalid, &ignored) == S_INVALID, "child cannot select compatibility policy");
   require(start("produce", pair.write, 0, 0, 2000, "/boot/pipetest.snx") == S_BADHANDLE &&
           start("produce", 0, pair.read, 0, 2000, "/boot/pipetest.snx") == S_BADHANDLE &&
           start("consume", pair.read, pair.read, 0, 2000, "/boot/pipetest.snx") == S_BADHANDLE &&
@@ -329,8 +343,8 @@ int main(void) {
   int consumer = start("consume", pair.read, 0, 0, 2000, "/boot/pipetest.snx");
   require(producer > 0 && consumer > 0 && Close((int)pair.read) == 0 && Close((int)pair.write) == 0,
           "start both processes before waiting and close parent copies");
-  RunResult r = wait_result(producer, PROCESS_EXITED);
-  require(!r.out_bytes && !r.incomplete && Close(producer) == 0, "pipe output bypasses finite capture");
+  ProcessCompletion r = wait_result(producer, PROCESS_EXITED);
+  require(Close(producer) == 0, "pipe output bypasses finite capture");
   wait_result(consumer, PROCESS_EXITED);
   require(captured_count(consumer) == 12289 && Close(consumer) == 0, "larger-than-capture binary stream");
   require(make(17, &pair) == 0, "early reader pipeline");
@@ -350,34 +364,30 @@ int main(void) {
   require(output[0] == 'X' && output[1] == 'Y' && waiting(1, pair.read, output, 1) == 0 &&
           Close((int)pair.read) == 0, "all role references determine EOF");
   r = wait_result(producer, PROCESS_EXITED);
-  require(!r.out_bytes && !r.err_bytes && Close(producer) == 0, "pipe roles do not create captures");
+  require(Close(producer) == 0, "pipe roles do not create captures");
   require(make(257, &pair) == 0, "fault pipeline");
   producer = start("fault-writer", 0, pair.write, 0, 2000, "/boot/pipetest.snx");
   consumer = start("drain", pair.read, 0, 0, 2000, "/boot/pipetest.snx");
   require(Close((int)pair.read) == 0 && Close((int)pair.write) == 0, "fault parent copies closed");
   r = wait_result(producer, PROCESS_FAULTED);
-  require(r.completion.vector == 6 && Close(producer) == 0, "fault remains typed");
+  require(r.vector == 6 && Close(producer) == 0, "fault remains typed");
   wait_result(consumer, PROCESS_EXITED);
   require(captured_count(consumer) == 31 && Close(consumer) == 0, "fault closes writer after preserving bytes");
-  for (int timed = 0; timed < 2; timed++) {
+  {
     require(make(1, &pair) == 0 && transfer(0, pair.write, (void*)"p", 1) == 1, "blocked writer setup");
-    producer = start("blocked-writer", 0, pair.write, 0, timed ? 5 : 0, "/boot/pipetest.snx");
+    producer = start("blocked-writer", 0, pair.write, 0, 0, "/boot/pipetest.snx");
     require(producer > 0 && Close((int)pair.write) == 0, "blocked child owns last writer");
-#ifdef FEATURE_PIPES
-    RunResult pending; ProcessCompletion pending_process;
-    memset(&pending, 0xcc, sizeof(pending)); memset(&pending_process, 0xcc, sizeof(pending_process));
-    if (!timed) require(RunWaitFor(producer, &pending, 0) == WAIT_TIMEOUT && pending.completion.size == 0xccccccccu &&
-            ProcessWaitFor(producer, &pending_process, 0) == WAIT_TIMEOUT && pending_process.size == 0xccccccccu,
-            "wait timeout preserves incomplete result buffers");
-#endif
-    if (!timed) { Yield(2); require(CancelProcess(producer) == 0, "owned cancellation"); }
-    wait_result(producer, timed ? PROCESS_TIMEOUT : PROCESS_CANCELED);
+    ProcessCompletion pending; memset(&pending, 0xcc, sizeof(pending));
+    require(ProcessWaitFor(producer, &pending, 3) == WAIT_TIMEOUT && pending.size == 0xccccccccu,
+            "wait timeout preserves incomplete result buffer");
+    require(TestCancel(producer) == 0, "parent cancellation");
+    wait_result(producer, PROCESS_CANCELED);
     require(transfer(1, pair.read, output, 2) == 1 && output[0] == 'p' &&
             transfer(1, pair.read, output, 1) == 0 && Close((int)pair.read) == 0 && Close(producer) == 0,
-            "cancel or timeout releases blocked endpoint");
+            "cancellation releases blocked endpoint");
   }
   producer = start("foreign", 0, 0, 0, 100, "/boot/pipetest.snx");
-  wait_result(producer, PROCESS_EXITED); require(Close(producer) == 0, "unbound v3 finite streams compatible");
+  wait_result(producer, PROCESS_EXITED); require(Close(producer) == 0, "unbound ordinary streams remain absent");
   require(make(1, &pair) == 0, "foreign handle setup");
   char foreign[32]; foreign[0] = 'f'; foreign[1] = ':'; number(pair.read, foreign + 2);
   producer = start(foreign, 0, 0, 0, 100, "/boot/pipetest.snx");

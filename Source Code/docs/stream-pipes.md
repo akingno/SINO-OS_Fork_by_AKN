@@ -65,18 +65,10 @@ without sleeping in the existing non-preemptible single-CPU kernel.
 
 ## Explicit startup binding
 
-RunSpecV3 is 80 bytes: the 64-byte RunSpecV2 context with base size=80/version=3,
-then in, out, err, reserved=0. See the [directory grant contract](file-objects.md).
-StartRunWithStreams uses SYS_RUN_START with ECX=80, EDX=0. Versions 1 (48) and
-2 (64) remain accepted without modification; the base flags/reserved and both
-directory reserved words must remain zero.
-
-Each nonzero in/out/err names an owned **pipe** endpoint, read for stdin and write
-for stdout/stderr. Zero selects the corresponding finite-input/capture
-backend. Binding a pipe stdin with nonempty finite input is invalid, so input is
-not silently discarded. Captures, sockets, files and arbitrary handles are not
-accepted as pipe bindings. Only compatibility launchers may start runs, and the
-child always remains strict with caps=0 and no ambient Spawn/file access.
+ProcessCreateSpec names explicit pipe endpoints for stdin/stdout/stderr.
+A zero role is unbound; ordinary Ring3 creation never selects finite capture.
+Each nonzero role requires the matching direction. The child is strict,caps=0.
+See [creation](process-management.md) for executable and directory authority.
 
 The launch transaction acquires endpoint references, then transfers them to
 new child-local handles. It rolls back all acquired references on failure,
@@ -84,7 +76,7 @@ including a later binding or executable/loader failure. Stdout and stderr may
 explicitly share a writer; closing one role must not close the other. No arbitrary
 handle table is inherited, and directory delegation still requires DELEGATE.
 
-CliInfo v1 and its opaque in/out/err roles remain unchanged. Finite backends
+CliInfo v2 and its opaque in/out/err roles remain unchanged. Finite backends
 continue using their existing per-run binding checks. Pipe endpoints instead
 use owned type/rights checks, so a child can use an explicitly received pipe or
 one it creates locally. Knowing another process's handle number grants nothing.
@@ -148,7 +140,7 @@ references, so queue registration cannot suppress EOF. See
 SYS_STREAM_READ and SYS_STREAM_WRITE support blocking pipe and terminal
 transfers. EBX holds the handle and ECX holds the user buffer. Set
 `STREAM_BLOCK_FLAG` (bit 31) in EDX alongside the byte count (0..65536 for
-pipes, 0..1024 for terminals).
+pipes, 0..4096 for terminals).
 ESI holds the timeout in guest ticks (0..60000), with zero selecting indefinite
 waiting. Calls without the flag ignore ESI and retain the existing behavior.
 The flag requires a pipe endpoint or a terminal client with matching rights.

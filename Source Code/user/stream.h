@@ -52,11 +52,7 @@ static inline int ResultWaitFor(u32 call, int handle, void* out, u32 bytes, u32 
   if (result != S_AGAIN) return result;
   u32 elapsed = StreamTicks() - begin;
   if (elapsed >= timeout) return S_TIMEOUT;
-  return call == SYS_RUN_RESULT ? WaitRun(handle, (RunResult*)out, timeout - elapsed)
-                                : WaitProcess(handle, (ProcessCompletion*)out, timeout - elapsed);
-}
-static inline int RunWaitFor(int handle, RunResult* out, u32 timeout) {
-  return ResultWaitFor(SYS_RUN_RESULT, handle, out, sizeof(*out), timeout);
+  return WaitProcess(handle, (ProcessCompletion*)out, timeout - elapsed);
 }
 static inline int ProcessWaitFor(int handle, ProcessCompletion* out, u32 timeout) {
   return ResultWaitFor(SYS_PROCESS_RESULT, handle, out, sizeof(*out), timeout);

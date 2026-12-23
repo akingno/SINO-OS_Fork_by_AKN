@@ -4,6 +4,8 @@
 #include "../interactive.h"
 #include "../kernel.h"
 #include "../object.h"
+// Kernel-only snapshot for the development bridge; not a Ring 3 ABI.
+struct ProcessSnapshot { u32 pid, state, threads, pages; char name[32]; i32 exit_code; };
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,7 +18,6 @@ int process_launch_args(const char *, u32, const char *);
 /* Trusted kernel launch only. No user syscall can select compatibility mode. */
 int process_launch_strict(const char *, const char *);
 int process_workspace_frontend(u32);
-int process_desktop_run(u32, u32, const DesktopRun*);
 void process_completion_release(int);
 void process_stream_release(int);
 void process_pipe_wake(const Object*);
@@ -32,9 +33,9 @@ Handle* process_interactive_handles(u32);
 int process_terminal_cancel(u32);
 int process_interactive_result(Handle*,u32,ProcessCompletion*);
 void process_run_limits(RunLimits *);
-int process_list(ProcessInfo *, u32);
+int process_list(ProcessSnapshot *, u32);
 int process_alive(u32);
-int process_kill(u32, i32);
+int process_kill(u32);
 void process_step(void);
 int process_interrupt(Frame *);
 void process_tick(Frame*);
@@ -43,6 +44,8 @@ void process_tick(Frame*);
 namespace mm { struct AddressSpace; }
 namespace task {
 void threadStorageSelfTest();
+void endSession(u32 identity);
+int bindSession(u32 pid, u32 identity, u32 manager, bool commit);
 void handleClosed(Handle* table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.
 mm::AddressSpace* userAddressSpace(const u32* pd);
@@ -50,8 +53,7 @@ u32 userAccessEpoch();
 int awaitUserAccess();
 int prepareUserPage(u32* pd, u32 page, bool write);
 void terminalForeground(u32 pid, bool foreground);
-int interactiveStart(Handle* owner, const InteractiveSpec* spec, int directory,
-                     void* session, u32 shellPid, u32* pid);
+
 }
 #endif
 #endif

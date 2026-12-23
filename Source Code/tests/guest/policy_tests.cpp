@@ -1,3 +1,4 @@
+#include "process_create.h"
 /* Fixed wire contracts deliberately independent of the new SDK wrappers. */
 #include "sdk.h"
 #include "thread_probe.h"
@@ -214,18 +215,18 @@ int main(void) {
     Log("POLICY LEGACY PASS\n"); return 0;
   }
   const u32 denied[]={SYS_READ,SYS_WRITE,
-    SYS_MKDIR,SYS_REMOVE,SYS_LIST,SYS_SPAWN,SYS_KILL,SYS_PROCESSES,SYS_SYNC,
+    SYS_MKDIR,SYS_REMOVE,SYS_LIST,SYS_SYNC,
     SYS_SOCKET,SYS_BIND,SYS_LISTEN,SYS_CONNECT,SYS_ACCEPT,SYS_SEND,
     SYS_RECV,SYS_NET_READY,SYS_NET_INFO,SYS_PING,SYS_SENDTO,SYS_RECVFROM,
-    SYS_MOVE,SYS_SPAWN_TRACKED,SYS_RUN_START,SYS_CONSOLE};
+    SYS_MOVE,SYS_CONSOLE};
   for(u32 i=0;i<sizeof(denied)/sizeof(denied[0]);i++)
     require(api(denied[i],0,0,0)==S_DENIED,"old entry is denied before effects");
   require(Read("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&
           Read("/boot/readme.txt",buffer,sizeof(buffer))==S_DENIED,"no ambient file read");
   require(Write("/home/user/policy-escape","bad",3)==S_DENIED,"ambient write denied");
-  require(SpawnArgs("/boot/poltest.snx","legacy")==S_DENIED &&
-          SpawnArgs("/BOOT/../boot/POLTEST.SNX","legacy")==S_DENIED &&
-          SpawnArgs("/home/user/poltest.snx","legacy")==S_DENIED,"spawn cannot downgrade");
+  require(api(SYS_SPAWN,0,0,0)==S_INVALID &&
+          api(SYS_SPAWN,0,0,0)==S_INVALID &&
+          api(SYS_SPAWN,0,0,0)==S_INVALID,"spawn cannot downgrade");
   int event=api(SYS_EVENT_CREATE,0,0,0), duplicate;
   require(event>0 && api(SYS_EVENT_WAIT,event,0,0)==S_AGAIN,"local event allowed");
   duplicate=api(SYS_DUP,event,1,0);

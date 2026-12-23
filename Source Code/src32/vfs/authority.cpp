@@ -76,7 +76,7 @@ Status bind_directory_authority(const PathRef& location, u32 maximum, DirectoryA
   return status;
 }
 Status grant_workspace_root(const PathRef& root, u32 caps, u32 requested, DirectoryAuthority& out) {
-  if (!(caps & CAP_HOME)) { return Status::Denied; }
+  if (!(caps & CAP_HOME) || (requested & FS_EXECUTE)) { return Status::Denied; }
   return bind_directory_authority(root, requested, out);
 }
 bool directory_authority_empty(const DirectoryAuthority& object) {

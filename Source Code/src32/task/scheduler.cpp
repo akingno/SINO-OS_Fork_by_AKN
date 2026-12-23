@@ -457,6 +457,9 @@ namespace task {
     return 0;
   }
   void tick(Frame* frame) {
+    if (current && currentThread >= 0 && current != &kernelProcess) {
+      if ((frame->cs & 3) == 3) { ++current->userSamples; } else { ++current->kernelSamples; }
+    }
     if (!current || cycleClock() - dispatchStarted < threads[currentThread]->sliceRemaining) { return; }
     needReschedule = true;
     if ((frame->cs & 3) == 3) { leave(); }

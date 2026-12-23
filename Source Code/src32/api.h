@@ -143,6 +143,10 @@ enum {
   SYS_ANON_UNLOCK,
   SYS_MPROTECT,
   SYS_ANON_UNMAP_RANGE,
+  SYS_PROCESS_CREATE,
+  SYS_PROCESS_MANAGE,
+  SYS_PROCESS_LIST,
+  SYS_PROCESS_INFO,
   SYS_CALL_END /* Append future calls before this sentinel. */
 };
 
@@ -165,7 +169,8 @@ struct ConsoleWaitRequest {
 static_assert(sizeof(ConsoleWaitRequest) == 24, "console wait ABI");
 enum { FEATURE_SYSTEM_INFO = 1, FEATURE_STRICT_POLICY = 2, FEATURE_START_INFO = 4 };
 #define FEATURE_COMPLETION 8u
-#define FEATURE_BOUNDED_RUN 16u
+#define FEATURE_BOUNDED_RUN 16u /* Retired user feature; bit is never reused. */
+#define FEATURE_PROCESS_CREATE 8388608u
 #define FEATURE_FILE_OBJECTS 32u
 #define FEATURE_PIPES 64u
 #define FEATURE_TERMINALS 128u
@@ -193,7 +198,7 @@ typedef struct { u32 size, version, tid; i32 code; } ThreadResult;
 #define THREAD_JOIN_BLOCK_FLAG 1u
 static_assert(sizeof(ThreadCreateSpec) == 28, "thread create ABI");
 static_assert(sizeof(ThreadResult) == 16, "thread result ABI");
-#define SYSTEM_FEATURES (FEATURE_SYSTEM_INFO | FEATURE_STRICT_POLICY | FEATURE_START_INFO | FEATURE_COMPLETION | FEATURE_BOUNDED_RUN | FEATURE_FILE_OBJECTS | FEATURE_PIPES | FEATURE_TERMINALS | FEATURE_CALENDAR | FEATURE_WORKSPACE | FEATURE_LINE_EDIT | FEATURE_ANON_MEMORY | FEATURE_ANON_LAZY | FEATURE_SNX_V2 | FEATURE_THREAD_WAIT | FEATURE_EVENT_WAIT | FEATURE_THREAD_JOIN | FEATURE_RECLAIM | FEATURE_PROCESS_GROUP | FEATURE_PURGEABLE | FEATURE_MPROTECT | FEATURE_MPROTECT_RANGE | FEATURE_ANON_UNMAP_RANGE)
+#define SYSTEM_FEATURES (FEATURE_SYSTEM_INFO | FEATURE_STRICT_POLICY | FEATURE_START_INFO | FEATURE_COMPLETION | FEATURE_PROCESS_CREATE | FEATURE_FILE_OBJECTS | FEATURE_PIPES | FEATURE_TERMINALS | FEATURE_CALENDAR | FEATURE_WORKSPACE | FEATURE_LINE_EDIT | FEATURE_ANON_MEMORY | FEATURE_ANON_LAZY | FEATURE_SNX_V2 | FEATURE_THREAD_WAIT | FEATURE_EVENT_WAIT | FEATURE_THREAD_JOIN | FEATURE_RECLAIM | FEATURE_PROCESS_GROUP | FEATURE_PURGEABLE | FEATURE_MPROTECT | FEATURE_MPROTECT_RANGE | FEATURE_ANON_UNMAP_RANGE)
 enum { TERM_CREATE=1, TERM_CURRENT, TERM_FOREGROUND, TERM_FEED, TERM_INFO,
        TERM_MODE, TERM_READ, TERM_WRITE, TERM_DRAIN, TERM_EVENT, TERM_READY };
 enum { TERM_TEXT=1, TERM_KEY, TERM_EOF, TERM_HANGUP, TERM_CANCEL, TERM_RESIZE };
@@ -203,15 +208,13 @@ enum { TERM_LINE=1, TERM_ECHO=2 };
 enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 #define TERM_EDIT_BLOCK 1u /* extra, for TERM_EDIT and TERM_EDIT_STATUS */
 enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22 };
-enum { DESKTOP_RUN_APP=1, DESKTOP_RUN_STRICT, DESKTOP_KILL=5 };
-typedef struct { char path[128], argument[256]; } DesktopRun;
 typedef struct { u32 bytes,cursor,action,serial; char text[400]; } TerminalEdit;
 typedef struct { u32 op, handle, buffer, bytes, value, extra; } TerminalRequest;
 typedef struct { u32 size, version, width, height, mode, foreground, closed, reserved; } TerminalInfo;
 typedef struct { u32 type, value, width, height; } TerminalEvent;
 #define RUN_COUNT 8u
 #define RUN_ARGC 16u
-#define RUN_ARGS 1024u
+#define RUN_ARGS 3072u
 #define RUN_BYTES 4096u
 #define RUN_IO_MAX 65536u
 #define RUN_TIMEOUT_MAX 60000u
@@ -219,16 +222,6 @@ typedef struct {
   u32 size, version, flags, path, argc, argv_bytes, argv, offsets;
   u32 input_bytes, input, timeout_ticks, reserved;
 } RunSpec;
-/* v1 stays 48 bytes. v2 adds one explicitly attenuated directory grant. */
-typedef struct {
-  RunSpec run;
-  u32 directory, directory_rights, reserved[2];
-} RunSpecV2;
-/* v3 preserves v1/v2 and binds only explicitly named pipe endpoints to stdio. */
-typedef struct {
-  RunSpecV2 context;
-  u32 in, out, err, reserved;
-} RunSpecV3;
 #define PIPE_COUNT 8u
 #define PIPE_BYTES 4096u
 #define STREAM_WAIT_MAX 60000u
@@ -243,9 +236,10 @@ typedef struct {
 
 enum {
   FS_READ = 1, FS_WRITE = 2, FS_LOOKUP = 4, FS_ENUM = 8,
-  FS_CREATE = 16, FS_REMOVE = 32, FS_COMMIT = 64, FS_DELEGATE = 128
+  FS_CREATE = 16, FS_REMOVE = 32, FS_COMMIT = 64, FS_DELEGATE = 128, FS_EXECUTE = 256
 };
-#define FS_RIGHTS 255u
+#define FS_RIGHTS 511u
+#define FS_WORKSPACE_RIGHTS (FS_RIGHTS & ~FS_EXECUTE)
 enum { OPEN_CREATE = 1, OPEN_EXCLUSIVE = 2, OPEN_TRUNCATE = 4,
        OPEN_DIRECTORY = 8 };
 enum { FILE_REGULAR = 1, FILE_DIRECTORY = 2, FILE_STAGING = 3 };
@@ -342,6 +336,18 @@ typedef struct {
   u32 offsets[RUN_ARGC];
   char bytes[RUN_ARGS];
 } CliInfo;
+static_assert(sizeof(CliInfo) <= 4096, "startup information fits page");
+#define CLI_INFO_VERSION 2u
+
+// All pointers are copied before creation. The result is a wait-only completion handle.
+struct ProcessCreateSpec {
+  u32 size, version, image_directory, path;
+  u32 argc, argv_bytes, argv, offsets;
+  u32 in, out, err, directory, directory_rights;
+  u32 policy, control, request_id, boot_directory, boot_rights;
+};
+static_assert(sizeof(ProcessCreateSpec) == 72, "process create v1 ABI");
+enum class ProcessManageOp : u32 { Cancel = 0 };
 typedef struct { u32 role, offset, buffer, capacity; } RunRead;
 typedef struct {
   u32 size, version, runs, argc, argv_bytes, input_bytes, out_bytes, err_bytes;
@@ -352,11 +358,12 @@ typedef struct {
 #define RESULT_BLOCK_FLAG 1u
 enum { PROCESS_EXITED = 1, PROCESS_FAULTED, PROCESS_CANCELED, PROCESS_KILLED,
        PROCESS_OUTPUT_LIMIT, PROCESS_TIMEOUT };
-enum { PROCESS_WAIT = 1, PROCESS_CANCEL = 2 };
+enum { PROCESS_WAIT = 1 };
 typedef struct {
   u32 size, version, pid, reason;
   i32 code;
   u32 vector, reserved[2];
+  u64 elapsed_us, cpu_us, user_us, system_us, children_us;
 } ProcessCompletion;
 typedef struct {
   ProcessCompletion completion;
@@ -379,13 +386,19 @@ enum {
   PROCESS_STATE_EMPTY = 0,
   PROCESS_STATE_ACTIVE = 1,
   PROCESS_STATE_CLEANING = 2,
-  PROCESS_STATE_BUILDING = 3
+  PROCESS_STATE_BUILDING = 3,
+  PROCESS_STATE_TERMINATING = 4, PROCESS_STATE_WAITING = 5
 };
-typedef struct {
-  u32 pid, state, threads, pages;
+struct ProcessInfoV2 {
+  u32 size, version, pid, parent_pid, session, state, threads, started_tick;
+  CalendarTime started;
+  u64 cpu_us, user_us, system_us, children_us;
+  u32 image_bytes, stack_reserved, anonymous_pages, stack_pages, resident_pages;
   char name[32];
-  i32 exit_code;
-} ProcessInfo;
+  u32 reserved;
+};
+struct ProcessList { u32 size, version, buffer, capacity, stride, count; };
+static_assert(sizeof(ProcessInfoV2) == 152, "process info v2 ABI");
 typedef struct {
   char name[32];
   u32 size, dir;

@@ -28,6 +28,9 @@
 namespace task {
   typedef struct {
     CliInfo cli;
+    bool capture, newGroup;
+    void* session;
+    u32 sessionId, manager, parent, pending_boot, boot_rights;
     char path[128];
     u8 *buffer[3];
     u32 input_bytes, input_position, length[2], deadline, timed, incomplete;
@@ -40,6 +43,7 @@ namespace task {
     if (!run) {
       return;
     }
+    if (run->pending_boot) { object_unref((int)run->pending_boot - 1); }
     if (run->pending_directory) {
       object_unref((int)run->pending_directory - 1);
     }
@@ -55,8 +59,9 @@ namespace task {
       }
     }
     object_cleanup_charge(mm::MaintenanceWork::Unmap);
+    const bool capture = run->capture;
     kpage_free(run);
-    run_count--;
+    if (capture) { --run_count; }
   }
   static struct {
     int used, complete;
@@ -187,14 +192,69 @@ namespace task {
     object_cleanup_step(batch);
     if (p.life == ProcessLife::Cleaning) { serviceCleanupBudget(batch, &p); }
   }
+  extern "C" u64 task_cycles_per_tick;
+  static u64 cycles(const Process& p) {
+    u64 total = p.retiredCycles;
+    for (const auto& thread : p.thread) { total += thread.runCycles; }
+    return total;
+  }
+  static u64 divide(u64 value, u64 divisor, u64* remainder = nullptr) {
+    u64 result = 0, rest = 0;
+    for (u32 bit = 64; bit; --bit) {
+      const bool carry = (rest >> 63) != 0;
+      rest = (rest << 1) | ((value >> (bit - 1)) & 1);
+      if (carry || rest >= divisor) { rest -= divisor; result |= 1ull << (bit - 1); }
+    }
+    if (remainder) { *remainder = rest; } return result;
+  }
+  static u64 microseconds(u64 value) {
+    if (!task_cycles_per_tick) { return 0; }
+    u64 remainder; const u64 whole = divide(value, task_cycles_per_tick, &remainder);
+    return whole * 10000u + divide(remainder * 10000u, task_cycles_per_tick);
+  }
+  static u64 userTime(const Process& p, u64 total) {
+    const u64 samples = p.userSamples + p.kernelSamples;
+    if (!samples) { return 0; } // No sampled evidence: conservatively classify as kernel.
+    u64 remainder; const u64 whole = divide(total, samples, &remainder);
+    return whole * p.userSamples + divide(remainder * p.userSamples, samples);
+  }
+  void endSession(u32 identity) {
+    if (!identity) { return; }
+    for (auto& p : processes) {
+      if (p.pid && p.sessionId == identity) { p.retire(PROCESS_CANCELED, 0); }
+    }
+  }
+  static bool canManage(const Process& caller, const Process& target) {
+    return (caller.pid && target.parentPid == caller.pid) ||
+      (target.sessionId && target.sessionManager == caller.pid);
+  }
+  int bindSession(u32 pid, u32 identity, u32 manager, bool commit) {
+    Process* target = findProcess(pid);
+    if (!target || !current || !canManage(*current, *target)) { return S_DENIED; }
+    if (target->sessionId && target->sessionId != identity) { return S_DENIED; }
+    if (commit) { target->sessionId = identity; target->sessionManager = manager; }
+    return S_OK;
+  }
+  static int manage(u32 pid) {
+    Process* target = findProcess(pid);
+    if (!target) { return S_NOTFOUND; }
+    if (!canManage(*current, *target)) { return S_DENIED; }
+    target->retire(PROCESS_CANCELED, 0); return S_OK;
+  }
   static void publishCleanup(Process& p) {
+    const u64 totalCycles = cycles(p);
+    Process* parent = findProcess(p.parentPid);
+    (parent ? *parent : kernelProcess).childCycles += totalCycles + p.childCycles;
     const u32 record = p.completion_object;
     if (!record) { return; }
     p.completion_object = 0;
     if (p.pid) {
       const int slot = objects[record - 1].value;
-      completions[slot].result = ProcessCompletion{sizeof(ProcessCompletion), 1, p.pid, p.reason,
-        p.reason == PROCESS_EXITED ? p.code : 0, p.fault_vector, {0, 0}};
+      completions[slot].result = ProcessCompletion{sizeof(ProcessCompletion), 2, p.pid, p.reason,
+        p.reason == PROCESS_EXITED ? p.code : 0, p.fault_vector, {0, 0},
+        static_cast<u64>(static_cast<u32>(ticks - p.startedTick)) * 10000u,
+        microseconds(totalCycles), userTime(p, microseconds(totalCycles)),
+        microseconds(totalCycles) - userTime(p, microseconds(totalCycles)), microseconds(p.childCycles)};
       completions[slot].complete = 1;
       if (completions[slot].run && p.reason != PROCESS_EXITED) { completions[slot].run->incomplete = 1; }
       notify(record, WaitReason::COMPLETION, true);
@@ -248,7 +308,6 @@ namespace task {
           } else { budget.take(Work::Validate); }
           ++c.slot; break;
         case CleanupPhase::Interactive:
-          if (p.interactive) { budget.take(Work::Unmap); kpage_free(p.interactive); p.interactive = nullptr; }
           c.phase = CleanupPhase::Vmas; c.node = p.space.vma_root; break;
         case CleanupPhase::Vmas: {
           auto* n = c.node;
@@ -280,8 +339,16 @@ namespace task {
           c.phase = CleanupPhase::Objects; break;
         case CleanupPhase::Objects:
           if (c.objects.pending) { return false; }
-          c.phase = CleanupPhase::Publish; break;
-        case CleanupPhase::Publish:
+          c.slot = 0; c.phase = CleanupPhase::Family; break;
+        case CleanupPhase::Family:
+        while (c.slot < MaxProcesses) {
+          if (!budget.take(mm::MaintenanceWork::Owner)) { return false; }
+          Process& child = processes[c.slot++];
+          if (p.pid && child.parentPid == p.pid) { child.parentPid = 0; }
+        }
+        c.phase = CleanupPhase::Publish;
+        break;
+      case CleanupPhase::Publish:
           publishCleanup(p); c.phase = CleanupPhase::Final; break;
         case CleanupPhase::Final: return !c.objects.pending;
         default: panic("Invalid cleanup phase", p.pid, (u32)c.phase);
@@ -635,7 +702,7 @@ namespace task {
     return launchArgs(path, caps, "");
   }
   static int launch_policy(const char*, u32, const char*, u32, int, bool console = false,
-                           const Process* groupParent = nullptr, bool* adopted = nullptr);
+                           bool* adopted = nullptr);
   int launchArgs(const char* path, u32 caps, const char* arguments) {
     return launch_policy(path, caps, arguments, PROCESS_COMPAT, -1);
   }
@@ -646,57 +713,12 @@ namespace task {
     Process* p = findProcess(pid);
     return p ? p->workspace_frontend : 0;
   }
-  static int desktop_run(u32 operation, const DesktopRun* request) {
-    if (request->path[sizeof(request->path) - 1] ||
-      request->argument[sizeof(request->argument) - 1]) {
-      return S_INVALID;
-    }
-    if (operation != DESKTOP_RUN_APP && operation != DESKTOP_RUN_STRICT) {
-      return S_INVALID;
-    }
-
-    char path[VFS_PATH];
-    if (request->path[0] != '/' || vfs_canonical(request->path, path) < 0) {
-      return S_INVALID;
-    }
-    int node = vfs_lookup(path);
-    if (node < 0) {
-      return S_NOTFOUND;
-    }
-    int home = vfs_lookup("/home/user"), boot = vfs_lookup("/boot");
-    int parent = nodes[node].parent;
-    while (parent > 0 && parent != home && parent != boot) {
-      parent = nodes[parent].parent;
-    }
-    u32 len = strlen(nodes[node].name);
-    if (parent <= 0 || nodes[node].dir || len < 5 ||
-      !streq(nodes[node].name + len - 4, ".snx") ||
-      (parent == boot && (!nodes[node].readonly || nodes[node].boot < 0))) {
-      return S_DENIED;
-    }
-    if (operation == DESKTOP_RUN_STRICT) {
-      return launchStrict(path, request->argument);
-    }
-    return launchArgs(path, CAP_HOME, request->argument);
-  }
-  int desktopRun(u32 shell, u32 operation, const DesktopRun* request) {
-    if (operation == DESKTOP_KILL) {
-      u32 target;
-      memcpy(&target, request->path, sizeof(target));
-      Process* p = findProcess(target);
-      return p ? (p->desktop_owner == shell ? kill(target, 0) : S_DENIED) : S_NOTFOUND;
-    }
-    int pid = desktop_run(operation, request);
-    Process* p = findProcess((u32)pid);
-    if (p) { p->desktop_owner = shell; }
-    return pid;
-  }
   // SNX 加载工作区仅归创建路径所有。依赖单核、内核不可抢占、装载不挂起且不递归
   // 进入来保证串行，禁止 IRQ/回调重入。读取、校验和全部映像复制完成前不能复用。
   // 若增加内核线程、异步 I/O 或可挂起加载，应先改成每次加载独占并负责回收的缓冲。
   static u8 image_scratch[MAX_FILE];
   static int launch_policy(const char* path, u32 caps, const char* arguments,
-    u32 policy, int completion, bool console, const Process* groupParent, bool* adopted) {
+    u32 policy, int completion, bool console, bool* adopted) {
     int n = vfs_lookup(path);
     if (n < 0) {
       return S_NOTFOUND;
@@ -730,9 +752,10 @@ namespace task {
     const int threadStatus = p->space.pd ? reserveThread(*p, p->mainThread) : S_NOMEM;
     if (threadStatus != S_OK) { abortBuild(*p); return threadStatus; }
     RunData* run = completion >= 0 ? completions[objects[completion].value].run : 0;
-    if (run && groupParent) {
+    const Process* parent = run && !run->newGroup ? findProcess(run->parent) : nullptr;
+    if (parent) {
       constexpr int ChildPriorityOffset = 100;
-      int score = groupParent->reclaim_priority + ChildPriorityOffset;
+      int score = parent->reclaim_priority + ChildPriorityOffset;
       const int maxScore = (int)ReclaimClass::Background;
       const int minScore = (int)ReclaimClass::Foreground;
       if (score > maxScore) { score = maxScore; }
@@ -897,7 +920,25 @@ namespace task {
       else if (streq(probe_mode, "oom-stack-publish")) { mmtest::arm(p->space.pd, mmtest::Stage::ThreadPublish, 1); }
     }
 #endif
+    if (console) {
+      int boot = filesys_boot_execute(p->handles);
+      if (boot < 0) { abortBuild(*p); return boot; }
+      p->boot_directory = (u32)boot;
+    }
+#ifdef SINO_SHELL_BRIDGE
+    // Read-only test programs receive an explicit bootstrap image grant.
+    if (!console && !run && nodes[n].readonly && nodes[n].boot >= 0) {
+      int boot = filesys_boot_execute(p->handles);
+      if (boot < 0) { abortBuild(*p); return boot; }
+      p->boot_directory = (u32)boot;
+    }
+#endif
     if (run) {
+      if (run->pending_boot) {
+        int boot = handle_open(p->handles, (int)run->pending_boot - 1, run->boot_rights);
+        if (boot < 0) { abortBuild(*p); return boot; }
+        p->boot_directory = (u32)boot; run->pending_boot = 0;
+      }
       if (run->pending_directory) {
         int h = handle_open(p->handles, (int)run->pending_directory - 1, run->directory_rights);
         if (h < 0) { abortBuild(*p); return h; }
@@ -907,6 +948,7 @@ namespace task {
       u32* handles[3] = {&run->cli.in, &run->cli.out, &run->cli.err};
       for (int i = 0; i < 3; i++) {
         int bound = run->pending_pipe[i] != 0;
+        if (!bound && !run->capture) { continue; }
         int stream = bound ? (int)run->pending_pipe[i] - 1
         : object_new(ObjType::STREAM, completion * 3 + i);
         if (stream < 0) { abortBuild(*p); return stream; }
@@ -926,10 +968,23 @@ namespace task {
         *handles[i] = (u32)handle;
       }
     }
+    if (run && run->session) {
+      const u32 prospective = ((processIds.slots[reserved].generation.value + 1) << 7) | (reserved + 1);
+      int bound = terminal_bind_interactive(run->session, p->handles, prospective, &run->cli);
+      if (bound < 0) { abortBuild(*p); return bound; }
+      p->consoleCompletion = terminal::controlIdentity(run->session);
+      p->reclaim_priority = (i16)ReclaimClass::Foreground;
+    }
     // 提交之后不再执行会失败的资源分配；完整 PID 先绑定完成记录，再进入就绪队列。
     p->pid = processIds.commit((u32)reserved);
     if (!p->pid) { panic("PID commit state", reserved, 0); }
-    p->group_id = groupParent ? groupParent->group_id : p->pid;
+    p->group_id = parent ? parent->group_id : p->pid;
+    p->parentPid = run ? run->parent : 0;
+    p->sessionId = run ? run->sessionId : 0;
+    p->sessionManager = run ? run->manager : 0;
+    p->startedTick = ticks;
+    RtcDateTime started{}; rtc_read(&started);
+    p->started = {sizeof(CalendarTime), 1, started.year, started.month, started.day, started.hour, started.minute, started.second};
     identifier_stats.processes++;
     p->completion_object = (u32)(completion + 1);
     if (completion >= 0) {
@@ -960,7 +1015,7 @@ namespace task {
     pr_debug(" reclaim=");
     pr_debug_hex((u32)(i32)p->reclaim_priority);
     pr_debug("\n");
-    if (groupParent) {
+    {
       pr_debug("PROCESS group pid=");
       pr_debug_hex(p->pid);
       pr_debug(" id=");
@@ -972,8 +1027,7 @@ namespace task {
   int launchConsole(void) {
     return launch_policy("/boot/conhost.snx", 0, "", PROCESS_COMPAT, -1, true);
   }
-  static int tracked_launch(Handle* owner, const char* path, const char* args, RunData* run,
-                            const Process* groupParent = nullptr) {
+  static int tracked_launch(Handle* owner, const char* path, const char* args, RunData* run) {
     int slot;
     for (slot = 0; slot < PROCESS_COMPLETIONS && completions[slot].used; slot++){
       ;
@@ -983,11 +1037,11 @@ namespace task {
     completions[slot].run = run;
     int object = object_new(ObjType::PROCESS, slot);
     if (object < 0) { completionRelease(slot); return object; }
-    int handle = handle_open(owner, object, PROCESS_WAIT | PROCESS_CANCEL);
+    int handle = handle_open(owner, object, PROCESS_WAIT);
     if (handle < 0) { object_unref(object); return handle; }
     objects[object].refs++;
     bool adopted = false;
-    int pid = launch_policy(path, 0, args, PROCESS_STRICT, object, false, groupParent, &adopted);
+    int pid = launch_policy(path, 0, args, PROCESS_STRICT, object, false, &adopted);
     if (pid < 0) {
       handle_close(owner, (u32)handle);
       if (!adopted) { object_unref(object); }
@@ -1007,123 +1061,6 @@ namespace task {
     *out = completions[o->value].result;
     return 0;
   }
-  int interactiveStart(Handle* owner, const InteractiveSpec* spec,
-    int directory, void* session, u32 shellPid, u32* pid) {
-    if (spec->size != sizeof(*spec) || spec->version != 1 ||
-      spec->argc > RUN_ARGC || spec->bytes > RUN_ARGS ||
-      (spec->rights & ~(FS_RIGHTS & ~FS_DELEGATE)) ||
-      (!directory && spec->rights)) {
-      return S_INVALID;
-    }
-    u32 next = 0;
-    for (u32 i = 0; i < spec->argc; i++) {
-      if (spec->offsets[i] != next || next >= spec->bytes) {
-        return S_INVALID;
-      }
-      while (next < spec->bytes && spec->argv[next]) {
-        next++;
-      }
-      if (next == spec->bytes) {
-        return S_INVALID;
-      }
-      next++;
-    }
-    if (next != spec->bytes) {
-      return S_INVALID;
-    }
-    int reader = spec->program == IX_READTOOLS || spec->program == IX_BOOTTOOLS;
-    int boot_copy = spec->program == IX_BOOTCOPY;
-    int writer = spec->program == IX_WRITETOOLS || boot_copy;
-    const char* path = spec->program==IX_SHELL ? "/boot/gsh.snx" : spec->program==IX_COMMAND ? "/boot/gcmd.snx" : writer ? "/boot/writer.snx" : reader ? "/boot/tview.snx" : "/boot/brokerqa.snx";
-    if (spec->program != 1 && spec->program != 2 && spec->program!=IX_SHELL && spec->program!=IX_COMMAND && !reader && !writer) {
-      return S_DENIED;
-    }
-    if (spec->program != IX_SHELL && !writer &&
-      (spec->rights & ~(FS_READ|FS_LOOKUP|FS_ENUM))) {
-      return S_DENIED;
-    }
-    if (boot_copy &&
-      spec->rights != (FS_READ | FS_LOOKUP | FS_WRITE | FS_CREATE)) {
-      return S_DENIED;
-    }
-    if (spec->program == IX_COMMAND && spec->rights) {
-      return S_DENIED;
-    }
-    int n = vfs_lookup(path);
-    if (n < 0 || !nodes[n].readonly || nodes[n].boot < 0) {
-      return S_DENIED;
-    }
-    const Process* shell = shellPid ? findProcess(shellPid) : nullptr;
-    if (shellPid && (!shell || shell->life != ProcessLife::Live || !shell->interactive)) {
-      return S_CLOSED;
-    }
-    int grant = -1;
-    if (spec->rights) {
-      grant = filesys_acquire_directory(owner, directory, spec->rights);
-      if (grant < 0) {
-        return grant;
-      }
-    }
-    CliInfo* cli = (CliInfo*)kpage_alloc();
-    if (!cli) {
-      if (grant >= 0) {
-        object_unref(grant);
-      }
-      return S_NOMEM;
-    }
-    cli->size = sizeof(*cli);
-    cli->version = 1;
-    cli->argc = spec->argc;
-    cli->argv_bytes = spec->bytes;
-    memcpy(cli->offsets, spec->offsets, sizeof(cli->offsets));
-    memcpy(cli->bytes, spec->argv, spec->bytes);
-    int h = tracked_launch(owner, path, "", nullptr, shell);
-    if (h < 0) {
-      kpage_free(cli);
-      if (grant >= 0) {
-        object_unref(grant);
-      }
-      return h;
-    }
-    Process* child = terminalTarget(owner, h);
-    if (!child) {
-      kpage_free(cli);
-      if (grant >= 0) {
-        object_unref(grant);
-      }
-      handle_close(owner, h);
-      return S_IO;
-    }
-    *pid = child->pid;
-    Handle* handles = child->handles;
-    child->interactive = cli;
-    int status = 0;
-    if (grant >= 0) {
-      status = handle_open(handles, grant, spec->rights);
-      if (status >= 0) {
-        child->directory = status;
-      }
-      else {
-        object_unref(grant);
-      }
-    }
-    if (status >= 0 && boot_copy) {
-      status = filesys_boot_reader(handles);
-      if (status >= 0) {
-        child->boot_directory = status;
-      }
-    }
-    if (status >= 0) {
-      status = terminal_bind_interactive(session, handles, *pid, cli);
-    }
-    if (status < 0) {
-      child->retire(PROCESS_CANCELED, 0);
-      handle_close(owner, h);
-      return status;
-    }
-    child->consoleCompletion = terminal::controlIdentity(session);
-    return h;
-  }
   void runLimits(RunLimits* out) {
     *out = (RunLimits){
       sizeof(RunLimits), 1,         RUN_COUNT, RUN_ARGC,   RUN_ARGS,
@@ -1137,7 +1074,7 @@ namespace task {
   }
   // 绑定管道的运行仍占 RUN_COUNT 配额，并分配有限输入和捕获缓冲。
   int runStartBound(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
-    const u32* streams, const Process* parent) {
+    const u32* streams) {
     if (spec->size != sizeof(RunSpec) || spec->version != 1 || spec->flags ||
       spec->reserved || spec->argc > RUN_ARGC || spec->argv_bytes > RUN_ARGS ||
       spec->input_bytes > RUN_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
@@ -1157,6 +1094,7 @@ namespace task {
     if (!run) {
       return S_NOMEM;
     }
+    run->capture = true;
     run_count++;
     for (int i = 0; i < 3; i++) {
       run->buffer[i] = (u8*)kpage_alloc();
@@ -1170,7 +1108,7 @@ namespace task {
     }
     if (path_size == sizeof(run->path) || path[0] != '/' ||
       vfs_canonical(path, run->path) < 0) { run_free(run); return S_INVALID; }
-    run->cli.size = sizeof(CliInfo); run->cli.version = 1;
+    run->cli.size = sizeof(CliInfo); run->cli.version = CLI_INFO_VERSION;
     run->cli.argc = spec->argc; run->cli.argv_bytes = spec->argv_bytes;
     if (spec->argc) {
       memcpy(run->cli.offsets, (void*)spec->offsets, spec->argc * 4);
@@ -1209,7 +1147,68 @@ namespace task {
         }
       }
     }
-    return tracked_launch(owner, run->path, "", run, parent);
+    return tracked_launch(owner, run->path, "", run);
+  }
+  static bool validArguments(const CliInfo& cli) {
+    u32 next = 0;
+    if (cli.argc > RUN_ARGC || cli.argv_bytes > RUN_ARGS) { return false; }
+    for (u32 i = 0; i < cli.argc; ++i) {
+      if (cli.offsets[i] != next || next >= cli.argv_bytes) { return false; }
+      while (next < cli.argv_bytes && cli.bytes[next]) { ++next; }
+      if (next == cli.argv_bytes) { return false; }
+      ++next;
+    }
+    return next == cli.argv_bytes;
+  }
+  static void information(const Process&, ProcessInfoV2&, bool);
+  static int createProcess(const ProcessCreateSpec& spec, const char* relative, u32& pid) {
+    if (spec.size != sizeof(spec) || spec.version != 1 || spec.policy != PROCESS_STRICT ||
+        spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
+    auto* data = static_cast<RunData*>(kpage_alloc());
+    if (!data) { return S_NOMEM; }
+    int status = S_OK;
+    data->cli.size = sizeof(CliInfo); data->cli.version = CLI_INFO_VERSION;
+    data->parent = current->pid; data->sessionId = current->sessionId; data->manager = current->sessionManager;
+    if (!status && spec.control) {
+      status = terminal::prepareCreate(current->handles, current->pid, spec, data->cli,
+        data->session, data->parent, data->sessionId, data->manager);
+    } else if (!status) {
+      if (spec.request_id) { status = S_INVALID; }
+      data->cli.argc = spec.argc; data->cli.argv_bytes = spec.argv_bytes;
+      if (spec.argc) { memcpy(data->cli.offsets, (const void*)spec.offsets, spec.argc * 4); }
+      if (spec.argv_bytes) { memcpy(data->cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
+    }
+    if (!status) { status = filesys_executable(current->handles, spec.image_directory, relative, data->path); }
+    if (!status && ((!spec.directory != !spec.directory_rights) || (!spec.boot_directory != !spec.boot_rights))) { status = S_INVALID; }
+    if (!status && !validArguments(data->cli)) { status = S_INVALID; }
+    if (!status && spec.directory) {
+      int grant = filesys_acquire_directory(current->handles, spec.directory, spec.directory_rights);
+      if (grant < 0) { status = grant; } else { data->pending_directory = grant + 1; data->directory_rights = spec.directory_rights; }
+    }
+    if (!status && spec.boot_directory) {
+      int grant = filesys_acquire_directory(current->handles, spec.boot_directory, spec.boot_rights);
+      if (grant < 0) { status = grant; } else { data->pending_boot = grant + 1; data->boot_rights = spec.boot_rights; }
+    }
+    const u32 streams[] = {spec.in, spec.out, spec.err};
+    for (u32 i = 0; !status && i < 3; ++i) {
+      if (spec.control && streams[i]) { status = S_INVALID; }
+      else if (streams[i]) {
+        int object = pipe_acquire(current->handles, streams[i], i != 0);
+        if (object < 0) { status = object; } else { data->pending_pipe[i] = object + 1; }
+      }
+    }
+    void* session = data->session;
+    if (status) { run_free(data); }
+    else {
+      data->newGroup = spec.control && !spec.request_id;
+      status = tracked_launch(current->handles, data->path, data->cli.argc == 1 && data->cli.argv_bytes <= 256 ? data->cli.bytes : "", data);
+      if (status >= 0) {
+        Object* object = handle_get(current->handles, status, ObjType::PROCESS, PROCESS_WAIT);
+        pid = completions[object->value].result.pid;
+      }
+    }
+    if (session) { terminal::created(session, current->handles, spec, pid, status); }
+    return status;
   }
   static int run_result(const Object* object, RunResult* out) {
     int slot = object->value;
@@ -1252,7 +1251,7 @@ namespace task {
     return (int)bytes;
   }
   int cancelOwned(Handle* owner, u32 handle) {
-    Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_CANCEL);
+    Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
     if (!object) {
       return S_BADHANDLE;
     }
@@ -1267,21 +1266,21 @@ namespace task {
     return S_OK;
   }
   Process* terminalTarget(Handle* owner, u32 handle) {
-    Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT | PROCESS_CANCEL);
+    Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
     if (!object || completions[object->value].complete) {
       return nullptr;
     }
     Process* process = completionProcess(*object);
-    return process && process->life == ProcessLife::Live && process->policy == PROCESS_STRICT
+    return process && process->life == ProcessLife::Live && process->policy == PROCESS_STRICT && current && canManage(*current, *process)
       ? process : nullptr;
   }
   Handle* interactiveHandles(u32 pid) {
     Process* p = findProcess(pid);
-    return p && p->life == ProcessLife::Live && p->interactive ? p->handles : nullptr;
+    return p && p->life == ProcessLife::Live && p->sessionId ? p->handles : nullptr;
   }
   void terminalForeground(u32 pid, bool foreground) {
     Process* p = findProcess(pid);
-    if (!p || p->life != ProcessLife::Live || !p->interactive) {
+    if (!p || p->life != ProcessLife::Live || !p->sessionId) {
       return;
     }
     const i16 priority = (i16)(foreground ? ReclaimClass::Foreground
@@ -1303,10 +1302,10 @@ namespace task {
     p->retire(PROCESS_CANCELED, 0);
     return S_OK;
   }
-  int kill(u32 pid, i32 code) {
+  int kill(u32 pid) {
     Process* p = findProcess(pid);
     if (!p) { return S_NOTFOUND; }
-    p->retire(PROCESS_KILLED, code);
+    p->retire(PROCESS_KILLED, 0);
     return S_OK; // First terminal event wins, including pending reaping.
   }
   static int homepath(u32 address, char* path, int writing) {
@@ -1359,25 +1358,16 @@ namespace task {
     return result;
   }
   static int user_completion_result(Frame* f, const Object* object) {
-    int run_query = f->eax == SYS_RUN_RESULT;
     if (!object) {
       return S_BADHANDLE;
     }
-    u32 bytes = run_query ? sizeof(RunResult) : sizeof(ProcessCompletion);
+    u32 bytes = sizeof(ProcessCompletion);
     if (f->edx == RESULT_BLOCK_FLAG ? f->esi > STREAM_WAIT_MAX : f->edx < bytes) {
       return S_INVALID;
     }
     UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
     object = handle_get(current->handles, f->ebx, ObjType::PROCESS, PROCESS_WAIT);
     if (!object) { return S_BADHANDLE; }
-    if (run_query) {
-      RunResult result;
-      int status = run_result(object, &result);
-      if (status == S_OK) {
-        memcpy((void*)f->ecx, &result, bytes);
-      }
-      return status;
-    }
     if (!completions[object->value].complete) {
       return S_AGAIN;
     }
@@ -1627,9 +1617,9 @@ namespace task {
     case SYS_EVENT_CREATE: case SYS_EVENT_SET: case SYS_EVENT_WAIT: case SYS_EVENT_WAIT_BLOCK:
     case SYS_DIRECTORY_COMMIT: case SYS_TIME: case SYS_CALENDAR: case SYS_UI_LANGUAGE:
     case SYS_SYSTEM_INFO: case SYS_START_INFO:
-    case SYS_PROCESS_RESULT: case SYS_PROCESS_CANCEL: case SYS_PROCESS_GROUP:
+    case SYS_PROCESS_CREATE: case SYS_PROCESS_MANAGE: case SYS_PROCESS_LIST: case SYS_PROCESS_INFO:
+    case SYS_PROCESS_RESULT:
     case SYS_CLI_INFO: case SYS_STREAM_READ: case SYS_STREAM_WRITE:
-    case SYS_RUN_RESULT: case SYS_RUN_READ: case SYS_RUN_LIMITS:
     case SYS_START_DIRECTORY: case SYS_OPEN_AT:
     case SYS_FILE_READ_AT: case SYS_FILE_WRITE_AT: case SYS_FILE_STAT:
     case SYS_DIR_READ: case SYS_REMOVE_AT: case SYS_RENAME_AT:
@@ -1644,6 +1634,8 @@ namespace task {
   }
   static bool retiredCall(u32 call) {
     switch (call) {
+    case SYS_SPAWN: case SYS_SPAWN_TRACKED: case SYS_KILL: case SYS_PROCESS_CANCEL: case SYS_PROCESSES: case SYS_PROCESS_GROUP:
+    case SYS_RUN_START: case SYS_RUN_RESULT: case SYS_RUN_READ: case SYS_RUN_LIMITS:
     case 0x111: case 0x112:
     case SYS_WINDOW: case SYS_SCENE: case SYS_EVENT: case SYS_LEASE:
     case SYS_CLIP_GET: case SYS_CLIP_SET: case SYS_WINDOW_POLICY: case SYS_WINDOW_TITLE:
@@ -1673,7 +1665,7 @@ namespace task {
     }
     threads[currentThread]->deferMemory =
       ((f->eax == SYS_STREAM_READ || f->eax == SYS_STREAM_WRITE) && (f->edx & STREAM_BLOCK_FLAG)) ||
-      ((f->eax == SYS_RUN_RESULT || f->eax == SYS_PROCESS_RESULT) && f->edx == RESULT_BLOCK_FLAG) ||
+      (f->eax == SYS_PROCESS_RESULT && f->edx == RESULT_BLOCK_FLAG) ||
       (f->eax == SYS_THREAD_JOIN && f->edx == THREAD_JOIN_BLOCK_FLAG);
     switch (f->eax) {
     case SYS_CONSOLE: {
@@ -1860,62 +1852,64 @@ namespace task {
         return handle_get(current->handles, directory, ObjType::DIRECTORY, 0)
         ? (int)directory : S_BADHANDLE;
       }
-    case SYS_RUN_START: {
-        if (c || (b != sizeof(RunSpec) && b != sizeof(RunSpecV2) && b != sizeof(RunSpecV3))) {
-          return S_INVALID;
-        }
-        UACCESS_TRY(uaccess_prepare(user_pd, a, b, UserAccess::READ));
-        RunSpec spec; memcpy(&spec, (void*)a, sizeof(spec));
-        u32 directory = 0, rights = 0, streams[3] = {0, 0, 0};
-        if (b >= sizeof(RunSpecV2)) {
-          RunSpecV2 extended; memcpy(&extended, (void*)a, sizeof(extended));
-          if (spec.size != b || spec.version != (b == sizeof(RunSpecV2) ? 2u : 3u) ||
-            extended.reserved[0] || extended.reserved[1]) {
-            return S_INVALID;
-          }
-          directory = extended.directory; rights = extended.directory_rights;
-          spec.size = sizeof(spec); spec.version = 1;
-        }
-        if (b == sizeof(RunSpecV3)) {
-          RunSpecV3 extended; memcpy(&extended, (void*)a, sizeof(extended));
-          if (extended.reserved) {
-            return S_INVALID;
-          }
-          streams[0] = extended.in; streams[1] = extended.out; streams[2] = extended.err;
-        }
-        if (spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS || spec.input_bytes > RUN_BYTES) {
-          return S_INVALID;
-        }
-        UACCESS_TRY(copy_string_from_user(user_pd, path, spec.path, sizeof(path)));
-        for (;;) {
-          const u32 epoch = userAccessEpoch();
-          if (spec.argc) {
-            UACCESS_TRY(uaccess_prepare(user_pd, spec.offsets, spec.argc * 4, UserAccess::READ));
-          }
-          if (spec.argv_bytes) {
-            UACCESS_TRY(uaccess_prepare(user_pd, spec.argv, spec.argv_bytes, UserAccess::READ));
-          }
-          if (spec.input_bytes) {
-            UACCESS_TRY(uaccess_prepare(user_pd, spec.input, spec.input_bytes, UserAccess::READ));
-          }
-          if (epoch == userAccessEpoch()) { break; }
-        }
-        spec.path = (u32)path;
-        return runStartBound(current->handles, &spec, directory, rights, streams, current);
+    case SYS_PROCESS_MANAGE:
+      if (b != (u32)ProcessManageOp::Cancel || c) { return S_INVALID; }
+      return manage(a);
+    case SYS_PROCESS_LIST: {
+      if (b != sizeof(ProcessList) || c) { return S_INVALID; }
+      ProcessList query;
+      UACCESS_TRY(copy_from_user(user_pd, &query, a, sizeof(query)));
+      if (query.size != sizeof(query) || query.version != 2 || query.capacity > MaxProcesses ||
+          query.stride < sizeof(ProcessInfoV2) || query.stride > PAGE_SIZE) { return S_INVALID; }
+      for (;;) {
+        u32 epoch = userAccessEpoch();
+        UACCESS_TRY(uaccess_prepare(user_pd, a, sizeof(query), UserAccess::WRITE));
+        if (query.capacity) { UACCESS_TRY(uaccess_prepare(user_pd, query.buffer, query.capacity * query.stride, UserAccess::WRITE)); }
+        if (epoch == userAccessEpoch()) { break; }
       }
-    case SYS_RUN_LIMITS: {
-        if (c || b < sizeof(RunLimits)) {
-          return S_INVALID;
-        }
-        UACCESS_TRY(uaccess_prepare(user_pd, a, sizeof(RunLimits), UserAccess::WRITE));
-        RunLimits limits; runLimits(&limits); memcpy((void*)a, &limits, sizeof(limits)); return 0;
+      query.count = 0;
+      for (const auto& process : processes) {
+        if (!process.pid || query.count == query.capacity) { continue; }
+        if (!current->workspace_frontend && (!current->sessionId || current->sessionId != process.sessionId)) { continue; }
+        ProcessInfoV2 info; information(process, info, canManage(*current, process));
+        memcpy(reinterpret_cast<void*>(query.buffer + query.count++ * query.stride), &info, sizeof(info));
       }
+      memcpy(reinterpret_cast<void*>(a), &query, sizeof(query)); return S_OK;
+    }
+    case SYS_PROCESS_INFO: {
+      if (c < sizeof(ProcessInfoV2) || c > PAGE_SIZE) { return S_INVALID; }
+      u32 header[2]; UACCESS_TRY(copy_from_user(user_pd, header, b, sizeof(header)));
+      if (header[0] != c || header[1] != 2) { return S_INVALID; }
+      UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(ProcessInfoV2), UserAccess::WRITE));
+      Process* target = findProcess(a);
+      if (!target) { return S_NOTFOUND; }
+      if (!canManage(*current, *target)) { return S_DENIED; }
+      ProcessInfoV2 info; information(*target, info, true);
+      memcpy(reinterpret_cast<void*>(b), &info, sizeof(info)); return S_OK;
+    }
+    case SYS_PROCESS_CREATE: {
+      if (b != sizeof(ProcessCreateSpec) || !c) { return S_INVALID; }
+      ProcessCreateSpec spec;
+      UACCESS_TRY(copy_from_user(user_pd, &spec, a, sizeof(spec)));
+      if (spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
+      UACCESS_TRY(copy_string_from_user(user_pd, path, spec.path, sizeof(path)));
+      for (;;) {
+        const u32 epoch = userAccessEpoch();
+        UACCESS_TRY(uaccess_prepare(user_pd, c, sizeof(u32), UserAccess::WRITE));
+        if (spec.argc) { UACCESS_TRY(uaccess_prepare(user_pd, spec.offsets, spec.argc * 4, UserAccess::READ)); }
+        if (spec.argv_bytes) { UACCESS_TRY(uaccess_prepare(user_pd, spec.argv, spec.argv_bytes, UserAccess::READ)); }
+        if (epoch == userAccessEpoch()) { break; }
+      }
+      u32 pid = 0;
+      int result = createProcess(spec, path, pid);
+      if (result >= 0) { *reinterpret_cast<u32*>(c) = pid; }
+      return result;
+    }
     case SYS_CLI_INFO: {
         if (c || b < sizeof(CliInfo)) {
           return S_INVALID;
         }
         UACCESS_TRY(uaccess_prepare(user_pd, a, sizeof(CliInfo), UserAccess::WRITE));
-        if (current->interactive) { memcpy((void*)a,current->interactive,sizeof(CliInfo)); return 0; }
         if (!current->completion_object) {
           return S_NOTFOUND;
         }
@@ -2006,7 +2000,6 @@ namespace task {
         }
         return (int)bytes;
       }
-    case SYS_RUN_RESULT:
     case SYS_PROCESS_RESULT: {
         o = handle_get(current->handles, a, ObjType::PROCESS, PROCESS_WAIT);
         r = user_completion_result(f, o);
@@ -2015,47 +2008,6 @@ namespace task {
         }
         return r;
       }
-    case SYS_RUN_READ: {
-        if (c != sizeof(RunRead)) {
-          return S_INVALID;
-        }
-        RunRead read;
-        UACCESS_TRY(copy_from_user(user_pd, &read, b, sizeof(read)));
-        if (read.capacity > RUN_IO_MAX) {
-          return S_INVALID;
-        }
-        if (read.capacity) {
-          UACCESS_TRY(uaccess_prepare(user_pd, read.buffer, read.capacity, UserAccess::WRITE));
-        }
-        return runRead(current->handles, a, read.role, read.offset, (void*)read.buffer, read.capacity);
-      }
-    case SYS_SPAWN_TRACKED: {
-        char args[256];
-        if (c) {
-          return S_INVALID;
-        }
-        r = homepath(a, path, 0);
-        if (r) {
-          return r;
-        }
-        if (b) {
-          UACCESS_TRY(copy_string_from_user(user_pd, args, b, sizeof(args)));
-        } else {
-          args[0] = 0;
-        }
-        return tracked_launch(current->handles, path, args, 0);
-      }
-    case SYS_PROCESS_CANCEL:
-      o = handle_get(current->handles, a, ObjType::PROCESS, PROCESS_CANCEL);
-      if (!o) {
-        return S_BADHANDLE;
-      }
-      if (b || c) {
-        return S_INVALID;
-      }
-      return cancelOwned(current->handles, a);
-    case SYS_PROCESS_GROUP:
-      return a || b || c ? S_INVALID : (int)current->group_id;
     case SYS_SYSTEM_INFO: {
         if (c || b < sizeof(SystemInfo)) {
           return S_INVALID;
@@ -2333,31 +2285,6 @@ namespace task {
         }
         return (int)count;
       }
-    case SYS_SPAWN:
-      r = homepath(a, path, 0);
-      if (r) {
-        return r;
-      }
-      char args[256];
-      if (b) {
-        UACCESS_TRY(copy_string_from_user(user_pd, args, b, sizeof(args)));
-      } else
-      {
-        args[0] = 0;
-      }
-      return launchArgs(path, current->caps & CAP_HOME,
-        args); /* no implicit network grant */
-    case SYS_KILL:
-      if (a != current->pid && !(current->caps & CAP_MANAGE)) {
-        return S_DENIED;
-      }
-      return kill(a, (int)b);
-    case SYS_PROCESSES:
-      if (c > MaxProcesses) {
-        return S_INVALID;
-      }
-      UACCESS_TRY(uaccess_prepare(user_pd, b, c * sizeof(ProcessInfo), UserAccess::WRITE));
-      return list((ProcessInfo*)b, c);
     case SYS_SYNC:
       if (storage_sync()) {
         return 0;
@@ -2430,19 +2357,19 @@ namespace task {
     case ProcessLife::Empty: return PROCESS_STATE_EMPTY;
     case ProcessLife::Building: return PROCESS_STATE_BUILDING;
     case ProcessLife::Live: return PROCESS_STATE_ACTIVE;
-    case ProcessLife::Terminating:
+    case ProcessLife::Terminating: return PROCESS_STATE_TERMINATING;
     case ProcessLife::Cleaning: return PROCESS_STATE_CLEANING;
     }
     panic("Invalid process lifecycle", (u32)life, 0);
     __builtin_unreachable();
   }
 
-  int list(ProcessInfo* out, u32 cap) {
+  int list(ProcessSnapshot* out, u32 cap) {
     u32 count = 0;
     for (int i = 0; i < MaxProcesses && count < cap; i++) {
       if (processes[i].pid) {
         Process* p = &processes[i];
-        ProcessInfo* v = &out[count++];
+        ProcessSnapshot* v = &out[count++];
         memset(v, 0, sizeof(*v));
         v->pid = p->pid;
         v->state = processInfoState(p->life);
@@ -2459,6 +2386,28 @@ namespace task {
     return (int)count;
   }
 
+  static void information(const Process& p, ProcessInfoV2& out, bool detail) {
+    out = {}; out.size = sizeof(out); out.version = 2;
+    out.pid = p.pid; out.parent_pid = p.parentPid; out.session = p.sessionId;
+    out.state = processInfoState(p.life); out.started_tick = p.startedTick; out.started = p.started;
+    bool ready = false;
+    for (const auto& thread : p.thread) {
+      if (thread.state != ThreadState::UNUSED && thread.state != ThreadState::EXITED) { ++out.threads; }
+      if (thread.state == ThreadState::READY || thread.state == ThreadState::RUNNING) { ready = true; }
+    }
+    if (p.life == ProcessLife::Live && !ready) { out.state = PROCESS_STATE_WAITING; }
+    out.cpu_us = microseconds(cycles(p)); out.user_us = userTime(p, out.cpu_us);
+    out.system_us = out.cpu_us - out.user_us; out.children_us = microseconds(p.childCycles);
+    out.anonymous_pages = p.space.pages_used; out.stack_pages = p.space.stackPages;
+    out.resident_pages = p.space.residentPages;
+    memcpy(out.name, p.name, sizeof(out.name));
+    if (detail) {
+      for (const auto* node = mm::vma_first(p.space.vma_root); node; node = mm::vma_next(node)) {
+        if (node->type == VmaType::Stack) { out.stack_reserved += node->pageCount * PAGE_SIZE; }
+        if (node->type == VmaType::Image) { out.image_bytes += node->pageCount * PAGE_SIZE; }
+      }
+    }
+  }
   int alive(u32 pid) {
     Process* p = findProcess(pid);
     return p && p->life == ProcessLife::Live;

@@ -28,7 +28,7 @@ class RunSession {
         assert(Array.isArray(args) && args.length<=16);
         const path=Buffer.from(program,'utf8');assert(path.length<128);
         const parts=args.map(s=>{assert(typeof s==='string'&&!s.includes('\0'));return Buffer.from(s+'\0','utf8');});
-        const bytes=Buffer.concat(parts);assert(bytes.length<=1024);
+        const bytes=Buffer.concat(parts);assert(bytes.length<=3072);
         input=Buffer.from(input);assert(input.length<=4096);
         assert(Number.isInteger(timeoutTicks)&&timeoutTicks>=0&&timeoutTicks<=60000);
         const head=Buffer.alloc(208);head.writeUInt32LE(timeoutTicks,0);head.writeUInt32LE(args.length,4);
@@ -45,11 +45,12 @@ class RunSession {
     async poll(token) {
         const reply=await this.rpc(3,words(token));
         if(reply.status===-6){assert.equal(reply.body.length,0);return null;}
-        assert.equal(reply.status,0,'run result');assert.equal(reply.body.length,48);
-        const b=reply.body;assert.equal(b.readUInt32LE(),32);assert.equal(b.readUInt32LE(4),1);
+        assert.equal(reply.status,0,'run result');assert.equal(reply.body.length,88);
+        const b=reply.body;assert.equal(b.readUInt32LE(),72);assert.equal(b.readUInt32LE(4),2);
         assert.equal(b.readUInt32LE(24),0);assert.equal(b.readUInt32LE(28),0);
         const result={pid:b.readUInt32LE(8),reason:b.readUInt32LE(12),code:b.readInt32LE(16),vector:b.readUInt32LE(20),
-            inputBytes:b.readUInt32LE(32),stdoutBytes:b.readUInt32LE(36),stderrBytes:b.readUInt32LE(40),incomplete:!!b.readUInt32LE(44)};
+            elapsedUs:Number(b.readBigUInt64LE(32)),cpuUs:Number(b.readBigUInt64LE(40)),userUs:Number(b.readBigUInt64LE(48)),systemUs:Number(b.readBigUInt64LE(56)),childrenUs:Number(b.readBigUInt64LE(64)),
+            inputBytes:b.readUInt32LE(72),stdoutBytes:b.readUInt32LE(76),stderrBytes:b.readUInt32LE(80),incomplete:!!b.readUInt32LE(84)};
         assert(result.stdoutBytes<=4096&&result.stderrBytes<=4096);return result;
     }
     async read(token,role,offset=0,capacity=4096) {

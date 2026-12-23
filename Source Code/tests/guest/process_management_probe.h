@@ -1,0 +1,211 @@
+#ifndef SINO_PROCESS_MANAGEMENT_PROBE_H
+#define SINO_PROCESS_MANAGEMENT_PROBE_H
+#include "process_create.h"
+#include "../../user/interactive.h"
+namespace processprobe {
+static CliInfo cli;
+static u8 buffer[4096];
+static void require(bool ok, const char* message) {
+  if (!ok) { Log("USER PROBE FAIL: process management "); Log(message); Log("\n"); Exit(1); }
+}
+static u32 pidOf(int handle) {
+  for (const auto& child : test_children) { if (child.handle == handle) { return child.pid; } }
+  require(false, "missing child identity"); return 0;
+}
+static ProcessCompletion done(int handle) {
+  ProcessCompletion result{};
+  require(WaitProcess(handle, &result, 2000) == S_OK, "wait for final cleanup");
+  require(result.reason != PROCESS_FAULTED, "unexpected child fault");
+  require(Close(handle) == S_OK, "close observer"); return result;
+}
+static int child(const char* mode) {
+  int handle = TestSpawn("/boot/probe.snx", mode); require(handle > 0, "create child"); return handle;
+}
+static ProcessInfoV2 details(u32 pid) {
+  ProcessInfoV2 info{sizeof(ProcessInfoV2), 2}; require(ProcessDetails(pid, &info) == S_OK, "parent or manager details"); return info;
+}
+static void absent(u32 pid) {
+  const u32 begin = StreamTicks();
+  ProcessInfoV2 info{sizeof(ProcessInfoV2), 2};
+  while (ProcessDetails(pid, &info) != S_NOTFOUND) { require(StreamTicks() - begin < 1000, "cleanup ends identity"); Yield(1); }
+}
+static int session(int control, const char* mode, u32 request = 0) {
+  ProcessCreateSpec spec{}; u32 pid = 0, offset = 0;
+  spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
+  spec.image_directory = StartBootDirectory(); spec.path = (u32)"probe.snx";
+  spec.control = control; spec.request_id = request;
+  spec.boot_directory = spec.image_directory; spec.boot_rights = FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE;
+  if (!request) { spec.argc = 1; spec.argv_bytes = strlen(mode) + 1; spec.argv = (u32)mode; spec.offsets = (u32)&offset; }
+  int handle = CreateProcess(&spec, &pid); require(handle > 0, "session create"); return TestRemember(handle, pid);
+}
+static u32 readPid(int control) {
+  u32 result = 0, begin = StreamTicks(); int bytes;
+  while ((bytes = TerminalDrain(control, &result, sizeof(result))) == S_AGAIN) { require(StreamTicks() - begin < 300, "descendant notification"); Yield(1); }
+  require(bytes == sizeof(result) && result, "complete descendant identity"); return result;
+}
+static u64 clock() { u32 low, high; __asm__ volatile("rdtsc" : "=a"(low), "=d"(high)); return ((u64)high << 32) | low; }
+static int compute(void*) {
+  const u32 begin = StreamTicks(); volatile u32 value = 1;
+  while (StreamTicks() - begin < 20) { for (u32 i = 0; i < 50000; ++i) { value = value * 1664525u + 1013904223u; } }
+  return (int)(value & 0);
+}
+static int run(const char* mode) {
+  if (streq(mode, "/p16-spin")) { for (;;) { Yield(1); } }
+  if (mode[0] == '/' && mode[5] == 'd' && mode[6] == ':') {
+    u32 pid = 0; for (u32 i = 7; mode[i]; ++i) { pid = pid * 10 + (u32)(mode[i] - '0'); }
+    require(ManageProcess(pid) == S_DENIED, "sibling cannot cancel");
+    ProcessInfoV2 info{sizeof(info), 2}; require(ProcessDetails(pid, &info) == S_DENIED, "sibling cannot inspect"); return 0;
+  }
+  if (streq(mode, "/p16-cpu")) { return compute(nullptr); }
+  if (streq(mode, "/p16-kernel")) {
+    u32 begin = StreamTicks();
+    while (StreamTicks() - begin < 20) {
+      void* memory = (void*)AnonMap(4 * 1024 * 1024); require(AnonMapStatus((u32)memory) == S_OK, "kernel workload mapping");
+      require(AnonUnmap(memory) == S_OK, "kernel workload release");
+    }
+    return 0;
+  }
+  if (streq(mode, "/p16-thread-time")) {
+    int thread = sino::thread::create(compute, nullptr); ThreadResult result;
+    require(thread > 0 && sino::thread::join(thread, &result, 1000) == S_OK, "retired worker time"); return 0;
+  }
+  if (streq(mode, "/p16-tree")) { auto result = done(child("/p16-cpu")); require(result.cpu_us > 20000, "child execution"); return 0; }
+  if (streq(mode, "/p16-fraction")) {
+    u32 tick = StreamTicks(); while (StreamTicks() == tick) {};
+    const u64 begin = clock(); tick = StreamTicks(); while (StreamTicks() - tick < 4) {};
+    const u64 fraction = (clock() - begin) >> 3;
+    for (u32 i = 0; i < 60; ++i) { Yield(1); const u64 start = clock(); while (clock() - start < fraction) {} }
+    return 0;
+  }
+  if (streq(mode, "/p16-session-hold") || streq(mode, "/p16-session-orphan")) {
+    require(QueryCliInfo(&cli) == S_OK, "session startup");
+    int handle = child("/p16-spin"); u32 pid = pidOf(handle);
+    require(StreamWrite(cli.out, &pid, sizeof(pid)) == sizeof(pid), "publish descendant");
+    Close(handle);
+    if (streq(mode, "/p16-session-hold")) { for (;;) { Yield(1); } }
+    return 0;
+  }
+  if (streq(mode, "/p16-visible")) {
+    Yield(10); static ProcessInfoV2 rows[64];
+    ProcessList list{sizeof(list), 2, (u32)rows, 64, sizeof(ProcessInfoV2), 0};
+    require(ListProcesses(&list) == S_OK && list.count == 1 && rows[0].session, "one visible session member"); return 0;
+  }
+  if (streq(mode, "/p16-args")) {
+    require(QueryCliInfo(&cli) == S_OK && cli.version == CLI_INFO_VERSION && cli.argc == 2 && cli.argv_bytes == 3072,
+      "maximum packed arguments delivered");
+    for (u32 i = cli.offsets[1]; i < 3071; ++i) { require(cli.bytes[i] == 'X', "argument suffix intact"); }
+    require(!cli.bytes[3071], "maximum argument terminator"); return 0;
+  }
+  if (streq(mode, "/p16-submit")) {
+    static InteractiveSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.program = 2; spec.id = 1;
+    copy(spec.argv, "/p16-args"); spec.argc = 2; spec.bytes = 3072; spec.offsets[1] = strlen(spec.argv) + 1;
+    for (u32 i = spec.offsets[1]; i < 3071; ++i) { spec.argv[i] = 'X'; }
+    const int terminal = TerminalCurrent();
+    require(InteractiveSubmit(terminal, &spec) == S_OK, "submit maximum request");
+    InteractiveResult result{}; require(InteractiveResultWait(terminal, 1, &result) == S_OK && !result.status &&
+      result.completion.reason == PROCESS_EXITED && !result.completion.code, "broker result"); return 0;
+  }
+  if (streq(mode, "/p16-buffer")) {
+    require(QueryCliInfo(&cli) == S_OK, "buffer startup");
+    require(TerminalMode(TerminalCurrent(), 0) == S_OK, "raw input");
+    for (u32 i = 0; i < 3072; ++i) { buffer[i] = (u8)('a' + i % 26); }
+    require(StreamWrite(cli.out, buffer, 3072) == 3072, "output exceeds one screen");
+    u32 total = 0;
+    while (total < 3072) {
+      int bytes = StreamReadBlocking(cli.in, buffer + total, 3072 - total, 500);
+      require(bytes > 0, "long input progress"); total += (u32)bytes;
+    }
+    for (u32 i = 0; i < 3072; ++i) { require(buffer[i] == (u8)('a' + i % 26), "input bytes intact"); }
+    return 0;
+  }
+  if (streq(mode, "/p16-authority")) {
+    int victim = child("/p16-spin"); char argument[40]; copy(argument, "/p16-d:"); number(pidOf(victim), argument + 7);
+    auto result = done(child(argument)); require(result.reason == PROCESS_EXITED && !result.code, "sibling denial");
+    require(TestCancel(victim) == S_OK, "parent cancellation"); require(done(victim).reason == PROCESS_CANCELED, "cancel result");
+  } else if (streq(mode, "/p16-observer")) {
+    int victim = child("/p16-spin"); u32 pid = pidOf(victim);
+    int observer = api(SYS_DUP, victim, PROCESS_WAIT, 0);
+    require(observer > 0 && api(SYS_DUP, victim, 2, 0) == S_BADHANDLE &&
+      api(SYS_PROCESS_CANCEL, observer, 0, 0) == S_INVALID, "completion has no cancellation authority");
+    Close(victim); require(ManageProcess(pid) == S_OK, "parent authority independent of handle");
+    require(done(observer).reason == PROCESS_CANCELED, "observer still waits");
+  } else if (streq(mode, "/p16-session") || streq(mode, "/p16-orphan")) {
+    const bool orphan = streq(mode, "/p16-orphan"); int control = TerminalCreate(80, 25);
+    require(control > 0, "new session"); int root = session(control, orphan ? "/p16-session-orphan" : "/p16-session-hold");
+    const u32 descendant = readPid(control);
+    if (orphan) {
+      require(done(root).reason == PROCESS_EXITED, "parent exited");
+      require(details(descendant).parent_pid == 0, "orphan adopted by kernel");
+    }
+    require(Close(control) == S_OK, "end complete session");
+    if (!orphan) { require(done(root).reason == PROCESS_CANCELED, "root canceled"); }
+    absent(descendant);
+  } else if (streq(mode, "/p16-list")) {
+    int one = TerminalCreate(80, 25), two = TerminalCreate(80, 25); require(one > 0 && two > 0, "two sessions");
+    int first = session(one, "/p16-visible"), second = session(two, "/p16-visible");
+    require(details(pidOf(first)).session != details(pidOf(second)).session, "unique session identities");
+    ProcessInfoV2 row; ProcessList list{sizeof(list), 2, (u32)&row, 1, sizeof(row), 0};
+    require(ListProcesses(&list) == S_OK && !list.count, "sessionless untrusted caller has no global list");
+    require(!done(first).code && !done(second).code, "session lists isolated"); Close(one); Close(two);
+  } else if (streq(mode, "/p16-account")) {
+    auto user = done(child("/p16-cpu")), kernel = done(child("/p16-kernel")), thread = done(child("/p16-thread-time"));
+    require(user.cpu_us > 20000 && user.user_us > 0 && kernel.cpu_us > 0 && kernel.system_us > 0 && thread.cpu_us > 20000,
+      "running and retired thread execution charged");
+    require(user.user_us + user.system_us == user.cpu_us && kernel.user_us + kernel.system_us == kernel.cpu_us,
+      "sampled split sums to precise total");
+  } else if (streq(mode, "/p16-children")) {
+    auto result = done(child("/p16-tree")); require(result.reason == PROCESS_EXITED && !result.code && result.children_us > 20000, "child CPU accounting boundary");
+  } else if (streq(mode, "/p16-info")) {
+    int target = child("/p16-spin"); u32 pid = pidOf(target);
+    struct { ProcessInfoV2 info; u32 tail[2]; } extended{};
+    extended.info.size = sizeof(extended); extended.info.version = 2; extended.tail[0] = 0x12345678;
+    require(ProcessDetails(pid, &extended.info) == S_OK && extended.info.size == sizeof(ProcessInfoV2) && extended.tail[0] == 0x12345678,
+      "forward size negotiation leaves tail");
+    ProcessInfoV2 info{sizeof(info), 1}; require(ProcessDetails(pid, &info) == S_INVALID, "unknown info version");
+    info.size = sizeof(info) - 1; info.version = 2; require(ProcessDetails(pid, &info) == S_INVALID, "short info prefix");
+    require(extended.info.stack_reserved >= 16384 && extended.info.image_bytes > 0 && extended.info.resident_pages > 0, "VMA-derived segments");
+    TestCancel(target); done(target);
+  } else if (streq(mode, "/p16-subtick")) {
+    int target = child("/p16-fraction"); Yield(30);
+    require(details(pidOf(target)).cpu_us > 40000, "subtick activations counted in active info");
+    auto result = done(target); require(result.cpu_us > 100000, "subtick total retained");
+  } else if (streq(mode, "/p16-execute")) {
+    int image = StartBootDirectory(); int attenuated = api(SYS_DUP, image, FS_READ | FS_LOOKUP | FS_DELEGATE, 0);
+    require(attenuated > 0, "attenuated image directory");
+    ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
+    spec.image_directory = attenuated; spec.path = (u32)"probe.snx"; u32 pid = 0;
+    require(CreateProcess(&spec, &pid) == S_BADHANDLE && api(SYS_DUP, attenuated, FS_READ | FS_LOOKUP | FS_EXECUTE, 0) == S_BADHANDLE,
+      "execute cannot be invented or bypassed");
+    require(GrantDirectory("/home/user", FS_LOOKUP | FS_EXECUTE) == S_DENIED &&
+      GrantDirectory("/boot", FS_LOOKUP | FS_EXECUTE) == S_DENIED, "ambient grant cannot manufacture execute");
+    Close(attenuated);
+  } else if (streq(mode, "/p16-arguments")) {
+    static char arguments[3073]; copy(arguments, "/p16-args"); u32 offsets[2] = {0, strlen(arguments) + 1};
+    for (u32 i = offsets[1]; i < 3071; ++i) { arguments[i] = 'X'; }
+    int target = TestCreate("/boot/probe.snx", 2, 3072, arguments, offsets);
+    require(target > 0 && !done(target).code, "3072 byte direct create");
+    require(TestCreate("/boot/probe.snx", 2, 3073, arguments, offsets) == S_INVALID, "3073 bytes rejected");
+    int control = TerminalCreate(80, 25); int root = session(control, "/p16-submit");
+    InteractiveRequestInfo request{}; const u32 begin = StreamTicks();
+    while (InteractiveRequest(control, &request) == S_AGAIN) { require(StreamTicks() - begin < 300, "pending request"); Yield(1); }
+    require(request.size == sizeof(request) && request.id == 1 && request.program == 2, "metadata-only broker request");
+    int work = session(control, nullptr, request.id);
+    while (InteractiveFinish(control, work) == S_AGAIN) { require(StreamTicks() - begin < 500, "broker completion"); Yield(1); }
+    done(work); require(!done(root).code, "long request delivered once"); Close(control);
+  } else if (streq(mode, "/p16-buffers")) {
+    int control = TerminalCreate(80, 25); int root = session(control, "/p16-buffer");
+    const u32 begin = StreamTicks(); int count;
+    while ((count = TerminalDrain(control, buffer, sizeof(buffer))) == S_AGAIN) { require(StreamTicks() - begin < 300, "large output"); Yield(1); }
+    require(count == 3072, "output buffer exceeds screen");
+    for (u32 i = 0; i < 3072; ++i) { require(buffer[i] == (u8)('a' + i % 26), "output bytes intact"); }
+    for (u32 i = 0; i < 3072; i += 256) { require(TerminalFeed(control, TERM_TEXT, buffer + i, 256, 0) == S_OK, "input exceeds old capacity"); }
+    require(!done(root).code, "large input delivered"); Close(control);
+  } else if (streq(mode, "/p16-foreground")) {
+    int control = TerminalCreate(80, 25), target = child("/p16-spin");
+    require(api(SYS_DUP, target, 2, 0) == S_BADHANDLE && TerminalForeground(control, target) > 0, "foreground accepts wait-only completion");
+    Close(control); require(done(target).reason == PROCESS_CANCELED, "attached session hangs up");
+  } else { require(false, "unknown test mode"); }
+  Log("PROCESS MANAGEMENT PASS "); Log(mode); Log("\n"); return 0;
+}
+}
+#endif

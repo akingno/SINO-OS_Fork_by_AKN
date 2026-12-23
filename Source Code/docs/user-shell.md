@@ -14,7 +14,7 @@ this logical path. Each Shell owns its own relative cwd and open directory
 reference. There is no kernel-global chdir or environment inheritance.
 
 A path argument beginning with `/boot` selects the read-only boot volume
-instead. The read-only file commands, the `cp` source and `run` accept it; `cd`
+instead. The read-only file commands, the `cp` source accept it; `cd`
 and all other path arguments reject it. `~` and `/home/user` name the grant root.
 
 `cd` normalizes `.`, repeated separators and `..`; traversal above the grant
@@ -25,7 +25,7 @@ Busy rules apply while a directory is held.
 
 Catalog ID3 is the Shell root. ID4 is `/boot/gcmd.snx`, a small external tool
 selected by argv[0]. Both executable nodes must resolve to read-only boot files.
-The Shell submits typed broker requests and cannot directly Spawn/StartRun.
+The Shell submits typed broker requests and uses conhost to select executable grants.
 The ID4 text tools request zero directory rights and receive no directory
 handle. Catalog ID5 selects `/boot/tview.snx` for read-only commands with
 normalized cwd-relative arguments and explicit READ|LOOKUP (plus ENUM for ls).
@@ -52,7 +52,7 @@ See [file-tools.md](file-tools.md) for text safety, paging and consistency.
 | `cat path` | Display a file as safe text, without pagination |
 | `view path` | Page safe text; Space continues, q quits |
 
-Lines contain at most 255 bytes, up to 16 arguments and a 1024-byte argv block.
+Lines contain at most 255 bytes, up to 16 arguments and a parser-local 1024-byte argv block (the process ABI already accepts3072).
 Single/double quotes preserve spaces and empty arguments; adjacent quoted and
 unquoted fragments concatenate. Backslash escapes the next byte except inside
 single quotes. UTF-8 argument bytes are preserved. Unterminated quotes, trailing
@@ -97,3 +97,5 @@ with `-Suite shell-waits` to check blocking I/O and foreground handoff.
 
 See [Shell commands](shell-tools.md), [line editing](shell-editing.md) and
 [workspace writes](workspace-shell.md) for their individual contracts.
+
+`run` and `kill` are removed. `ps` uses the session-visible process list; `status` displays the last completion elapsed/user/system microseconds.

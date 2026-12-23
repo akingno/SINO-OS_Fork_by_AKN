@@ -1,27 +1,28 @@
+#include "process_create.h"
 /* Wire-level tests also build before Stage B is implemented. */
 #include "sdk.h"
 #include "handle_fixture.h"
 #define TRACK 0x131u
 #define RESULT 0x132u
 #define CANCEL 0x133u
-typedef struct { u32 size,version,pid,reason; i32 code; u32 vector,r0,r1; } Result;
+using Result = ProcessCompletion;
 static Result output;
-static int held[24];
+static int held[23];
 static char long_args[257];
-static constexpr u32 LocalHandleLimit = sizeof(held) / sizeof(held[0]);
+static constexpr u32 LocalHandleLimit = 23;
 static constexpr char ProcessQuotaGate[] = "/home/user/.comptest-process-quota";
 static void require(int ok,const char *why) {
   if(!ok){Log("COMPLETION SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}
 }
-static int spawn(const char *arg) { return api(TRACK,(u32)"/boot/comptest.snx",(u32)arg,0); }
+static int spawn(const char *arg) { return TestSpawn("/boot/comptest.snx",arg); }
 static int poll(int h,Result *r) { return api(RESULT,h,(u32)r,sizeof(*r)); }
 static void wait_result(int h,u32 reason,int code,u32 vector) {
   u32 begin=(u32)api(SYS_TICKS,0,0,0); int status;
   while((status=poll(h,&output))==S_AGAIN &&
         (u32)api(SYS_TICKS,0,0,0)-begin<500) Yield(1);
-  require(status==0 && output.size==32 && output.version==1 && output.pid>0 &&
+  require(status==0 && output.size==sizeof(Result) && output.version==2 && output.pid>0 &&
           output.reason==reason && output.code==code && output.vector==vector &&
-          !output.r0 && !output.r1,"durable typed result");
+          !output.reserved[0] && !output.reserved[1],"durable typed result");
   Result again;
   require(poll(h,&again)==0 && again.pid==output.pid && again.code==output.code &&
           again.reason==output.reason && again.vector==output.vector,"repeat result");
@@ -68,41 +69,22 @@ static void close_handle_table() {
     require(Close(handle) == S_OK, "release event handle");
   }
 }
-static int hold_process_slot() {
-  const u32 begin = (u32)api(SYS_TICKS, 0, 0, 0);
-  char byte;
-  int status;
-  while ((status = Read(ProcessQuotaGate, &byte, 1)) == 1 &&
-         (u32)api(SYS_TICKS, 0, 0, 0) - begin < 1000) {
-    Yield(5);
-  }
-  require(status == S_NOTFOUND, "process quota gate removed");
-  return 0;
-}
+static int hold_process_slot() { for (;;) { Yield(100); } }
 static void check_process_limit() {
-  SystemInfo system;
-  ProcessInfo active[2];
-  require(QuerySystemInfo(&system) == S_OK && system.max_processes > 1 &&
-          api(SYS_PROCESSES, 0, (u32)active, 2) == 1 && active[0].state == PROCESS_STATE_ACTIVE,
-          "process quota baseline and active state value");
-  require(Write(ProcessQuotaGate, "x", 1) == S_OK, "create process quota gate");
-  // Untracked children occupy process slots without consuming completion records.
-  u32 activeCount = 1;
-  while (activeCount < system.max_processes &&
-         SpawnArgs("/boot/comptest.snx", "hold-process-slot") > 0) {
-    activeCount++;
+  SystemInfo system; require(QuerySystemInfo(&system) == S_OK && system.max_processes == 64, "process capacity");
+  u32 children[63];
+  for (u32 i = 0; i < 63; ++i) {
+    int pid = TestDetached("/boot/comptest.snx", "hold-process-slot");
+    require(pid > 0, "fill actual process slots without retaining parent handles"); children[i] = pid;
   }
-  const int result = activeCount == system.max_processes ? spawn("exit") : S_INVALID;
-  require(Remove(ProcessQuotaGate, 0) == S_OK, "release process quota gate");
+  require(spawn("exit") == S_LIMIT, "process slot exhaustion");
+  for (u32 pid : children) { require(ManageProcess(pid) == S_OK, "parent cancels detached child"); }
   const u32 begin = (u32)api(SYS_TICKS, 0, 0, 0);
-  int remaining;
-  while ((remaining = api(SYS_PROCESSES, 0, (u32)active, 2)) > 1 &&
-         (u32)api(SYS_TICKS, 0, 0, 0) - begin < 300) {
-    Yield(1);
+  for (u32 pid : children) {
+    ProcessInfoV2 info{sizeof(ProcessInfoV2), 2};
+    while (ProcessDetails(pid, &info) != S_NOTFOUND) { require((u32)api(SYS_TICKS,0,0,0) - begin < 1000, "process slot cleanup"); Yield(1); }
   }
-  require(remaining == 1 && result == S_LIMIT, "process slot rollback");
-  fill_handle_table();
-  close_handle_table();
+  fill_handle_table(); close_handle_table();
 }
 #ifdef RESULT_BLOCK_FLAG
 static int blocking_result(u32 call, int handle, void* out, u32 timeout) {
@@ -142,33 +124,16 @@ static void finish_wait(int index, int status) {
   require(probe->done && probe->status == status, "waiter receives expected status");
 }
 static void blocking_run_case(int timed) {
-  const char* mode = timed ? "spin" : "wait-echo";
-  const char payload[] = "abc";
-  u32 offset = 0;
-  RunSpec spec = {sizeof(spec), 1, 0, (u32)"/boot/clitest.snx", 1, strlen(mode) + 1,
-                  (u32)mode, (u32)&offset, timed ? 0 : sizeof(payload), (u32)payload,
-                  (u32)(timed ? 20 : 0), 0};
-  int handle = StartRun(&spec);
-  require(handle > 0, "start bounded run");
-  struct { RunResult result; u32 tail; } reply;
-  memset(&reply, 0xcc, sizeof(reply));
-  require(api(SYS_RUN_RESULT, handle, (u32)&reply, 0xffffffffu) == S_AGAIN &&
-          reply.result.completion.size == 0xccccccccu, "legacy run query remains nonblocking");
-  require(blocking_result(SYS_RUN_RESULT, handle, &reply, 200) == 0 &&
-          reply.result.completion.size == 32 && reply.result.completion.pid &&
-          reply.result.completion.code == 0 && reply.tail == 0xccccccccu, "fixed run result layout");
+  int handle = TestSpawn("/boot/comptest.snx", timed ? "spin" : "linger");
+  require(handle > 0, "generic child launch");
+  ProcessCompletion result; memset(&result, 0xcc, sizeof(result));
   if (timed) {
-    require(reply.result.completion.reason == PROCESS_TIMEOUT && reply.result.incomplete &&
-            !reply.result.out_bytes && !reply.result.err_bytes, "child timeout publishes incomplete result");
-  } else {
-    char readback[sizeof(payload)];
-    RunRead request = {1, 0, (u32)readback, sizeof(readback)};
-    require(reply.result.completion.reason == PROCESS_EXITED && !reply.result.incomplete &&
-            reply.result.input_bytes == sizeof(payload) && reply.result.out_bytes == sizeof(payload) &&
-            reply.result.err_bytes == 4 && ReadRunOutput(handle, &request) == sizeof(payload) &&
-            streq(readback, payload), "run exit wakes with final capture");
+    require(ProcessWaitFor(handle, &result, 3) == S_TIMEOUT && result.size == 0xccccccccu, "completion wait deadline");
+    require(TestCancel(handle) == S_OK, "parent cancellation after wait timeout");
   }
-  require(Close(handle) == 0, "release bounded run result");
+  require(ProcessWaitFor(handle, &result, 200) == S_OK && result.size == sizeof(result) &&
+    result.reason == (timed ? PROCESS_CANCELED : PROCESS_EXITED), "generic completion publishes after cleanup");
+  require(Close(handle) == S_OK, "release completion");
 }
 static void blocking_case(const char* mode) {
   if (streq(mode, "run-exit") || streq(mode, "run-timeout")) {
@@ -184,7 +149,7 @@ static void blocking_case(const char* mode) {
     require(api(SYS_PROCESS_RESULT, handle, (u32)&reply, 0xffffffffu) == S_AGAIN &&
             reply.result.size == 0xccccccccu, "legacy process query remains nonblocking");
     require(blocking_result(SYS_PROCESS_RESULT, handle, &reply, 0) == 0 &&
-            reply.result.size == 32 && reply.result.version == 1 && reply.result.pid &&
+            reply.result.size == sizeof(ProcessCompletion) && reply.result.version == 2 && reply.result.pid &&
             reply.result.reason == PROCESS_EXITED && reply.result.code == 7 &&
             reply.tail == 0xccccccccu, "exit wakes waiter with typed result");
     ProcessCompletion again;
@@ -201,14 +166,17 @@ static void blocking_case(const char* mode) {
     require(observer > 0, "duplicate completion observer");
     begin_wait(0, handle, &reply.result);
     begin_wait(1, observer, &other);
-    require(CancelProcess(handle) == 0, "cancel target with two waiters");
+    require(TestCancel(handle) == 0, "cancel target with two waiters");
     finish_wait(0, S_OK);
     finish_wait(1, S_OK);
     require(reply.result.reason == PROCESS_CANCELED && other.reason == PROCESS_CANCELED &&
             reply.result.pid && other.pid == reply.result.pid && Close(observer) == 0,
             "both waiters observe the same cancellation");
   } else if (streq(mode, "local-close")) {
-    int observer = api(SYS_DUP, handle, PROCESS_WAIT | PROCESS_CANCEL, 0);
+    int observer = api(SYS_DUP, handle, PROCESS_WAIT, 0);
+    for (const auto& child : test_children) {
+      if (child.handle == handle) { TestRemember(observer, child.pid); break; }
+    }
     ProcessCompletion other{};
     require(observer > 0, "retain alternate observer");
     begin_wait(0, handle, &reply.result);
@@ -218,7 +186,7 @@ static void blocking_case(const char* mode) {
     require(replacement > 0 && replacement != handle, "reuse closed handle slot");
     finish_wait(0, S_BADHANDLE);
     require(reply.result.size == 0xccccccccu && Close(replacement) == 0, "closed wait leaves output untouched");
-    require(!probes[1].done && CancelProcess(observer) == S_OK, "the retained observer remains pending");
+    require(!probes[1].done && TestCancel(observer) == S_OK, "the retained observer remains pending");
     finish_wait(1, S_OK);
     require(other.reason == PROCESS_CANCELED, "the retained observer sees the final result");
     handle = observer;
@@ -226,22 +194,21 @@ static void blocking_case(const char* mode) {
     const u32 address = AnonMap(4096);
     require(address >= USER_DYNAMIC_BASE && address < USER_DYNAMIC_END, "map result output");
     begin_wait(0, handle, (ProcessCompletion*)address);
-    require(AnonUnmap((void*)address) == 0 && CancelProcess(handle) == 0, "unmap before result publication");
+    require(AnonUnmap((void*)address) == 0 && TestCancel(handle) == 0, "unmap before result publication");
     finish_wait(0, S_INVALID);
   } else if (streq(mode, "wire")) {
-    int cancel_only = api(SYS_DUP, handle, PROCESS_CANCEL, 0);
-    require(cancel_only > 0 &&
-            blocking_result(SYS_PROCESS_RESULT, cancel_only, &reply, 1) == S_BADHANDLE &&
+    int cancel_only = api(SYS_DUP, handle, 2, 0);
+    require(cancel_only == S_BADHANDLE &&
             blocking_result(SYS_PROCESS_RESULT, handle, (void*)USER_BASE, 1) == S_INVALID &&
             blocking_result(SYS_PROCESS_RESULT, handle, &reply, STREAM_WAIT_MAX + 1) == S_INVALID &&
             api(SYS_PROCESS_RESULT, handle, (u32)&reply, 31) == S_INVALID &&
             blocking_result(SYS_RUN_RESULT, handle, &reply.result, 1) == S_INVALID &&
-            reply.result.size == 0xccccccccu && Close(cancel_only) == 0, "blocking query validates its arguments");
+            reply.result.size == 0xccccccccu, "blocking query validates its arguments");
   } else {
     require(0, "unknown blocking result case");
   }
   if (!exiting) {
-    require(CancelProcess(handle) == 0 &&
+    require(TestCancel(handle) == 0 &&
             blocking_result(SYS_PROCESS_RESULT, handle, &reply, 100) == 0 &&
             reply.result.reason == PROCESS_CANCELED, "reap canceled wait target");
   }
@@ -268,7 +235,7 @@ int main(void) {
      !streq(arg,"observer-fault") && !streq(arg,"external")) {
     StartInfo info;
     require(QueryStartInfo(&info)==0 && info.policy==1 && !info.caps,"child strict policy");
-    require(spawn("exit")==S_DENIED && Spawn("/boot/comptest.snx")==S_DENIED,
+    require(api(SYS_SPAWN_TRACKED,0,0,0)==S_INVALID && api(SYS_SPAWN,0,0,0)==S_INVALID,
             "child cannot spawn or downgrade");
     require(Read("/home/user/contracts-persist.bin",&output,sizeof(output))==S_DENIED,
             "child has no ambient read");
@@ -277,7 +244,7 @@ int main(void) {
     if(!prefix[pos]) {
       u32 handle=0;for(;arg[pos];pos++)handle=handle*10+(u32)(arg[pos]-'0');
       require(poll((int)handle,&output)==S_BADHANDLE &&
-              api(CANCEL,handle,0,0)==S_BADHANDLE,"foreign observer denied");
+              api(CANCEL,handle,0,0)==S_INVALID,"foreign observer denied");
     }
     if(streq(arg,"negative")) return -14;
     if(streq(arg,"pagefault")) *(volatile u32*)0x100000=1;
@@ -291,7 +258,7 @@ int main(void) {
     int target=spawn("spin");require(target>0,"external kill target");
     Log("COMPLETION KILL TARGET READY\n");
     wait_result(target,4,0,0);
-    require(CancelProcess(target)==0,"late cancel after external kill");
+    require(TestCancel(target)==0,"late cancel after external kill");
     wait_result(target,4,0,0);Close(target);
     Log("COMPLETION KILLED RESULT PASS\n");return 0;
   }
@@ -312,23 +279,21 @@ int main(void) {
           api(RESULT,h,USER_MAIN_STACK_TOP-4,32)==S_INVALID,"result pointer rights");
   char foreign[32];copy(foreign,"foreign:");number((u32)h,foreign+8);
   normal(foreign,1,42,0);
-  int ro=api(SYS_DUP,h,1,0), cancel_only=api(SYS_DUP,h,2,0);
-  require(ro>0 && cancel_only>0 && api(CANCEL,ro,0,0)==S_BADHANDLE &&
-          poll(cancel_only,&output)==S_BADHANDLE,"completion rights");
-  require(api(CANCEL,h,1,0)==S_INVALID && api(CANCEL,h,0,0)==0 &&
-          api(CANCEL,h,0,0)==0,"idempotent targeted cancel");
-  wait_result(ro,3,0,0); require(api(CANCEL,h,0,0)==0,"late cancel preserves result");
-  wait_result(h,3,0,0);Close(h);Close(ro);Close(cancel_only);
+  int ro = api(SYS_DUP, h, PROCESS_WAIT, 0);
+  require(ro > 0 && api(SYS_DUP,h,2,0) == S_BADHANDLE && api(CANCEL,h,0,0) == S_INVALID,
+          "completion is observation only; retired cancellation rejected");
+  require(TestCancel(h) == S_OK && TestCancel(h) == S_OK, "parent cancellation idempotent while active");
+  wait_result(ro,3,0,0); wait_result(h,3,0,0); Close(h); Close(ro);
   int e=api(SYS_EVENT_CREATE,0,0,0);
-  require(poll(e,&output)==S_BADHANDLE && api(CANCEL,e,0,0)==S_BADHANDLE,"wrong object type");
+  require(poll(e,&output)==S_BADHANDLE && api(CANCEL,e,0,0)==S_INVALID,"wrong object type");
   Close(e);
   fill_handle_table();
   require(spawn("exit")==S_LIMIT,"launch handle reservation rollback");
   close_handle_table();
   require(Write("/home/user/completion-bad.snx","bad",3)==0,"invalid image fixture");
   for(int i=0;i<40;i++){
-    require(api(TRACK,(u32)"/home/user/completion-bad.snx",0,0)==S_INVALID,"bad image rollback");
-    require(api(TRACK,(u32)"/boot/absent.snx",0,0)==S_NOTFOUND,"missing image rollback");
+    require(TestSpawn("/home/user/completion-bad.snx", "")==S_INVALID,"bad image rollback");
+    require(TestSpawn("/boot/absent.snx", "")==S_NOTFOUND,"missing image rollback");
   }
   require(Remove("/home/user/completion-bad.snx",0)==0,"fixture cleanup");
   for(int i=0;i<256;i++)long_args[i]='x';long_args[256]=0;
@@ -336,10 +301,10 @@ int main(void) {
           api(TRACK,(u32)"/boot/comptest.snx",0,1)==S_INVALID,"argument and flags validation");
   check_process_limit();
   normal("exit",1,42,0);
-  h=SpawnTracked("/boot/comptest.snx","negative");require(h>0,"SDK tracked spawn");
+  h=TestSpawn("/boot/comptest.snx","negative");require(h>0,"SDK tracked spawn");
   wait_result(h,1,-14,0);ProcessCompletion typed;
   require(GetProcessResult(h,&typed)==0 && typed.reason==PROCESS_EXITED &&
-          typed.code==-14 && sizeof(typed)==32 && CancelProcess(h)==0,"SDK result and cancel");
+          typed.code==-14 && sizeof(typed)==sizeof(ProcessCompletion) && TestCancel(h)==0,"SDK result and cancel");
   Close(h);
   Log("COMPLETION SUITE PASS\n");return 0;
 }

@@ -1,8 +1,9 @@
+#include "process_create.h"
 /* Stage D regression client for the text gate and cold-boot byte checks. */
 #include "sdk.h"
 #include "thread_probe.h"
 static_assert(SYS_DIR_GRANT == 0x13b && SYS_FILE_COMMIT == 0x146, "Stage D wire IDs");
-static_assert(sizeof(RunSpec) == 48 && sizeof(RunSpecV2) == 64, "launch versions");
+static_assert(sizeof(ProcessCreateSpec) == 72, "creation ABI");
 static_assert(sizeof(FileStat) == 32 && sizeof(CommitInfo) == 32, "file query ABI");
 static_assert(sizeof(DirPage) == 24 && sizeof(DirEntry) == 44, "directory ABI");
 static u8 bytes[8192], output[8192];
@@ -28,19 +29,15 @@ static int entries(int dir) {
   return count;
 }
 static int child_run(int dir, u32 rights, const char* mode, const char* path) {
-  RunSpecV2 spec; memset(&spec, 0, sizeof(spec));
-  u32 offsets[1] = {};
-  spec.run = (RunSpec){sizeof(spec), 2, 0, (u32)path, 1, strlen(mode) + 1,
-                       (u32)mode, (u32)offsets, 0, 0, 500, 0};
-  spec.directory = (u32)dir; spec.directory_rights = rights;
-  return StartRunWithDirectory(&spec);
+  const u32 offset = 0;
+  return TestCreate(path, 1, strlen(mode) + 1, mode, &offset, dir, rights);
 }
 static void result(int h, u32 reason) {
   require(h > 0, "child created with explicit grant");
-  RunResult r; int status; u32 start = (u32)api(SYS_TICKS, 0, 0, 0);
-  while ((status = GetRunResult(h, &r)) == S_AGAIN &&
+  ProcessCompletion r; int status; u32 start = (u32)api(SYS_TICKS, 0, 0, 0);
+  while ((status = GetProcessResult(h, &r)) == S_AGAIN &&
          (u32)api(SYS_TICKS, 0, 0, 0) - start < 600) Yield(1);
-  require(status == 0 && r.completion.reason == reason && !r.completion.code,
+  require(status == 0 && r.reason == reason && !r.code,
           "child completed with expected typed result");
   require(Close(h) == 0, "close child observation");
 }
@@ -67,7 +64,7 @@ static int child(void) {
   require(dir > 0, "child receives directory context");
   require(GrantDirectory("/home/user", FS_READ | FS_LOOKUP) == S_DENIED &&
           Read("/home/user/contracts-persist.bin", output, sizeof(output)) == S_DENIED &&
-          Sync() == S_DENIED && Spawn("/boot/fstest.snx") == S_DENIED,
+          Sync() == S_DENIED && api(SYS_SPAWN, 0, 0, 0) == S_INVALID,
           "ambient paths, commit and downgrade stay denied");
   require(OpenAt(dir, "../contracts-persist.bin", FS_READ, 0) == S_DENIED,
           "child cannot escape handed-in directory");
@@ -423,7 +420,7 @@ int main(void) {
   }
   if (streq(Arguments(), "anon-parent") || streq(Arguments(), "uaccess-parent")) {
     int uaccess = streq(Arguments(), "uaccess-parent");
-    int dir = GrantDirectory("/home/user", FS_RIGHTS);
+    int dir = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
     require(dir > 0, "grant private test workspace");
     u32 rights = FS_READ | FS_WRITE | FS_LOOKUP | FS_CREATE | FS_REMOVE;
     result(child_run(dir, rights | (uaccess ? FS_ENUM : 0),
@@ -445,9 +442,9 @@ int main(void) {
   SystemInfo system;
   require(QuerySystemInfo(&system) == 0 && (system.features & FEATURE_FILE_OBJECTS), "file feature");
   require(StartDirectory() == S_NOTFOUND, "no ambient startup directory");
-  int home = GrantDirectory("/home/user", FS_RIGHTS);
-  require(home > 0 && GrantDirectory("/boot", FS_RIGHTS) == S_DENIED, "write grant restricted to home");
-  int dir = OpenAt(home, "contracts-files", FS_RIGHTS, OPEN_CREATE | OPEN_EXCLUSIVE | OPEN_DIRECTORY);
+  int home = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
+  require(home > 0 && GrantDirectory("/boot", FS_WORKSPACE_RIGHTS) == S_DENIED, "write grant restricted to home");
+  int dir = OpenAt(home, "contracts-files", FS_WORKSPACE_RIGHTS, OPEN_CREATE | OPEN_EXCLUSIVE | OPEN_DIRECTORY);
   require(dir > 0, "create exclusive directory");
   require(OpenAt(home, "contracts-files", FS_READ, OPEN_CREATE | OPEN_EXCLUSIVE | OPEN_DIRECTORY) == S_EXISTS,
           "exclusive create refuses existing directory");

@@ -8,11 +8,11 @@ terminal binding at process launch.
 ## Authority and lifecycle
 
 A compatibility frontend creates a session and holds its control handle. Only
-an owned WAIT|CANCEL completion handle for a live strict task may be selected as
+an owned WAIT completion handle for a live strict task may be selected as
 foreground; the argument is a handle, never an arbitrary PID. Selection grants
 a new child-local client handle, obtained by TerminalCurrent. An opt-in program
 must wait with a bounded deadline for attachment after StartRun: this is a
-separate operation, not atomic RunSpec startup inheritance. Selection leaves
+separate operation, not atomic ProcessCreateSpec startup binding. Selection leaves
 the task's existing stdio and startup structures unchanged.
 
 Controllers can feed text/events, resize, drain output and cancel only that
@@ -33,7 +33,7 @@ The last client-object reference closes its binding. If it is still foreground,
 normal exit, explicit close, fault, timeout, cancellation or external kill thus
 restore the default mode and clear foreground/input/events. Closing an old
 background client cannot reset the new foreground task. Last controller close
-marks the session hung up; it does not kill the task. An application must handle
+marks the session hung up and cancels every session member. An application cannot resume after cancellation; surviving observers handle
 S_CLOSED or have a managed task deadline. Client references retain the session
 until cleanup. Dup extends the corresponding object's lifetime as usual.
 
@@ -41,7 +41,7 @@ until cleanup. Dup extends the corresponding object's lifetime as usual.
 
 There are at most two live sessions, one metadata page each. An attached
 client is a small kernel heap object that shares slab pages. Sessions use the
-common process, object and handle limits. A session has 1024-byte input and output buffers, a
+common process, object and handle limits. A session has 4096-byte input and output buffers, a
 256-byte uncommitted canonical line (including the newline), and eight typed
 events. Dimensions are 1..240 columns and 1..100 rows. Default mode is LINE|ECHO.
 
@@ -72,7 +72,7 @@ The frontend converts Ctrl+C into CANCEL. It cancels only the bound foreground
 task with PROCESS_CANCELED, without CAP_MANAGE. Sending byte 0x03 as TEXT is just
 data; it is not an implicit privileged operation. Readiness, stream I/O and
 deadline helpers use the same session checks. StreamRead/Write/Ready accept the
-client handle, so user/stream.h can be reused. Per-call session I/O is <=1024
+client handle, so user/stream.h can be reused. Per-call session I/O is <=4096
 bytes; no capture of terminal bytes is added to RunResult. Stdout/stderr are not
 automatically rebound: applications explicitly use TerminalCurrent's handle.
 
@@ -103,9 +103,9 @@ keeps its existing error contract. See [memory waits](mm-access.md#对象等待�
 | 4 | FEED | control | TEXT bytes / length, otherwise 0 / 0 | event type / event value |
 | 5 | INFO | either | TerminalInfo* / capacity >=32 | 0 / 0 |
 | 6 | MODE | client | 0 / 0 | mode flags / 0 |
-| 7 | READ | client | data / capacity <=1024 | 0 / 0, or TERM_READ_BLOCK / timeout ticks |
-| 8 | WRITE | client | data / length <=1024 | 0 / 0 |
-| 9 | DRAIN | control | data / capacity <=1024 | 0 / 0 |
+| 7 | READ | client | data / capacity <=4096 | 0 / 0, or TERM_READ_BLOCK / timeout ticks |
+| 8 | WRITE | client | data / length <=4096 | 0 / 0 |
+| 9 | DRAIN | control | data / capacity <=4096 | 0 / 0 |
 | 10 | EVENT | client | TerminalEvent* / capacity >=16 | 0 / 0 |
 | 11 | READY | client | 0 / 0 | 0 / 0; returns stream readiness mask |
 | 22 | WAIT_INPUT | primary foreground client | 0 / 0 | 0 / timeout ticks |
@@ -159,7 +159,7 @@ original deadline.
 
 ### Blocking terminal output
 
-Flagged `SYS_STREAM_WRITE` on a foreground client transfers up to 1024
+Flagged `SYS_STREAM_WRITE` on a foreground client transfers up to 4096
 bytes per call and returns the accepted byte count. If the output queue is
 full, only the calling thread parks. A controller drain wakes a writer
 after taking bytes out. If space remains after a writer completes,
@@ -193,3 +193,5 @@ raw, canonical and EOF reads, event-or-byte waits and blocking output on a
 private guest disk. It also covers timeout, foreground changes, hangup,
 controller loss, request snapshots, buffer unmap, handle close and wire checks.
 The scheduler parks only the calling thread and resumes from its saved state.
+
+Foreground binding additionally requires parent/session-manager authority and matching session membership; observer possession alone is insufficient. Control close ends all session members. See [process management](process-management.md).

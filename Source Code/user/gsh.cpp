@@ -1,3 +1,4 @@
+#include "process_info.h"
 #include "interactive.h"
 #include "stream.h"
 #include "gsh_parse.h"
@@ -71,7 +72,9 @@ static void prompt(void) {
   render_edit(clear_next ? 2 : 0);
   clear_next = 0;
 }
+static ProcessCompletion last_completion;
 static void status(i32 code, u32 reason, i32 startup) {
+  last_completion = {};
   last_code = code;
   last_reason = reason;
   last_start = startup;
@@ -142,6 +145,7 @@ static void external(u32 program, u32 rights) {
     }
   }
   status(code, reason, 0);
+  last_completion = result.completion;
 }
 static int path_prefix(const char *path, const char *prefix) {
   while (*prefix)
@@ -178,64 +182,6 @@ static int hostname_valid(const char *name) {
       return 0;
   }
   return 1;
-}
-static void desktop_run(const char *command) {
-  if (!writable_session())
-    return;
-  DesktopRun request = {{}, {}};
-  u32 operation = DESKTOP_RUN_APP;
-  int pid = 0;
-  if (streq(command, "kill")) {
-    if (usage(2, 2))
-      return;
-    i32 kill_pid;
-    if (shell_integer(argument(1), &kill_pid) || kill_pid <= 0)
-      goto invalid;
-    operation = DESKTOP_KILL;
-    memcpy(request.path, &kill_pid, sizeof(kill_pid));
-  } else {
-    int strict = words.argc > 1 && streq(argument(1), "-s");
-    u32 path_index = strict ? 2 : 1;
-    if (usage(path_index + 1, path_index + 2))
-      return;
-    const char *path = argument(path_index);
-    char relative[128];
-    int boot = path_prefix(path, "/boot");
-    if (boot ? shell_path("", path[5] ? path + 5 : "/", relative)
-             : home_path(path, relative))
-      goto invalid;
-    const char *prefix = boot ? "/boot/" : "/home/user/";
-    if (!*relative || strlen(prefix) + strlen(relative) >= sizeof(request.path))
-      goto invalid;
-    copy(request.path, prefix);
-    copy(request.path + strlen(prefix), relative);
-    if (words.argc > path_index + 1) {
-      const char *arg = argument(path_index + 1);
-      if (strlen(arg) >= sizeof(request.argument))
-        goto invalid;
-      copy(request.argument, arg);
-    }
-    if (strict)
-      operation = DESKTOP_RUN_STRICT;
-  }
-  pid = TerminalCall(TERM_DESKTOP_RUN, terminal, &request,
-                     sizeof(request), operation, 0);
-  if (pid < 0) {
-    put("start failed ");
-    integer(pid);
-    put("\n");
-    status(126, 0, pid);
-  } else if (operation != DESKTOP_KILL) {
-    put("Started user process ");
-    integer(pid);
-    put("\n");
-    status(0, PROCESS_EXITED, 0);
-  } else
-    status(0, PROCESS_EXITED, 0);
-  return;
-invalid:
-  put("invalid application path or argument\n");
-  status(2, PROCESS_EXITED, 0);
 }
 static void redirect_echo(u32 op_pos) {
   int append = line[op_pos + 1] == '>';
@@ -327,10 +273,6 @@ static void execute(void) {
     }
     words.used = used;
   }
-  if (entry && entry->kind == 6) {
-    desktop_run(command);
-    return;
-  }
   if (streq(command, "status")) {
     if (usage(1, 1))
       return;
@@ -340,6 +282,10 @@ static void execute(void) {
     integer((i32)last_reason);
     put(" start=");
     integer(last_start);
+    char time[21];
+    put(" elapsed_us="); process_number(last_completion.elapsed_us, time); put(time);
+    put(" user_us="); process_number(last_completion.user_us, time); put(time);
+    put(" system_us="); process_number(last_completion.system_us, time); put(time);
     put("\n");
     return;
   }

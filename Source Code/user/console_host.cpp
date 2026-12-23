@@ -6,8 +6,28 @@ static TerminalModel model;
 static TerminalEditView view;
 static TerminalEdit edit;
 static ConsoleFrame frame;
-static InteractiveSpec intent;
-static int control, directory, shell, child;
+static InteractiveRequestInfo intent;
+static int control, directory, shell, child, images;
+static const char* image(u32 program) {
+  switch (program) {
+    case IX_SHELL: return "gsh.snx";
+    case IX_COMMAND: return "gcmd.snx";
+    case IX_READTOOLS: case IX_BOOTTOOLS: return "tview.snx";
+    case IX_WRITETOOLS: case IX_BOOTCOPY: return "writer.snx";
+    default: return nullptr;
+  }
+}
+static int startProcess(u32 program, u32 id, int grant, u32 rights) {
+  const char* path = image(program);
+  if (!path) { return S_DENIED; }
+  const char arguments[] = "shell-write"; const u32 offset = 0; u32 pid = 0;
+  ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
+  spec.image_directory = images; spec.path = (u32)path; spec.control = control; spec.request_id = id;
+  spec.directory = grant; spec.directory_rights = rights;
+  if (!id) { spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset; }
+  if (program == IX_BOOTCOPY) { spec.boot_directory = images; spec.boot_rights = FS_READ | FS_LOOKUP; }
+  return CreateProcess(&spec, &pid);
+}
 
 static int present(void) {
   console_view_frame(&model, &view, &frame);
@@ -26,11 +46,9 @@ static int start(void) {
   control = TerminalCreate(CONSOLE_COLUMNS, CONSOLE_ROWS);
   directory = WorkspaceDirectory();
   if (control < 0 || directory < 0) return 1;
-  memset(&intent, 0, sizeof(intent));
-  intent.size = sizeof(intent); intent.version = 1; intent.program = IX_SHELL;
-  intent.argc = 1; copy(intent.argv, "shell-write");
-  intent.bytes = strlen(intent.argv) + 1; intent.rights = FS_RIGHTS & ~FS_DELEGATE;
-  shell = InteractiveStart(control, &intent, directory, 0);
+  images = StartBootDirectory();
+  if (images < 0) { return 1; }
+  shell = startProcess(IX_SHELL, 0, directory, FS_WORKSPACE_RIGHTS & ~FS_DELEGATE);
   return shell < 0;
 }
 struct PendingInput {
@@ -70,7 +88,7 @@ int main(void) {
         int boot = intent.program == IX_BOOTTOOLS;
         int grant = intent.rights ? directory : 0;
         if (boot) grant = GrantDirectory("/boot", intent.rights | FS_DELEGATE);
-        child = InteractiveStart(control, &intent, grant > 0 ? grant : 0, 1);
+        child = startProcess(intent.program, intent.id, grant > 0 ? grant : 0, intent.rights);
         if (boot && grant > 0) Close(grant);
         if (child < 0) child = 0; /* The broker publishes the launch error. */
         pending = 0;

@@ -13,15 +13,16 @@ enum { IX_START = 12, IX_REQUEST, IX_SUBMIT, IX_RESULT, IX_FINISH };
 typedef struct {
   u32 size, version, program, id, argc, bytes, rights;
   u32 offsets[16];
-  char argv[1024];
+  char argv[RUN_ARGS];
 } InteractiveSpec;
+struct InteractiveRequestInfo { u32 size, version, program, id, rights; };
 typedef struct {
   u32 size, version, id;
   i32 status;
   ProcessCompletion completion;
 } InteractiveResult;
-static_assert(sizeof(InteractiveSpec) == 1116, "interactive request ABI");
-static_assert(sizeof(InteractiveResult) == 48, "interactive result ABI");
+static_assert(sizeof(InteractiveSpec) == 3164, "interactive request ABI");
+static_assert(sizeof(InteractiveResult) == 88, "interactive result ABI");
 #ifdef __cplusplus
 }
 #endif

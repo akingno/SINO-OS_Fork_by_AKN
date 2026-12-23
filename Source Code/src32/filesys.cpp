@@ -124,6 +124,7 @@ static int fullpath(int parent, const char* name, char* out) {
 }
 static int grant(Handle* owner, u32 caps, const char* path, u32 rights) {
   if (path[0] != '/' || !rights || (rights & ~FS_RIGHTS)) return S_INVALID;
+  if (rights & FS_EXECUTE) { return S_DENIED; }
   int n = vfs_lookup(path);
   if (n < 0) return S_NOTFOUND;
   if (!nodes[n].dir) return S_INVALID;
@@ -135,6 +136,24 @@ static int grant(Handle* owner, u32 caps, const char* path, u32 rights) {
   FileObject* f;
   int h = reserve(owner, ObjType::DIRECTORY, rights, &f);
   if (h >= 0) bind(f, n);
+  return h;
+}
+int filesys_executable(Handle* owner, u32 directory, const char* relative, char* absolute) {
+  FileObject* root = get(owner, directory, ObjType::DIRECTORY, FS_LOOKUP | FS_EXECUTE);
+  if (!root) { return S_BADHANDLE; }
+  int parent; char name[VFS_NAME];
+  int node = resolve(root->node, relative, 1, &parent, name);
+  if (node < 0) { return node; }
+  if (nodes[node].dir) { return S_ISDIR; }
+  vfs_path(node, absolute);
+  return S_OK;
+}
+int filesys_boot_execute(Handle* owner) {
+  int node = vfs_lookup("/boot");
+  if (node < 0) { return S_NOTFOUND; }
+  FileObject* f;
+  int h = reserve(owner, ObjType::DIRECTORY, FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE, &f);
+  if (h >= 0) { bind(f, node); }
   return h;
 }
 int filesys_boot_reader(Handle* owner) {
@@ -306,7 +325,7 @@ static int finish(Handle* owner, u32 h, int commit, CommitInfo* out) {
 }
 
 int filesys_workspace(Handle* owner) {
-  return grant(owner,CAP_HOME,"/home/user",FS_RIGHTS);
+  return grant(owner,CAP_HOME,"/home/user",FS_WORKSPACE_RIGHTS);
 }
 int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
                  u32* user_pd) {

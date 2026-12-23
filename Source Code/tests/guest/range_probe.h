@@ -1,3 +1,4 @@
+#include "process_create.h"
 #ifndef SINO_RANGE_PROBE_H
 #define SINO_RANGE_PROBE_H
 namespace rangeprobe {
@@ -52,14 +53,14 @@ int parent(const char* mode) {
   const u32 offset = 0;
   RunSpec spec{sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1, strlen(childMode) + 1,
               (u32)childMode, (u32)&offset, 0, 0, 0, 0};
-  const int terminal = TerminalCreate(80, 25), handle = StartRun(&spec);
+  const int terminal = TerminalCreate(80, 25), handle = TestStart(&spec);
   require(terminal > 0 && handle > 0 && TerminalForeground(terminal, handle) > 0, "range child foreground");
   char byte;
   while (Read(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }
   require(TerminalFeed(terminal, TERM_TEXT, "Q", 1, 0) == S_OK, "notify gated range from another address space");
   Log("RANGE FED\n");
-  RunResult result;
-  require(WaitRun(handle, &result, 5000) == S_OK && result.completion.reason == PROCESS_EXITED && result.completion.code == 0 &&
+  ProcessCompletion result;
+  require(WaitProcess(handle, &result, 5000) == S_OK && result.reason == PROCESS_EXITED && result.code == 0 &&
           Close(handle) == S_OK && Close(terminal) == S_OK, "range child completes after cleanup");
   Log("RANGE PARENT PASS\n"); return 0;
 }

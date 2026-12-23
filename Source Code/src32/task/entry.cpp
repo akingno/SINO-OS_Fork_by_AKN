@@ -10,7 +10,6 @@ extern "C" {
   int process_launch_args(const char * a0, u32 a1, const char * a2) { return task::launchArgs(a0, a1, a2); }
   int process_launch_strict(const char * a0, const char * a1) { return task::launchStrict(a0, a1); }
   int process_workspace_frontend(u32 a0) { return task::workspaceFrontend(a0); }
-  int process_desktop_run(u32 a0, u32 a1, const DesktopRun* a2) { return task::desktopRun(a0, a1, a2); }
   void process_completion_release(int a0) { task::completionRelease(a0); }
   void process_stream_release(int a0) { task::streamRelease(a0); }
   void process_pipe_wake(const Object* a0) { task::pipeWake(a0); }
@@ -32,9 +31,9 @@ extern "C" {
   int process_terminal_cancel(u32 a0) { return task::terminalCancel(a0); }
   int process_interactive_result(Handle* a0, u32 a1, ProcessCompletion* a2) { return task::interactiveResult(a0, a1, a2); }
   void process_run_limits(RunLimits * a0) { task::runLimits(a0); }
-  int process_list(ProcessInfo * a0, u32 a1) { return task::list(a0, a1); }
+  int process_list(ProcessSnapshot * a0, u32 a1) { return task::list(a0, a1); }
   int process_alive(u32 a0) { return task::alive(a0); }
-  int process_kill(u32 a0, i32 a1) { return task::kill(a0, a1); }
+  int process_kill(u32 a0) { return task::kill(a0); }
   void process_step() { task::step(); }
   int process_interrupt(Frame * a0) { return task::interrupt(a0); }
   void process_tick(Frame* frame) { task::tick(frame); }

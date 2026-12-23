@@ -9,6 +9,8 @@ int filesys_call(Handle*, u32, u32, u32, u32, u32, u32* user_pd);
 int filesys_acquire_directory(Handle*, u32, u32);
 int filesys_is_boot_directory(Object*);
 int filesys_boot_reader(Handle*);
+int filesys_boot_execute(Handle*);
+int filesys_executable(Handle*, u32 directory, const char* relative, char* absolute);
 void filesys_close(int);
 int filesys_workspace(Handle*);
 #ifdef __cplusplus

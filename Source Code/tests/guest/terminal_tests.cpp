@@ -1,3 +1,4 @@
+#include "process_create.h"
 #include "stream.h"
 #include "handle_fixture.h"
 typedef struct {u32 op,handle,buffer,bytes,value,extra;} Request;
@@ -5,9 +6,9 @@ static int call(u32 op,u32 h,const void* b,u32 n,u32 v,u32 x){Request r={op,h,(u
 static void check(int ok,const char* why){if(!ok){Log("TERMINAL SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}}
 static u8 bytes[256];
 static u32 info[8];
-static int start_program(const char* path,const char* mode){u32 offset=0;RunSpec s={48,1,0,(u32)path,1,strlen(mode)+1,(u32)mode,(u32)&offset,0,0,500,0};return StartRun(&s);}
+static int start_program(const char* path,const char* mode){u32 offset=0;RunSpec s={48,1,0,(u32)path,1,strlen(mode)+1,(u32)mode,(u32)&offset,0,0,500,0};return TestStart(&s);}
 static int start(const char* mode){return start_program("/boot/termtest.snx",mode);}
-static void done(int h,u32 reason){RunResult r;check(RunWaitFor(h,&r,600)==0&&r.completion.reason==reason&&!r.completion.code,"typed child result");check(Close(h)==0,"close observer");}
+static void done(int h,u32 reason){ProcessCompletion r;check(ProcessWaitFor(h,&r,600)==0&&r.reason==reason&&!r.code,"typed child result");check(Close(h)==0,"close observer");}
 static int uaccess_terminal_parent(void) {
   const u32 base = AnonMap(4096);
   check(AnonMapStatus(base) == S_OK, "terminal test page");
@@ -18,7 +19,7 @@ static int uaccess_terminal_parent(void) {
   u32 offset = 0;
   RunSpec bad = {48, 1, 0, (u32)"/boot/termtest.snx", 1, 8,
                  (u32)tail, (u32)&offset, 0, 0, 100, 0};
-  check(StartRun(&bad) == S_INVALID, "bad nested argv cannot start a process");
+  check(TestStart(&bad) == S_INVALID, "bad nested argv cannot start a process");
   int control = call(TERM_CREATE, 0, 0, 0, 80, 25);
   int child = start("uaccess-child");
   check(control > 0 && child > 0 && call(TERM_FOREGROUND, control, 0, 0, child, 0) > 0,
@@ -64,9 +65,9 @@ static int anon_fault_parent(void) {
   int child = start_program("/boot/fstest.snx", "anon-fault-oom");
   check(control > 0 && child > 0 && TerminalForeground(control, child) > 0,
         "attach anonymous OOM child");
-  RunResult result;
-  check(RunWaitFor(child, &result, 600) == S_OK &&
-        result.completion.reason == PROCESS_FAULTED && result.completion.vector == 14,
+  ProcessCompletion result;
+  check(ProcessWaitFor(child, &result, 600) == S_OK &&
+        result.reason == PROCESS_FAULTED && result.vector == 14,
         "anonymous user OOM produces a typed page fault");
   TerminalInfo state;
   check(TerminalGetInfo(control, &state) == S_OK && !state.foreground &&
@@ -122,7 +123,7 @@ static void writing_child(int term, const char* mode) {
   const bool timeout = streq(mode, "timeout");
   const bool unmap = streq(mode, "unmap");
   memset(bytes, 'a', sizeof(bytes));
-  for (u32 remaining = timeout ? 1023 : 1024; remaining;) {
+  for (u32 remaining = timeout ? 4095 : 4096; remaining;) {
     const u32 chunk = remaining < sizeof(bytes) ? remaining : sizeof(bytes);
     check(TerminalWrite(term, bytes, chunk) == (int)chunk, "fill terminal output");
     remaining -= chunk;
@@ -159,8 +160,8 @@ static void writing_child(int term, const char* mode) {
   }
 }
 static void drain_written_output(int control, const char* suffix) {
-  const u32 prefix = 1024 - strlen(suffix);
-  for (u32 offset = 0; offset < 1024; offset += sizeof(bytes)) {
+  const u32 prefix = 4096 - strlen(suffix);
+  for (u32 offset = 0; offset < 4096; offset += sizeof(bytes)) {
     check(TerminalDrain(control, bytes, sizeof(bytes)) == (int)sizeof(bytes), "drain remaining output");
     for (u32 i = 0; i < sizeof(bytes); ++i) {
       const u32 position = offset + i;
@@ -193,12 +194,12 @@ static void writing_parent(const char* mode) {
   int next = 0;
   const char* suffix = nullptr;
   if (streq(mode, "raw") || streq(mode, "unmap")) {
-    RunResult pending;
-    check(GetRunResult(child, &pending) == S_AGAIN && TerminalDrain(control, bytes, 2) == 2 &&
+    ProcessCompletion pending;
+    check(GetProcessResult(child, &pending) == S_AGAIN && TerminalDrain(control, bytes, 2) == 2 &&
           bytes[0] == 'a' && bytes[1] == 'a', "first drain releases two output bytes");
     if (streq(mode, "raw")) {
       Yield(4);
-      check(GetRunResult(child, &pending) == S_AGAIN && TerminalDrain(control, bytes, 2) == 2 &&
+      check(GetProcessResult(child, &pending) == S_AGAIN && TerminalDrain(control, bytes, 2) == 2 &&
             bytes[0] == 'a' && bytes[1] == 'a', "second drain releases remaining output space");
       suffix = "ABCD";
     } else {
@@ -215,12 +216,12 @@ static void writing_parent(const char* mode) {
   } else {
     suffix = "A";
   }
-  done(child, PROCESS_EXITED);
+  done(child, (streq(mode, "hangup") || streq(mode, "controller")) ? PROCESS_CANCELED : PROCESS_EXITED);
   if (suffix) {
     drain_written_output(control, suffix);
   }
   if (next) {
-    check(CancelProcess(next) == S_OK, "cancel replacement after writer probe");
+    check(TestCancel(next) == S_OK, "cancel replacement after writer probe");
     done(next, PROCESS_CANCELED);
   }
   check(!control || Close(control) == S_OK, "release writer controller");
@@ -311,7 +312,7 @@ static void blocking_child(int term, const char* mode) {
           "empty input wait respects its deadline");
   } else if (streq(mode, "wire")) {
     check(blocking_read(term, 0, 0, 0) == 0 &&
-          blocking_read(term, bytes, 1025, 1) == S_INVALID &&
+          blocking_read(term, bytes, 4097, 1) == S_INVALID &&
           blocking_read(term, bytes, 1, STREAM_WAIT_MAX + 1) == S_INVALID &&
           blocking_read(term, (void*)USER_BASE, 1, 1) == S_INVALID &&
           call(TERM_READ, term, bytes, 1, 0, 1) == S_INVALID &&
@@ -353,8 +354,8 @@ static int blocking_parent(const char* args) {
     check(TerminalFeed(control, TERM_TEXT, eof ? "tail" : "xy", eof ? 4 : 2, 0) == S_OK,
           "feed partial canonical line");
     Yield(4);
-    RunResult pending;
-    check(GetRunResult(child, &pending) == S_AGAIN, "partial line does not finish a read");
+    ProcessCompletion pending;
+    check(GetProcessResult(child, &pending) == S_AGAIN, "partial line does not finish a read");
     check((eof ? TerminalFeed(control, TERM_EOF, 0, 0, 0) :
                  TerminalFeed(control, TERM_TEXT, "\n", 1, 0)) == S_OK, "commit canonical input");
   } else if (streq(mode, "hangup")) {
@@ -363,8 +364,8 @@ static int blocking_parent(const char* args) {
     int duplicate = api(SYS_DUP, control, 1, 0);
     check(duplicate > 0 && Close(control) == S_OK, "close one controller reference");
     Yield(4);
-    RunResult pending;
-    check(GetRunResult(child, &pending) == S_AGAIN && Close(duplicate) == S_OK, "last controller reference hangs up");
+    ProcessCompletion pending;
+    check(GetProcessResult(child, &pending) == S_AGAIN && Close(duplicate) == S_OK, "last controller reference hangs up");
     control = 0;
   } else if (streq(mode, "foreground")) {
     next = start("spin");
@@ -375,9 +376,9 @@ static int blocking_parent(const char* args) {
     check(blocking_read(control, bytes, 1, 1) == S_BADHANDLE, "controller cannot read as a client");
     check(TerminalWaitInput(control, 1) == S_BADHANDLE, "controller cannot wait as a client");
   }
-  done(child, PROCESS_EXITED);
+  done(child, (streq(mode, "hangup") || streq(mode, "controller")) ? PROCESS_CANCELED : PROCESS_EXITED);
   if (next) {
-    check(CancelProcess(next) == S_OK, "cancel replacement foreground");
+    check(TestCancel(next) == S_OK, "cancel replacement foreground");
     done(next, PROCESS_CANCELED);
   }
   check(!control || Close(control) == S_OK, "release controller");
@@ -389,7 +390,8 @@ static int blocking_parent(const char* args) {
   return 0;
 }
 int main(void){
- if(Arguments()[0]=='b' && Arguments()[1]==':') return blocking_parent(Arguments());
+ StartInfo startInfo{}; check(QueryStartInfo(&startInfo) == S_OK, "startup policy");
+ if(startInfo.policy == PROCESS_COMPAT && Arguments()[0]=='b' && Arguments()[1]==':') return blocking_parent(Arguments());
  if(streq(Arguments(),"uaccess-parent")) return uaccess_terminal_parent();
  if(streq(Arguments(),"anon-fault-parent")) return anon_fault_parent();
  if(!streq(Arguments(),"suite")){
@@ -404,7 +406,7 @@ int main(void){
   if(streq(mode,"uaccess-child"))return uaccess_terminal_child(t);
   if(streq(mode,"flood")){
    for(u32 i=0;i<256;i++)bytes[i]=(u8)i;
-   for(int i=0;i<4;i++)check(call(8,t,bytes,256,0,0)==256,"bounded output fill");
+   for(int i=0;i<16;i++)check(call(8,t,bytes,256,0,0)==256,"bounded output fill");
    check(call(8,t,bytes,1,0,0)==S_AGAIN,"nonblocking output backpressure");return 0;
   }
   check((StreamReady(t)&STREAM_WRITABLE)&&StreamWriteFor(t,"ready",5,10)==5,"shared stream terminal output");
@@ -438,27 +440,24 @@ int main(void){
  int p = start("echo");
  check(p > 0, "launch foreground target");
  int wait_only = api(SYS_DUP, p, PROCESS_WAIT, 0);
- int cancel_only = api(SYS_DUP, p, PROCESS_CANCEL, 0);
- check(wait_only > 0 && cancel_only > 0 &&
-       TerminalForeground(a, wait_only) == S_BADHANDLE &&
-       TerminalForeground(a, cancel_only) == S_BADHANDLE,
-       "foreground attach requires both completion rights");
- check(Close(wait_only) == S_OK && Close(cancel_only) == S_OK &&
-       TerminalForeground(a, p) > 0, "owned foreground attach");
+ check(wait_only > 0 && api(SYS_DUP, p, 2, 0) == S_BADHANDLE &&
+       TerminalForeground(a, wait_only) > 0,
+       "parent may attach through wait-only observer");
+ check(Close(wait_only) == S_OK, "release alternate observer");
  u32 begin=StreamTicks();int n;while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);
  check(n==5,"raw checkpoint");check(call(9,b,bytes,5,0,0)==S_AGAIN,"session output isolation");
  check(call(4,a,"a\0b",3,1,0)==0,"raw input feed");
  begin=StreamTicks();while((n=call(9,a,bytes,4,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==4,"line checkpoint");
  check(call(4,a,"xy\bz\n",5,1,0)==0&&call(4,a,0,0,6,(100u<<16)|30)==0&&call(4,a,0,0,3,0)==0,"canonical resize EOF input");
- RunResult previous;
- check(RunWaitFor(p, &previous, 600) == S_OK &&
-       previous.completion.reason == PROCESS_EXITED && !previous.completion.code,
+ ProcessCompletion previous;
+ check(ProcessWaitFor(p, &previous, 600) == S_OK &&
+       previous.reason == PROCESS_EXITED && !previous.code,
        "foreground target completes");
  check(call(5,a,info,32,0,0)==0&&info[4]==3&&!info[5],"exit restores mode and foreground");
  call(9,a,bytes,256,0,0);
  int replacement = start("fault");
  check(replacement > 0 && TerminalForeground(a, p) == S_BADHANDLE &&
-       CancelProcess(p) == S_OK, "completed handle cannot target a replacement");
+       TestCancel(p) == S_OK, "completed handle cannot target a replacement");
  check(TerminalForeground(a, replacement) > 0 && Close(p) == S_OK,
        "live replacement can take foreground");
  done(replacement, PROCESS_FAULTED);
@@ -475,12 +474,12 @@ int main(void){
  check(call(4,a,0,0,5,0)==0,"cancel only current task");done(next,PROCESS_CANCELED);
  call(9,a,bytes,256,0,0);
  p=start("flood");check(p>0&&call(3,a,0,0,p,0)>0,"output pressure attach");done(p,PROCESS_EXITED);
- for(int j=0;j<4;j++){check(call(9,a,bytes,256,0,0)==256,"output drain");for(u32 i=0;i<256;i++)check(bytes[i]==(u8)i,"output byte integrity");}
+ for(int j=0;j<16;j++){check(call(9,a,bytes,256,0,0)==256,"output drain");for(u32 i=0;i<256;i++)check(bytes[i]==(u8)i,"output byte integrity");}
  p=start("hangup");check(p>0&&call(3,a,0,0,p,0)>0,"hangup attach");
  begin=StreamTicks();while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5,"hangup ready");
- check(call(4,a,0,0,4,0)==0,"controller hangup");done(p,PROCESS_EXITED);
+ check(call(4,a,0,0,4,0)==0,"controller hangup");done(p,PROCESS_CANCELED);
  check(call(3,a,0,0,0,0)==S_BADHANDLE&&Close(a)==0,"closed session cleanup");
  p=start("lost-controller");check(p>0&&call(3,b,0,0,p,0)>0,"controller loss attach");
- begin=StreamTicks();while((n=call(9,b,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5&&Close(b)==0,"last controller close");done(p,PROCESS_EXITED);
+ begin=StreamTicks();while((n=call(9,b,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5&&Close(b)==0,"last controller close");done(p,PROCESS_CANCELED);
  Log("TERMINAL SUITE PASS\n");return 0;
 }

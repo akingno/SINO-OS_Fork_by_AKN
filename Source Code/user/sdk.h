@@ -61,7 +61,6 @@ static inline int QueryReclaimPriority(i32* out) {
 static inline int SetReclaimPriority(i32 priority) {
   return api(SYS_RECLAIM_PRIORITY, (u32)ReclaimPriorityOp::Set, (u32)priority, 0);
 }
-static inline int ProcessGroup(void) { return api(SYS_PROCESS_GROUP, 0, 0, 0); }
 static inline int AnonSetPurgeable(void* base, bool enabled) {
   return api(SYS_ANON_PURGEABLE, (u32)base, (u32)(enabled ? AnonPurgeableOp::Mark : AnonPurgeableOp::Clear), 0);
 }
@@ -84,28 +83,19 @@ static inline int AnonUnmap(void *base) {
 static inline int AnonUnmapRange(void *base, u32 bytes) {
   return api(SYS_ANON_UNMAP_RANGE, (u32)base, bytes, 0);
 }
-/* The child is strict; this call returns an owned observation/cancel handle. */
-static inline int SpawnTracked(const char *path, const char *args) {
-  return api(SYS_SPAWN_TRACKED, (u32)path, (u32)args, 0);
+static inline int CreateProcess(const ProcessCreateSpec* spec, u32* pid) {
+  return api(SYS_PROCESS_CREATE, (u32)spec, sizeof(*spec), (u32)pid);
 }
+static inline int ManageProcess(u32 pid) { return api(SYS_PROCESS_MANAGE, pid, (u32)ProcessManageOp::Cancel, 0); }
+static inline int ListProcesses(ProcessList* list) { return api(SYS_PROCESS_LIST, (u32)list, sizeof(*list), 0); }
+static inline int ProcessDetails(u32 pid, ProcessInfoV2* info) { return api(SYS_PROCESS_INFO, pid, (u32)info, info->size); }
+/* The child is strict; this call returns an owned observation/cancel handle. */
 static inline int GetProcessResult(int handle, ProcessCompletion *out) {
   return api(SYS_PROCESS_RESULT, (u32)handle, (u32)out, sizeof(*out));
 }
 /* Explicit blocking calls use zero for an indefinite wait. */
 static inline int WaitProcess(int handle, ProcessCompletion* out, u32 timeout) {
   return api_wait(SYS_PROCESS_RESULT, handle, out, RESULT_BLOCK_FLAG, timeout);
-}
-static inline int CancelProcess(int handle) {
-  return api(SYS_PROCESS_CANCEL, (u32)handle, 0, 0);
-}
-static inline int StartRun(const RunSpec *spec) {
-  return api(SYS_RUN_START, (u32)spec, sizeof(*spec), 0);
-}
-static inline int StartRunWithDirectory(const RunSpecV2 *spec) {
-  return api(SYS_RUN_START, (u32)spec, sizeof(*spec), 0);
-}
-static inline int StartRunWithStreams(const RunSpecV3 *spec) {
-  return api(SYS_RUN_START, (u32)spec, sizeof(*spec), 0);
 }
 static inline int PipeCreate(u32 capacity, PipePair *out) {
   return api(SYS_PIPE_CREATE, capacity, (u32)out, sizeof(*out));
@@ -212,24 +202,12 @@ static inline int StreamWriteBlocking(int handle, const void* data, u32 bytes, u
   if (bytes > RUN_IO_MAX) return S_INVALID;
   return api_wait(SYS_STREAM_WRITE, handle, data, STREAM_BLOCK_FLAG | bytes, timeout);
 }
-static inline int GetRunResult(int handle, RunResult *out) {
-  return api(SYS_RUN_RESULT, (u32)handle, (u32)out, sizeof(*out));
-}
-static inline int WaitRun(int handle, RunResult* out, u32 timeout) {
-  return api_wait(SYS_RUN_RESULT, handle, out, RESULT_BLOCK_FLAG, timeout);
-}
-static inline int ReadRunOutput(int handle, const RunRead *request) {
-  return api(SYS_RUN_READ, (u32)handle, (u32)request, sizeof(*request));
-}
-static inline int QueryRunLimits(RunLimits *out) {
-  return api(SYS_RUN_LIMITS, (u32)out, sizeof(*out), 0);
-}
 /* The caller owns info/argv storage; pointers remain valid while info does. */
 static inline int CliArguments(CliInfo *info, char **argv, u32 capacity) {
   if (!info || !argv) return S_INVALID;
   int result = QueryCliInfo(info);
   if (result < 0) return result;
-  if (info->size != sizeof(*info) || info->version != 1 || info->argc > RUN_ARGC ||
+  if (info->size != sizeof(*info) || info->version != CLI_INFO_VERSION || info->argc > RUN_ARGC ||
       info->argv_bytes > RUN_ARGS) return S_INVALID;
   if (capacity <= info->argc) return S_LIMIT;
   for (u32 i = 0; i < info->argc; i++) {
@@ -263,12 +241,6 @@ static inline int Remove(const char *p, int dir) {
 }
 static inline int List(const char *p, FileInfo *b, u32 n) {
   return api(SYS_LIST, (u32)p, (u32)b, n);
-}
-static inline int Spawn(const char *p) {
-  return api(SYS_SPAWN, (u32)p, 0, 0);
-}
-static inline int SpawnArgs(const char *p, const char *args) {
-  return api(SYS_SPAWN, (u32)p, (u32)args, 0);
 }
 static inline const char *Executable(void) {
   return (const char *)(USER_ARGUMENTS + 256);

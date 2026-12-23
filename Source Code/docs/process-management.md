@@ -1,0 +1,33 @@
+# 进程创建、管理与记账（9.16）
+
+## 创建与授权
+
+`SYS_PROCESS_CREATE` / SDK `CreateProcess` 接收 72 字节、version=1 的 `ProcessCreateSpec`，成功返回 WAIT 完成句柄，并写入 EDX 指定的 u32 输出地址返回完整 PID。映像为 `image_directory` 加目录内相对路径；VFS 要求 LOOKUP|EXECUTE。FS_EXECUTE=256，FS_RIGHTS=511；工作区默认 FS_WORKSPACE_RIGHTS=255，不能通过 CAP_HOME、收缩或转授补出执行权。执行不检查后缀或 Unix x 位。可信 conhost 的设备权限仍独立核对。
+
+规格显式提供 argv、标准流、目录及启动卷授权；仅支持 PROCESS_STRICT，caps=0。argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
+
+conhost 使用同一入口启动 Shell 和命令。会话控制端加 request_id 指向内核保存的请求；命令参数从该请求复制，控制端不得回传 argv。父进程为请求 Shell，管理者为控制端创建者。根 Shell 的 request_id 为零。程序编号到映像路径的映射在 conhost；内核不维护程序目录表。
+
+普通完成记录独立于 RUN_COUNT；仅 ShellBridge 有限捕获占用 8 个捕获槽。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，总掩码16777199。
+
+## 管理、会话与完成
+
+`ManageProcess(pid)` 使用完整 PID；只有目标父进程或目标会话管理者可取消。完成对象只有 PROCESS_WAIT，复制观察者不复制管理权。取消原因 CANCELED，code=0；内核回收、挂断和受控宿主运行走内部终止路径。第一终止事件不被后来的取消覆盖。
+
+父进程退出清理时，逐槽将子进程 parent_pid 改为零（内核收养），不移交管理权。会话身份非回绕，与进程组独立；普通子进程继承会话。控制端最后引用关闭或挂断终止全部会话成员，内核等待持锁/设备线程解栈并分批清理。完成仅在全部执行资源释放后发布。会话最后成员退出不会隐式创建 Shell；conhost 发现根退出后关闭旧控制端、重新创建会话。
+
+`GetProcessResult` / `WaitProcess` 返回 72 字节、version=2 的 ProcessCompletion：原32字节原因前缀后接 elapsed_us、cpu_us、user_us、system_us、children_us 五个 u64。结果重复可读，等待超时不取消目标、不改输出，关闭精确等待句柄只撤销该观察者。SYS_PROCESS_RESULT 的 EDX=1 选择阻塞，ESI=0..60000 tick；其他 EDX 为至少72的容量。完成记录定稿后不再变更。
+
+## 查询与计费
+
+`ListProcesses` 接收24字节 version=2 的 ProcessList，输出 stride 至少152的 ProcessInfoV2 前缀；`ProcessDetails(pid, info)` 要求父进程或会话管理者。列表可见不代表详细权限：普通调用者仅见本会话，零会话不见任何列表项；可信 conhost 可列全部。没有自身详细信息特例。
+
+ProcessInfoV2 为152字节、version=2，调用者先填写 size/version，接受152..4096容量，写入已知前缀、保留尾部。字段含完整 PID/父 PID/会话、状态、线程数、开始tick与RTC、四项CPU微秒、VMA派生映像大小/栈预留/匿名与栈驻留、总驻留、名称及清零保留字段。状态0空、1活动、2清理、3构建、4终止、5等待。9.18 追加字段须保留这个前缀协商。
+
+总CPU时间复用PIT校准TSC和9.15 runCycles；线程释放前累计到进程历史，不丢失退出工作线程。运行中的IRQ计入当前线程；调度主循环和空闲不归进程。用户/内核划分按10ms tick采样比例缩放，总和等于CPU时间；没有样本时全部归内核。elapsed_us 按10ms tick计墙钟时间，CPU字段单位微秒但不承诺微秒采样精度。子进程清理发布时把自身及子孙CPU累计给当时父进程；孤儿累计给内核，已定稿父完成记录不会追溯改写。
+
+内存从活动VMA及residentPages派生，不把稀疏工作栈预留算为物理驻留。gcmd ps 显示PID、父PID、状态、开始时间、CPU和驻留；gsh status 读取上一命令完成记录显示 elapsed_us/user_us/system_us。
+
+验证入口与分步组合见 tests/TESTING.md；新增 test-process.js management 9项和create 4项，真实控制台用例核对ps/status消费。
+
+旧ProcessInfo v1已从公共api.h删除；ShellBridge的旧ps格式使用task.h内的私有ProcessSnapshot，不是用户ABI。FEATURE_PROCESS_GROUP仍表示组回收机制，旧自身组查询已退役。单个短参数同时镜像到旧Arguments槽，正式结构化参数仍由CliInfo提供；测试必须按启动策略区分控制器和工作进程。

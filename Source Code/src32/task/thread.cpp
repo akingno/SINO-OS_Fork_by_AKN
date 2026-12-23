@@ -47,6 +47,7 @@ void releaseThreadStack(Thread& t) {
   t.kernelStack.release();
 }
 void releaseThread(Thread& t) {
+  t.process->retiredCycles += t.runCycles; t.runCycles = 0;
   if (t.inKernel || t.heldLocks || t.kernelWait || t.schedLink.linked() || t.timer.slot ||
       t.joinTarget || t.joiner || t.memory.active()) { panic("Release owned thread", t.index, t.tid); }
   releaseThreadStack(t);

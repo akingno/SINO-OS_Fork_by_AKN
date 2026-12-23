@@ -8,7 +8,7 @@ async function run(api) {
         const pid = await launch('clitest', 'unit');
         await until(() => guestLog().slice(offset).includes('CLI SUITE PASS'), 'CLI suite', 30000);
         await gone(pid);
-        assert.equal(await value('process_faults'), faults + 1);
+        assert.equal(await value('process_faults'), faults);
         assert.deepEqual(await resources(), baseline);
     });
 }

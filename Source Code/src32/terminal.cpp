@@ -19,11 +19,12 @@ typedef struct {
   u32 refs, width, height, mode, foreground;
   u32 foreground_object, control_object; /* Object index + 1. */
   u32 input_size, output_size, line_size, events;
-  u8 input[1024], output[1024], line[256];
+  u8 *input, *output;
+  u8 line[256];
   TerminalEvent event[8];
-  u32 shell, task, root, rights, request_id, phase, desktop;
+  u32 shell, task, root, rights, request_id, phase, manager, identity;
   ClientIdentity shell_client;
-  InteractiveSpec request;
+  InteractiveSpec* request;
   InteractiveResult result;
   TerminalEdit edit;
   bool closed, eof, edit_pending, editing;
@@ -32,7 +33,8 @@ typedef struct {
   Terminal* terminal;
   u32 pid;
 } Client;
-static_assert(sizeof(Terminal) <= 4096, "terminal metadata fits page");
+static constexpr u32 BufferBytes = 4096;
+static u32 nextIdentity;
 static u32 count;
 static task::WaitKey keyboard_wait;
 
@@ -95,7 +97,7 @@ void terminal::wakeWaiter(u32 object, task::WaitReason reason) {
     task::notify(object, reason, true);
     return;
   }
-  const bool ready = writing ? t->output_size < sizeof(t->output)
+  const bool ready = writing ? t->output_size < BufferBytes
                              : input_ready(*t, reason == task::WaitReason::TERM_INPUT);
   if (ready) {
     task::notify(object, reason);
@@ -161,7 +163,10 @@ static void unref(Terminal* t) {
     if (t->root)
       object_unref(t->root - 1);
     object_cleanup_charge(mm::MaintenanceWork::Unmap);
-    kpage_free(t);
+    if (t->input) { object_cleanup_charge(mm::MaintenanceWork::Unmap); kpage_free(t->input); }
+    if (t->output) { object_cleanup_charge(mm::MaintenanceWork::Unmap); kpage_free(t->output); }
+    if (t->request) { object_cleanup_charge(mm::MaintenanceWork::Unmap); kfree(t->request); }
+    kfree(t);
     count--;
   }
 }
@@ -185,10 +190,8 @@ void terminal::close(const Object& object) {
     disarmConsoleKeyboard({t->control_object, object.generation, task::WaitReason::CONSOLE});
     t->control_object = 0; // objectClosed already notified the console wait.
     t->shell_client = {};
-    if (t->shell)
-      process_terminal_cancel(t->shell);
-    if (t->task)
-      process_terminal_cancel(t->task);
+    task::endSession(t->identity);
+    kfree(t->request); t->request = nullptr;
   }
 }
 void terminal::release(const Object& object) {
@@ -202,14 +205,23 @@ void terminal::release(const Object& object) {
 static int dimensions(u32 w, u32 h) {
   return w && w <= 240 && h && h <= 100;
 }
-static int create(Handle* owner, u32 w, u32 h) {
+static int create(Handle* owner, u32 pid, u32 w, u32 h) {
   if (!dimensions(w, h))
     return S_INVALID;
   if (count >= 2)
     return S_LIMIT;
-  Terminal* t = (Terminal*)kpage_alloc();
+  if (nextIdentity == 0xffffffffu) { return S_LIMIT; }
+  Terminal* t = static_cast<Terminal*>(kzalloc(sizeof(Terminal)));
   if (!t)
     return S_NOMEM;
+  t->input = static_cast<u8*>(kpage_alloc());
+  t->output = static_cast<u8*>(kpage_alloc());
+  if (!t->input || !t->output) {
+    if (t->input) { kpage_free(t->input); }
+    if (t->output) { kpage_free(t->output); }
+    kfree(t); return S_NOMEM;
+  }
+  t->manager = pid; t->identity = ++nextIdentity;
   t->refs = 1;
   t->width = w;
   t->height = h;
@@ -309,7 +321,7 @@ static int feed_status(const Terminal& t, u32 type, u32 bytes) {
     return (t.mode & TERM_LINE) ? S_INVALID : t.events == 8 ? S_AGAIN : S_OK;
   }
   if (type == TERM_EOF) {
-    return !t.eof && (t.events == 8 || t.line_size > sizeof(t.input) - t.input_size)
+    return !t.eof && (t.events == 8 || t.line_size > BufferBytes - t.input_size)
       ? S_AGAIN : S_OK;
   }
   if (t.eof) {
@@ -356,8 +368,8 @@ static int prepare_text(const Terminal& t, const u8* text, u32 bytes, TextInput&
     input.committed_size = input.echo_size = bytes;
     memcpy(input.line(), t.line, input.line_size);
   }
-  if (input.committed_size > sizeof(t.input) - t.input_size ||
-      ((t.mode & TERM_ECHO) && input.echo_size > sizeof(t.output) - t.output_size)) {
+  if (input.committed_size > BufferBytes - t.input_size ||
+      ((t.mode & TERM_ECHO) && input.echo_size > BufferBytes - t.output_size)) {
     return S_AGAIN;
   }
   return S_OK;
@@ -394,7 +406,7 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
 }
 #ifdef SINO_SHELL_BRIDGE
 void terminal::consoleSelfTest() {
-  auto* t = static_cast<Terminal*>(kpage_alloc());
+  auto* t = static_cast<Terminal*>(kzalloc(sizeof(Terminal)));
   if (!t) {
     panic("Console wait test allocation", 0, 0);
   }
@@ -403,7 +415,7 @@ void terminal::consoleSelfTest() {
   const Object control{1, 1, ObjType::TERM_CONTROL, (int)t};
   ConsoleWaitRequest request{0, CONSOLE_INPUT_RETRY, 0, 0, TERM_EOF, 0};
   t->events = 8;
-  t->input_size = sizeof(t->input);
+  t->input_size = BufferBytes;
   t->line_size = 1;
   const int full = consoleReady(control, request, shell, 0, 0);
   t->events--;
@@ -411,7 +423,7 @@ void terminal::consoleSelfTest() {
   t->input_size--;
   const int bothSpaces = consoleReady(control, request, shell, 0, 0);
   t->mode = TERM_LINE | TERM_ECHO;
-  t->output_size = sizeof(t->output);
+  t->output_size = BufferBytes;
   request.input_type = TERM_TEXT;
   request.input_value = 'x';
   const int fullEcho = consoleReady(control, request, shell, 0, 0);
@@ -419,7 +431,7 @@ void terminal::consoleSelfTest() {
   const int echoSpace = consoleReady(control, request, shell, 0, 0);
   t->closed = true;
   const int closed = consoleReady(control, request, shell, 0, 0);
-  kpage_free(t);
+  kfree(t);
   if (full != S_AGAIN || eventSpace != S_AGAIN || bothSpaces != S_OK ||
       fullEcho != S_AGAIN || echoSpace != S_OK || closed != S_CLOSED) {
     panic("Console input wait predicate", full, closed);
@@ -456,6 +468,8 @@ static int feed(Terminal* t, const TerminalRequest* r) {
     wake_shell(t, task::WaitReason::TERM_EDIT_ACK);
     wake_console(*t);
     t->shell_client = {};
+    task::endSession(t->identity);
+    kfree(t->request); t->request = nullptr;
     return S_OK;
   }
   if (r->value == TERM_RESIZE) {
@@ -584,7 +598,11 @@ static int interactive_call(Terminal* t, Client* c, Object* control,
     }
     if (n != q->bytes)
       return S_INVALID;
-    memcpy(&t->request, q, sizeof(*q));
+    const u32 allocated = __builtin_offsetof(InteractiveSpec, argv) + q->bytes;
+    auto* saved = static_cast<InteractiveSpec*>(kmalloc(allocated));
+    if (!saved) { return S_NOMEM; }
+    memcpy(saved, q, allocated);
+    t->request = saved;
     t->request_id = q->id;
     t->phase = 1;
     wake_console(*t);
@@ -606,11 +624,12 @@ static int interactive_call(Terminal* t, Client* c, Object* control,
   if (!control || policy == PROCESS_STRICT)
     return S_DENIED;
   if (r->op == IX_REQUEST) {
-    if (r->value || r->extra || r->bytes < sizeof(InteractiveSpec)) return S_INVALID;
-    UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(InteractiveSpec), UserAccess::WRITE));
+    if (r->value || r->extra || r->bytes != sizeof(InteractiveRequestInfo)) return S_INVALID;
+    UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(InteractiveRequestInfo), UserAccess::WRITE));
     if (t->phase != 1)
       return S_AGAIN;
-    memcpy((void*)r->buffer, &t->request, sizeof(t->request));
+    const InteractiveRequestInfo info{sizeof(InteractiveRequestInfo), 1, t->request->program, t->request_id, t->request->rights};
+    memcpy((void*)r->buffer, &info, sizeof(info));
     return 0;
   }
   if (r->op == IX_FINISH) {
@@ -637,75 +656,51 @@ static int interactive_call(Terminal* t, Client* c, Object* control,
     publish_result(t);
     return 0;
   }
-  if (r->op != IX_START || r->extra > 1 || r->bytes != sizeof(InteractiveSpec)) return S_INVALID;
-  UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(InteractiveSpec), UserAccess::READ));
-  InteractiveSpec* q = (InteractiveSpec*)kpage_alloc();
-  if (!q) {
-    if (r->extra == 1 && t->phase == 1) {
-      memset(&t->result, 0, sizeof(t->result));
-      t->result.size = sizeof(t->result);
-      t->result.version = 1;
-      t->result.id = t->request_id;
-      t->result.status = S_NOMEM;
-      publish_result(t);
-    }
-    return S_NOMEM;
-  }
-  memcpy(q, (void*)r->buffer, sizeof(*q));
-  int role = r->extra, status;
-  u32 child = 0;
-  if ((!role && (t->shell || t->foreground ||
-                 (q->program != 1 && q->program != IX_SHELL) || q->id)) ||
-      (role && (!t->shell || t->phase != 1))) {
-    kpage_free(q);
-    return S_BUSY;
-  }
-  if (role) {
-    const u8* a = (const u8*)q;
-    const u8* b = (const u8*)&t->request;
-    for (u32 i = 0; i < sizeof(*q); i++)
-      if (a[i] != b[i]) {
-        kpage_free(q);
-        return S_INVALID;
-      }
-  }
-  Object* directory = q->rights ? handle_get(owner, r->value, ObjType::DIRECTORY,
-                                             q->rights | FS_DELEGATE)
-                                : 0;
-  int boot = q->program == IX_BOOTTOOLS;
-  if ((q->rights && !directory) || (!q->rights && r->value) ||
-      (boot && (!t->desktop || !directory || !filesys_is_boot_directory(directory))) ||
-      (q->program == IX_BOOTCOPY && (!t->desktop || !(t->rights & FS_COMMIT))) ||
-      (role && directory && !boot && (u32)(directory - objects) + 1 != t->root)) {
-    status = S_DENIED;
+  return S_INVALID;
+}
+int terminal::prepareCreate(Handle* owner, u32 caller, const ProcessCreateSpec& spec,
+    CliInfo& cli, void*& session, u32& parent, u32& id, u32& manager) {
+  Object* control = handle_get(owner, spec.control, ObjType::TERM_CONTROL, 1);
+  if (!control) { return S_BADHANDLE; }
+  auto* t = reinterpret_cast<Terminal*>(control->value);
+  if (t->closed) { return S_CLOSED; }
+  if (t->manager != caller) { return S_DENIED; }
+  if (spec.request_id) {
+    if (spec.request_id != t->request_id) { return S_NOTFOUND; }
+    if (t->phase != 1 || !t->request) { return S_BUSY; }
+    session = t;
+    if (!process_alive(t->shell)) { return S_CLOSED; }
+    if (spec.argc || spec.argv_bytes || spec.argv || spec.offsets) { return S_INVALID; }
+    if ((spec.directory && !spec.directory_rights) || (spec.directory_rights & ~t->request->rights)) { return S_DENIED; }
+    cli.argc = t->request->argc; cli.argv_bytes = t->request->bytes;
+    memcpy(cli.offsets, t->request->offsets, sizeof(cli.offsets));
+    memcpy(cli.bytes, t->request->argv, cli.argv_bytes);
+    parent = t->shell;
   } else {
-    // The shell submitted the command. A new session has no shell parent yet.
-    status = task::interactiveStart(owner, q, r->value, t, role ? t->shell : 0, &child);
+    if (t->shell || t->foreground) { return S_BUSY; }
+    cli.argc = spec.argc; cli.argv_bytes = spec.argv_bytes;
+    if (spec.argc) { memcpy(cli.offsets, (const void*)spec.offsets, spec.argc * 4); }
+    if (spec.argv_bytes) { memcpy(cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
+    parent = caller;
   }
+  session = t; id = t->identity; manager = t->manager;
+  return S_OK;
+}
+void terminal::created(void* session, Handle* owner, const ProcessCreateSpec& spec, u32 pid, int status) {
+  auto* t = static_cast<Terminal*>(session);
   if (status >= 0) {
-    if (role) {
-      t->task = child;
-      t->phase = 2;
-    } else {
-      t->shell = child;
-      remember_shell_client(t, t->foreground_object);
-      t->rights = q->rights;
-      t->desktop = q->program == IX_SHELL && process_workspace_frontend(pid);
-      if (directory) {
-        directory->refs++;
-        t->root = (u32)(directory - objects) + 1;
-      }
+    if (spec.request_id) { t->task = pid; t->phase = 2; }
+    else {
+      t->shell = pid; remember_shell_client(t, t->foreground_object);
+      t->rights = spec.directory_rights;
+      Object* root = spec.directory ? handle_get(owner, spec.directory, ObjType::DIRECTORY, 0) : nullptr;
+      if (root) { ++root->refs; t->root = (u32)(root - objects) + 1; }
     }
-  } else if (role) {
-    memset(&t->result, 0, sizeof(t->result));
-    t->result.size = sizeof(t->result);
-    t->result.version = 1;
-    t->result.id = t->request_id;
-    t->result.status = status;
-    publish_result(t);
+  } else if (spec.request_id) {
+    t->result = {}; t->result.size = sizeof(t->result); t->result.version = 1;
+    t->result.id = t->request_id; t->result.status = status; publish_result(t);
   }
-  kpage_free(q);
-  return status;
+  kfree(t->request); t->request = nullptr;
 }
 
 int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
@@ -717,7 +712,7 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
       return S_DENIED;
     if (r->handle || r->buffer || r->bytes)
       return S_INVALID;
-    return create(owner, r->value, r->extra);
+    return create(owner, pid, r->value, r->extra);
   }
   if (r->op == TERM_CURRENT) {
     if (r->handle || r->buffer || r->bytes || r->value || r->extra)
@@ -733,16 +728,16 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
   u32 prepareBytes = 0;
   UserAccess prepareAccess = UserAccess::WRITE;
   switch (r->op) {
-    case TERM_DESKTOP_RUN: prepareBytes = sizeof(DesktopRun); prepareAccess = UserAccess::READ; break;
+
     case TERM_EDIT: prepareAccess = UserAccess::READ; [[fallthrough]];
     case TERM_EDIT_VIEW: prepareBytes = sizeof(TerminalEdit); break;
-    case IX_SUBMIT: case IX_START: prepareAccess = UserAccess::READ; [[fallthrough]];
-    case IX_REQUEST: prepareBytes = sizeof(InteractiveSpec); break;
+    case IX_SUBMIT: prepareAccess = UserAccess::READ; prepareBytes = sizeof(InteractiveSpec); break;
+    case IX_REQUEST: prepareBytes = sizeof(InteractiveRequestInfo); break;
     case IX_RESULT: prepareBytes = sizeof(InteractiveResult); break;
     case TERM_INFO: prepareBytes = sizeof(TerminalInfo); break;
     case TERM_EVENT: prepareBytes = sizeof(TerminalEvent); break;
     case TERM_FEED: case TERM_WRITE: prepareAccess = UserAccess::READ; [[fallthrough]];
-    case TERM_READ: case TERM_DRAIN: prepareBytes = r->bytes <= 1024 ? r->bytes : 0; break;
+    case TERM_READ: case TERM_DRAIN: prepareBytes = r->bytes <= BufferBytes ? r->bytes : 0; break;
     default: break;
   }
   if (prepareBytes && r->bytes >= prepareBytes) {
@@ -757,14 +752,6 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
       r->op != TERM_INFO && r->op != TERM_READ && r->op != TERM_WRITE &&
       r->op != TERM_READY)
     return S_DENIED;
-  if (r->op == TERM_DESKTOP_RUN) {
-    if (!c || !t->desktop || !(t->rights & FS_COMMIT) ||
-        pid != t->shell || pid != t->foreground || t->closed)
-      return S_DENIED;
-    if (r->extra || r->bytes != sizeof(DesktopRun)) return S_INVALID;
-    UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(DesktopRun), UserAccess::READ));
-    return process_desktop_run(pid, r->value, (const DesktopRun*)r->buffer);
-  }
   if(r->op>=TERM_EDIT && r->op<=TERM_EDIT_ACK){
     if(r->op==TERM_EDIT_VIEW){
       if(!control)return S_DENIED;
@@ -808,7 +795,13 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
       return S_INVALID;
     u32 child;
     Handle* handles = process_terminal_target(owner, r->value, &child);
-    return handles ? attach(t, handles, child) : S_BADHANDLE;
+    if (!handles) { return S_BADHANDLE; }
+    int status = task::bindSession(child, t->identity, t->manager, false);
+    if (status < 0) { return status; }
+    status = attach(t, handles, child);
+    if (status < 0) { return status; }
+    task::bindSession(child, t->identity, t->manager, true);
+    return status;
   }
   if (r->op == TERM_FEED) {
     if (!control)
@@ -870,7 +863,7 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
       return S_INVALID;
     u32 ready =
         (t->input_size || (!t->closed && t->eof) ? STREAM_READABLE : 0) |
-        (!t->closed && t->output_size < 1024 ? STREAM_WRITABLE : 0) |
+        (!t->closed && t->output_size < BufferBytes ? STREAM_WRITABLE : 0) |
         (!t->closed && t->eof ? STREAM_EOF : 0) |
         (t->closed ? STREAM_HANGUP : 0);
     if (role && !handle_get(owner, r->handle, ObjType::TERM_CLIENT, 2))
@@ -893,14 +886,14 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
   }
   if (r->op != TERM_READ && r->op != TERM_WRITE && r->op != TERM_DRAIN)
     return S_INVALID;
-  if (r->bytes > 1024) return S_INVALID;
+  if (r->bytes > BufferBytes) return S_INVALID;
   if (r->bytes) UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, r->bytes, (r->op != TERM_WRITE) ? UserAccess::WRITE : UserAccess::READ));
   if (!r->bytes)
     return 0;
   if (r->op == TERM_WRITE) {
     if (t->closed)
       return S_CLOSED;
-    u32 n = 1024 - t->output_size;
+    u32 n = BufferBytes - t->output_size;
     if (n > r->bytes)
       n = r->bytes;
     if (!n)

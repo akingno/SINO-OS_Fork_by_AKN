@@ -1,3 +1,5 @@
+#include "process_create.h"
+#include "session_create.h"
 #include "interactive.h"
 #include "stream.h"
 
@@ -12,7 +14,7 @@ static void require(int yes, const char* why) {
   }
 }
 static InteractiveSpec spec(u32 program, u32 id, const char* arg) {
-  InteractiveSpec s;
+  static InteractiveSpec s;
   memset(&s, 0, sizeof(s));
   s.size = sizeof(s);
   s.version = 1;
@@ -60,9 +62,9 @@ static int gsh_smoke(int scenario) {
   int term = TerminalCreate(120, 25);
   u32 rights = FS_READ | FS_LOOKUP | FS_ENUM;
   int dir = GrantDirectory("/home/user", rights | FS_DELEGATE);
-  InteractiveSpec root = spec(IX_SHELL, 0, "shell");
+  static InteractiveSpec root = spec(IX_SHELL, 0, "shell");
   root.rights = rights;
-  int shell = InteractiveStart(term, &root, dir, 0);
+  int shell = TestSessionStart(term, &root, dir, 0);
   require(term > 0 && dir > 0 && shell > 0, "headless gsh launch");
   const bool testing_sleep = scenario == GSH_SLEEP_ZERO || scenario == GSH_SLEEP_SEGMENTED;
   const char* command = "echo shell-ok\n";
@@ -111,23 +113,23 @@ static int gsh_smoke(int scenario) {
         finished = 1;
       } else require(status == S_AGAIN, "headless worker result");
     } else if (!finished) {
-      InteractiveSpec request;
-      status = InteractiveRequest(term, &request);
+      static InteractiveSpec request;
+      status = TestSessionRequest(term, &request);
       if (status == S_OK) {
-        require(request.program == IX_COMMAND && request.argc == 2 && !request.rights,
+        require(request.program == IX_COMMAND && request.id && !request.rights,
                 "headless gsh routes command to strict worker");
         if (scenario == GSH_HANGUP) {
           Yield(4);
           require(TerminalFeed(term, TERM_HANGUP, 0, 0, 0) == S_OK, "hang up a pending broker request");
           ProcessCompletion completed;
           require(ProcessWaitFor(shell, &completed, 100) == S_OK &&
-                  completed.reason == PROCESS_EXITED && completed.code == 1,
-                  "hangup wakes the Shell and returns its error exit");
+                  completed.reason == PROCESS_CANCELED && completed.code == 0,
+                  "hangup cancels every session member including Shell");
           hangup_observed = 1;
           break;
         }
         const u32 started = StreamTicks();
-        child = InteractiveStart(term, &request, scenario == GSH_REJECT_START ? dir : 0, 1);
+        child = TestSessionStart(term, &request, scenario == GSH_REJECT_START ? dir : 0, 1);
         if (scenario == GSH_REJECT_START) {
           require(child == S_DENIED, "headless broker rejects unauthorized grant");
           finished = 1;
@@ -165,9 +167,7 @@ static int gsh_smoke(int scenario) {
 int main(void) {
   StartInfo start;
   require(QueryStartInfo(&start) == 0, "startup policy");
-  if (start.policy == PROCESS_COMPAT && streq(Arguments(), "hold-process-slot")) {
-    return hold_process_slot();
-  }
+  if (streq(Arguments(), "hold-process-slot")) { for (;;) { Yield(100); } }
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-smoke"))
     return gsh_smoke(GSH_SMOKE);
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-reclaim")) {
@@ -193,7 +193,7 @@ int main(void) {
     require(StreamWrite(cli.in, "x", 1) == S_DENIED &&
                 StreamRead(cli.out, &start, 1) == S_DENIED,
             "role rights");
-    require(Spawn("/boot/brokerqa.snx") == S_DENIED, "strict spawn denied");
+    require(api(SYS_SPAWN, 0, 0, 0) == S_INVALID, "strict spawn denied");
     require(api(SYS_DUP, t, 0, 0) == S_BADHANDLE,
             "zero rights duplicate rejected");
     int reduced = api(SYS_DUP, cli.out, 8, 0);
@@ -259,7 +259,7 @@ int main(void) {
               ? "worker"
           : streq(line, "fault\n") ? "fault"
                                    : "spin";
-      InteractiveSpec s = spec(2, ++id, mode);
+      static InteractiveSpec s = spec(2, ++id, mode);
       s.rights = FS_READ | FS_LOOKUP;
       s.argc = 3;
       s.offsets[1] = s.bytes;
@@ -302,47 +302,35 @@ int main(void) {
   int dir =
       GrantDirectory("/boot", FS_READ | FS_LOOKUP | FS_ENUM | FS_DELEGATE);
   require(dir > 0, "directory grant");
-  InteractiveSpec s = spec(1, 0, "auto");
+  static InteractiveSpec s = spec(1, 0, "auto");
   s.rights = FS_READ | FS_LOOKUP;
-  int shell[2] = {InteractiveStart(a, &s, dir, 0),
-                  InteractiveStart(b, &s, dir, 0)};
+  int shell[2] = {TestSessionStart(a, &s, dir, 0),
+                  TestSessionStart(b, &s, dir, 0)};
   require(shell[0] > 0 && shell[1] > 0, "atomic interactive start");
-  InteractiveSpec bad = s;
+  static InteractiveSpec bad = s;
   bad.offsets[0] = 1;
-  require(InteractiveStart(a, &bad, dir, 0) < 0, "second root rejected");
-  u32 offset = 0;
-  RunSpec finite = {
-      48, 1, 0, (u32) "/boot/spin.snx", 0, 0, 0, (u32)&offset, 0, 0, 5000, 0};
-  RunLimits limits;
-  require(QueryRunLimits(&limits) == S_OK && limits.runs && limits.runs <= RUN_COUNT,
-          "finite run quota advertised");
-  int captures[RUN_COUNT];
-  for (u32 i = 0; i < limits.runs; ++i) {
-    captures[i] = StartRun(&finite);
-    require(captures[i] > 0, "independent finite capture available");
-  }
-  require(StartRun(&finite) == S_LIMIT, "independent finite capture quota");
+  require(TestSessionStart(a, &bad, dir, 0) < 0, "second root rejected");
   int control[2] = {a, b}, child[2] = {0, 0};
   u32 begin = StreamTicks();
   while ((!child[0] || !child[1]) && StreamTicks() - begin < 300) {
     for (int i = 0; i < 2; i++) {
-      InteractiveSpec q;
-      int r = InteractiveRequest(control[i], &q);
+      static InteractiveSpec q;
+      int r = TestSessionRequest(control[i], &q);
       if (r == 0) {
         require(!child[i] && q.id == 1, "owned request");
-        require(InteractiveRequest(control[1 - i], &bad) == 0 ||
-                    InteractiveRequest(control[1 - i], &bad) == S_AGAIN,
+        require(TestSessionRequest(control[1 - i], &bad) == 0 ||
+                    TestSessionRequest(control[1 - i], &bad) == S_AGAIN,
                 "other request independent");
-        InteractiveSpec altered = q;
-        altered.argv[0] = 'x';
-        require(InteractiveStart(control[i], &altered, dir, 1) == S_INVALID,
-                "tampered intent rejected");
+        static InteractiveSpec altered = q;
+        altered.id++;
+        require(TestSessionStart(control[i], &altered, dir, 1) == S_NOTFOUND,
+                "unknown request rejected");
         require(InteractiveResultRead(control[1 - i], 1,
                                       (InteractiveResult*)&altered) == S_DENIED,
                 "controller cannot consume shell result");
-        child[i] = InteractiveStart(control[i], &q, dir, 1);
+        child[i] = TestSessionStart(control[i], &q, dir, 1);
         require(child[i] > 0, "broker launch");
-        require(InteractiveStart(control[i], &q, dir, 1) == S_BUSY,
+        require(TestSessionStart(control[i], &q, dir, 1) == S_BUSY,
                 "replay rejected");
       }
     }
@@ -364,36 +352,30 @@ int main(void) {
     Close(shell[i]);
     Close(control[i]);
   }
-  for (u32 i = 0; i < limits.runs; ++i) {
-    CancelProcess(captures[i]);
-    ProcessCompletion done;
-    require(ProcessWaitFor(captures[i], &done, 300) == 0,
-            "finite task cleanup");
-    Close(captures[i]);
-  }
+
   int t = TerminalCreate(80, 25);
   s = spec(1, 0, "auto-fail");
   s.rights = FS_READ | FS_LOOKUP;
-  int root = InteractiveStart(t, &s, dir, 0);
+  int root = TestSessionStart(t, &s, dir, 0);
   require(root > 0, "rollback root");
   SystemInfo system;
-  ProcessInfo active[3];
-  require(QuerySystemInfo(&system) == S_OK && system.max_processes > 2 &&
-              api(SYS_PROCESSES, 0, (u32)active, 3) == 2,
+  u32 fillers[62];
+  require(QuerySystemInfo(&system) == S_OK && system.max_processes == 64,
           "process quota baseline");
   // Untracked fillers isolate process exhaustion from the parent's handle quota.
-  require(Write(quota_gate, "x", 1) == S_OK, "create process quota gate");
+
   for (u32 i = 2; i < system.max_processes; ++i) {
-    require(SpawnArgs("/boot/brokerqa.snx", "hold-process-slot") > 0, "fill process table");
+    int pid = TestDetached("/boot/brokerqa.snx", "hold-process-slot");
+    require(pid > 0, "fill process table"); fillers[i - 2] = pid;
   }
-  InteractiveSpec request;
+  static InteractiveSpec request;
   begin = StreamTicks();
-  while (InteractiveRequest(t, &request) == S_AGAIN &&
+  while (TestSessionRequest(t, &request) == S_AGAIN &&
          StreamTicks() - begin < 300)
     Yield(1);
   TerminalInfo before, after;
   require(TerminalGetInfo(t, &before) == 0, "before failed start");
-  require(InteractiveStart(t, &request, dir, 1) == S_LIMIT,
+  require(TestSessionStart(t, &request, dir, 1) == S_LIMIT,
           "failed child start reports quota");
   require(TerminalGetInfo(t, &after) == 0 &&
               after.foreground == before.foreground &&
@@ -403,22 +385,20 @@ int main(void) {
   require(ProcessWaitFor(root, &result, 300) == 0 && !result.code,
           "failed intent delivered once");
   Close(root);
-  require(Remove(quota_gate, 0) == S_OK, "release process quota gate");
+  for (u32 pid : fillers) { require(ManageProcess(pid) == S_OK, "cancel quota filler"); }
   begin = StreamTicks();
-  int remaining;
-  while ((remaining = api(SYS_PROCESSES, 0, (u32)active, 3)) > 1 &&
-         StreamTicks() - begin < 300) {
-    Yield(1);
+  for (u32 pid : fillers) {
+    ProcessInfoV2 info{sizeof(ProcessInfoV2), 2};
+    while (ProcessDetails(pid, &info) != S_NOTFOUND) { require(StreamTicks() - begin < 1000, "quota filler cleanup"); Yield(1); }
   }
-  require(remaining == 1, "process quota fillers reaped");
   Close(t);
   t = TerminalCreate(80, 25);
   s = spec(1, 0, "auto-fail");
   s.rights = FS_READ | FS_LOOKUP;
-  root = InteractiveStart(t, &s, dir, 0);
+  root = TestSessionStart(t, &s, dir, 0);
   require(root > 0, "handle quota root");
   begin = StreamTicks();
-  while (InteractiveRequest(t, &request) == S_AGAIN &&
+  while (TestSessionRequest(t, &request) == S_AGAIN &&
          StreamTicks() - begin < 300)
     Yield(1);
   int held[24], used = 0;
@@ -428,7 +408,7 @@ int main(void) {
   int duplicate;
   while ((duplicate = api(SYS_DUP, event, 1, 0)) > 0)
     held[used++] = duplicate;
-  require(InteractiveStart(t, &request, dir, 1) == S_LIMIT,
+  require(TestSessionStart(t, &request, dir, 1) == S_LIMIT,
           "parent handle exhaustion rollback");
   while (used)
     Close(held[--used]);
@@ -439,13 +419,13 @@ int main(void) {
   t = TerminalCreate(80, 25);
   s = spec(1, 0, "auto-spin");
   s.rights = FS_READ | FS_LOOKUP;
-  root = InteractiveStart(t, &s, dir, 0);
+  root = TestSessionStart(t, &s, dir, 0);
   require(root > 0, "owned group root");
   begin = StreamTicks();
-  while (InteractiveRequest(t, &request) == S_AGAIN &&
+  while (TestSessionRequest(t, &request) == S_AGAIN &&
          StreamTicks() - begin < 300)
     Yield(1);
-  int job = InteractiveStart(t, &request, dir, 1);
+  int job = TestSessionStart(t, &request, dir, 1);
   require(job > 0, "owned group child");
   int copy = api(SYS_DUP, t, 1, 0);
   require(copy > 0, "duplicate controller");

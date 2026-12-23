@@ -869,7 +869,7 @@ static int clock_output(Sink* out, int date) {
     return 0;
   }
   if (streq(cmd, "ps")) {
-    static ProcessInfo list[64];
+    static ProcessSnapshot list[64];
     int count = process_list(list, 64);
     put(out, "PID  THREADS  PAGES  NATIVE APP\n");
     for (int i = 0; i < count; i++) {
@@ -898,7 +898,7 @@ static int clock_output(Sink* out, int date) {
     u32 pid;
     if (argc != 2 || !parse_number(argv[1], &pid))
       return error(out, cmd, "expected PID");
-    return process_kill(pid, 0) < 0 ? error(out, cmd, "no such process") : 0;
+    return process_kill(pid) < 0 ? error(out, cmd, "no such process") : 0;
   }
 #ifdef SINO_SHELL_BRIDGE
   if (streq(cmd, "mmtest-watermark")) {

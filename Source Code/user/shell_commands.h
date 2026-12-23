@@ -11,10 +11,7 @@ typedef struct {
   const char *details;
 } ShellCommand;
 static const ShellCommand shell_commands[] = {
-    {"run", 6, "run [-s] program.snx [argument]",
-     "Start a program asynchronously; this command does not wait for its exit.\n  -s: strict mode, with no ambient file or spawn authority.\n  program.snx: /boot path or a path in your workspace.\n  argument: one optional string; quote it when it contains spaces."},
-    {"kill", 6, "kill pid (applications started by this Shell)",
-     "Cancel an application started by this Shell.\n  pid: positive process ID printed by run."},
+    {"ps", 1, "ps", "List processes in this session, including CPU time and resident memory."},
     {"whoami", 0, "whoami",
      "Print the current user name. No arguments."},
     {"hostname", 0, "hostname [name]",

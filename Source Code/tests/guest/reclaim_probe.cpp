@@ -1,3 +1,4 @@
+#include "process_create.h"
 #include "stream.h"
 #include "socket.h"
 
@@ -41,19 +42,16 @@ volatile u8* reserveInNewPageTable() {
 
 int queryGroup() {
   SystemInfo info;
-  const int group = ProcessGroup();
-  require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_PROCESS_GROUP) && group > 0,
-          "process group feature and positive self query");
-  require(api(0x157, 1, 0, 0) == S_INVALID && api(0x157, 0, 1, 0) == S_INVALID &&
-          api(0x157, 0, 0, 1) == S_INVALID, "process group rejects arguments");
-  return group;
+  require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_PROCESS_GROUP), "group mechanism advertised");
+  require(api(SYS_PROCESS_GROUP, 0, 0, 0) == S_INVALID, "old self group query retired");
+  return 0;
 }
 
 int startGroupChild(const char* mode) {
   const u32 offset = 0;
   const RunSpec spec = {sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1,
                        strlen(mode) + 1, (u32)mode, (u32)&offset, 0, 0, 0, 0};
-  const int child = StartRun(&spec);
+  const int child = TestStart(&spec);
   require(child > 0, "start managed group child");
   return child;
 }
@@ -625,7 +623,7 @@ int main() {
     ProcessCompletion result;
     require(ProcessWaitFor(shortChild, &result, 500) == S_OK && result.pid != (u32)group &&
             result.reason == PROCESS_EXITED && result.code == group,
-            "managed child inherits group and publishes its own completion");
+            "child publishes its completion; host verifies group identity");
     require(Close(shortChild) == S_OK, "close completed child handle");
     volatile u8* memory = reserve(1);
     *memory = 1;
