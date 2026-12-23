@@ -128,7 +128,7 @@ async function geometry(qmp, directory, log, baseline) {
     assert(pages.subarray(metadataStart, metadataStart + metadataPages).every(page => page === 1),
         'metadata occupies one usable E820 span');
     const directEnd = Number(log.match(/Direct mapping: \[0, (0x[0-9a-f]+)\)/i)?.[1]) / 4096;
-    assert.equal(directEnd, (0x40000000 - 4 * 1024 * 1024) / 4096, 'stack area reserves one shared PDE below user space');
+    assert.equal(directEnd, (0x40000000 - 1024 * 3 * 4096) / 4096, '1024 guarded kernel stacks reserve three shared PDEs');
     const lowPublished = pages.subarray(bootStart, directEnd).reduce((sum, n) => sum + n, 0) - metadataPages;
     const highPublished = pages.subarray(directEnd).reduce((sum, n) => sum + n, 0);
     const publishedPages = lowPublished + highPublished;
@@ -144,7 +144,7 @@ async function geometry(qmp, directory, log, baseline) {
 }
 
 async function imageContracts(source) {
-    await boot(source, 'images-4096', vm.memoryMiB, async ({baseline, free, check, probe, channel, command, guestLog, qmp, directory, report}) => {
+    await boot(source, 'images-4096', vm.memoryMiB, async ({baseline, free, check, probe, channel, command, guestLog, qmp, directory, report, until}) => {
         await check('memory.images.4-gib-e820-pool-and-single-core-identity', ['4 GiB single-core VM publishes only eligible E820 pages below 4 GiB'], async () => {
             report.memoryGeometry = await geometry(qmp, directory, guestLog(), baseline);
         });
@@ -154,6 +154,7 @@ async function imageContracts(source) {
             const offset = guestLog().length;
             await assert.rejects(session.start('/boot/memv2.snx', ['oom-image']), e => e.guestStatus === -2);
             assert.match(guestLog().slice(offset), /MM PROBE injected stage=0x00000001/i);
+            await until(async () => free(await command('mem')) === baseline);
             assert.equal(free(await command('mem')), baseline);
             assert.doesNotMatch(await command('ps'), /memv2/i);
         });
@@ -161,6 +162,7 @@ async function imageContracts(source) {
             const offset = guestLog().length;
             await command('run -s /boot/poltest.snx paging-c-oom', 1);
             assert.match(guestLog().slice(offset), /MM PROBE injected stage=0x00000002[\s\S]*PAGING probe table OOM rollback passed/i);
+            await until(async () => free(await command('mem')) === baseline);
             assert.equal(free(await command('mem')), baseline);
         });
         await check('memory.images.multi-pde-mappings-recover-after-injected-failure', ['multi-PDE mapping succeeds after the failed launch is reclaimed'], () =>
@@ -174,6 +176,7 @@ async function imageContracts(source) {
             assert.equal(result.reason, 1);
             assert.equal(result.code, 0);
             assert.deepEqual(result.stdout, Buffer.from([3,0,0,0,4,0,0,0,97,114,103,115,0,0,0,0,3,0,0,0,111,108,100]));
+            await until(async () => free(await command('mem')) === baseline);
             assert.equal(free(await command('mem')), baseline);
         });
         await check('memory.images.v2-startup-strings-and-high-argument-stack-protection', ['v2 startup strings and high argument/stack protection',
@@ -1084,7 +1087,7 @@ async function poolContracts(source) {
         });
     });
 
-    await boot(source, 'pools-low-only', 1020, async context => {
+    await boot(source, 'pools-low-only', 1012, async context => {
         const {check, until, guestLog} = context;
         const {pools, setPools, launch, reset, cleanup, signal, processes} = poolTools(context);
         await check('memory.pools.single-pool-fallback', ['low-only fallback works at Low, denies at Critical and recovers'], async () => {
@@ -1153,7 +1156,7 @@ async function vmaContracts(source) {
         });
         await check('memory.vma.stack-rollback', ['worker stack rollback and address reuse during the same process'], async () => {
             const snapshot = async () => ({pages:free(await command('mem')), processes:await command('ps')});
-            for (const [attempt, stage] of [['oom-vma-guard', 5], ['oom-vma-stack', 5], ['oom-stack-data', 1], ['oom-stack-object', 7]]) {
+            for (const [attempt, stage] of [['oom-vma-guard', 5], ['oom-vma-stack', 5], ['oom-stack-data', 1], ['oom-stack-publish', 7]]) {
                 const offset = guestLog().length;
                 const out = await command('run -s /boot/memv2.snx ' + attempt);
                 const pid = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);

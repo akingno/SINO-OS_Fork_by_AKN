@@ -8,7 +8,7 @@ async function run(api) {
         const exits = mode === 'last' ? await value('process_exits') : null;
         const offset = guestLog().length;
         // 严格进程尚无通用子进程委托；这两项用兼容父进程创建严格子进程。
-        const strict = mode !== 'compete' && mode !== 'last';
+        const strict = mode !== 'compete' && mode !== 'last' && mode !== 'wire';
         const output = await command('run ' + (strict ? '-s ' : '') + '/boot/probe.snx /thread-' + mode);
         const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid, output);

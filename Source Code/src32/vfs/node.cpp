@@ -22,22 +22,34 @@ Status valid_name(Name name) {
 Status acquire(Mount& mount, u64 key, NodeRef& out) {
   if (out.valid()) { return Status::Invalid; }
   if (!key) { return Status::Corrupt; }
-  for (Node* node = mount.nodes; node; node = node->next) {
-    if (node->key == key) {
-      Status status = node->refs.retain();
-      if (status == Status::Ok) { Access::set(out, node); }
-      return status;
+  for (;;) {
+    if (cancelled()) { return Status::Closed; }
+    const u32 epoch = mount.loaded.epoch();
+    Node* found = nullptr;
+    for (Node* n = mount.nodes; n; n = n->next) if (n->key == key) { found = n; break; }
+    if (!found) break;
+    if (found->loading) {
+      if (!mount.loaded.wait(epoch)) return Status::Closed;
+      continue; // Never retain a pointer to the loading record across sleep.
     }
+    Status status = found->refs.retain();
+    if (status == Status::Ok) Access::set(out, found);
+    return status;
   }
   Status status = mount.refs.retain();
   if (status != Status::Ok) { return status; }
   auto* node = static_cast<Node*>(kzalloc(sizeof(Node)));
   if (!node) { --mount.refs.value; return Status::NoMemory; }
+  node->mount = &mount; node->key = key; node->loading = true;
+  node->next = mount.nodes;
+  if (node->next) node->next->previous = node;
+  mount.nodes = node; // Publish the loading placeholder before the callback.
   BackendStat data{};
   status = mount.ops->load(mount.context, key, data);
   if (status == Status::Ok) {
     const u32 tokens = data.kind == NodeKind::Directory ? 2 : 1;
-    if (!valid_kind(data.kind)) { status = Status::Corrupt; }
+    if (cancelled()) { status = Status::Closed; }
+    else if (!valid_kind(data.kind)) { status = Status::Corrupt; }
     else if (!registry.instances.available(1) || !mount.changes.available(tokens)) { status = Status::Limit; }
     if (status == Status::Ok) {
       registry.instances.take(1, node->instance);
@@ -45,11 +57,13 @@ Status acquire(Mount& mount, u64 key, NodeRef& out) {
       node->directory_change = tokens == 2 ? node->change + 1 : 0;
     } else { mount.ops->forget(mount.context, key); }
   }
-  if (status != Status::Ok) { kfree(node); --mount.refs.value; return status; }
-  node->mount = &mount; node->key = key; node->kind = data.kind; node->refs.value = 1;
-  node->next = mount.nodes;
-  if (node->next) { node->next->previous = node; }
-  mount.nodes = node; Access::set(out, node); return Status::Ok;
+  if (status != Status::Ok) {
+    if (node->previous) node->previous->next = node->next; else mount.nodes = node->next;
+    if (node->next) node->next->previous = node->previous;
+    kfree(node); --mount.refs.value; mount.loaded.notifyAll(); return status;
+  }
+  node->kind = data.kind; node->refs.value = 1; node->loading = false;
+  Access::set(out, node); mount.loaded.notifyAll(); return Status::Ok;
 }
 }
 Status retain(const NodeRef& source, NodeRef& out) {
@@ -83,7 +97,7 @@ Status retain(const PathRef& source, PathRef& out) {
   return status;
 }
 void release(PathRef& ref) { release(ref.node); release(ref.mount); }
-Status lookup(const NodeRef& parent, Name name, NodeRef& out) {
+Status detail::lookup_locked(const NodeRef& parent, Name name, NodeRef& out) {
   if (out.valid()) { return Status::Invalid; }
   Node* node = Access::get(parent);
   if (!node) { return Status::BadHandle; }
@@ -96,7 +110,7 @@ Status lookup(const NodeRef& parent, Name name, NodeRef& out) {
   status = mount.ops->lookup(mount.context, node->key, name, key);
   return status == Status::Ok ? acquire(mount, key, out) : status;
 }
-Status stat(const NodeRef& ref, NodeStat& out) {
+Status detail::stat_locked(const NodeRef& ref, NodeStat& out) {
   Node* node = Access::get(ref);
   if (!node) { return Status::BadHandle; }
   Mount& mount = *node->mount;
@@ -112,6 +126,7 @@ Status stat(const NodeRef& ref, NodeStat& out) {
 Status operation_status(const NodeRef& ref, Operation operation) {
   Node* node = Access::get(ref);
   if (!node) { return Status::BadHandle; }
+  if (node->deleted) { return Status::NotFound; }
   Mount& mount = *node->mount;
   if (operation >= Operation::Create && operation <= Operation::Commit && mount.readonly) {
     return Status::ReadOnly;
@@ -136,7 +151,7 @@ Status operation_status(const NodeRef& ref, Operation operation) {
   }
   return present ? Status::Ok : Status::NotSupported;
 }
-Status prepare_change(const NodeRef& ref, ChangeKind kind, ChangeTicket& ticket) {
+Status detail::prepare_change_locked(const NodeRef& ref, ChangeKind kind, ChangeTicket& ticket) {
   if (Access::node(ticket).valid()) { return Status::Invalid; }
   Node* node = Access::get(ref);
   if (!node) { return Status::BadHandle; }
@@ -159,7 +174,9 @@ void finish_change(ChangeTicket& ticket, bool changed) {
     node->change = Access::change(ticket);
     if (Access::directory(ticket)) { node->directory_change = Access::directory(ticket); }
   }
-  node->changing = false; release(Access::node(ticket));
+  node->changing = false;
+  if (Access::owns_lock(ticket)) { Access::owns_lock(ticket) = false; node->mutex.unlock(); }
+  release(Access::node(ticket));
   Access::change(ticket) = 0; Access::directory(ticket) = 0;
 }
 Status reserve_node(const NodeRef& parent, NodeKind kind, NodeReservation& out) {
@@ -205,5 +222,30 @@ Status adopt_node(NodeReservation& reservation, const CreatedNode& created, Node
   mount.nodes = node; Access::set(out, node); Access::reserved(reservation) = nullptr;
   return Status::Ok;
 }
+}
+}
+
+namespace vfs {
+Status lookup(const NodeRef& ref, Name name, NodeRef& out) {
+  auto* node = detail::Access::get(ref);
+  if (!node) return Status::BadHandle;
+  detail::Lock lock(node->mutex); if (!lock) { return Status::Closed; }
+  return detail::lookup_locked(ref, name, out);
+}
+Status stat(const NodeRef& ref, NodeStat& out) {
+  auto* node = detail::Access::get(ref);
+  if (!node) return Status::BadHandle;
+  detail::Lock lock(node->mutex); if (!lock) { return Status::Closed; }
+  return detail::stat_locked(ref, out);
+}
+Status prepare_change(const NodeRef& ref, ChangeKind kind, ChangeTicket& ticket) {
+  auto* node = detail::Access::get(ref);
+  if (!node) return Status::BadHandle;
+  if (detail::Access::node(ticket).valid()) return Status::Invalid;
+  if (!node->mutex.lock()) return Status::Closed;
+  Status status = detail::prepare_change_locked(ref, kind, ticket);
+  if (status == Status::Ok) detail::Access::owns_lock(ticket) = true;
+  else node->mutex.unlock();
+  return status;
 }
 }

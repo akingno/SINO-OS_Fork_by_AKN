@@ -30,11 +30,8 @@ static int worker(void* arg) {
 static void waitForPressure(bool low) {
   const u32 begin = StreamTicks();
   for (;;) {
-    const u32 mapped = AnonMap(1);
-    const int status = AnonMapStatus(mapped);
-    require(status == S_NOMEM || (status == S_OK && AnonUnmap((void*)mapped) == S_OK),
-            "poll pressure with a temporary reservation");
-    if ((status == S_NOMEM) == low) { return; }
+    // Read-only trusted probe handshake: no transient mapping changes the sample.
+    if ((api(SYS_TICKS, 0x915, 0, 0) != 0) == low) { return; }
     require(StreamTicks() - begin < 900, "host resource sample timed out");
     Yield(1);
   }
@@ -59,14 +56,14 @@ static int stackRollback(bool objectFailure) {
   Log("VMA STACK FAILED\n");
   waitForPressure(false);
   const int retry = sampleWorker();
-  require(worker_stack.top() == top && (u32)retry == (u32)original + 8,
+  require(worker_stack.top() == top && (u32)retry == (u32)original + 2048,
           "retry reuses the same stack and thread slot without consuming a TID");
   Log("VMA STACK RETRY PASS\n");
   return 0;
 }
 
 int main(void) {
-  const bool objectFailure = streq(Arguments(), "oom-stack-object");
+  const bool objectFailure = streq(Arguments(), "oom-stack-publish");
   if (objectFailure || streq(Arguments(), "oom-stack-data") || streq(Arguments(), "oom-vma-stack") ||
       streq(Arguments(), "oom-vma-guard")) { return stackRollback(objectFailure); }
   SystemInfo info;

@@ -4,15 +4,18 @@ const processLimit = 64;
 const pidGenerationStep = 1 << 7;
 const pidSlotMask = pidGenerationStep - 1;
 const fields = ['processes', 'abortedProcesses', 'objects', 'handles', 'threads',
-    'processLimits', 'objectLimits', 'handleLimits', 'threadLimits'];
+    'processLimits', 'objectLimits', 'handleLimits', 'threadLimits', 'kernelThreads', 'userThreads'];
 async function run(api) {
     const {check, command, launch, gone, processes, resources, until, guestLog,
         memory, symbols, value, report} = api;
     report.identifierAudit = [];
     async function stats() {
-        const bytes = await memory(symbols.identifier_stats, 56);
-        return Object.fromEntries(fields.map((field, i) => [field,
+        const bytes = await memory(symbols.identifier_stats, 64);
+        const result = Object.fromEntries(fields.slice(0, 9).map((field, i) => [field,
             i < 5 ? Number(bytes.readBigUInt64LE(i * 8)) : bytes.readUInt32LE(40 + (i - 5) * 4)]));
+        result.kernelThreads = Number(bytes.readBigUInt64LE(56));
+        result.userThreads = result.threads - result.kernelThreads;
+        return result;
     }
     async function measured(label, action) {
         const before = await stats();
@@ -29,6 +32,9 @@ async function run(api) {
         await gone(pid);
         assert.equal(await value('process_faults'), faults);
     }
+    report.threadBootstrap = await stats();
+    assert.equal(report.threadBootstrap.kernelThreads, 4, 'init, two mutex self-test workers and persistent command worker share TID publication');
+    assert.equal(report.threadBootstrap.userThreads, 0, 'bootstrap has not published a user thread');
     for (const item of cases) {
         await check(item.name, async () => {
             const baseline = await resources();
@@ -48,7 +54,9 @@ async function run(api) {
                         await command('kill ' + pid); await gone(pid); old = pid;
                     });
                     assert.equal(delta.processes, 1);
-                    assert.equal(delta.objects + delta.handles + delta.threads, 0);
+                    assert.equal(delta.objects + delta.handles, 0);
+                    assert.equal(delta.userThreads, 1, "initial thread uses the common TID core");
+                    assert.equal(delta.kernelThreads, 0, "persistent command worker is reused");
                 }
             } else if (item.name === 'capacity') {
                 const pids = [];
@@ -90,11 +98,11 @@ async function run(api) {
                 }
                 const delta = await measured(item.name, () => probe(item.name));
                 const expected = {
-                    history:{processes:3, objects:2, handles:2, threads:0},
-                    'shell-file':{processes:1, objects:2, handles:2, threads:0},
-                    pipe:{processes:1, objects:2, handles:2, threads:0},
-                    event:{processes:1, objects:26, handles:26, threads:0, handleLimits:1},
-                    thread:{processes:1, objects:1, handles:0, threads:2}
+                    history:{processes:3, objects:2, handles:2, userThreads:3},
+                    'shell-file':{processes:1, objects:2, handles:2, userThreads:1},
+                    pipe:{processes:1, objects:2, handles:2, userThreads:1},
+                    event:{processes:1, objects:26, handles:26, userThreads:1, handleLimits:1},
+                    thread:{processes:1, objects:0, handles:0, userThreads:3}
                 }[item.name];
                 for (const [field, count] of Object.entries(expected)) {
                     assert.equal(delta[field], count, item.name + ': measured ' + field);

@@ -20,8 +20,10 @@ bool AddressSpace::insert(VmaNode* node, MappingAccess access) {
       node->startPage >= layout.end / PAGE_SIZE || node->pageCount > layout.end / PAGE_SIZE - node->startPage) { return false; }
   const u32 base = node->startPage * PAGE_SIZE, bytes = node->pageCount * PAGE_SIZE;
   if (node->type == VmaType::Anonymous && !layout.anonymousRange(base, bytes)) { return false; }
-  if ((node->type == VmaType::Stack || node->type == VmaType::Guard || node->type == VmaType::Params) &&
-      (base < layout.reservedBegin || bytes > layout.reservedEnd - base || base >= layout.reservedEnd)) { return false; }
+  const bool fixed = base >= layout.reservedBegin && base < layout.reservedEnd && bytes <= layout.reservedEnd - base;
+  if (node->type == VmaType::Params && !fixed) { return false; }
+  if ((node->type == VmaType::Stack || node->type == VmaType::Guard) &&
+      !fixed && !layout.anonymousRange(base, bytes)) { return false; }
   if (node->type == VmaType::Image && (base >= layout.reservedBegin || bytes > layout.reservedBegin - base)) { return false; }
   if ((node->allocation && node->allocation->owner != this) || (node->type == VmaType::Anonymous && !node->allocation)) { return false; }
   if (!vma_insert(vma_root, node)) { return false; }
@@ -85,7 +87,8 @@ PageResolution AddressSpace::inspect(u32 page, bool write, u32* visits) const {
     if (write && !(flags & PAGE_WRITE)) { return {PageAction::WriteProtected, n}; }
     return {PageAction::Ready, n};
   }
-  return {n->type == VmaType::Anonymous ? PageAction::ZeroAnonymous : PageAction::MissingMapping, n};
+  return {n->type == VmaType::Anonymous ? PageAction::ZeroAnonymous :
+    n->type == VmaType::Stack && n->hasFlag(VmaNode::Flag::LazyStack) ? PageAction::ZeroStack : PageAction::MissingMapping, n};
 }
 UserPageAllocation AddressSpace::allocate(u32 va, bool write, bool anonymous, PageReservation* reservation) {
     if (closed() || !page_aligned(va) || va < layout.begin || va >= layout.end) { return {PHYS_NULL, UserPageStatus::Invalid}; }
@@ -112,6 +115,7 @@ UserPageAllocation AddressSpace::allocate(u32 va, bool write, bool anonymous, Pa
     const auto mapped = paging_user_map(pd, va, page, write,
       reserved ? &reservation->table : nullptr);
     if (mapped == UserMapResult::Ok) {
+      ++residentPages;
       if (page < direct_map_end) {
         ++lowUserPages;
         if (anonymous) { ++lowAnonPages; }
@@ -129,19 +133,21 @@ UserPageStatus AddressSpace::prepare(u32 page, bool write, bool populate, PageRe
     case PageAction::Ready: return UserPageStatus::Ok;
     case PageAction::Blocked: return UserPageStatus::Blocked;
     case PageAction::WriteProtected: return UserPageStatus::WriteProtected;
-    case PageAction::ZeroAnonymous: break;
+    case PageAction::ZeroAnonymous: case PageAction::ZeroStack: break;
     default: return UserPageStatus::Invalid;
   }
   if (!populate) { return UserPageStatus::Ok; }
-  if (pages_used >= policy.residentPages) { return UserPageStatus::QuotaLimit; }
+  if (pages_used + stackPages >= policy.residentPages) { return UserPageStatus::QuotaLimit; }
 #ifdef SINO_SHELL_BRIDGE
-  if (mmtest::fail(pd, mmtest::Stage::Anonymous)) { return UserPageStatus::DataNoMemory; }
+  if (mmtest::fail(pd, resolution.action == PageAction::ZeroStack ? mmtest::Stage::Stack : mmtest::Stage::Anonymous)) { return UserPageStatus::DataNoMemory; }
 #endif
   auto* n = resolution.region;
-  const auto result = allocate(page, n->hasFlag(VmaNode::Flag::Write), true, reservation);
+  const bool anonymous = n->type == VmaType::Anonymous;
+  const auto result = allocate(page, n->hasFlag(VmaNode::Flag::Write), anonymous, reservation);
   if (result.status == UserPageStatus::Ok) {
-    if (n->resident >= n->pageCount || pages_used >= policy.residentPages) { panic("Anonymous resident count", pages_used, n->resident); }
-    ++pages_used; ++n->resident;
+    if (n->resident >= n->pageCount || pages_used + stackPages >= policy.residentPages) { panic("Anonymous resident count", pages_used, n->resident); }
+    if (anonymous) { ++pages_used; } else { ++stackPages; }
+    ++n->resident;
   }
   return result.status;
 }

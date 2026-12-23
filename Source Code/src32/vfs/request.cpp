@@ -38,16 +38,13 @@ class PreparedRequest {
   u32 lengths[2]{};
   void* data = nullptr;
   void* output = nullptr;
+  void* transfer_buffer = nullptr;
   RequestBinding bindings[3];
   u32 acquired = 0;
   ReservedOpen reserved;
   bool report_publication = false;
   RequestOutcome result;
 
-  Status user_status(Status status) {
-    if (status == Status::NoMemory) { result.retry = RetryPoint::UserPreparation; }
-    return status;
-  }
   Status validate() {
     RequestKind k = input.kind;
     if ((u32)k > (u32)RequestKind::DirectoryCommit || (!input.handle && !(k == RequestKind::Rename && spec.source_handle)) ||
@@ -90,8 +87,8 @@ class PreparedRequest {
         !span(input.header) || input.header.bytes > RequestHeaderMax) { return Status::Invalid; }
     void* mapped = nullptr;
     if (input.header.bytes) {
-      Status status = user_status(adapter.prepare(adapter.context, input.header,
-          inout_header(input.kind) ? UserAccess::ReadWrite : UserAccess::Read, mapped));
+      Status status = adapter.prepare(adapter.context, input.header,
+          inout_header(input.kind) ? UserAccess::ReadWrite : UserAccess::Read, mapped);
       if (status != Status::Ok) { return status; }
       if (!mapped) { return Status::Corrupt; }
       for (u32 i = 0; i < input.header.bytes; ++i) { header[i] = static_cast<const u8*>(mapped)[i]; }
@@ -107,7 +104,7 @@ class PreparedRequest {
       for (u32 i = 0; i < count; ++i) {
         u32 address = i ? spec.second_path : spec.path;
         char* destination = paths + i * PathBytes;
-        status = user_status(adapter.copy_path(adapter.context, address, destination, PathBytes, lengths[i]));
+        status = adapter.copy_path(adapter.context, address, destination, PathBytes, lengths[i]);
         if (status != Status::Ok) { return status; }
         if (lengths[i] >= PathBytes) { return Status::NameTooLong; }
         if (!lengths[i] || destination[lengths[i]] || (u64)address + lengths[i] + 1 > 0x100000000ull) { return Status::Invalid; }
@@ -116,19 +113,28 @@ class PreparedRequest {
         if (status != Status::Ok) { return status; }
       }
     }
-    if (spec.data.bytes) {
-      status = user_status(adapter.prepare(adapter.context, spec.data,
-          input.kind == RequestKind::Write ? UserAccess::Read : UserAccess::Write, data));
-      if (status != Status::Ok) { return status; }
-      if (!data) { return Status::Corrupt; }
-    }
+    // Prepare outputs before snapshotting input: a later preparation may sleep
+    // and invalidate an earlier mapping. No mapped pointer crosses execution.
     if (spec.output.bytes) {
       if (inout_header(input.kind) && equal(spec.output, input.header)) { output = mapped; }
-      else {
-        status = user_status(adapter.prepare(adapter.context, spec.output, UserAccess::Write, output));
-        if (status != Status::Ok) { return status; }
-      }
+      else { status = adapter.prepare(adapter.context, spec.output, UserAccess::Write, output); }
+      if (status != Status::Ok) { return status; }
       if (!output) { return Status::Corrupt; }
+    }
+    if (spec.data.bytes) {
+      void* user = nullptr;
+      status = adapter.prepare(adapter.context, spec.data,
+          input.kind == RequestKind::Write ? UserAccess::Read : UserAccess::Write, user);
+      if (status != Status::Ok) { return status; }
+      if (!user) { return Status::Corrupt; }
+      transfer_buffer = kzalloc(spec.data.bytes);
+      if (!transfer_buffer) { return Status::NoMemory; }
+      data = transfer_buffer;
+      if (input.kind == RequestKind::Write) {
+        for (u32 i = 0; i < spec.data.bytes; ++i) {
+          static_cast<u8*>(data)[i] = static_cast<const u8*>(user)[i];
+        }
+      }
     }
     return Status::Ok;
   }
@@ -195,7 +201,12 @@ class PreparedRequest {
         status = reserve_node(target.value.parent.node, dir ? NodeKind::Directory : NodeKind::Regular, node.value);
       }
       if (status == Status::Ok) {
-        status = create(target.value, dir ? NodeKind::Directory : NodeKind::Regular, node.value, location.value.node);
+        bool created = false;
+        status = create(target.value, dir ? NodeKind::Directory : NodeKind::Regular, node.value,
+                        location.value.node, has(spec.flags, RequestFlag::Exclusive), &created);
+        if (status == Status::Ok && !created && has(spec.flags, RequestFlag::Truncate)) {
+          status = truncate(location.value.node, 0);
+        }
       }
     }
     if (status != Status::Ok) { return status; }
@@ -317,15 +328,37 @@ public:
       RequestBinding& binding = bindings[--acquired];
       if (binding.lease) { adapter.drop(adapter.context, binding); }
     }
-    kfree(paths);
+    kfree(transfer_buffer); kfree(paths);
   }
   RequestOutcome run() {
     result.status = prepare();
     if (result.status != Status::Ok) { return result; }
     result.execution_started = true;
     result.status = execute();
+    // Copy only the confirmed prefix. A failed output preparation cannot
+    // replay an operation which has already reached its backend.
+    const u32 bytes = input.kind == RequestKind::DirectoryRead ? result.directory.used :
+        input.kind == RequestKind::Read ? result.bytes : 0;
+    if (bytes) {
+      void* destination = nullptr;
+      Status status = adapter.prepare(adapter.context, {spec.data.address, bytes}, UserAccess::Write, destination);
+      if (status != Status::Ok || !destination) {
+        // A backend read is not a delivered prefix until copied to the caller.
+        result.bytes = 0; result.directory = {};
+        result.status = status == Status::Ok ? Status::Corrupt : status; return result;
+      }
+      for (u32 i = 0; i < bytes; ++i) {
+        static_cast<u8*>(destination)[i] = static_cast<const u8*>(data)[i];
+      }
+    }
     if (output && (result.status == Status::Ok || report_publication)) {
-      adapter.encode(adapter.context, input.kind, result, output, spec.output.bytes);
+      void* destination = nullptr;
+      Status status = adapter.prepare(adapter.context, spec.output,
+          inout_header(input.kind) && equal(spec.output, input.header) ? UserAccess::ReadWrite : UserAccess::Write, destination);
+      if (status != Status::Ok || !destination) {
+        result.status = status == Status::Ok ? Status::Corrupt : status; return result;
+      }
+      adapter.encode(adapter.context, input.kind, result, destination, spec.output.bytes);
     }
     return result;
   }

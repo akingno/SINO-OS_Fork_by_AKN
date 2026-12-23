@@ -155,7 +155,7 @@ static int anon_mapping_test(void) {
 static volatile bool fallbackWorkersRelease;
 static int fallback_worker(void* argument) {
   auto* sample = static_cast<threadprobe::StackSample*>(argument);
-  require(sample->top() > USER_MAIN_STACK_TOP && sample->top() <= USER_STACK_END, "reserved worker stack layout");
+  require(sample->top() > USER_BASE && sample->top() <= USER_ARGUMENTS, "dynamic worker stack falls back below parameters");
   StartInfo info;
   require(QueryStartInfo(&info) == S_OK, "worker uaccess after fallback");
   while (!fallbackWorkersRelease) { Yield(1); }
@@ -217,7 +217,7 @@ static void fallback_space_test() {
               "joined worker returns its stack mapping");
     }
     const u32 next = AnonMap(Page);
-    require(next == low && AnonUnmap((void*)next) == S_OK, "unused and released worker slots remain reserved from anonymous search");
+    require(next == low && AnonUnmap((void*)next) == S_OK, "released dynamic worker stacks return to anonymous search");
   }
   Log("ANON FALLBACK PASS\n");
 }

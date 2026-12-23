@@ -86,7 +86,7 @@ struct Harness {
     return result;
   }
   static Status prepare(void* p, UserRegion region, UserAccess access, void*& out) {
-    auto& h = *static_cast<Harness*>(p); assert(!h.acquired); ++h.prepares;
+    auto& h = *static_cast<Harness*>(p); ++h.prepares;
     if (h.fail_prepare == h.prepares) { return Status::NoMemory; }
     assert(access == UserAccess::Read || access == UserAccess::Write || access == UserAccess::ReadWrite);
     out = h.mapped(region.address, region.bytes); return out ? Status::Ok : Status::Invalid;

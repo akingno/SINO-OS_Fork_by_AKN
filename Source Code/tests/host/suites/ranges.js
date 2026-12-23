@@ -26,7 +26,9 @@ async function run(api) {
     const offset=guestLog().length,pid=await start('range-rollback');await until(()=>guestLog().slice(offset).includes('RANGE ROLLBACK PASS'),'failed preparation preserves data and flags');await gone(pid);await settled(liveBase);
     assert((await stats()).rollback>before.rollback,'temporary ownership rollback is budgeted');
     for(const [mode,phase]of [['range-cancel','prepare'],['range-unmap','commit'],['range-metadata','metadata']]){
-     const offset=guestLog().length,pid=await start(mode),log=()=>guestLog().slice(offset);await until(()=>log().includes('RANGE READY'),'cancelable range ready');
+     const offset=guestLog().length,pid=await start(mode),log=()=>guestLog().slice(offset);// Constructing 512 alternating fragments under a competing CPU thread is setup,
+     // not the transaction under test; exact CPU charging can require over 15 seconds.
+     await until(()=>log().includes('RANGE READY'),'cancelable range ready',40000);
      const operation=()=>log().slice(log().indexOf('RANGE READY'));
      await until(()=>operation().includes('MEM range '+phase+' pid='),'exit during '+phase);
      assert(!log().includes('RANGE PASS') && !operation().includes('MEM range done pid='),'transaction remains unfinished');await command('kill '+pid);await gone(pid);await settled(liveBase);

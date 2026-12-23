@@ -1,4 +1,5 @@
 #include "request-support.h"
+#include "synchronization.h"
 // This codec is deliberately not the future ABI. Only normalized requests and
 // a small output stamp are used; every business operation runs production code.
 struct Encoded {
@@ -27,8 +28,11 @@ struct Fixture {
   RequestAdapter adapter{this, prepare, copy_path, decode, encode, acquire, drop, reserve, cancel, publish};
   u32 next_handle = 257, prep_calls = 0, fail_segment = 0, acquire_calls = 0, reserve_calls = 0;
   u32 active_leases = 0, active_reservations = 0, output_calls = 0, baseline_calls = 0;
+  bool concurrent = false;
   bool reserve_failure = false, decode_nomem = false, metadata_failure = false;
   Status prep_failure = Status::NoMemory;
+  bool fail_output = false;
+  u32 post_prepares = 0;
   u64 work, file;
   Fixture() {
     work = script.add(1, "work", NodeKind::Directory);
@@ -61,19 +65,24 @@ struct Fixture {
     if (published) { OK(vfs::publish(slot.staging)); } return slot;
   }
   RequestOutcome run() {
-    assert(!active_leases && !active_reservations); prep_calls = acquire_calls = reserve_calls = output_calls = 0;
+    if (!concurrent) { assert(!active_leases && !active_reservations); } prep_calls = acquire_calls = reserve_calls = output_calls = 0;
     std::memcpy(&memory[Header], &spec, sizeof(spec)); baseline_calls = script.calls; script.allowed = false;
     RequestOutcome out = execute_request(input, adapter);
     forbid_allocation = false; script.allowed = true;
-    assert(!active_leases && !active_reservations); return out;
+    if (!concurrent) { assert(!active_leases && !active_reservations); } return out;
   }
   static Fixture& self(void* p) { return *static_cast<Fixture*>(p); }
   Status segment() {
-    assert(!script.allowed && !active_leases && !active_reservations && script.calls == baseline_calls);
+    assert(concurrent || (!script.allowed && !active_leases && !active_reservations && script.calls == baseline_calls));
     ++prep_calls; return prep_calls == fail_segment ? prep_failure : Status::Ok;
   }
   static Status prepare(void* p, UserRegion r, UserAccess access, void*& out) {
-    auto& f = self(p); Status status = f.segment(); if (status != Status::Ok) { return status; }
+    auto& f = self(p);
+    if (!f.script.allowed) { Status status = f.segment(); if (status != Status::Ok) { return status; } }
+    if (f.script.allowed) {
+      ++f.post_prepares;
+      if (f.fail_output) { return Status::Invalid; }
+    }
     if ((u64)r.address + r.bytes > f.memory.size()) { return Status::Invalid; }
     if (r.address == Header) {
       bool inout = f.input.kind == RequestKind::DirectoryRead || f.input.kind == RequestKind::Stat ||
@@ -92,7 +101,7 @@ struct Fixture {
     return Status::NameTooLong;
   }
   static Status decode(void* p, const RequestInput& input, const void* header, RequestSpec& out) {
-    auto& f = self(p); assert(!f.script.allowed);
+    auto& f = self(p); assert(f.concurrent || !f.script.allowed);
     if (f.decode_nomem) { return Status::NoMemory; }
     if (input.header.bytes != sizeof(RequestSpec)) { return Status::Invalid; }
     std::memcpy(&out, header, sizeof(out)); return Status::Ok;
@@ -120,7 +129,7 @@ struct Fixture {
   }
   static Status reserve(void* p, BindingKind kind, u32 rights, ReservedOpen& out) {
     auto& f = self(p); ++f.reserve_calls;
-    assert(f.script.allowed && f.script.calls == f.baseline_calls); // Before even lookup.
+    assert(f.script.allowed && (f.concurrent || f.script.calls == f.baseline_calls)); // Before even lookup.
     if (f.reserve_failure) { return Status::NoMemory; }
     for (auto& slot : f.slots) {
       if (!slot.active && !slot.reserved) {
@@ -208,36 +217,36 @@ static void exactly_once(const Fixture& f, Scenario scenario) {
 static void before_effects() {
   for (auto scenario : scenarios) {
     u32 segments;
-    { Fixture f; configure(f, scenario); auto r = f.run(); OK(r.status); assert(r.retry == RetryPoint::None); segments = f.prep_calls; exactly_once(f, scenario); }
+    { Fixture f; configure(f, scenario); auto r = f.run(); OK(r.status);  segments = f.prep_calls; exactly_once(f, scenario); }
     for (u32 failure = 1; failure <= segments; ++failure) {
       Fixture f; configure(f, scenario); u32 base = f.script.calls, allocated = allocations;
       f.fail_segment = failure; auto r = f.run(); EXPECT(r.status, Status::NoMemory);
-      assert(r.retry == RetryPoint::UserPreparation && !r.execution_started && f.script.calls == base);
+      assert(!r.execution_started && f.script.calls == base);
       assert(f.prep_calls == failure && !f.acquire_calls && !f.reserve_calls && !f.output_calls && allocations == allocated);
-      f.fail_segment = 0; r = f.run(); OK(r.status); assert(r.execution_started && r.retry == RetryPoint::None);
+      f.fail_segment = 0; r = f.run(); OK(r.status); assert(r.execution_started);
       assert(f.prep_calls == segments && f.output_calls == 1); exactly_once(f, scenario);
     }
   }
   { Fixture f; configure(f, Scenario::Create); fail_allocation = true; auto r = f.run(); fail_allocation = false;
-    EXPECT(r.status, Status::NoMemory); assert(r.retry == RetryPoint::None && !f.acquire_calls && !f.script.creates); }
+    EXPECT(r.status, Status::NoMemory); assert(!f.acquire_calls && !f.script.creates); }
   for (auto scenario : {Scenario::Create, Scenario::Mkdir, Scenario::Truncate, Scenario::StageAbsent}) {
     Fixture f; configure(f, scenario); f.reserve_failure = true; u32 base = f.script.calls; auto r = f.run();
-    EXPECT(r.status, Status::NoMemory); assert(r.retry == RetryPoint::None && r.execution_started && f.script.calls == base);
+    EXPECT(r.status, Status::NoMemory); assert(r.execution_started && f.script.calls == base);
   }
   { Fixture f; configure(f, Scenario::Create); f.metadata_failure = true; u32 base = f.script.calls;
     auto r = f.run(); fail_allocation = false; EXPECT(r.status, Status::NoMemory);
-    assert(r.retry == RetryPoint::None && r.execution_started && f.acquire_calls == 1 && f.reserve_calls == 1);
+    assert(r.execution_started && f.acquire_calls == 1 && f.reserve_calls == 1);
     assert(f.script.calls == base && !f.script.creates && !f.output_calls); }
   { Fixture f; configure(f, Scenario::Write); f.script.write_error = Status::NoMemory; auto r = f.run();
-    EXPECT(r.status, Status::NoMemory); assert(r.retry == RetryPoint::None && f.script.writes == 1 && !f.output_calls); }
+    EXPECT(r.status, Status::NoMemory); assert(f.script.writes == 1 && !f.output_calls); }
   { Fixture f; configure(f, Scenario::StageAbsent); f.script.stage_error = Status::NoMemory; auto r = f.run();
-    EXPECT(r.status, Status::NoMemory); assert(r.retry == RetryPoint::None && f.script.stages == 1 && !f.output_calls); }
+    EXPECT(r.status, Status::NoMemory); assert(f.script.stages == 1 && !f.output_calls); }
   { Fixture f; configure(f, Scenario::Read); f.decode_nomem = true; auto r = f.run();
-    EXPECT(r.status, Status::NoMemory); assert(r.retry == RetryPoint::None && !f.acquire_calls); }
+    EXPECT(r.status, Status::NoMemory); assert(!f.acquire_calls); }
 }
 static void preparation_failure(Fixture& f) {
   f.fail_segment = 2; auto r = f.run(); EXPECT(r.status, Status::NoMemory);
-  assert(r.retry == RetryPoint::UserPreparation && !f.acquire_calls); f.fail_segment = 0;
+  assert(!f.acquire_calls); f.fail_segment = 0;
 }
 static void revalidate() {
   { Fixture f; configure(f, Scenario::Read); preparation_failure(f);
@@ -277,6 +286,18 @@ static Encoded encoded(const Fixture& f, u32 address = Fixture::Output) {
   Encoded out{}; std::memcpy(&out, &f.memory[address], sizeof(out)); return out;
 }
 static void output_contract() {
+  { Fixture f; configure(f, Scenario::Commit); f.fail_output = true;
+    auto r = f.run(); EXPECT(r.status, Status::Invalid);
+    assert(r.execution_started && f.script.commits == 1);
+    assert(f.post_prepares == 1 && !f.output_calls);
+    StageInfo info{}; OK(stage_info(f.slots[2].staging, info)); assert(info.durable);
+  }
+  { Fixture f; configure(f, Scenario::Read); f.fail_output = true;
+    auto before = f.memory; auto r = f.run(); EXPECT(r.status, Status::Invalid);
+    assert(f.script.reads == 1 && f.post_prepares == 1 && !r.bytes);
+    assert(std::memcmp(&before[Fixture::Data], &f.memory[Fixture::Data], 4) == 0);
+  }
+
   for (u32 invalid = 0; invalid < 8; ++invalid) {
     Fixture f; configure(f, invalid >= 4 ? Scenario::Directory : Scenario::Read); Status want = Status::Invalid;
     switch (invalid) {
@@ -290,23 +311,23 @@ static void output_contract() {
       case 7: f.spec.output = {0xfffffff0u, 32}; break;
     }
     u32 base = f.script.calls; auto r = f.run(); EXPECT(r.status, want);
-    assert(r.retry == RetryPoint::None && !f.acquire_calls && f.script.calls == base && !f.output_calls);
+    assert(!f.acquire_calls && f.script.calls == base && !f.output_calls);
   }
   { Fixture f; configure(f, Scenario::Read); f.spec.data = {16000, 1000}; u32 base = f.script.calls;
     auto r = f.run(); EXPECT(r.status, Status::Invalid); assert(!f.acquire_calls && f.script.calls == base); }
   { Fixture f; configure(f, Scenario::Read); f.script.error_read = true; auto r = f.run(); EXPECT(r.status, Status::Io);
-    assert(r.retry == RetryPoint::None && f.script.reads == 1 && !f.output_calls && std::memcmp(&f.memory[Fixture::Data], "orig", 4) == 0);
+    assert(f.script.reads == 1 && !f.output_calls && std::memcmp(&f.memory[Fixture::Data], "orig", 4) == 0);
     assert(encoded(f).magic == 0xa5a5a5a5u); }
   for (auto scenario : {Scenario::Directory, Scenario::DirectoryInOut}) {
     Fixture f; configure(f, scenario); f.script.directory_io_at = 2;
     auto r = f.run(); OK(r.status);
-    assert(r.retry == RetryPoint::None && f.output_calls == 1 && !r.directory.done && r.directory.count == 1);
+    assert(f.output_calls == 1 && !r.directory.done && r.directory.count == 1);
     assert(r.directory.cursor == 2 && f.memory[Fixture::Data] != (u8)'D');
     assert(encoded(f, f.spec.output.address).cursor == r.directory.cursor);
     f.spec.cursor = r.directory.cursor;
     const auto saved = encoded(f);
     r = f.run(); EXPECT(r.status, Status::Io);
-    assert(r.retry == RetryPoint::None && !f.output_calls);
+    assert(!f.output_calls);
     if (scenario == Scenario::DirectoryInOut) {
       assert(std::memcmp(&f.spec, &f.memory[Fixture::Header], sizeof(f.spec)) == 0);
     } else {
@@ -314,18 +335,42 @@ static void output_contract() {
     }
   }
   { Fixture f; configure(f, Scenario::Publish); f.script.error_publish = true; auto r = f.run(); EXPECT(r.status, Status::Io);
-    auto out = encoded(f); assert(r.retry == RetryPoint::None && f.script.publications == 1 && out.published && !out.durable);
+    auto out = encoded(f); assert(f.script.publications == 1 && out.published && !out.durable);
     f.script.guard_effect = false; r = f.run(); OK(r.status); assert(f.script.publications == 1); }
   { Fixture f; configure(f, Scenario::Commit); f.script.commit_error = Status::Io; auto r = f.run(); EXPECT(r.status, Status::Io);
-    auto out = encoded(f); assert(r.retry == RetryPoint::None && f.script.commits == 1 && out.published && !out.durable);
+    auto out = encoded(f); assert(f.script.commits == 1 && out.published && !out.durable);
     f.script.commit_error = Status::Ok; r = f.run(); OK(r.status); assert(encoded(f).durable); }
   { Fixture f; configure(f, Scenario::Directory); f.ops.iterate = nullptr; auto r = f.run(); EXPECT(r.status, Status::NotSupported); assert(!f.output_calls); }
   { Fixture f; configure(f, Scenario::Open); f.text(Fixture::Path, "file");
     // A copied path can alias output; it is no longer consulted at publication.
     f.spec.output = {Fixture::Path, sizeof(Encoded)}; auto r = f.run(); OK(r.status); assert(encoded(f, Fixture::Path).handle == r.opened_handle); }
 }
+
+static Status race_lookup(void* p,u64 parent,Name name,u64& key) {
+  auto result=Script::lookup(p,parent,name,key);
+  if (result==Status::NotFound) host_sync::yield();
+  return result;
+}
+struct OpenRace { Fixture* fixture; RequestOutcome result; };
+static void race_open(void* p) { auto& r=*static_cast<OpenRace*>(p); r.result=r.fixture->run(); }
+static void request_create_race() {
+  for (bool exclusive : {false,true}) {
+    Fixture f; configure(f,Scenario::Create); f.concurrent=true; f.ops.lookup=race_lookup;
+    if (exclusive) f.spec.flags |= flags(RequestFlag::Exclusive);
+    OpenRace a{&f,{}},b{&f,{}};
+    host_sync::spawn(race_open,&a); host_sync::spawn(race_open,&b); host_sync::run();
+    OK(a.result.status); EXPECT(b.result.status,exclusive?Status::Exists:Status::Ok);
+    assert(f.script.creates==1 && !f.active_leases && !f.active_reservations);
+    if (!exclusive) {
+      Node* first=nullptr;
+      for (auto& slot : f.slots) if (slot.handle==a.result.opened_handle) first=Access::get(slot.file);
+      for (auto& slot : f.slots) if (slot.handle==b.result.opened_handle) assert(first && first==Access::get(slot.file));
+    }
+    host_sync::reset();
+  }
+}
 int main() {
-  before_effects(); assert(!allocations); std::puts("PASS vfs.prepare.before-effects");
+  before_effects(); request_create_race(); assert(!allocations); std::puts("PASS vfs.prepare.before-effects");
   revalidate(); assert(!allocations); std::puts("PASS vfs.prepare.revalidate");
   output_contract(); assert(!allocations); std::puts("PASS vfs.prepare.output-contract");
 }

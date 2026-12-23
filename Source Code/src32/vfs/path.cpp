@@ -50,12 +50,37 @@ Status visible_path(const PathRef& source) {
 namespace {
 // This frame stores ownership only. Components borrow the caller's prepared
 // path bytes for this synchronous request, never for a deferred cleanup task.
-struct WalkFrame { PathRef path; };
+struct WalkFrame { PathRef path; u64 ancestry; };
 struct Walk {
   WalkFrame* frames;
   u32 used, capacity;
   ResolveMode mode;
 };
+Status sample(WalkFrame& frame) {
+  Node* node = Access::get(frame.path.node);
+  if (node->kind != NodeKind::Directory) { return Status::Ok; }
+  Lock lock(node->mutex);
+  if (!lock) { return Status::Closed; }
+  if (node->deleted) { return Status::NotFound; }
+  frame.ancestry = node->ancestry_version;
+  return Status::Ok;
+}
+Status revalidate(const Walk& walk) {
+  for (u32 i = 0; i < walk.used; ++i) {
+    Node* node = Access::get(walk.frames[i].path.node);
+    if (node->kind != NodeKind::Directory) { continue; }
+    if (node->ancestry_version != walk.frames[i].ancestry) {
+      // Wait for an in-progress move before retrying, without holding any
+      // other node lock. Eight tight retries must not starve the mutator.
+      if (node->ancestry_version & 1) {
+        Lock lock(node->mutex);
+        if (!lock) { return Status::Closed; }
+      }
+      return Status::Again;
+    }
+  }
+  return Status::Ok;
+}
 void clear(Walk& walk) {
   while (walk.used) { release(walk.frames[--walk.used].path); }
   kfree(walk.frames); walk.frames = nullptr;
@@ -84,16 +109,17 @@ Status begin(ResolveMode mode, const PathRef* anchor, u32 components, Walk& walk
     if (Access::get(anchor->node)->kind != NodeKind::Directory) { return Status::NotDirectory; }
   }
   // At most 2048 components fit in 4095 bytes. Allocate only the actual request
-  // depth bound, so even a maximum path never consumes the 32 KiB entry stack.
+  // depth bound, so even a maximum path never consumes the 8 KiB thread stack.
   walk.capacity = components + 1;
   walk.frames = static_cast<WalkFrame*>(kzalloc(walk.capacity * sizeof(WalkFrame)));
   if (!walk.frames) { return Status::NoMemory; }
   walk.mode = mode;
-  Status status = mode == ResolveMode::KernelAbsolute ? namespace_root(walk.frames[0].path) :
+  Status status = mode == ResolveMode::KernelAbsolute ? namespace_root_locked(walk.frames[0].path) :
       retain(*anchor, walk.frames[0].path);
   if (status != Status::Ok) { clear(walk); return status; }
   walk.used = 1;
   status = follow_mounts(walk.frames[0].path);
+  if (status == Status::Ok) { status = sample(walk.frames[0]); }
   if (status != Status::Ok) { clear(walk); }
   return status;
 }
@@ -123,7 +149,8 @@ Status step(Walk& walk, Name name) {
       if (same_path(next, walk.frames[i].path)) { release(next); return Status::Loop; }
     }
   }
-  take_path(next, walk.frames[walk.used++].path); return Status::Ok;
+  auto& frame = walk.frames[walk.used++];
+  take_path(next, frame.path); return sample(frame);
 }
 Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
                  PathRef* result, ParentPath* parent) {
@@ -132,6 +159,8 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
   if (status != Status::Ok) { return status; }
   if (mode == ResolveMode::KernelAbsolute && path.bytes[0] != '/') { return Status::Invalid; }
   if (mode == ResolveMode::Beneath && path.bytes[0] == '/') { return Status::Invalid; }
+  if (topology.locked()) { return Status::Again; }
+  struct WalkGuard { WalkGuard() { ++registry.walkers; } ~WalkGuard() { --registry.walkers; } } guard;
   Walk walk{};
   status = begin(mode, anchor, components, walk);
   if (status != Status::Ok) { return status; }
@@ -145,20 +174,27 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
     Name name{path.bytes + start, cursor - start};
     u32 after = cursor;
     while (after < path.length && path.bytes[after] == '/') { ++after; }
+    status = revalidate(walk);
+    if (status != Status::Ok) { break; }
     if (parent && after == path.length) {
       PathRef& current = walk.frames[walk.used - 1].path;
       if (Access::get(current.node)->kind != NodeKind::Directory) { status = Status::NotDirectory; break; }
       status = valid_name(name);
       if (status != Status::Ok) { break; }
-      take_path(current, parent->parent);
+      status = retain(current, parent->parent);
+      if (status != Status::Ok) { break; }
       for (u32 i = 0; i < name.length; ++i) { parent->final_name[i] = name.bytes[i]; }
       parent->name_length = name.length; parent->require_directory = cursor < path.length;
       final_parent = true; break;
     }
     status = step(walk, name);
     if (status != Status::Ok) { break; }
+    status = revalidate(walk);
+    if (status != Status::Ok) { break; }
     cursor = after;
   }
+  const auto validation = revalidate(walk);
+  if (validation != Status::Ok) { status = validation; }
   if (status == Status::Ok) {
     if (parent) {
       if (!final_parent) { status = Status::Busy; } // Namespace root has no mutable final name.
@@ -169,17 +205,29 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
       } else { take_path(current, *result); }
     }
   }
+  if (status != Status::Ok) {
+    if (result) { release(*result); }
+    if (parent) { release(*parent); }
+  }
   clear(walk); return status;
 }
 }
 Status validate_path(PathView path) { u32 components = 0; return validate(path, components); }
 Status resolve(ResolveMode mode, const PathRef* anchor, PathView path, PathRef& out) {
   if (out.mount.valid() || out.node.valid()) { return Status::Invalid; }
-  return walk_path(mode, anchor, path, &out, nullptr);
+  Status status = Status::Again;
+  for (u32 attempt = 0; attempt < 8 && status == Status::Again; ++attempt) {
+    status = walk_path(mode, anchor, path, &out, nullptr);
+  }
+  return status;
 }
 Status resolve_parent(ResolveMode mode, const PathRef* anchor, PathView path, ParentPath& out) {
   if (out.parent.mount.valid() || out.parent.node.valid() || out.name_length) { return Status::Invalid; }
-  return walk_path(mode, anchor, path, nullptr, &out);
+  Status status = Status::Again;
+  for (u32 attempt = 0; attempt < 8 && status == Status::Again; ++attempt) {
+    status = walk_path(mode, anchor, path, nullptr, &out);
+  }
+  return status;
 }
 void release(ParentPath& parent) {
   release(parent.parent); parent.name_length = 0; parent.require_directory = false;
@@ -191,10 +239,9 @@ Status namespace_change_status(const NodeRef& ref) {
   for (Mount* mount : registry.slots) {
     if (mount && mount->attached && Access::get(mount->covered.node) == node) { return Status::Busy; }
   }
-  if (node->kind == NodeKind::Directory && node->refs.value > 1) { return Status::Busy; }
   return Status::Ok;
 }
-Status directory_move_status(const PathRef& source, const PathRef& destination) {
+Status detail::directory_move_status_locked(const PathRef& source, const PathRef& destination) {
   Status status = inspect_path(source);
   if (status != Status::Ok) { return status; }
   status = inspect_path(destination);
@@ -211,7 +258,7 @@ Status directory_move_status(const PathRef& source, const PathRef& destination) 
   for (u32 steps = 0; steps < ParentWalkLimit; ++steps) {
     if (same_path(source, current)) { status = Status::Invalid; break; }
     Node* node = Access::get(current.node);
-    if (node->mount == registry.namespace_root && node->key == node->mount->root_key) {
+    if (node->mount == Access::get(source.mount) && node->key == node->mount->root_key) {
       status = Status::Ok; break;
     }
     PathRef next;
@@ -220,5 +267,13 @@ Status directory_move_status(const PathRef& source, const PathRef& destination) 
     release(current); take_path(next, current); status = Status::Loop;
   }
   release(current); return status;
+}
+}
+
+namespace vfs {
+Status directory_move_status(const PathRef& source, const PathRef& destination) {
+  if (!source.mount.valid()) { return Status::BadHandle; }
+  detail::Lock lock(detail::Access::get(source.mount)->commit_mutex); if (!lock) return Status::Closed;
+  return detail::directory_move_status_locked(source, destination);
 }
 }

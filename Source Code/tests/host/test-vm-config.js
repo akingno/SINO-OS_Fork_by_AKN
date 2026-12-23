@@ -5,7 +5,7 @@ const vm = require('../../tools/vm-config');
 const cases = [
     ['vm.config.defaults', () => {
         assert.deepEqual(vm.args(), ['-smp', '1', '-m', '4096M']);
-        assert.deepEqual(vm.args(1020), ['-smp', '1', '-m', '1020M']);
+        assert.deepEqual(vm.args(1012), ['-smp', '1', '-m', '1012M']);
         assert.deepEqual(vm.args(1024), ['-smp', '1', '-m', '1024M']);
         assert.deepEqual(vm.args(2048), ['-smp', '1', '-m', '2048M']);
     }],

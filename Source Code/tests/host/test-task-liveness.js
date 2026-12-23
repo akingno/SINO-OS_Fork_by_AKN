@@ -1,0 +1,77 @@
+// Explicit independent specialty; shared VM/transport only, never invokes another business suite.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const {execFileSync} = require('node:child_process');
+const {sources} = require('../../tools/dev-run');
+const {tool} = require('../../tools/host-tools');
+const {runVM} = require('../support/regression-vm');
+const cases = ['cancel-gated-save','unrelated-save','gate-fairness','bulk-disk-fairness','slow-device-reclaim'].map(name=>({name,id:'task.liveness.'+name}));
+const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+async function runCases(api) {
+ const {check,command,launch,stop,gone,until,guestLog,native}=api;
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ for(const item of cases) await check(item.name,async()=>{
+  if(item.name==='cancel-gated-save') {
+   for(let i=0;i<12;i++) {
+    const spin=await launch('spin'), offset=guestLog().length;
+    await command('disktest 0 2'); const pid=await launch('probe','/audit-gate');
+    await until(()=>guestLog().slice(offset).includes('AUDIT RANGE BEGIN'),'range during save');
+    await sleep(40); await stop(pid); await stop(spin); await command('sync');
+   }
+  } else if(item.name==='unrelated-save') {
+   const spin=await launch('spin'), offset=guestLog().length;
+   await command('disktest 0 2'); const pid=await launch('probe','/audit-gate');
+   await until(()=>guestLog().slice(offset).includes('AUDIT RANGE BEGIN'),'range begins');
+   const start=Date.now(); await native('probe','/disk-speed','DISK SPEED DONE');
+   assert(Date.now()-start<500,'unrelated save held behind memory gate'); await stop(spin); await gone(pid);
+  } else if(item.name==='gate-fairness') {
+   await native('probe','/audit-fair','AUDIT FAIR DONE');
+  } else if(item.name==='bulk-disk-fairness') {
+   await native('probe','/audit-bulk','AUDIT BULK DONE');
+  } else {
+   const offset=guestLog().length;
+   await command('disktest 0 500'); const writer=await launch('probe','/disk-a');
+   await until(()=>guestLog().slice(offset).includes('ATA test delayed wait'),'slow hardware');
+   await command('kill '+writer);
+   const victim=await launch('spin');
+   const free=await api.value('free_pages'); const begin=Date.now();
+   try {
+    await command(`mmtest-watermark ${free+1} ${free+1}`);
+    await gone(victim);
+    const elapsed=Date.now()-begin; assert(elapsed>=500 && elapsed<2500,'bounded slow-device grace: '+elapsed);
+    assert(!guestLog().slice(offset).includes('STORAGE committed generation'),'second victim released before slow I/O');
+   } finally {await command('mmtest-watermark reset');}
+   await gone(writer); await command('sync');
+  }
+  assert.equal((await api.processes()).length,0);
+ });
+}
+async function main(args) {
+    if (args.length === 1 && args[0] === '--list') {
+        console.log(cases.map(item => item.id + '  ' + item.name).join('\n') + '\n' + cases.length + ' cases');
+        return;
+    }
+    assert.equal(args.length, 1, 'Usage: node tests/host/test-task-liveness.js <ShellBridge build directory>|--list');
+    const directory = path.resolve(args[0]);
+    const build = JSON.parse(fs.readFileSync(path.join(directory, 'build.json'), 'utf8').replace(/^\uFEFF/, ''));
+    assert.equal(sources().sha256, build.sourceSha256, 'source identity before task-liveness tests');
+    assert.equal(hash(build.iso), build.isoSha256, 'ISO identity');
+    const symbols = path.join(directory, 'kernel-normal.exe');
+    const name = 'task-liveness-' + crypto.randomBytes(4).toString('hex');
+    const binary = path.join(directory, name + '-kernel.bin');
+    execFileSync(tool('objcopy'), ['-O', 'binary', symbols, binary], {windowsHide:true});
+    assert.equal(hash(binary), build.kernelSha256, 'matching symbol snapshot');
+    build.symbolsSha256 = hash(symbols);
+    const result = await runVM({directory, build, name,
+        definition:{run:runCases, cases, checks:cases.length}, seeds:new Map()});
+    assert.equal(sources().sha256, build.sourceSha256, 'source identity after task-liveness tests');
+    assert.equal(hash(build.iso), build.isoSha256, 'ISO unchanged');
+    const report = path.join(directory, 'task-liveness-report.json');
+    fs.writeFileSync(report, JSON.stringify({result:'PASS', checks:result.checks, buildId:build.buildId,
+        cases:cases.map(item => ({...item, result:'PASS'})), vmReport:result.report}, null, 2));
+    console.log('PASS task-liveness: ' + cases.length + ' cases\nReport: ' + report);
+}
+main(process.argv.slice(2)).catch(error => { console.error(error.stack); process.exitCode = 1; });

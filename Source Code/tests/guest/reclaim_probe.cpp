@@ -32,7 +32,9 @@ volatile u8* reserve(u32 pages) {
 volatile u8* reserveInNewPageTable() {
   constexpr u32 tableBytes = 4 * 1024 * 1024;
   constexpr u32 offset = tableBytes - (USER_DYNAMIC_BASE % tableBytes);
-  volatile u8* base = reserve(offset / PageBytes + 1);
+  // Keep worker stacks out of the faulting PDE. Dynamic stacks then use the
+  // existing image PDE below parameters; only the target needs a new table.
+  volatile u8* base = reserve(ANON_PREFERRED_BYTES / PageBytes);
   require((u32)base == USER_DYNAMIC_BASE, "table fault reservation starts at the anonymous window");
   return base + offset;
 }

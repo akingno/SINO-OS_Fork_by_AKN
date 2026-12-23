@@ -24,6 +24,7 @@ MountRef mount;
 OpenFile* opened;
 Resources* resources;
 u32 release_cursor, last_tick;
+bool detached;
 BackendOps operations;
 Stats& stats = vfs_fixture_stats;
 void require(bool ok) { if (!ok) { panic("VFS fixture invariant", stats.state, stats.rounds); } }
@@ -155,9 +156,17 @@ void service(mm::MaintenanceBudget& budget) {
   if (opened && !release_open_file_step(opened, release_cursor, budget, error)) { return; }
   stats.cleanup_error = (u32)error;
   if (!budget.available(20)) { return; }
-  require(error == Status::Ok && !resources && !stats.buffers && !stats.pins && stats.freed == BufferCount);
+  require(error == Status::Ok && !resources && !stats.buffers && stats.freed == BufferCount);
+  if (stats.pins) { return; }
   budget.take(mm::MaintenanceWork::Validate, 18); budget.take(mm::MaintenanceWork::Reference); budget.take(mm::MaintenanceWork::Unmap);
-  ok(detach_mount(mount)); ok(unregister_backend(mount)); ok(volume::runtime_claims().release(selected.claim)); selected = {};
+  if (!detached) {
+    const Status status = detach_mount(mount);
+    if (status == Status::Busy) { return; }
+    ok(status); detached = true;
+  }
+  const Status status = unregister_backend(mount);
+  if (status == Status::Busy) { return; }
+  ok(status); ok(volume::runtime_claims().release(selected.claim)); selected = {};
   PathRef absent; require(namespace_root(absent) == Status::NotFound);
   stats.dispatch_end = process_switches; require(stats.dispatch_end > stats.dispatch_start + 1);
   stats.state = (u32)State::Done; pr_debug("VFS FIXTURE cleanup done; namespace and claim released\n");

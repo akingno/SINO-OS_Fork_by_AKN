@@ -5,6 +5,7 @@ using namespace detail;
 namespace {
 // These guards only return already-owned metadata/references. They never
 // allocate, wait, flush or start device cleanup in their destructors.
+struct DropObservation { Observation* ref = nullptr; ~DropObservation() { if (ref) release(*ref); } };
 struct HeldNode { NodeRef ref; ~HeldNode() { release(ref); } };
 struct HeldPath { PathRef ref; ~HeldPath() { release(ref); } };
 struct Reserved { NodeReservation ref; ~Reserved() { release(ref); } };
@@ -13,7 +14,7 @@ struct Changes {
   u32 count = 0;
   Status add(const NodeRef& ref, ChangeKind kind = ChangeKind::Content) {
     if (count == 4) { return Status::Limit; }
-    Status status = prepare_change(ref, kind, tickets[count]);
+    Status status = prepare_change_locked(ref, kind, tickets[count]);
     if (status == Status::Ok) { ++count; }
     return status;
   }
@@ -61,12 +62,12 @@ Status commit_volume(const Node& node, u64& sequence) {
   sequence = result.sequence; return Status::Ok;
 }
 }
-IoResult read_at(const NodeRef& ref, u64 offset, void* buffer, u32 bytes) {
+static IoResult read_locked(const NodeRef& ref, u64 offset, void* buffer, u32 bytes) {
   Status status = range(offset, buffer, bytes);
   if (status == Status::Ok) { status = regular(ref, Operation::ReadAt); }
   if (status != Status::Ok || !bytes) { return {status, 0}; }
   NodeStat data{};
-  status = stat(ref, data);
+  status = stat_locked(ref, data);
   if (status != Status::Ok) { return {status, 0}; }
   if (offset >= data.size) { return {Status::Ok, 0}; }
   if (data.size - offset < bytes) { bytes = (u32)(data.size - offset); }
@@ -74,7 +75,7 @@ IoResult read_at(const NodeRef& ref, u64 offset, void* buffer, u32 bytes) {
   IoResult result = node->mount->ops->read_at(node->mount->context, node->key, offset, buffer, bytes);
   return result.bytes <= bytes ? result : IoResult{Status::Corrupt, 0};
 }
-IoResult write_at(const NodeRef& ref, u64 offset, const void* buffer, u32 bytes) {
+static IoResult write_locked(const NodeRef& ref, u64 offset, const void* buffer, u32 bytes) {
   Status status = range(offset, buffer, bytes);
   if (status == Status::Ok) { status = regular(ref, Operation::WriteAt); }
   if (status != Status::Ok || !bytes) { return {status, 0}; }
@@ -90,15 +91,22 @@ IoResult write_at(const NodeRef& ref, u64 offset, const void* buffer, u32 bytes)
   return {result.status, result.bytes};
 }
 IoResult append(const NodeRef& ref, const void* buffer, u32 bytes) {
+  if (!ref.valid()) { return {Status::BadHandle, 0}; }
+  Lock volume_lock(Access::get(ref)->mount->commit_mutex); if (!volume_lock) { return {Status::Closed, 0}; }
+  NodeLocks locks(Access::get(ref)); if (!locks) { return {Status::Closed, 0}; }
   Status status = range(0, buffer, bytes);
   if (status == Status::Ok) { status = regular(ref, Operation::WriteAt); }
   if (status != Status::Ok || !bytes) { return {status, 0}; }
   NodeStat data{};
-  status = stat(ref, data);
+  status = stat_locked(ref, data);
   if (status != Status::Ok) { return {status, 0}; }
-  return write_at(ref, data.size, buffer, bytes);
+  return write_locked(ref, data.size, buffer, bytes);
 }
-Status create(const ParentPath& target, NodeKind kind, NodeReservation& reservation, NodeRef& out) {
+Status create(const ParentPath& target, NodeKind kind, NodeReservation& reservation, NodeRef& out,
+              bool exclusive, bool* created_out) {
+  if (created_out) { *created_out = false; }
+  if (!target.parent.mount.valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(target.parent.mount)->commit_mutex); if (!volume_lock) { return Status::Closed; }
   if (out.valid() || !Access::reserved(reservation)) { return Status::Invalid; }
   Status status = parent_request(target, Operation::Create);
   if (status != Status::Ok) { return status; }
@@ -108,9 +116,15 @@ Status create(const ParentPath& target, NodeKind kind, NodeReservation& reservat
   if (reserved->kind != kind) { return Status::Invalid; }
   status = kind_status(kind, kind, target.require_directory);
   if (status != Status::Ok) { return status; }
+  NodeLocks locks(Access::get(target.parent.node)); if (!locks) { return Status::Closed; }
   HeldNode existing;
-  status = lookup(target.parent.node, target.name(), existing.ref);
-  if (status == Status::Ok) { return Status::Exists; }
+  status = lookup_locked(target.parent.node, target.name(), existing.ref);
+  if (status == Status::Ok) {
+    if (exclusive) { return Status::Exists; }
+    status = kind_status(Access::get(existing.ref)->kind, kind, target.require_directory);
+    if (status == Status::Ok) { Access::set(out, Access::get(existing.ref)); Access::set<Node>(existing.ref, nullptr); release(reservation); }
+    return status;
+  }
   if (status != Status::NotFound) { return status; }
   Changes changes;
   status = changes.add(target.parent.node, ChangeKind::DirectoryEntries);
@@ -126,13 +140,17 @@ Status create(const ParentPath& target, NodeKind kind, NodeReservation& reservat
       if (created.key) { mount.ops->forget(mount.context, created.key); }
     } else { status = adopt_node(reservation, created, out); }
   }
+  if (status == Status::Ok && created_out) { *created_out = true; }
   release(reservation); return status;
 }
 Status truncate(const NodeRef& ref, u64 length) {
+  if (!ref.valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(ref)->mount->commit_mutex); if (!volume_lock) { return Status::Closed; }
+  NodeLocks locks(Access::get(ref)); if (!locks) { return Status::Closed; }
   Status status = regular(ref, Operation::Truncate);
   if (status != Status::Ok) { return status; }
   NodeStat data{};
-  status = stat(ref, data);
+  status = stat_locked(ref, data);
   if (status != Status::Ok || data.size == length) { return status; }
   Changes changes;
   status = changes.add(ref);
@@ -142,11 +160,15 @@ Status truncate(const NodeRef& ref, u64 length) {
   changes.finish(result.changed); return changed_result(result);
 }
 Status remove(const ParentPath& target, NodeKind expected) {
+  if (!target.parent.mount.valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(target.parent.mount)->commit_mutex); if (!volume_lock) { return Status::Closed; }
+  NamespaceMutation mutation; if (!mutation) { return Status::Busy; }
   Status status = parent_request(target, Operation::Remove);
   if (status != Status::Ok) { return status; }
   HeldNode node;
   status = lookup(target.parent.node, target.name(), node.ref);
   if (status != Status::Ok) { return status; }
+  NodeLocks locks(Access::get(target.parent.node), Access::get(node.ref)); if (!locks) { return Status::Closed; }
   status = kind_status(Access::get(node.ref)->kind, expected, target.require_directory);
   if (status == Status::Ok) { status = namespace_change_status(node.ref); }
   if (status != Status::Ok) { return status; }
@@ -155,11 +177,17 @@ Status remove(const ParentPath& target, NodeKind expected) {
   if (status == Status::Ok) { status = changes.add(node.ref); }
   if (status != Status::Ok) { return status; }
   Mount& mount = *Access::get(target.parent.mount);
+  AncestryChange topology_change(expected == NodeKind::Directory ? Access::get(node.ref) : nullptr);
+  if (expected == NodeKind::Directory && !topology_change) { return Status::Limit; }
   MutationResult result = mount.ops->remove(mount.context, Access::get(target.parent.node)->key,
                                            target.name(), expected);
+  if (result.changed && expected == NodeKind::Directory) { Access::get(node.ref)->deleted = true; }
   changes.finish(result.changed); return changed_result(result);
 }
 Status rename(const ParentPath& source, const ParentPath& destination) {
+  if (!source.parent.mount.valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(source.parent.mount)->commit_mutex); if (!volume_lock) { return Status::Closed; }
+  NamespaceMutation mutation; if (!mutation) { return Status::Busy; }
   Status status = inspect_path(source.parent);
   if (status == Status::Ok) { status = inspect_path(destination.parent); }
   if (status != Status::Ok) { return status; }
@@ -175,7 +203,7 @@ Status rename(const ParentPath& source, const ParentPath& destination) {
   NodeKind kind = Access::get(node.ref.node)->kind;
   status = kind_status(kind, kind, source.require_directory || destination.require_directory);
   if (status == Status::Ok) {
-    status = kind == NodeKind::Directory ? directory_move_status(node.ref, destination.parent) :
+    status = kind == NodeKind::Directory ? directory_move_status_locked(node.ref, destination.parent) :
         namespace_change_status(node.ref.node);
   }
   if (status != Status::Ok) { return status; }
@@ -183,6 +211,9 @@ Status rename(const ParentPath& source, const ParentPath& destination) {
   status = lookup(destination.parent.node, destination.name(), existing.ref);
   if (status == Status::Ok) { return Status::Exists; }
   if (status != Status::NotFound) { return status; }
+  NodeLocks locks(Access::get(source.parent.node), Access::get(destination.parent.node), Access::get(node.ref.node));
+  if (!locks) { return Status::Closed; }
+  status = namespace_change_status(node.ref.node); if (status != Status::Ok) return status;
   Changes changes;
   status = changes.add(source.parent.node, ChangeKind::DirectoryEntries);
   if (status == Status::Ok && Access::get(source.parent.node) != Access::get(destination.parent.node)) {
@@ -191,12 +222,17 @@ Status rename(const ParentPath& source, const ParentPath& destination) {
   if (status == Status::Ok) { status = changes.add(node.ref.node); }
   if (status != Status::Ok) { return status; }
   Mount& mount = *Access::get(source.parent.mount);
+  AncestryChange topology_change(kind == NodeKind::Directory ? Access::get(node.ref.node) : nullptr);
+  if (kind == NodeKind::Directory && !topology_change) { return Status::Limit; }
   MutationResult result = mount.ops->rename(mount.context, Access::get(source.parent.node)->key, source.name(),
                                            Access::get(destination.parent.node)->key, destination.name());
   changes.finish(result.changed); return changed_result(result);
 }
 Status stage(const ParentPath& target, Expectation expectation, const NodeRef* observed,
              u64 expected_change, Stage& out) {
+  Lock stage_lock(Access::mutex(out)); if (!stage_lock) { return Status::Closed; }
+  if (!target.parent.mount.valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(target.parent.mount)->commit_mutex); if (!volume_lock) { return Status::Closed; }
   if (Access::data(out).valid() || Access::parent(Access::observation(out)).valid()) { return Status::Invalid; }
   Status status = parent_request(target, Operation::Stage);
   if (status != Status::Ok) { return status; }
@@ -228,18 +264,28 @@ Status stage(const ParentPath& target, Expectation expectation, const NodeRef* o
   return status;
 }
 IoResult read_at(const Stage& stage, u64 offset, void* buffer, u32 bytes) {
+  Lock stage_lock(Access::mutex(stage)); if (!stage_lock) { return {Status::Closed, 0}; }
   if (Access::published(stage)) { return {Status::Busy, 0}; }
   return read_at(Access::data(stage), offset, buffer, bytes);
 }
 IoResult write_at(Stage& stage, u64 offset, const void* buffer, u32 bytes) {
+  Lock stage_lock(Access::mutex(stage)); if (!stage_lock) { return {Status::Closed, 0}; }
   if (Access::published(stage)) { return {Status::Busy, 0}; }
   return write_at(Access::data(stage), offset, buffer, bytes);
 }
 IoResult append(Stage& stage, const void* buffer, u32 bytes) {
+  Lock stage_lock(Access::mutex(stage)); if (!stage_lock) { return {Status::Closed, 0}; }
   if (Access::published(stage)) { return {Status::Busy, 0}; }
   return append(Access::data(stage), buffer, bytes);
 }
 Status publish(Stage& stage) {
+  Lock stage_lock(Access::mutex(stage)); if (!stage_lock) { return Status::Closed; }
+  if (!Access::data(stage).valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(Access::data(stage))->mount->commit_mutex); if (!volume_lock) { return Status::Closed; }
+  DropObservation drop;
+  Observation& locked_observation = Access::observation(stage);
+  NodeLocks locks(Access::get(Access::data(stage)), Access::get(Access::parent(locked_observation)), Access::get(Access::target(locked_observation)));
+  if (!locks) { return Status::Closed; }
   const NodeRef& data = Access::data(stage);
   if (!data.valid()) { return Status::BadHandle; }
   if (Access::published(stage)) { return published_unchanged(stage) ? Status::Ok : Status::Changed; }
@@ -255,19 +301,21 @@ Status publish(Stage& stage) {
   if (status == Status::Ok) { status = changes.add(data); }
   if (status == Status::Ok && Access::target(observation).valid()) { status = changes.add(Access::target(observation)); }
   if (status != Status::Ok) { return status; }
-  status = check_observation(observation);
+  status = check_observation_locked(observation);
   if (status != Status::Ok) { return status; }
   MutationResult result = node->mount->ops->publish(node->mount->context, Access::get(parent)->key,
                                                   Access::name(observation), node->key);
   changes.finish(result.changed);
   if (result.changed) {
     Access::published(stage) = true; Access::published_change(stage) = node->change;
-    release(observation);
+    drop.ref = &observation;
   }
   return changed_result(result);
 }
 Status commit(Stage& stage) {
+  Lock stage_lock(Access::mutex(stage)); if (!stage_lock) { return Status::Closed; }
   if (!Access::data(stage).valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(Access::data(stage))->mount->commit_mutex); if (!volume_lock) { return Status::Closed; }
   if (!Access::published(stage)) { return Status::Again; }
   if (!published_unchanged(stage)) { return Status::Changed; }
   Status status = operation_status(Access::data(stage), Operation::Commit);
@@ -278,12 +326,15 @@ Status commit(Stage& stage) {
   return status;
 }
 Status commit(const NodeRef& directory, u64& sequence) {
+  if (!directory.valid()) { return Status::BadHandle; }
+  Lock volume_lock(Access::get(directory)->mount->commit_mutex); if (!volume_lock) { return Status::Closed; }
   Status status = operation_status(directory, Operation::Commit);
   if (status != Status::Ok) { return status; }
   const Node& node = *Access::get(directory);
   return node.kind == NodeKind::Directory ? commit_volume(node, sequence) : Status::NotDirectory;
 }
 Status stage_info(const Stage& stage, StageInfo& out) {
+  Lock stage_lock(Access::mutex(stage)); if (!stage_lock) { return Status::Closed; }
   Node* node = Access::get(Access::data(stage));
   if (!node) { return Status::BadHandle; }
   out = {{node->mount->id, node->key}, Access::published_change(stage), Access::published(stage), Access::durable(stage), Access::commit_sequence(stage)};
@@ -293,5 +344,18 @@ void release(Stage& stage) {
   release(Access::observation(stage)); release(Access::data(stage));
   Access::published_change(stage) = 0; Access::published(stage) = false; Access::durable(stage) = false;
   Access::commit_sequence(stage) = 0;
+}
+}
+
+namespace vfs {
+IoResult read_at(const NodeRef& ref, u64 offset, void* buffer, u32 bytes) {
+  detail::NodeLocks locks(detail::Access::get(ref)); if (!locks) { return {Status::Closed, 0}; }
+  return read_locked(ref, offset, buffer, bytes);
+}
+IoResult write_at(const NodeRef& ref, u64 offset, const void* buffer, u32 bytes) {
+  if (!ref.valid()) { return {Status::BadHandle, 0}; }
+  detail::Lock volume_lock(detail::Access::get(ref)->mount->commit_mutex); if (!volume_lock) { return {Status::Closed, 0}; }
+  detail::NodeLocks locks(detail::Access::get(ref)); if (!locks) { return {Status::Closed, 0}; }
+  return write_locked(ref, offset, buffer, bytes);
 }
 }

@@ -2,6 +2,12 @@
 #define SINO_VFS_INTERNAL_H
 #include "backend.h"
 
+namespace vfs {
+Status directory_move_status(const PathRef& source, const PathRef& target_parent);
+Status prepare_change(const NodeRef&, ChangeKind, ChangeTicket&);
+Status check_observation(const Observation&);
+}
+
 namespace vfs::detail {
 struct Sequence {
   u64 last = 0;
@@ -28,6 +34,8 @@ struct Mount {
   Sequence changes;
   ReferenceCount refs;
   Node* nodes;
+  WaitQueue loaded;
+  Mutex commit_mutex;
   u32 slot;
   bool readonly, attached;
   PathRef covered;
@@ -36,20 +44,49 @@ struct Node {
   Mount* mount;
   Node* previous;
   Node* next;
-  u64 key, instance, change, directory_change;
+  u64 key, instance, change, directory_change, ancestry_version;
   NodeKind kind;
   ReferenceCount refs;
-  bool changing;
+  bool changing, loading, deleted;
+  Mutex mutex;
 };
 struct Registry {
   Mount* slots[MountCapacity];
   Sequence mounts, instances;
   Mount* namespace_root;
+  u32 namespace_writers, walkers;
 };
 extern Registry registry;
+extern Mutex topology;
+// Fixed mount topology may sleep while inspecting ancestry. Directory mutation
+// and that inspection exclude one another, without blocking unrelated walks.
+class NamespaceMutation {
+  bool active_;
+public:
+  NamespaceMutation() : active_(!topology.locked()) { if (active_) { ++registry.namespace_writers; } }
+  ~NamespaceMutation() { if (active_) { --registry.namespace_writers; } }
+  explicit operator bool() const { return active_; }
+};
+// Even versions are stable. A directory move/removal holds its node mutex
+// across the odd version; unrelated path walks never observe this domain.
+class AncestryChange {
+  Node* node_;
+public:
+  explicit AncestryChange(Node* node) : node_(nullptr) {
+    if (node && node->ancestry_version <= ~0ull - 2) {
+      node_ = node; ++node_->ancestry_version;
+    }
+  }
+  ~AncestryChange() {
+    if (node_) { ++node_->ancestry_version; }
+  }
+  explicit operator bool() const { return node_ != nullptr; }
+};
 struct Access {
   template<typename T> static T* get(const Reference<T>& ref) { return ref.pointer_; }
   template<typename T> static void set(Reference<T>& ref, T* pointer) { ref.pointer_ = pointer; }
+  static bool& owns_lock(ChangeTicket& t) { return t.owns_lock_; }
+  static Mutex& mutex(const Stage& s) { return s.mutex_; }
   static NodeRef& node(ChangeTicket& t) { return t.node_; }
   static u64& change(ChangeTicket& t) { return t.change_; }
   static u64& directory(ChangeTicket& t) { return t.directory_; }
@@ -78,6 +115,33 @@ struct Access {
   static bool published(const Stage& s) { return s.published_; }
   static bool& durable(Stage& s) { return s.durable_; }
   static bool durable(const Stage& s) { return s.durable_; }
+};
+// Locked helpers are only called with the operation's explicit lock set.
+Status lookup_locked(const NodeRef&, Name, NodeRef&);
+Status stat_locked(const NodeRef&, NodeStat&);
+Status prepare_change_locked(const NodeRef&, ChangeKind, ChangeTicket&);
+Status check_observation_locked(const Observation&);
+Status directory_move_status_locked(const PathRef&, const PathRef&);
+Status namespace_root_locked(PathRef&);
+// Up to four live nodes, sorted by non-reused instance identity; duplicates
+// removed. Callers hold references for the full lifetime of the lock set.
+class NodeLocks {
+  Node* nodes_[4]{};
+  u32 count_ = 0, held_ = 0;
+public:
+  NodeLocks(Node* a, Node* b = nullptr, Node* c = nullptr, Node* d = nullptr) {
+    Node* input[] = {a,b,c,d};
+    for (Node* n : input) if (n) {
+      u32 i = 0; while (i < count_ && nodes_[i]->instance < n->instance) ++i;
+      if (i < count_ && nodes_[i] == n) continue;
+      for (u32 j = count_; j > i; --j) nodes_[j] = nodes_[j-1];
+      nodes_[i] = n; ++count_;
+    }
+    while (held_ < count_ && nodes_[held_]->mutex.lock()) ++held_;
+  }
+  ~NodeLocks() { while (held_) nodes_[--held_]->mutex.unlock(); }
+  explicit operator bool() const { return held_ == count_; }
+  NodeLocks(const NodeLocks&) = delete;
 };
 Status acquire(Mount&, u64 key, NodeRef&);
 Status valid_name(Name);

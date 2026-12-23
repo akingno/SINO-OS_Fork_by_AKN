@@ -8,7 +8,6 @@ enum class RequestKind : u32 { Open, Read, Write, Stat, DirectoryRead, Remove, R
 enum class RequestFlag : u32 { Create = 1, Exclusive = 2, Truncate = 4, Directory = 8, Append = 16, Absent = 32 };
 enum class UserAccess : u32 { Read, Write, ReadWrite };
 enum class BindingKind : u32 { Directory, File, Stage };
-enum class RetryPoint : u32 { None, UserPreparation };
 struct UserRegion { u32 address = 0, bytes = 0; };
 struct RequestInput {
   RequestKind kind;
@@ -26,7 +25,6 @@ struct RequestSpec {
 struct DirectoryProgress { u64 cursor = 0; u32 used = 0, count = 0; bool done = false; };
 struct RequestOutcome {
   Status status = Status::Invalid;
-  RetryPoint retry = RetryPoint::None;
   bool execution_started = false;
   u32 opened_handle = 0, bytes = 0;
   BindingKind binding_kind = BindingKind::File;
@@ -57,11 +55,13 @@ struct ReservedOpen {
 constexpr u32 RequestHeaderMax = 128;
 struct RequestAdapter {
   void* context;
-  // All preparation precedes any lease/reservation/backend state. Success maps
-  // the whole span for this synchronous execution; failure holds no resources.
+  // Initial preparation precedes owned bindings and backend effects. Mappings
+  // last only until the next sleep. Outputs are prepared again after execution;
+  // acquire/drop must pin the complete open state across those preparations.
   Status (*prepare)(void*, UserRegion, UserAccess, void*& mapped);
   // Copy through the first NUL, preparing only encountered user bytes/pages.
-  // NoMemory here/prepare alone admits whole-call replay, after unwinding.
+  // The kernel adapter resolves recoverable user-page OOM in place. A returned
+  // preparation failure precedes execution; it never authorizes replay of effects.
   Status (*copy_path)(void*, u32 address, char* output, u32 capacity, u32& length);
   // Pure codec over the copied header (or registers); checks size/version and
   // output capacity. encode cannot fail or re-access user addresses.
@@ -73,8 +73,9 @@ struct RequestAdapter {
   void (*cancel)(void*, ReservedOpen&);
   void (*publish)(void*, ReservedOpen&);
 };
-// Every return destroys the per-call PreparedRequest. Retry is an instruction
-// to unwind and invoke afresh, not an internal loop or a saved user pointer.
+// Every return destroys the per-call PreparedRequest. Preparation failures
+// precede execution; post-execution output failures never authorize replay.
+// Backend data uses an owned kernel buffer, not a retained user mapping.
 RequestOutcome execute_request(const RequestInput&, const RequestAdapter&);
 }
 #endif

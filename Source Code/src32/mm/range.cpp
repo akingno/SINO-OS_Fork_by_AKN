@@ -222,7 +222,7 @@ bool range_step(AddressSpace& as, MaintenanceBudget& budget, const RangeHooks& h
           if (lowCount > as.lowUserPages || (n->allocation && (count > n->resident || count > as.pages_used || lowCount > as.lowAnonPages))) { panic("Range resident ownership", count, lowCount); }
           if (n->allocation) { n->resident -= count; }
           if (n->allocation) { as.pages_used -= count; as.lowAnonPages -= lowCount; }
-          as.lowUserPages -= lowCount;
+          as.lowUserPages -= lowCount; as.residentPages -= count;
         }
         tx.releasedLow += page_pool_low().free - low; tx.releasedHigh += page_pool_high().free - high;
         if (!done) { return false; }

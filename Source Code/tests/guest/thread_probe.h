@@ -6,7 +6,7 @@ namespace threadprobe {
 inline constexpr u32 PageBytes = 4096;
 inline constexpr u32 StackBytes = 16 * 1024;
 inline constexpr u32 GuardBytes = 16 * 1024;
-inline constexpr u32 WorkerWindowEnd = USER_STACK_END;
+inline constexpr u32 WorkerWindowEnd = USER_DYNAMIC_END;
 
 struct StackSample {
   volatile u32 esp;
@@ -25,8 +25,8 @@ __attribute__((naked, noinline)) inline void thread_probe_capture() {
 inline int createCaptured(sino::thread::Entry entry, StackSample& sample,
                           ThreadCreateFlags flags = ThreadCreateFlags::Joinable) {
   sample.esp = 0;
-  const ThreadCreateSpec spec{sizeof(spec), 1, (u32)entry, (u32)&sample,
-                              (u32)thread_probe_capture, (u32)flags};
+  const ThreadCreateSpec spec{sizeof(spec), 2, (u32)entry, (u32)&sample,
+                              (u32)thread_probe_capture, (u32)flags, StackBytes};
   return api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0);
 }
 

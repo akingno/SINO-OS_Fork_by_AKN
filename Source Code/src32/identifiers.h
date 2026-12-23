@@ -14,7 +14,7 @@ template<u32 Limit> struct Counter {
 };
 
 enum class State : u32 { Free, Reserved, Live, Retired };
-template<u32 Count, u32 SlotBits, u32 Limit> struct ProcessPool {
+template<u32 Count, u32 SlotBits, u32 Limit> struct IdentityPool {
   static_assert(Count < (1u << SlotBits), "slot zero is reserved");
   static_assert(Limit && Limit <= (0x7fffffffu >> SlotBits), "positive int tokens");
   struct Slot { Counter<Limit> generation; State state; } slots[Count];
@@ -72,8 +72,9 @@ template<u32 Count, u32 Limit> struct Cookies {
 struct Stats {
   unsigned long long processes, abortedProcesses, objects, handles, threads;
   u32 processLimits, objectLimits, handleLimits, threadLimits;
+  unsigned long long kernelThreads;
 };
-static_assert(sizeof(Stats) == 56, "read-only host observation layout");
+static_assert(sizeof(Stats) == 64, "read-only host observation layout");
 }
 extern "C" { extern ids::Stats identifier_stats; }
 #endif

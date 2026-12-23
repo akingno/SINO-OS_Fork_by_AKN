@@ -6,12 +6,11 @@
 #include "task/kernel_wait.h"
 #include "klog.h"
 namespace {
-constexpr u32 CommandTicks = 100;
+constexpr u32 IdentifyTicks = 500, CommandTicks = 3000, FlushTicks = 6000, ResetTicks = 1000;
 struct Channel {
   sync::Mutex mutex;
   task::WaitQueue completion;
   bool active, failed;
-  u8 status;
 };
 Channel channels[2];
 #ifdef SINO_SHELL_BRIDGE
@@ -20,16 +19,19 @@ u32 testDelay, testDrop;
 u16 port(int d) { return d < 2 ? 0x1f0 : 0x170; }
 u16 control(int d) { return d < 2 ? 0x3f6 : 0x376; }
 void delay(int d) { for (u32 i = 0; i < 4; ++i) (void)inb(control(d)); }
-bool shortWait(int d, bool data, bool checkError = true) {
-  for (u32 i = 0; i < ata::PollIterations; ++i) {
+bool shortWait(int d, bool data, u32 deadline, bool checkError = true) {
+  task::WaitQueue polling{};
+  u32 polls = 0;
+  for (;;) {
     const u8 s = inb(control(d));
     if (!s || s == 255) return false;
     if (!(s & 128)) {
       if (checkError && (s & 0x21)) return false;
       if (data ? (s & 8) : !(s & 8)) return true;
     }
+    if ((i32)(ticks - deadline) >= 0) { return false; }
+    if (++polls == 64) { polling.wait(polling.epoch(), ticks + 1, true); polls = 0; }
   }
-  return false;
 }
 void select(int d, u32 lba) {
   outb(port(d) + 6, (u8)(0xe0 | ((d & 1) << 4) | ((lba >> 24) & 15)));
@@ -46,7 +48,7 @@ void quarantine(int d) {
   task::WaitQueue reset{};
   reset.wait(reset.epoch(), ticks + 1, true);
   outb(control(d), 2); delay(d);
-  const u32 deadline = ticks + 20;
+  const u32 deadline = ticks + ResetTicks;
   while ((i32)(ticks - deadline) < 0) {
     const u8 after = inb(control(d));
     if (!(after & (128 | 8))) {
@@ -72,14 +74,17 @@ bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
     delayed.wait(delayed.epoch(), delayUntil, true);
   }
 #endif
+#ifdef SINO_SHELL_BRIDGE
+  if (testDrop) { deadline = ticks + 10; }
+#endif
   for (;;) {
     const u32 observed = ch.completion.epoch();
     const u8 status = inb(control(d));
     if (observed != epoch && !(status & 128)) {
       if (status && status != 255 && !(status & 0x21) && (data ? !!(status & 8) : !(status & 8))) return true;
-      quarantine(d); return false;
+      return false;
     }
-    if ((i32)(ticks - deadline) >= 0) { quarantine(d); return false; }
+    if ((i32)(ticks - deadline) >= 0) { return false; }
     ch.completion.wait(observed, deadline, true);
   }
 }
@@ -97,7 +102,7 @@ u32 disk_wait_stats[4]; // commands, IRQs, completed, errors; private inspection
 void disk_irq(u32 irq) {
   const int index = irq == 14 ? 0 : 1;
   auto& ch = channels[index];
-  ch.status = inb(index ? 0x177 : 0x1f7);
+  (void)inb(index ? 0x177 : 0x1f7);
   ++disk_wait_stats[1];
   if (ch.active) {
 #ifdef SINO_SHELL_BRIDGE
@@ -108,7 +113,7 @@ void disk_irq(u32 irq) {
 }
 #ifdef SINO_SHELL_BRIDGE
 int disk_test(u32 mode, u32 duration) {
-  if (mode > 3 || duration > 50) return S_INVALID;
+  if (mode > 3 || duration > 500) return S_INVALID;
   if (!mode) { testDelay = duration; return 0; }
   if (mode == 3) { testDrop = 0; return 0; }
   testDrop = mode;
@@ -124,19 +129,19 @@ void disk_init(void) {
   outb(0x3f6, 0); outb(0x376, 0);
   for (int d = 0; d < 4; ++d) {
     auto& ch = channels[d / 2];
-    sync::Lock lock(ch.mutex);
+    sync::Lock lock(ch.mutex, false);
     if (!lock || ch.failed) continue;
     const u16 p = port(d);
     disks[d].present = 0;
     outb(p + 6, (u8)(0xa0 | ((d & 1) << 4))); delay(d);
     if (!inb(control(d)) || inb(control(d)) == 255) continue;
     outb(p + 2, 0); outb(p + 3, 0); outb(p + 4, 0); outb(p + 5, 0);
-    const u32 epoch = issue(d, 0xec);
-    if (!waitIrq(d, epoch, true, ticks + CommandTicks)) continue;
+    const u32 deadline = ticks + IdentifyTicks, epoch = issue(d, 0xec);
+    if (!waitIrq(d, epoch, true, deadline)) { quarantine(d); continue; }
     u16 words[256]; u16* to = words; u32 count = 256;
     __asm__ volatile("rep insw" : "+D"(to), "+c"(count) : "d"(p) : "memory");
     delay(d); ch.active = false;
-    if (!shortWait(d, false)) { quarantine(d); continue; }
+    if (!shortWait(d, false, deadline)) { quarantine(d); continue; }
     u32 sectors = words[60] | ((u32)words[61] << 16);
     if (!sectors) continue;
     if (sectors > ata::Lba28Sectors) sectors = ata::Lba28Sectors;
@@ -152,15 +157,16 @@ void disk_init(void) {
 static int transfer(int d, u32 lba, u8* buffer, bool write) {
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];
-  sync::Lock lock(ch.mutex);
+  sync::Lock lock(ch.mutex, false);
   if (!lock || ch.failed || !disks[d].present || lba >= disks[d].sectors) return 0;
+  ++disk_wait_stats[0];
+  const u32 deadline = ticks + CommandTicks;
   select(d, lba);
-  if (!shortWait(d, false, false)) { quarantine(d); return 0; }
+  if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
   const u16 p = port(d);
   outb(p + 2, 1); outb(p + 3, (u8)lba); outb(p + 4, (u8)(lba >> 8)); outb(p + 5, (u8)(lba >> 16));
-  const u32 deadline = ticks + CommandTicks, epoch = issue(d, write ? 0x30 : 0x20);
-  ++disk_wait_stats[0];
-  if (write ? !shortWait(d, true) : !waitIrq(d, epoch, true, deadline)) {
+  const u32 epoch = issue(d, write ? 0x30 : 0x20);
+  if (write ? !shortWait(d, true, deadline) : !waitIrq(d, epoch, true, deadline)) {
     quarantine(d); ++disk_wait_stats[3]; return 0;
   }
   u32 count = 256;
@@ -169,7 +175,7 @@ static int transfer(int d, u32 lba, u8* buffer, bool write) {
     __asm__ volatile("rep outsw" : "+S"(from), "+c"(count) : "d"(p) : "memory");
   } else __asm__ volatile("rep insw" : "+D"(buffer), "+c"(count) : "d"(p) : "memory");
   delay(d);
-  const bool ok = write ? waitIrq(d, epoch, false, deadline) : shortWait(d, false);
+  const bool ok = write ? waitIrq(d, epoch, false, deadline) : shortWait(d, false, deadline);
   ch.active = false;
   if (!ok) { quarantine(d); ++disk_wait_stats[3]; return 0; }
   ++disk_wait_stats[2]; return 1;
@@ -179,11 +185,15 @@ int disk_write(int d, u32 lba, const u8* from) { return transfer(d, lba, (u8*)fr
 int disk_flush(int d) {
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];
-  sync::Lock lock(ch.mutex);
+  sync::Lock lock(ch.mutex, false);
   if (!lock || ch.failed || !disks[d].present) return 0;
+  ++disk_wait_stats[0];
+  const u32 deadline = ticks + FlushTicks;
   select(d, 0);
-  if (!shortWait(d, false, false)) { quarantine(d); return 0; }
+  if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
   const u32 epoch = issue(d, 0xe7);
-  const bool ok = waitIrq(d, epoch, false, ticks + CommandTicks);
-  ch.active = false; return ok;
+  const bool ok = waitIrq(d, epoch, false, deadline);
+  ch.active = false;
+  if (!ok) { quarantine(d); ++disk_wait_stats[3]; } else { ++disk_wait_stats[2]; }
+  return ok;
 }

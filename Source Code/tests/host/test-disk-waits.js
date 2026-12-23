@@ -61,7 +61,9 @@ async function diskless(directory, normal) {
   } finally { if(q)q.close(); if(child.exitCode===null)child.kill(); await stopped; }
 }
 async function main(args) {
-  if(args[0]==='--list') { console.log(cases.map(c=>c.id+'  '+c.name).join('\n')+'\n4 cases'); return; }
+  const choice = args.find(a=>a.startsWith('--case='))?.slice(7);
+  args = args.filter(a=>!a.startsWith('--case='));
+  if(args[0]==='--list') { console.log(cases.filter(c=>!choice||c.name===choice).map(c=>c.id+'  '+c.name).join('\n')); return; }
   assert.equal(args.length,2,'test-disk-waits.js <ShellBridge directory> <ordinary directory>');
   const directory=path.resolve(args[0]), normal=path.resolve(args[1]);
   const build=JSON.parse(fs.readFileSync(path.join(directory,'build.json'),'utf8'));
@@ -80,8 +82,26 @@ async function main(args) {
   }
   try {
     let syncMilliseconds;
+    if (!choice || choice===cases[0].name) {
     const first=await phase('write',cases[0],async api=>{
       const {command,launch,until,gone,guestLog}=api;
+      const durations=[];
+      for (const competitors of [0,1,3]) {
+        const spins=[];
+        for(let i=0;i<competitors;i++) spins.push(await launch('spin'));
+        const faults=await api.value('process_faults'), exits=await api.value('process_exits');
+        const offset=guestLog().length, start=Date.now();
+        const pid=await launch('probe','/disk-speed');
+        await until(()=>guestLog().slice(offset).includes('DISK SPEED DONE'),'save completed');
+        // Measure the operation, not bounded image/stack cleanup behind CPU peers.
+        durations.push(Date.now()-start);
+        await gone(pid);
+        assert.equal(await api.value('process_faults'),faults);
+        assert.equal(await api.value('process_exits'),exits+1);
+        for(const pid of spins) await api.stop(pid);
+      }
+      assert(durations[1] <= Math.max(250,durations[0]*5) && durations[2] <= Math.max(250,durations[0]*5), 'disk completion latency with CPU competitors: '+durations);
+      report.cpuTimings=durations;
       await command('disktest 0 25');
       const a=await launch('probe','/disk-a'), b=await launch('probe','/disk-b');
       await until(()=>guestLog().includes('DISK A DONE')&&guestLog().includes('DISK B DONE'),'both commits completed');
@@ -96,19 +116,29 @@ async function main(args) {
     }});
     await phase('cold',cases[0],api=>api.native('probe','/disk-verify','DISK COLD VERIFIED'),{seedFrom:first});
     report.cases.push({...cases[0],result:'PASS',syncMilliseconds});
+    }
+    if (!choice || choice===cases[1].name) {
     await phase('wait',cases[1],async api=>{
       const {command,launch,until,gone,stop,guestLog,memory,symbols,resources}=api;
       const stats=async()=>await memory(symbols.task_schedule_stats,60);
       const before=await stats(); const spin=await launch('spin');
-      await command('disktest 0 40'); const offset=guestLog().length;
+      await command('disktest 0 140'); const offset=guestLog().length;
       const a=await launch('probe','/disk-a');
       await until(()=>guestLog().slice(offset).includes('ATA test delayed wait'),'actual device wait');
+      // Reads and enumeration must complete before the deliberately slow save.
+      await api.native('probe','/disk-read','DISK READ DONE');
+      assert(!guestLog().slice(offset).includes('STORAGE committed generation'), 'read did not wait for the snapshot');
       const b=await launch('probe','/disk-b'); await sleep(50);
+      assert(!guestLog().slice(offset).includes('DISK B DONE'), 'mutator waited for snapshot ownership');
       assert((await stats()).readUInt32LE(4)>before.readUInt32LE(4)+2,'other threads dispatched while disk request sleeps');
       await command('kill '+a); await command('kill '+b); await stop(spin);
       const idle=await stats(); await sleep(80);
       assert((await stats()).readUInt32LE(28)>idle.readUInt32LE(28),'termination waiting on device allows HLT');
-      await gone(a); await gone(b); await command('sync');
+      await gone(a); await gone(b);
+      const ended=guestLog().slice(offset);
+      assert(ended.includes('STORAGE committed generation'), 'terminated writer completed its in-flight save');
+      assert(!/STORAGE failed|SYS_SYNC failed|ATA channel stopped/.test(ended), 'cancellation is not an I/O failure');
+      await command('sync');
       const offset2=guestLog().length;
       await command('disktest 0 30');
       await api.native('probe','/disk-output','DISK OUTPUT REVALIDATED');
@@ -121,6 +151,8 @@ async function main(args) {
       assert.equal((await api.processes()).length,0);
     });
     report.cases.push({...cases[1],result:'PASS'});
+    }
+    if (!choice || choice===cases[3].name) {
     await phase('protocol',cases[3],async api=>{
       const {channel,command,until,guestLog}=api;
       const session=new RunSession(channel); await session.hello();
@@ -149,9 +181,11 @@ async function main(args) {
       assert.equal(await command('echo independent'),'independent\n');
     });
     report.cases.push({...cases[3],result:'PASS'});
-    report.cases.push({...cases[2],result:'PASS',...await diskless(directory,normal)});
+    }
+    if (!choice || choice===cases[2].name) report.cases.push({...cases[2],result:'PASS',...await diskless(directory,normal)});
+    assert.equal(report.cases.length,choice?1:cases.length);
     assert.equal(sources().sha256,build.sourceSha256);report.result='PASS';
   } finally { fs.writeFileSync(reportFile,JSON.stringify(report,null,2)); }
-  console.log('PASS disk-waits: 4 cases\nReport: '+reportFile);
+  console.log('PASS disk-waits: '+report.cases.length+' cases\nReport: '+reportFile);
 }
 main(process.argv.slice(2)).catch(e=>{console.error(e.stack);process.exitCode=1;});

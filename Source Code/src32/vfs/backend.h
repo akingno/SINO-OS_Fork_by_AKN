@@ -3,6 +3,13 @@
 #include "vfs.h"
 
 // Backend implementers only. Loaders and the object/ABI layer use vfs.h.
+// Except forget, callbacks may sleep in IF=1 thread context. They must not
+// re-enter VFS locking operations. Core lock order: Stage -> volume -> nodes
+// (instance order) -> backend -> device channel. Backend waits after any effect
+// must be uninterruptible; cancellation must never masquerade as device failure.
+// Commit does not own node locks: reads may proceed while it persists the volume.
+// Successful load owns one pin; failure releases its partial state. forget
+// must never sleep, allocate or access devices, even when called under locks.
 namespace vfs {
 struct BackendStat {
   NodeKind kind;

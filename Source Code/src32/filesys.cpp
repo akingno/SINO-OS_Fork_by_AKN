@@ -1,5 +1,5 @@
 /* Stage D: explicit directory authority and private, version-checked saves.
-   All operations run synchronously in the non-preemptible kernel. */
+   RAM reads do not sleep. Mutations serialize with the sleeping snapshot writer. */
 #include "filesys.h"
 #include "task/task.h"
 #include "mm/uaccess.h"
@@ -150,6 +150,10 @@ static int open_at(Handle* owner, u32 h, const char* path, const OpenRequest* r)
   if (r->flags & OPEN_CREATE) need |= FS_CREATE;
   FileObject* root = get(owner, h, ObjType::DIRECTORY, need);
   if (!root) return S_BADHANDLE;
+  legacy::VolumeScope volume(r->flags & (OPEN_CREATE | OPEN_TRUNCATE));
+  if (!volume) return S_CLOSED;
+  root = get(owner, h, ObjType::DIRECTORY, need);
+  if (!root) return S_BADHANDLE;
   int parent; char name[VFS_NAME], absolute[VFS_PATH];
   int n = resolve(root->node, path, 1, &parent, name);
   if (n < 0 && n != S_NOTFOUND) return n;
@@ -212,6 +216,8 @@ static int dir_read(Handle* owner, u32 h, DirPage* page) {
 }
 static int remove_at(Handle* owner, u32 h, const char* path, u32 directory) {
   if (directory > 1) return S_INVALID;
+  if (!get(owner, h, ObjType::DIRECTORY, FS_LOOKUP | FS_REMOVE)) return S_BADHANDLE;
+  legacy::VolumeScope volume; if (!volume) return S_CLOSED;
   FileObject* root = get(owner, h, ObjType::DIRECTORY, FS_LOOKUP | FS_REMOVE);
   if (!root) return S_BADHANDLE;
   int parent; char name[VFS_NAME], absolute[VFS_PATH];
@@ -225,6 +231,9 @@ static int remove_at(Handle* owner, u32 h, const char* path, u32 directory) {
   return 0;
 }
 static int rename_at(Handle* owner, u32 sh, const char* source, u32 dh, const char* dest) {
+  if (!get(owner, sh, ObjType::DIRECTORY, FS_LOOKUP | FS_REMOVE) ||
+      !get(owner, dh, ObjType::DIRECTORY, FS_LOOKUP | FS_CREATE)) return S_BADHANDLE;
+  legacy::VolumeScope volume; if (!volume) return S_CLOSED;
   FileObject* s = get(owner, sh, ObjType::DIRECTORY, FS_LOOKUP | FS_REMOVE);
   FileObject* d = get(owner, dh, ObjType::DIRECTORY, FS_LOOKUP | FS_CREATE);
   if (!s || !d) return S_BADHANDLE;
@@ -268,6 +277,8 @@ static int stage(Handle* owner, u32 h, const char* path, u32 revision) {
   return result;
 }
 static int finish(Handle* owner, u32 h, int commit, CommitInfo* out) {
+  if (!get(owner, h, ObjType::STAGING, commit ? FS_COMMIT : FS_WRITE)) return S_BADHANDLE;
+  legacy::VolumeScope volume; if (!volume) return S_CLOSED;
   FileObject* f = get(owner, h, ObjType::STAGING, commit ? FS_COMMIT : FS_WRITE);
   if (!f) return S_BADHANDLE;
   Object* pinned = handle_get(owner, h, ObjType::STAGING, commit ? FS_COMMIT : FS_WRITE);
@@ -299,8 +310,6 @@ int filesys_workspace(Handle* owner) {
 }
 int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
                  u32* user_pd) {
-  legacy::VolumeScope volume;
-  if (!volume) return S_CLOSED;
   char path[VFS_PATH];
   switch (call) {
     case SYS_DIRECTORY_COMMIT: {
@@ -310,7 +319,13 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
       if(!f)return S_BADHANDLE;
       int home=vfs_lookup("/home/user");
       if(f->node!=home && !storage_tracks_node(f->node))return S_DENIED;
-      int status=storage_sync()?0:S_IO;
+      int status;
+      {
+        legacy::VolumeScope volume; if (!volume) return S_CLOSED;
+        f=get(owner,a,ObjType::DIRECTORY,FS_COMMIT);
+        if (!f) return S_BADHANDLE;
+        status=storage_sync()?0:S_IO;
+      }
       CommitInfo report={sizeof(report),1,0,0,status==0,status==0?storage_generation:0,status,0};
       UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(report), UserAccess::WRITE));
       memcpy((void*)b,&report,sizeof(report));return status;
@@ -333,7 +348,16 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
       UACCESS_TRY(copy_from_user(user_pd, &io, b, sizeof(io)));
       int read = call == SYS_FILE_READ_AT;
       if (io.offset > MAX_FILE || io.bytes > MAX_FILE - io.offset) return S_INVALID;
+      if (!get(owner, a, ObjType::FILE, read ? FS_READ : FS_WRITE) &&
+          !get(owner, a, ObjType::STAGING, read ? FS_READ : FS_WRITE)) return S_BADHANDLE;
+      for (;;) {
       if (io.bytes) UACCESS_TRY(uaccess_prepare(user_pd, io.buffer, io.bytes, (read) ? UserAccess::WRITE : UserAccess::READ));
+      legacy::VolumeScope volume(!read); if (!volume) return S_CLOSED;
+      if (io.bytes) {
+        const int status = uaccess_resident(user_pd, io.buffer, io.bytes, read ? UserAccess::WRITE : UserAccess::READ);
+        if (status == S_AGAIN) continue;
+        if (status) return status;
+      }
       FileObject* f = get(owner, a, ObjType::FILE, read ? FS_READ : FS_WRITE);
       if (f) {
         int result = read ? vfs_read_at(f->node, io.offset, (u8*)io.buffer, io.bytes)
@@ -349,6 +373,7 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
       for (u32 i = 0; i < length; i++)
         ((u8*)io.buffer)[i] = f->pages[(io.offset + i) / 4096][(io.offset + i) % 4096];
       return (int)length;
+      }
     }
     case SYS_FILE_STAT: {
       if (c < sizeof(FileStat)) return S_INVALID;

@@ -64,7 +64,7 @@ extern "C" {
 }
 
 namespace mm {
-inline constexpr u32 KernelStackSlots = (task::MaxProcesses + 1) * task::MaxThreads;
+inline constexpr u32 KernelStackSlots = task::GlobalThreads;
 inline constexpr u32 KernelStackSlotBytes = 3u * 4096;
 inline constexpr u32 KernelStackEnd = 0x40000000u;
 inline constexpr u32 KernelStackAreaBytes = (KernelStackSlots * KernelStackSlotBytes + 0x3fffffu) & ~0x3fffffu;

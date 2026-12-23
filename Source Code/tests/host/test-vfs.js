@@ -2,6 +2,7 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
 const {execFileSync} = require('node:child_process');
 const {tool} = require('../../tools/host-tools');
 const groups = {
+    concurrency: ['load-unique', 'load-recovery', 'publication', 'volume-commit', 'topology', 'cancellation', 'independent-read', 'parallel-path', 'open-create', 'deleted-directory', 'mixed-seeded', 'stage-seeded'],
     reference: ['aliases', 'lifetime', 'failure', 'exhaustion', 'observation', 'guard-change'],
     path: ['components', 'mounts', 'names', 'failure'],
     range: ['large-offset', 'bounds', 'errors', 'mutations', 'publish-identity', 'publish-open-target'],
@@ -31,6 +32,7 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
         const sourceName = {reference:'references', path:'paths', range:'ranges'}[group] || group;
         const blockGroup = ['block', 'selection'].includes(group);
         const units = blockGroup ? [] : ['mount', 'node', 'path', 'observation', 'io'];
+        if (group === 'concurrency') { units.push('directory'); }
         if (group === 'selection') { units.push('volume'); }
         if (['authority', 'prepare', 'cleanup', 'dirabi', 'sdk', 'client'].includes(group)) { units.push('authority'); }
         if (['prepare', 'cleanup', 'dirabi', 'sdk', 'client'].includes(group)) { units.push('request', 'directory'); }
@@ -46,8 +48,9 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
         }
         const sources = units.map(name =>
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));
+        if (!blockGroup) { sources.push(path.join(__dirname, 'vfs/synchronization.cpp')); }
         if (blockGroup) { sources.push(path.join(root, 'Source Code/src32/fs/block_device.cpp')); }
-        const output = execFileSync(tool('g++'), ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
+        const output = execFileSync(tool('g++'), ['-DSINO_VFS_HOST', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
             '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
             path.join(__dirname, 'vfs/test-' + sourceName + '.cpp'), ...sources, '-o', exe],
             {encoding:'utf8', windowsHide:true, timeout:30000});

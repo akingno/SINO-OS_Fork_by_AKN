@@ -8,17 +8,20 @@
 namespace task {
 namespace {
 IntrusiveQueue<Thread> ready;
+IntrusiveQueue<Thread> kernelReadyQueue;
 IntrusiveQueue<Process> reaping;
-TimerHeap<(MaxProcesses + 1) * (MaxThreads + 1)> timers;
+TimerHeap<GlobalThreads + MaxProcesses + 1> timers;
 struct WaitBucket {
   u32 generation, inFlight;
   IntrusiveQueue<Thread> waiters;
   IntrusiveQueue<MemoryWatch> memory;
 };
+WaitBucket joinBuckets[GlobalThreads];
 WaitBucket buckets[OBJECTS][(u32)WaitReason::Count];
 IntrusiveQueue<HandleWatch> handleWatches[OBJECTS];
 
 WaitBucket& bucket(WaitKey key) {
+  if (key.reason == WaitReason::JOIN && key.object && key.object <= GlobalThreads) { return joinBuckets[key.object - 1]; }
   if (!key.object || key.object > OBJECTS || key.reason == WaitReason::NONE ||
       key.reason >= WaitReason::Count) {
     panic("Invalid wait key", key.object, (u32)key.reason);
@@ -27,11 +30,10 @@ WaitBucket& bucket(WaitKey key) {
 }
 void pushReady(Thread& t) {
   if (!t.process || (t.process->life != ProcessLife::Live && t.process->life != ProcessLife::Terminating) ||
-      !(accessClosed(*t.process) && t.process->life == ProcessLife::Live ? t.process->gated.push(t) : ready.push(t))) {
+      !ready.push(t)) {
     panic("Invalid ready enqueue", (u32)t.state, t.index);
   }
   t.state = ThreadState::READY;
-  if (accessClosed(*t.process) && t.process->life == ProcessLife::Live) { ++memory_maintenance_stats.gateBlocks; }
 }
 void unlink(Thread& t) {
   if (t.schedLink.owner) {
@@ -98,32 +100,42 @@ void enqueueReady(Thread& t) {
   sync::IrqGuard guard;
   pushReady(t);
 }
+void enqueueKernelReady(Thread& t) {
+  sync::IrqGuard guard;
+  if (!t.sliceRemaining) {
+    pushReady(t); return;
+  }
+  if (!kernelReadyQueue.push(t)) { panic("Kernel ready ownership", t.index, 0); }
+  t.state = ThreadState::READY;
+}
+bool kernelReady() { return !kernelReadyQueue.empty(); }
 Thread* takeReady() {
   sync::IrqGuard guard;
-  Thread* t = ready.pop();
+  Thread* t = kernelReadyQueue.pop();
+  if (!t) { t = ready.pop(); }
   if (t) { t->state = ThreadState::RUNNING; }
   return t;
 }
-u32 readyCount() { sync::IrqGuard guard; return ready.size(); }
+u32 readyCount() { sync::IrqGuard guard; return ready.size() + kernelReadyQueue.size(); }
 bool accessClosed(const Process& p) { return p.space.closed(); }
 void parkAccess(Thread& t) {
   sync::IrqGuard guard;
-  unlink(t); dropTicket(t); t.state = ThreadState::READY;
+  unlink(t); dropTicket(t); t.state = ThreadState::BLOCKED;
   if (!t.process->gated.push(t)) { panic("Gate queue ownership", t.process->pid, t.index); }
+  ++memory_maintenance_stats.gateBlocks;
   handoff(t.waitKey());
 }
 // TODO(8.7审查)：门禁冻结整个进程，不看线程访问的地址是否落在事务范围内；每个地址空间同时只有一个事务。
 // 每次 mprotect/unmap 至少停几个 step，大区按 maintenance.h 的维护吞吐计；purge 也会冻结受害进程。
 // 单核下可以接受；引入共享内存或多核时参考 Linux 的 per-VMA lock，改成按范围阻塞。
-void closeAccess(Process& p) {
-  sync::IrqGuard guard;
-  for (auto& t : p.thread) {
-    if (t.schedLink.owner == &ready) { parkAccess(t); }
-  }
+void closeAccess(Process&) {
+  // Preserve FIFO order. Park only at a user boundary, never while unwinding
+  // device I/O or accepting a mutex handoff (which precedes heldLocks).
 }
 void openAccess(Process& p) {
   sync::IrqGuard guard;
   if (accessClosed(p)) { panic("Open active transaction", p.pid, 0); }
+  p.rangeAdmissionYield = !p.gated.empty();
   while (auto* t = p.gated.pop()) { pushReady(*t); }
   refreshLowReclaim(p);
 }
@@ -141,9 +153,16 @@ void disarmTimer(TimerNode& node) {
     panic("Timer ownership", node.slot, timers.size());
   }
 }
-bool queuedWork(u32 now) { return !ready.empty() || !reaping.empty() || timers.due(now); }
+bool queuedWork(u32 now) { return !ready.empty() || kernelReady() || !reaping.empty() || timers.due(now); }
 u32 terminatingProcesses;
-bool cleanupWork() { return terminatingProcesses || !reaping.empty(); }
+bool cleanupWork() {
+  if (!reaping.empty()) { return true; }
+  for (const auto& p : processes) {
+    if (p.life == ProcessLife::Terminating &&
+        (!p.deviceWaiters || static_cast<u32>(ticks - p.retiredAt) < 100)) { return true; }
+  }
+  return false;
+}
 Process* takeReap() { sync::IrqGuard guard; return reaping.pop(); }
 void queueReap(Process& p) {
   sync::IrqGuard guard;
@@ -160,10 +179,15 @@ void objectCreated(u32 object) {
     b.generation = objects[object - 1].generation;
   }
 }
+void threadPublished(Thread& t) {
+  auto& b = joinBuckets[t.index];
+  if (!b.waiters.empty() || !b.memory.empty()) { panic("Thread slot has waiters", t.index, t.tid); }
+  b = {}; b.generation = t.tid;
+}
 void notify(u32 object, WaitReason reason, bool all) {
-  if (!object || object > OBJECTS) { return; }
+  if (!object || object > (reason == WaitReason::JOIN ? GlobalThreads : OBJECTS)) { return; }
   sync::IrqGuard guard;
-  WaitKey key{object, objects[object - 1].generation, reason};
+  WaitKey key{object, reason == WaitReason::JOIN ? joinBuckets[object - 1].generation : objects[object - 1].generation, reason};
   WaitBucket& b = bucket(key);
   if (b.generation != key.generation || (!all && b.inFlight)) { return; }
   task_schedule_stats.notifications++;
@@ -188,7 +212,7 @@ void notify(u32 object, WaitReason reason, bool all) {
 void objectClosed(u32 object) {
   sync::IrqGuard guard;
   for (u32 reason = 1; reason < (u32)WaitReason::Count; reason++) {
-    notify(object, (WaitReason)reason, true);
+    if ((WaitReason)reason != WaitReason::JOIN) { notify(object, (WaitReason)reason, true); }
   }
 }
 void handleClosed(Handle* table, u32 handle, u32 object) {
@@ -223,7 +247,7 @@ void observeMemoryWait(Thread& thread) {
   // request cannot wake itself repeatedly and bypass the memory retry budget.
   handoff(thread.waitKey());
   auto& b = bucket(thread.waitKey());
-  if (b.generation == thread.waitGeneration && objects[thread.waitObject - 1].refs) {
+  if (b.generation == thread.waitGeneration && (thread.waitOp == WaitReason::JOIN || objects[thread.waitObject - 1].refs)) {
     thread.memoryWatch.thread = &thread;
     b.memory.push(thread.memoryWatch);
   }
@@ -234,7 +258,7 @@ bool waitOccupied(WaitKey key) {
   return b.generation == key.generation && (!b.waiters.empty() || b.inFlight || !b.memory.empty());
 }
 void handoff(WaitKey key) {
-  if (!key.object || key.object > OBJECTS) { return; }
+  if (key.reason == WaitReason::JOIN || !key.object || key.object > OBJECTS) { return; }
   const Object& o = objects[key.object - 1];
   if (!o.refs || o.generation != key.generation) { return; }
   if (key.reason == WaitReason::PIPE_READ || key.reason == WaitReason::PIPE_WRITE) {
@@ -248,12 +272,13 @@ void handoff(WaitKey key) {
 void Thread::block(u32 object, WaitReason op, u32 timeout, u32 handle) {
   sync::IrqGuard guard;
   if (state != ThreadState::RUNNING || waitOp != WaitReason::NONE ||
-      !object || object > OBJECTS || !objects[object - 1].refs) {
+      !object || (op == WaitReason::JOIN ? object > GlobalThreads || !threads[object - 1] :
+      object > OBJECTS || !objects[object - 1].refs)) {
     panic("Invalid wait registration", object, (u32)state);
   }
   waitResult = S_AGAIN;
   waitObject = object;
-  waitGeneration = objects[object - 1].generation;
+  waitGeneration = op == WaitReason::JOIN ? threads[object - 1]->tid : objects[object - 1].generation;
   waitOp = op;
   if (op == WaitReason::CONSOLE) {
     watchHandle(*this, waitConsole.control, S_CLOSED);
@@ -310,17 +335,12 @@ void Thread::cancel(bool pass) {
   if (pass) { handoff(key); }
 }
 void detachProcess(Process& p) {
-  WaitKey keys[MaxThreads];
-  {
-    sync::IrqGuard guard;
+  { sync::IrqGuard guard;
     disarmTimer(p.timer);
     if (p.reapLink.owner) { p.reapLink.owner->erase(p); }
-    for (int i = 0; i < MaxThreads; i++) {
-      keys[i] = p.thread[i].waitKey();
-      p.thread[i].cancel(false);
-    }
   }
-  for (const auto& key : keys) { handoff(key); }
+  // Published threads were revoked by retire(); unpublished records have no
+  // queue ownership. Final per-record cancellation belongs to budgeted cleanup.
 }
 void Process::retire(u32 why, int result, u32 vector) {
   if (life != ProcessLife::Live) { return; }
@@ -336,15 +356,19 @@ void Process::retire(u32 why, int result, u32 vector) {
   {
     sync::IrqGuard guard;
     life = ProcessLife::Terminating;
+    retiredAt = ticks;
     ++terminatingProcesses;
     disarmTimer(timer);
-    for (auto& t : thread) {
-      const bool unwind = t.inKernel;
-      if (unwind && t.sleepClass == SleepClass::Uninterruptible) { continue; }
-      t.cancel();
-      t.waitResult = S_CLOSED;
-      if (unwind && (current != this || currentThread < 0 || &t != &current->thread[currentThread])) { enqueueReady(t); }
-    }
+    terminatingDeviceWaits += deviceWaiters;
+    if (deviceWaiters) { noteDeviceRetirement(); }
+  }
+  for (auto& t : thread) {
+    sync::IrqGuard guard;
+    const bool unwind = t.inKernel;
+    if (unwind && t.deviceWaiting) { continue; }
+    t.cancel();
+    t.waitResult = S_CLOSED;
+    if (unwind && (current != this || currentThread < 0 || &t != threads[currentThread])) { enqueueReady(t); }
   }
   finishTermination(*this);
 }
@@ -381,7 +405,7 @@ void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
       else {
         sync::IrqGuard guard;
         if (t.kernelWait) { t.kernelWait->remove(t); }
-        if (t.state != ThreadState::READY) { enqueueReady(t); }
+        if (t.state != ThreadState::READY) { enqueueKernelReady(t); }
       }
     }
   }
@@ -390,18 +414,19 @@ void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
 // 真实队列/对象代数自检，不创建用户地址空间，也不额外持有端点引用。
 void waitSelfTest() {
   Process& p = processes[0];
+  Thread samples[2]{};
   p.life = ProcessLife::Live;
   int index = object_new(ObjType::EVENT, 0);
   if (index < 0) { panic("Wait test object", 0, 0); }
   u32 generation = objects[index].generation;
   for (u32 i = 0; i < 2; i++) {
-    Thread& t = p.thread[i];
+    Thread& t = samples[i];
     t.process = &p; t.index = i; t.state = ThreadState::RUNNING;
     t.block((u32)index + 1, WaitReason::COMPLETION, 0);
   }
   notify((u32)index + 1, WaitReason::COMPLETION);
   notify((u32)index + 1, WaitReason::COMPLETION);
-  if (readyCount() != 1 || takeReady() != &p.thread[0]) {
+  if (readyCount() != 1 || takeReady() != &samples[0]) {
     panic("Wait duplicate notification", readyCount(), 1);
   }
   object_unref(index); // 销毁广播剩余等待者，但已通知记录仍保留旧代数。
@@ -409,9 +434,9 @@ void waitSelfTest() {
   if (reused != index || objects[reused].generation == generation || readyCount() != 1) {
     panic("Wait object reuse", (u32)reused, (u32)index);
   }
-  p.thread[0].cancel();
-  p.thread[1].cancel();
-  Thread& t = p.thread[0];
+  samples[0].cancel();
+  samples[1].cancel();
+  Thread& t = samples[0];
   t.state = ThreadState::RUNNING;
   t.block((u32)reused + 1, WaitReason::COMPLETION, 7);
   notify((u32)reused + 1, WaitReason::COMPLETION);

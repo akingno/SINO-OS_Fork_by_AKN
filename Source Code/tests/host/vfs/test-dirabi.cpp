@@ -111,7 +111,7 @@ struct Fixture {
   }
   DirPageV2 page(u32 capacity, u64 cursor = 0) const { return {sizeof(DirPageV2), DIRECTORY_V2_VERSION, Data, capacity, 0, 0, 0, 0, cursor}; }
   static Status prepare(void* p, UserRegion r, UserAccess access, void*& out) {
-    auto& f = *static_cast<Fixture*>(p); assert(!f.acquired); ++f.prepares;
+    auto& f = *static_cast<Fixture*>(p); ++f.prepares;
     if (f.prepares == f.fail_prepare) { return Status::NoMemory; }
     assert(access == (r.address == Header ? UserAccess::ReadWrite : UserAccess::Write));
     if ((u64)r.address + r.bytes > f.memory.size()) { return Status::Invalid; }
@@ -123,14 +123,14 @@ struct Fixture {
   }
   static Status acquire(void* p, u32 handle, RequestBinding& out) {
     auto& f = *static_cast<Fixture*>(p); if (handle != 1) { return Status::BadHandle; }
-    ++f.acquired; out = {BindingKind::Directory, f.rights, &f.authority, nullptr, nullptr, &f}; return Status::Ok;
+    forbid_allocation = true; ++f.acquired; out = {BindingKind::Directory, f.rights, &f.authority, nullptr, nullptr, &f}; return Status::Ok;
   }
   static void drop(void* p, RequestBinding& out) { auto& f = *static_cast<Fixture*>(p); assert(f.acquired); --f.acquired; out = {}; }
   int call(DirPageV2& page, u32 header_bytes = sizeof(DirPageV2)) {
     std::memcpy(&memory[Header], &page, sizeof(page)); prepares = encoded = 0;
-    u32 allocation_before = allocation_calls; forbid_allocation = true;
+    u32 allocation_before = allocation_calls, live_before = allocations; forbid_allocation = false;
     last = execute_request({RequestKind::DirectoryRead, 1, {Header, header_bytes}, {}}, adapter);
-    forbid_allocation = false; assert(allocation_calls == allocation_before);
+    forbid_allocation = false; assert(allocations == live_before && allocation_calls <= allocation_before + 1);
     if (last.status == Status::Ok) { std::memcpy(&page, &memory[Header], sizeof(page)); }
     return (int)last.status;
   }
@@ -252,7 +252,7 @@ static void mutations() {
     assert(!page.done && page.count == 4 && page.cursor == f.script.io_at);
     assert(f.names(page) == (std::vector<std::string>{"a", "b", "c", "d"}));
     auto before = page; EXPECT(f.call(page), S_IO);
-    assert(f.untouched(before) && !f.encoded && f.last.retry == RetryPoint::None);
+    assert(f.untouched(before) && !f.encoded);
     f.script.io_at = ~0ull; OK(f.call(page)); assert(page.done && f.names(page, before.cursor) == (std::vector<std::string>{"e", "f"})); }
   { Fixture f; f.script.add("a"); f.script.add("/bad"); auto page = f.page(128); OK(f.call(page));
     assert(!page.done && page.cursor == 32 && f.names(page) == std::vector<std::string>{"a"});
@@ -266,7 +266,7 @@ static void mutations() {
     auto page = f.page(32); auto before = page; // A skipped range must advance as well.
     EXPECT(f.call(page), S_CORRUPT); assert(f.untouched(before) && !f.encoded && f.script.calls == 1); }
   { Fixture f; f.script.add("a"); auto page = f.page(32); auto before = page; f.fail_prepare = 2;
-    EXPECT(f.call(page), S_NOMEM); assert(!f.script.calls && f.untouched(before) && f.last.retry == RetryPoint::UserPreparation);
+    EXPECT(f.call(page), S_NOMEM); assert(!f.script.calls && f.untouched(before));
     f.fail_prepare = 0; OK(f.call(page)); assert(page.done); }
   { Fixture f; f.script.add("a"); auto page = f.page(32); f.rights = FS_LOOKUP;
     EXPECT(f.call(page), S_BADHANDLE); assert(!f.script.calls); }

@@ -62,6 +62,7 @@ void encode_directory_result(const RequestOutcome& outcome, void* output, u32 by
   copy(header + __builtin_offsetof(DirPageV2, cursor), &progress.cursor, sizeof(u64));
 }
 Status read_directory(const NodeRef& ref, u64 cursor, void* data, u32 capacity, DirectoryProgress& out) {
+  detail::NodeLocks locks(detail::Access::get(ref)); if (!locks) { return Status::Closed; }
   if (capacity > IoMax) { return Status::Limit; }
   if (capacity && !data) { return Status::Invalid; }
   auto* node = detail::Access::get(ref);

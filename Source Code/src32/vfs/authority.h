@@ -13,7 +13,7 @@ class DirectoryAuthority {
   friend struct detail::OpenFileAccess;
 };
 // A synchronous borrowed view: the adapter must first validate the real handle
-// cookie/type/generation and keep its Object alive. Never save across replay.
+// cookie/type/generation and keep its Object alive. Never retain it beyond the pinned operation.
 class AuthorityContext {
   const DirectoryAuthority* object_ = nullptr;
   u32 rights_ = 0;

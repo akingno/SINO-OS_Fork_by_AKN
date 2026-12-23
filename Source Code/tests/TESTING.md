@@ -14,7 +14,12 @@
 
 ## 模块 → 默认命令 → 追加条件
 
-内核 init、IRQ 磁盘等待、睡眠锁、旧快照卷锁及 ShellBridge 命令线程（9.13）：`node 'Source Code/tests/host/test-disk-waits.js' <本轮 ShellBridge 目录> <同源码普通目录>`，4 项，先 `--list`。覆盖并发整卷提交和冷恢复、计算线程进展、设备等待终止与 HLT、锁等待取消、暂存对象关闭和输出失效、IRQ 丢失复位/通道停用、无盘普通 Shell，以及忙命令和租约控制包隔离。组合选 persistence 4、files 2、process 8、shell-waits 5、私有卷隔离 4、block 3、selection 4、普通启动 1、普通控制台 9、控制台 persistence 3、新专项 4，共 47 项，不重复追加重叠组合。额外一次隔离版本性能对照计 1 项，总计 48；旧版本须独立 checkout/build，不能改写 source 身份复用旧镜像。
+新 VFS 睡眠并发（node/io/path/mount/observation）：`node 'Source Code/tests/host/test-vfs.js' concurrency`，12 项，先 `--list`。组合 reference 6、path 4、range 6、prepare 3、cleanup 3、dirabi 3、sdk 5、client 3，共 45 项；覆盖唯一加载、直接锁交接/取消、重复发布/确认、保存期间读取、独立目录并行遍历、非独占创建竞争、删除后旧目录引用、沿途目录移动重查、无关路径不失效、挂载交错及混合/共享/私有 Stage 固定种子交错。prepare 的 before-effects 同时验证真实请求层并发创建。种子固定、总操作数有界，失败保留报告及日志，不表示每把锁都已被独立验证。生产两种镜像检查栈预算；非睡眠卸载影响夹具时加 isolation 4、普通 boot 1，共 50 项，不追加 legacy 套件。
+
+内核 init、IRQ 磁盘等待、睡眠锁、旧快照卷锁及 ShellBridge 命令线程：`node 'Source Code/tests/host/test-disk-waits.js' <本轮 ShellBridge 目录> <同源码普通目录>`，4 项，先 `--list`。可用 `--case=<名称>` 精确选择，预览与运行使用同一选择。并发快照含计算竞争；设备等待用例含超过 1 秒的完成延迟、保存途中终止无伪 I/O 错误、等待者取消、保存期间句柄读取/枚举、修改阻塞、暂存关闭后新对象保持独立及输出失效；另覆盖故障隔离、无盘及命令缓冲归属。锁交接由普通启动的真实内核双等待者自检验证。
+调度唤醒优先队列变化：process/completion-waits/pipe-waits/terminal-waits/shell-waits 42、task-queues 4、boot 1、disk-waits 的 concurrent-snapshot 1，共 48。
+磁盘/锁/旧卷及用户缓冲重验变化：disk-waits 4、kernel-sleep 3、process 8、persistence 4、files 2、reclaim 9、isolation 4、shell-waits 5、anonymous 7、普通 boot 1，共 47；按本次实际影响选择，不与其他重叠组合叠加。
+
 
 私有新旧卷隔离（`vfs/test_fixture.*`、`tests/host/test-volume-isolation.js`）先 `node 'Source Code/tests/host/test-volume-isolation.js' --list` 预览4项，执行时显式传 `--build-dir '<本轮ShellBridge目录>'`。用共享VM/QMP/guest-context验证原接口保存/冷启动、新VFS读取、私有卷全镜像哈希、坏选择拒绝及共享预算清理/用户线程进展；不用旧execute增加文件命令，不将脚本后端称作ext2。测试夹具只编入ShellBridge并需保护卷固定标记启用。普通镜像另BuildOnly+boot1；共享维护预算调用路径实际变化加maintenance4。同一构建复用，未改旧存储逻辑时不重复persistence。block/selection分别按模块选择，不因隔离测试而追加宿主全部组。
 
@@ -30,7 +35,7 @@
 
 新 VFS 打开内容、逻辑关闭与预算释放（`src32/vfs/open_file.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。实际修改原 filesys/Object 的通知/清理/完成发布时才追加 files/policy 4、cleanup 系统专项 3 和 process 8；本内部接口不触发这些追加。结果预留/借用适配变化加 prepare 3，既有授权逻辑变化加 authority 3。新增内核单元做 BuildOnly，实际启动初始化变化才加普通启动。
 
-新 VFS 请求准备/执行、重放准入及输出发布（`src32/vfs/request.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。覆盖全部内部请求类别及其准备故障点，不声称验证真实页表 OOM。新增内核单元做 BuildOnly；纯执行器不追加 legacy files/persistence。只有实际改动原 Object、syscall 或 uaccess 接入时，按对应模块追加；授权转交的新辅助接口由本专项覆盖，已有委派/可信来源逻辑变化再加 authority 3 项。
+新 VFS 请求准备/执行、输入快照及输出重新准备（`src32/vfs/request.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。覆盖全部内部请求类别及其准备故障点，不声称验证真实页表 OOM。新增内核单元做 BuildOnly；纯执行器不追加 legacy files/persistence。只有实际改动原 Object、syscall 或 uaccess 接入时，按对应模块追加；授权转交的新辅助接口由本专项覆盖，已有委派/可信来源逻辑变化再加 authority 3 项。
 
 新 VFS 节点、挂载、后端操作表及观察引用（`src32/vfs/mount.cpp / node.cpp / observation.cpp`）选 `node 'Source Code/tests/host/test-vfs.js' reference`，6 项，先加 `--list`；见 [专项说明](host/vfs/README.md)。直接编译正式实现，覆盖别名、保活/重载、失败回滚、耗尽、观察转交和冲突；不运行 legacy files/persistence。新增内核编译单元做 `dev.ps1 -BuildOnly`；仅进入初始化/启动路径时追加普通启动 1 项。
 
@@ -109,7 +114,7 @@ task 子系统内部结构变化按实际接口选测：process 8 项、policy 2
 
 加载器或用户栈 VMA 登记变更选 `test-memory.js vma` 2 项（`vma --list`），检查映像登记失败回滚及工作线程栈登记失败后的槽位复用。映像或栈布局变化时按表选 `images` 或 `thread-waits`。
 
-主栈或工作栈布局、线程创建/退出与系统调用准入同时变更时，选 `thread-waits` 8 项、`process,policy` 10 项、`images` 7 项、`vma` 2 项和普通启动 1 项，共 28 项。工作栈专项从线程入口 ESP 推导栈界限，覆盖 Guard 缺页、未领取记录时的地址复用，以及 Guard/Stack 登记、部分数据页和 join 对象申请失败后在同一进程内的资源对账。
+主栈或工作栈布局、线程创建/退出与系统调用准入同时变更时，选 `thread-waits` 8 项、`process,policy` 10 项、`images` 7 项、`vma` 2 项和普通启动 1 项，共 28 项。工作栈专项从线程入口 ESP 推导栈界限，覆盖 Guard 缺页、未领取记录时的地址复用，以及 Guard/Stack 登记、部分数据页和线程发布前失败后在同一进程内的资源对账。
 
 Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shell-waits` 13 项和普通控制台 9 项，共 30 项。线程专项覆盖现有 Guard 缺页和资源回收。用相同编译参数反汇编栈容量内的固定帧和动态分配样例，核对 4 KiB 步进和探测指令，并检查 freestanding 链接。SNX 代码/数据分界或内存映像边界变化时，加 `images` 7 项。
 
@@ -121,7 +126,7 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 ## VM 配置基线
 
-开发、发行与普通/接口验收默认 4096 MiB RAM、单核；QMP 报告实际配置。`images` 另起 2048 MiB VM 验证高页和栈复用，`pools` 另起 1020 MiB VM 验证纯低端兜底。
+开发、发行与普通/接口验收默认 4096 MiB RAM、单核；QMP 报告实际配置。`images` 另起 2048 MiB VM 验证高页和栈复用，`pools` 另起 1012 MiB VM 验证纯低端兜底。
 `node 'Source Code/tests/host/test-vm-config.js' --list` 预览，去掉 --list 执行 4 项配置宿主检查；仅 VM 参数/身份验证变化时运行，不默认追加全部基础设施测试。
 OOM 探针使用 ShellBridge 内限定只读节点与页目录的映像/页表/匿名页失败注入，退出或启动失败时清理；不耗尽整台 VM。
 
@@ -145,3 +150,11 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 内核原地睡眠、终止解栈及 IRQ 交接变化另选 `node 'Source Code/tests/host/test-kernel-sleep.js' <ShellBridge 构建目录>`，3 项，先 `--list`。覆盖管道/完成/终端/join/内存/范围六类睡眠终止、同组终止先于关闭，以及长系统调用期间 tick 前进。使用只读 probe 和既有定向内存夹具，宿主读取独立 64 字节 `task_sleep_stats`，不改变用户 ABI。
 
 9.12 终止解栈期间的回收等待、持续 Critical 重选与低端迁移接续变更，选 process 8、reclaim 9、pools 5、purgeable 5、maintenance 4、kernel-sleep 3、memory-waits 13 和普通启动 1，共 48 项。复用同次 ShellBridge 构建；新增回归覆盖忙就绪队列下不连续误杀、多睡眠线程解栈、重复压力、无候选时空闲及后来出现的候选、迁移完成后继续低端回收。此组合不追加其他重叠组合。
+
+9.15 全局线程表分两步验收：创建核心/动态栈/Join 等待为 thread-waits 8、images 7、anonymous 7、heap 7、memory-waits 13、kernel-sleep 3、disk-waits 4，共 49；标识观测/准入为 pids 8、identifiers 6、process 8、policy 2、vma 2、普通 boot 1，共 27。第一步的 thread-waits 在原 8 个 ID 内覆盖 64 条进程记录和 1024 个全局槽的真实耗尽、取消后恢复、精确句柄/TID 碰撞、动态栈地址复用与大小拒绝。第二步编号审计分别记录全部 TID、内核线程 TID 和由差值得到的用户 TID，主线程同样消耗身份；线程等待记录不再消耗 Object。页表 OOM 探针预留整个首选区，使工作栈回退现有映像 PDE，避免栈建表提前消耗目标注入。
+
+9.15 收尾复查移除了进入 Cleaning 时的整链重复撤销，并使用户故障终止按线程短临界区推进；第二步因此补验 thread-waits 8、kernel-sleep 3，共 38 项（含既定 27）。第一步已通过的其他专项不机械重跑。
+
+门禁安全点、运行周期扣账、慢设备回收：`test-task-liveness.js <ShellBridge目录>` 5项（先 --list），覆盖保存/解除映射交错终止、无关保存、八线程门禁公平、大快照调度与慢设备回收宽限。改动组合 thread-waits8、kernel-sleep3、disk-waits4、memory-waits13、ranges2、maintenance4、process8、boot1 和该专项5，共48，不额外叠加公共队列组合。
+
+工作栈按需驻留及回收（Stack VMA / createThread / residentPages）：`node 'Source Code/tests/host/test-stack-memory.js' '<ShellBridge 构建目录>'`，4 项，先 `--list`。覆盖 63 个 1 MiB 栈的稀疏驻留、上限实际触页、后台 Low 准入、首次缺页单次/持续 OOM、按驻留量选择回收对象。低/高池内核栈计数由启动自检覆盖，pools 的 1012 MiB VM 核对低端池；该自检同时核对归还。改动组合 images 7、anonymous 7、vma 2、reclaim 9、pools 5、vm-config 4、thread-waits 8、stack-memory 4、普通 boot 1，共 47 项。

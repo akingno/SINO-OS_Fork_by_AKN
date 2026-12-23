@@ -29,7 +29,7 @@ static void storage_set_error(TextKey key) {
   reported_error = key;
 }
 static int current_bank = -1, loading;
-static u32 changed_at, sectors, crc_table[256];
+static u32 sectors, crc_table[256];
 static u8 io_sector[512], file_buffer[MAX_FILE];
 int storage_disk = -1;
 u32 storage_partition;
@@ -209,7 +209,6 @@ static void write_bytes(Writer* w, const u8* source, u32 length) {
 void storage_changed(void) {
   if (storage_ready && !loading) {
     storage_dirty = 1;
-    changed_at = ticks;
   }
 }
 int storage_sync(void) {
@@ -284,12 +283,6 @@ int storage_sync(void) {
   pr_debug(b);
   pr_debug("\n");
   return 1;
-}
-void storage_poll(void) {
-  if (storage_ready && storage_dirty && ticks - changed_at >= 20) {
-    if (!storage_sync())
-      changed_at = ticks;
-  }
 }
 void storage_init(void) {
   for (u32 i = 0; i < 256; i++) {

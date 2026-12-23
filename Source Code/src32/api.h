@@ -187,11 +187,11 @@ enum class MemoryProtection : u32 { Read = 1, ReadWrite = 3 };
 #define FEATURE_PURGEABLE 524288u
 enum class ThreadCreateFlags : u32 { Joinable = 0, Detached = 1 };
 typedef struct {
-  u32 size, version, entry, argument, trampoline, flags;
+  u32 size, version, entry, argument, trampoline, flags, stackBytes;
 } ThreadCreateSpec;
 typedef struct { u32 size, version, tid; i32 code; } ThreadResult;
 #define THREAD_JOIN_BLOCK_FLAG 1u
-static_assert(sizeof(ThreadCreateSpec) == 24, "thread create ABI");
+static_assert(sizeof(ThreadCreateSpec) == 28, "thread create ABI");
 static_assert(sizeof(ThreadResult) == 16, "thread result ABI");
 #define SYSTEM_FEATURES (FEATURE_SYSTEM_INFO | FEATURE_STRICT_POLICY | FEATURE_START_INFO | FEATURE_COMPLETION | FEATURE_BOUNDED_RUN | FEATURE_FILE_OBJECTS | FEATURE_PIPES | FEATURE_TERMINALS | FEATURE_CALENDAR | FEATURE_WORKSPACE | FEATURE_LINE_EDIT | FEATURE_ANON_MEMORY | FEATURE_ANON_LAZY | FEATURE_SNX_V2 | FEATURE_THREAD_WAIT | FEATURE_EVENT_WAIT | FEATURE_THREAD_JOIN | FEATURE_RECLAIM | FEATURE_PROCESS_GROUP | FEATURE_PURGEABLE | FEATURE_MPROTECT | FEATURE_MPROTECT_RANGE | FEATURE_ANON_UNMAP_RANGE)
 enum { TERM_CREATE=1, TERM_CURRENT, TERM_FOREGROUND, TERM_FEED, TERM_INFO,
@@ -395,7 +395,7 @@ typedef struct {
 #define SNX_V2_IMAGE_BYTES 0x1000000u
 #define USER_ARGUMENTS 0x80000000u
 #define USER_MAIN_STACK_TOP (USER_ARGUMENTS + 0x10000u)
-#define USER_STACK_END (USER_ARGUMENTS + 0x30000u)
+#define USER_STACK_END USER_MAIN_STACK_TOP
 #define USER_END 0xff800000u
 #define USER_DYNAMIC_BASE USER_STACK_END
 #define USER_DYNAMIC_END USER_END

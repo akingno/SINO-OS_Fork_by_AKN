@@ -7,7 +7,8 @@ enum class WaitReason : u32 {
   EVENT, JOIN, TERM_INPUT, TERM_WRITE, TERM_EDIT_ACK, CONSOLE, Count
 };
 struct WaitKey { u32 object, generation; WaitReason reason; };
-// object 使用索引 + 1；代数来自稳定 Object，不增加端点引用。
+// object 使用索引 + 1；JOIN 选择线程槽及完整 TID，其他原因选择 Object 及其代数。
+// 两种键共用等待机制，不增加端点引用。
 void objectCreated(u32 object);
 void objectClosed(u32 object);
 void notify(u32 object, WaitReason reason, bool all = false);

@@ -75,7 +75,7 @@ namespace task {
   Process processes[MaxProcesses];
   Process* current;
   int currentThread = -1;
-  static ids::ProcessPool<MaxProcesses, 7, 0x00ffffffu> processIds;
+  static ids::IdentityPool<MaxProcesses, 7, 0x00ffffffu> processIds;
   static u32 transactionOwners[(MaxProcesses + 31) / 32], transactionNext;
   static void transactionIndex(Process& p, bool enabled) {
     const u32 slot = (u32)(&p - processes), bit = 1u << (slot % 32);
@@ -106,7 +106,7 @@ namespace task {
   extern "C" void task_double_fault_entry();
   extern "C" void task_double_fault() {
     pr_debug("TASK double fault pid="); pr_debug_hex(current ? current->pid : 0);
-    const Thread* thread = current && currentThread >= 0 ? &current->thread[currentThread] : nullptr;
+    const Thread* thread = current && currentThread >= 0 ? threads[currentThread] : nullptr;
     pr_debug(" tid="); pr_debug_hex(thread ? thread->tid : 0);
     pr_debug(" thread="); pr_debug_hex(thread ? thread->index : ~0u);
     pr_debug(" stack_slot="); pr_debug_hex(thread ? thread->kernelStack.slotNumber() : 0);
@@ -180,7 +180,7 @@ namespace task {
   static void abortBuild(Process& p) {
     // The unpublished initial thread cannot be running. Return its prepared
     // stack before handing address-space rollback to the bounded cleanup path.
-    p.thread[0].kernelStack.release();
+    if (p.mainThread) { releaseThreadStack(*p.mainThread); }
     abandonProcess(p);
     mm::MaintenanceStats stats{}; mm::MaintenanceBudget batch{}; batch.begin(stats);
     serviceCleanupBudget(batch, &p);
@@ -216,7 +216,9 @@ namespace task {
         case CleanupPhase::Group: {
           if (c.slot == MaxProcesses) { c.slot = 0; c.phase = CleanupPhase::Transaction; break; }
           budget.take(Work::Owner);
-          auto& peer = processes[c.slot++];
+          auto& peer = processes[c.slot];
+          if (!budget.owners(peer.threadCount)) { return false; }
+          ++c.slot;
           if (peer.group_id == p.group_id && reclaimEligible(peer)) {
             // Every group member is revoked before any member closes its handles.
             ObjectReleaseScope peerScope(&peer.cleanup.objects, &budget);
@@ -229,13 +231,15 @@ namespace task {
         case CleanupPhase::Transaction:
           if (!mm::range_abort_step(p.space, budget)) { return false; }
           c.phase = CleanupPhase::Threads; break;
-        case CleanupPhase::Threads:
-          if (c.slot == MaxThreads) { c.slot = 0; c.phase = CleanupPhase::Handles; break; }
-          if (p.thread[c.slot].inKernel) { panic("Cleanup before kernel unwind", p.pid, c.slot); }
-          if (!budget.available(4 + p.thread[c.slot].kernelStack.pageCount())) { return false; }
-          budget.take(Work::Unmap, p.thread[c.slot].kernelStack.pageCount());
-          p.thread[c.slot].kernelStack.release();
-          p.thread[c.slot++].dropJoinRecord(); break;
+        case CleanupPhase::Threads: {
+          Thread* t = p.thread.first;
+          if (!t) { c.slot = 0; c.phase = CleanupPhase::Handles; break; }
+          if (t->inKernel) { panic("Cleanup before kernel unwind", p.pid, t->index); }
+          if (!budget.available(4 + t->kernelStack.pageCount())) { return false; }
+          budget.take(Work::Unmap, t->kernelStack.pageCount());
+          budget.take(Work::Owner);
+          t->cancel(); t->dropJoinRecord(); releaseThread(*t); break;
+        }
         case CleanupPhase::Handles:
           if (c.slot == HANDLES) { c.slot = 0; c.phase = CleanupPhase::Interactive; break; }
           if (auto& h = p.handles[c.slot]; h.generation) {
@@ -272,7 +276,7 @@ namespace task {
           if (c.expectedLow != c.pages.freed.low || c.initialPages > c.pages.freed.total()) {
             panic("Cleanup mapping ownership", c.expectedLow, c.pages.freed.low);
           }
-          p.space.lowUserPages = p.space.lowAnonPages = p.space.pages_used = 0;
+          p.space.lowUserPages = p.space.lowAnonPages = p.space.pages_used = p.space.stackPages = p.space.residentPages = 0;
           c.phase = CleanupPhase::Objects; break;
         case CleanupPhase::Objects:
           if (c.objects.pending) { return false; }
@@ -326,7 +330,7 @@ namespace task {
   void serviceCleanup() { serviceCleanupBudget(maintenanceBudget); }
   static mm::PageReservation* reservationFor(Process* p, u32 va) {
     if (p != current || currentThread < 0) { return nullptr; }
-    auto& request = p->thread[currentThread].memory;
+    auto& request = threads[currentThread]->memory;
     return request.active() && request.page == va && request.space == &p->space && request.lifetime == p->space.identity
       ? static_cast<mm::PageReservation*>(&request) : nullptr;
   }
@@ -342,6 +346,7 @@ namespace task {
       panic("Low user page count", freed.low, p->space.lowUserPages);
     }
     p->space.lowUserPages -= freed.low;
+    p->space.residentPages -= freed.total();
     if (anonymous) {
       if (freed.low > p->space.lowAnonPages) { panic("Low anonymous page count", p->pid, freed.low); }
       p->space.lowAnonPages -= freed.low;
@@ -399,12 +404,19 @@ namespace task {
     const bool write = protection == (u32)MemoryProtection::ReadWrite;
     if (!base || !page_aligned(base) || (!whole && (!bytes || !page_aligned(bytes) || !current->space.layout.anonymousRange(base, bytes))) ||
         (kind == mm::TransactionKind::Protect && !write && protection != (u32)MemoryProtection::Read)) { return S_INVALID; }
+    // A new exclusive transaction cannot immediately freeze the cohort just
+    // released by its predecessor. Give the ready FIFO one turn before closing;
+    // a competing transaction during that turn requires fresh admission.
+    do {
+      UACCESS_TRY(awaitUserAccess());
+      if (current->rangeAdmissionYield && suspendCurrent() == SleepResult::Terminated) { return S_CLOSED; }
+    } while (accessClosed(*current));
     mm::begin_range(current->space, {kind, base, whole ? base : base + bytes, write, true, kind == mm::TransactionKind::UnmapRange}, currentThread);
     transactionIndex(*current, true); closeAccess(*current);
 #ifdef SINO_SHELL_BRIDGE
     if (current->space.traceRange) { pr_debug("MEM range prepare pid="); pr_debug_hex(current->pid); pr_debug("\n"); }
 #endif
-    Thread& thread = current->thread[currentThread];
+    Thread& thread = *threads[currentThread];
     thread.waitResult = S_AGAIN;
     thread.state = ThreadState::BLOCKED;
     if (suspendCurrent() == SleepResult::Terminated) { return S_CLOSED; }
@@ -459,9 +471,9 @@ namespace task {
   }
 
   UserPageStatus resolveUserPage(Process& p, u32 page, bool write, bool populate) {
-    const auto low = p.space.lowAnonPages, pages = p.space.pages_used;
+    const auto low = p.space.lowUserPages, pages = p.space.pages_used;
     const auto result = p.space.prepare(page, write, populate, reservationFor(&p, page));
-    if (low != p.space.lowAnonPages) { refreshLowReclaim(p); }
+    if (low != p.space.lowUserPages) { refreshLowReclaim(p); }
     if (pages != p.space.pages_used) {
       auto* region = mm::vma_find(p.space.vma_root, page / PAGE_SIZE);
       refreshReclaim(p, *region);
@@ -476,7 +488,7 @@ namespace task {
     auto* space = userAddressSpace(pd);
     if (!space) { return S_INVALID; }
     auto status = resolveUserPage(*current, page, write);
-    if (status != UserPageStatus::Ok && !current->thread[currentThread].deferMemory) { status = recoverUserPage(page, write, status); }
+    if (status != UserPageStatus::Ok && !threads[currentThread]->deferMemory) { status = recoverUserPage(page, write, status); }
     noteMemoryFailure(page, write, status);
     if (status == UserPageStatus::Ok) { return S_OK; }
     if (status == UserPageStatus::Blocked) { return S_AGAIN; }
@@ -506,23 +518,35 @@ namespace task {
     }
     kfree(node);
   }
-  static void release_user_stack(Process* p, u32 top) {
-    const u32 start = top - UserStackBytes;
-    if (unmap_user_pages(p, start, top) != UserStackBytes / PAGE_SIZE) {
-      panic("User stack backing", p->pid, top);
-    }
+  static void release_user_stack(Process* p, u32 top, u32 bytes = UserStackBytes) {
+    const u32 start = top - bytes;
+    auto* region = mm::vma_find_exact(p->space.vma_root, start / PAGE_SIZE);
+    if (!region || region->type != VmaType::Stack) { panic("User stack ownership", p->pid, top); }
+    const bool lazy = region->hasFlag(VmaNode::Flag::LazyStack);
+    const u32 released = unmap_user_pages(p, start, top);
+    if (released != (lazy ? region->resident : bytes / PAGE_SIZE)) { panic("User stack backing", p->pid, top); }
+    if (lazy) { p->space.stackPages -= released; }
     remove_stack_vma(p, start, VmaType::Stack);
     remove_stack_vma(p, start - UserStackGuardBytes, VmaType::Guard);
   }
-  static int alloc_user_stack(Process* p, u32 top) {
-    const u32 start = top - UserStackBytes;
+  static int alloc_user_stack(Process* p, u32 top, u32 bytes = UserStackBytes, bool lazy = false) {
+    const u32 start = top - bytes;
     const u32 guard = start - UserStackGuardBytes;
     const int guardStatus = register_mapping(p, guard, UserStackGuardBytes, VmaType::Guard, false);
     if (guardStatus != S_OK) { return guardStatus; }
-    const int stackStatus = register_mapping(p, start, UserStackBytes, VmaType::Stack, true);
+    const int stackStatus = register_mapping(p, start, bytes, VmaType::Stack, true);
     if (stackStatus != S_OK) {
       remove_stack_vma(p, guard, VmaType::Guard);
       return stackStatus;
+    }
+    if (lazy) {
+      mm::vma_find_exact(p->space.vma_root, start / PAGE_SIZE)->setFlag(VmaNode::Flag::LazyStack, true);
+      const auto status = p->space.prepare(top - PAGE_SIZE, true, true);
+      if (status != UserPageStatus::Ok) {
+        release_user_stack(p, top, bytes);
+        return status == UserPageStatus::QuotaLimit ? S_LIMIT : S_NOMEM;
+      }
+      return S_OK;
     }
     for (u32 va = start; va < top; va += PAGE_SIZE) {
       const auto allocation = allocateStartupPage(p, va, 1);
@@ -703,10 +727,8 @@ namespace task {
     if (console) { p->reclaim_priority = (i16)ReclaimClass::Service; }
     if (!p->space.initialize()) { abortBuild(*p); return S_LIMIT; }
     p->space.pd = paging_user_create();
-    if (!p->space.pd || p->thread[0].prepare() != S_OK) {
-      abortBuild(*p);
-      return S_NOMEM;
-    }
+    const int threadStatus = p->space.pd ? reserveThread(*p, p->mainThread) : S_NOMEM;
+    if (threadStatus != S_OK) { abortBuild(*p); return threadStatus; }
     RunData* run = completion >= 0 ? completions[objects[completion].value].run : 0;
     if (run && groupParent) {
       constexpr int ChildPriorityOffset = 100;
@@ -722,6 +744,15 @@ namespace task {
     const char* probe_mode = arguments;
     if (run) {
       probe_mode = run->cli.argc == 1 ? run->cli.bytes : "";
+    }
+    if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/probe.snx") &&
+        (streq(probe_mode, "/stack-lazy") || streq(probe_mode, "/stack-admission") ||
+         streq(probe_mode, "/stack-oom") || streq(probe_mode, "/stack-oom-hard") ||
+         streq(probe_mode, "/stack-reclaim") || streq(probe_mode, "/stack-anon"))) {
+      p->stackProbe = true;
+      if (streq(probe_mode, "/stack-oom") || streq(probe_mode, "/stack-oom-hard")) {
+        mmtest::arm(p->space.pd, mmtest::Stage::Stack, 1, streq(probe_mode, "/stack-oom-hard"));
+      }
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx") &&
       streq(probe_mode, "oom-image")) {
@@ -854,11 +885,16 @@ namespace task {
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx")) {
       if (streq(probe_mode, "wide")) { check_launch_mappings(p); }
+      if (streq(probe_mode, "oom-vma-guard") || streq(probe_mode, "oom-vma-stack") ||
+          streq(probe_mode, "oom-stack-data") || streq(probe_mode, "oom-stack-publish")) {
+        p->stackProbe = true;
+        p->reclaim_priority = (i16)ReclaimClass::Service;
+      }
       // Each worker failure probe first creates and joins one worker to sample its address.
       if (streq(probe_mode, "oom-vma-guard")) { mmtest::arm(p->space.pd, mmtest::Stage::Vma, 2); }
       else if (streq(probe_mode, "oom-vma-stack")) { mmtest::arm(p->space.pd, mmtest::Stage::Vma, 3); }
-      else if (streq(probe_mode, "oom-stack-data")) { mmtest::arm(p->space.pd, mmtest::Stage::Image, UserStackBytes / PAGE_SIZE + 2); }
-      else if (streq(probe_mode, "oom-stack-object")) { mmtest::arm(p->space.pd, mmtest::Stage::ThreadObject, 1); }
+      else if (streq(probe_mode, "oom-stack-data")) { mmtest::arm(p->space.pd, mmtest::Stage::Image, 1); }
+      else if (streq(probe_mode, "oom-stack-publish")) { mmtest::arm(p->space.pd, mmtest::Stage::ThreadPublish, 1); }
     }
 #endif
     if (run) {
@@ -908,11 +944,11 @@ namespace task {
       p->name[j] = nodes[n].name[j];
       j++;
     }
-    p->thread[0].initialize(p, 0, USER_BASE + h->entry, USER_MAIN_STACK_TOP);
+    p->mainThread->initialize( USER_BASE + h->entry, USER_MAIN_STACK_TOP);
 #ifdef SINO_SHELL_BRIDGE
-    p->thread[0].overflowProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") &&
+    p->mainThread->overflowProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") &&
       streq(arguments, "/kernel-stack-overflow");
-    p->thread[0].irqProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") && streq(arguments, "/schedule");
+    p->mainThread->irqProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") && streq(arguments, "/schedule");
 #endif
     if (run && run->timed) {
       armTimer(p->timer, run->deadline, TimerKind::Run, p);
@@ -1298,7 +1334,7 @@ namespace task {
     return 0;
   }
   void leave() {
-    Thread* t = &current->thread[currentThread];
+    Thread* t = threads[currentThread];
     t->switchRequested = true;
   }
   static Object* pipe_handle(u32 handle, int reading) {
@@ -1348,7 +1384,6 @@ namespace task {
     memcpy((void*)f->ecx, &completions[object->value].result, bytes);
     return S_OK;
   }
-  static ids::Counter<0x0fffffffu> threadGeneration;
   static bool threadCode(u32 address) {
     if (address < USER_BASE + sizeof(NativeHeader)) { return false; }
     const VmaNode* node = mm::vma_find(current->space.vma_root, address / PAGE_SIZE);
@@ -1356,61 +1391,47 @@ namespace task {
            paging_user_flags(current->space.pd, address) == (PAGE_PRESENT | PAGE_USER);
   }
   static Thread* threadTarget(u32 tid) {
-    u32 slot = (tid & 7u) - 1;
-    if (slot >= MaxThreads) { return nullptr; }
-    Thread& t = current->thread[slot];
-    return t.tid == tid && tid && t.state != ThreadState::UNUSED ? &t : nullptr;
+    Thread* t = lookupThread(tid);
+    return t && t->process == current && t->state != ThreadState::UNUSED ? t : nullptr;
   }
   static int createThread(u32 address, u32 bytes, u32 reserved) {
     if (bytes != sizeof(ThreadCreateSpec) || reserved) { return S_INVALID; }
     ThreadCreateSpec spec;
     UACCESS_TRY(copy_from_user(current->space.pd, &spec, address, sizeof(spec)));
-    if (spec.size != sizeof(spec) || spec.version != 1 || spec.flags > 1 ||
+    if (spec.size != sizeof(spec) || spec.version != 2 || spec.flags > 1 ||
         !threadCode(spec.entry) || !threadCode(spec.trampoline)) { return S_INVALID; }
-    // 28 位全局代数 + 3 位槽号；不回绕。提交前的失败不消耗 TID。
-    if (!threadGeneration.available()) { identifier_stats.threadLimits++; return S_LIMIT; }
-    for (u32 slot = 1; slot < MaxThreads; slot++) {
-      Thread& t = current->thread[slot];
-      if (t.state != ThreadState::UNUSED) { continue; }
-      constexpr u32 stackPages = (UserStackBytes + UserStackGuardBytes) / PAGE_SIZE;
-      u32 guardPage;
-      // TODO(8.7审查)：栈槽窗口直接用常量，不经 space.layout（layout 只记录整个保留窗口）；
-      // 布局要按进程变化时，先把工作栈窗口并入 AddressLayout。
-      if (!mm::vma_find_gap(current->space.vma_root, USER_MAIN_STACK_TOP / PAGE_SIZE,
-                           USER_STACK_END / PAGE_SIZE, stackPages, guardPage)) { return S_LIMIT; }
-      const u32 top = (guardPage + stackPages) * PAGE_SIZE;
-      int result = alloc_user_stack(current, top);
-      if (result != S_OK) { return result; }
-      const u32 initial[] = {0, spec.entry, spec.argument};
-      result = copy_to_user(current->space.pd, top - sizeof(initial), initial, sizeof(initial));
-      if (result == S_OK) { result = t.prepare(); }
-      int object = -1;
-      if (result == S_OK && spec.flags == (u32)ThreadCreateFlags::Joinable) {
+    const u32 stackBytes = spec.stackBytes ? spec.stackBytes : UserStackBytes;
+    if (stackBytes < PAGE_SIZE || stackBytes > 1024u * 1024 || (stackBytes & (PAGE_SIZE - 1))) { return S_INVALID; }
+    if (current->reclaim_priority >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) { return S_NOMEM; }
+    Thread* t;
+    int result = reserveThread(*current, t);
+    if (result != S_OK) { return result; }
+    u32 guardPage;
+    const u32 pages = (stackBytes + UserStackGuardBytes) / PAGE_SIZE;
+    if (!current->space.findAnonymous(pages, guardPage)) { releaseThread(*t); return S_LIMIT; }
+    const u32 top = (guardPage + pages) * PAGE_SIZE;
+    result = alloc_user_stack(current, top, stackBytes, true);
+    if (result != S_OK) { releaseThread(*t); return result; }
+    const u32 initial[] = {0, spec.entry, spec.argument};
+    result = copy_to_user(current->space.pd, top - sizeof(initial), initial, sizeof(initial));
 #ifdef SINO_SHELL_BRIDGE
-        if (mmtest::fail(current->space.pd, mmtest::Stage::ThreadObject)) { object = S_LIMIT; }
-        else
+    // Last prepublication failure: no identity or join Object is consumed.
+    if (result == S_OK && mmtest::fail(current->space.pd, mmtest::Stage::ThreadPublish)) { result = S_LIMIT; }
 #endif
-        { object = object_new(ObjType::THREAD, (int)&t); }
-        if (object < 0) { result = object; }
-      }
-      if (result != S_OK) {
-        t.kernelStack.release();
-        release_user_stack(current, top);
-        return result;
-      }
-      const u32 tid = (threadGeneration.issue() << 3) | (slot + 1);
-      identifier_stats.threads++;
-      t.initialize(current, slot, spec.trampoline, top, sizeof(initial), tid, (u32)(object + 1));
-      return (int)tid;
+    if (result != S_OK) {
+      release_user_stack(current, top, stackBytes); releaseThread(*t); return result;
     }
-    return S_LIMIT;
+    t->stackBytes = stackBytes;
+    t->initialize(spec.trampoline, top, sizeof(initial),
+                  spec.flags == (u32)ThreadCreateFlags::Joinable);
+    return (int)t->tid;
   }
   int joinResult(Thread& caller, Frame& f) {
     const bool blocking = f.edx == THREAD_JOIN_BLOCK_FLAG;
     if (blocking ? f.esi > STREAM_WAIT_MAX : f.edx < sizeof(ThreadResult)) { return S_INVALID; }
     Thread* target = threadTarget(f.ebx);
     if (!target) { return S_BADHANDLE; }
-    if (target == &caller || !target->joinObject) { return S_INVALID; }
+    if (target == &caller || !target->joinable) { return S_INVALID; }
     if (target->joiner && target->joiner != &caller) { return S_BUSY; }
     if (blocking) {
       target->joiner = &caller;
@@ -1418,7 +1439,7 @@ namespace task {
     }
     UACCESS_TRY(uaccess_prepare(current->space.pd, f.ecx, sizeof(ThreadResult), UserAccess::WRITE));
     target = threadTarget(f.ebx);
-    if (!target || !target->joinObject) { return S_BADHANDLE; }
+    if (!target || !target->joinable) { return S_BADHANDLE; }
     if (target->joiner && target->joiner != &caller) { return S_BUSY; }
     if (target->state != ThreadState::EXITED) { return S_AGAIN; }
     ThreadResult result{sizeof(result), 1, target->tid, target->exitCode};
@@ -1426,34 +1447,31 @@ namespace task {
     // 结果完整写入后才消费记录；通知或超时都不会提前领取结果。
     caller.releaseJoinClaim();
     target->dropJoinRecord();
-    target->tid = 0;
-    target->state = ThreadState::UNUSED;
+    forgetMemoryWait(caller);
+    releaseThread(*target);
     return S_OK;
   }
   static int detachThread(u32 tid, u32 reserved1, u32 reserved2) {
     if (reserved1 || reserved2) { return S_INVALID; }
     Thread* t = threadTarget(tid);
     if (!t) { return S_BADHANDLE; }
-    if (!t->joinObject) { return S_INVALID; }
+    if (!t->joinable) { return S_INVALID; }
     if (t->joiner) { return S_BUSY; }
     t->dropJoinRecord();
     if (t->state == ThreadState::EXITED) {
-      t->state = ThreadState::UNUSED;
-      t->tid = 0;
+      releaseThread(*t);
     }
     return S_OK;
   }
   static void exitThread(int code) {
-    Thread& t = current->thread[currentThread];
+    Thread& t = *threads[currentThread];
     t.cancel();
-    release_user_stack(current, t.stackTop);
+    release_user_stack(current, t.stackTop, t.stackBytes ? t.stackBytes : UserStackBytes);
     t.stackTop = 0;
     t.exitCode = code;
-    if (t.joinObject) {
+    if (t.joinable) {
       t.state = ThreadState::EXITED;
-      notify(t.joinObject, WaitReason::JOIN, true);
-    } else {
-      t.tid = 0;
+      notify(t.index + 1, WaitReason::JOIN, true);
     }
     bool live = false;
     for (const auto& thread : current->thread) {
@@ -1468,12 +1486,12 @@ namespace task {
            reason == WaitReason::IX_RESULT;
   }
   static bool waitNeeded(int result) {
-    const auto failure = current->thread[currentThread].memory.failure;
+    const auto failure = threads[currentThread]->memory.failure;
     return result == S_AGAIN || (result == S_NOMEM &&
       (failure == UserPageStatus::DataNoMemory || failure == UserPageStatus::TableNoMemory));
   }
   static int waitRegistered(Frame* frame, int result) {
-    Thread& thread = current->thread[currentThread];
+    Thread& thread = *threads[currentThread];
     if (result == S_NOMEM) {
       const auto request = thread.memory;
       const auto status = recoverUserPage(request.page, request.write, request.failure);
@@ -1489,12 +1507,12 @@ namespace task {
   }
 
   static int blockWait(Frame* frame, u32 object, WaitReason reason, u32 timeout, int result, u32 handle = 0) {
-    current->thread[currentThread].block(object, reason, timeout, handle);
+    threads[currentThread]->block(object, reason, timeout, handle);
     return waitRegistered(frame, result);
   }
   static int blockTerminal(Frame* frame, const Object* client, const TerminalRequest& request,
                             WaitReason reason, u32 timeout, int result) {
-    Thread& thread = current->thread[currentThread];
+    Thread& thread = *threads[currentThread];
     thread.waitTerminal = request;
     return blockWait(frame, (u32)(client - objects) + 1, reason, timeout, result, request.handle);
   }
@@ -1636,8 +1654,6 @@ namespace task {
     }
   }
   u32 dispatchSyscall(Frame* f) {
-    legacy::VolumeScope volume(f->eax == SYS_WRITE || f->eax == SYS_MKDIR || f->eax == SYS_REMOVE || f->eax == SYS_MOVE);
-    if (!volume) return S_CLOSED;
     u32 a = f->ebx, b = f->ecx, c = f->edx;
     u32* user_pd = current->space.pd;
     char path[VFS_PATH];
@@ -1655,7 +1671,7 @@ namespace task {
       return filesys_call(current->handles, current->caps, f->eax, a, b, c,
         user_pd);
     }
-    current->thread[currentThread].deferMemory =
+    threads[currentThread]->deferMemory =
       ((f->eax == SYS_STREAM_READ || f->eax == SYS_STREAM_WRITE) && (f->edx & STREAM_BLOCK_FLAG)) ||
       ((f->eax == SYS_RUN_RESULT || f->eax == SYS_PROCESS_RESULT) && f->edx == RESULT_BLOCK_FLAG) ||
       (f->eax == SYS_THREAD_JOIN && f->edx == THREAD_JOIN_BLOCK_FLAG);
@@ -1691,7 +1707,7 @@ namespace task {
             if ((request.interests & CONSOLE_KEY) && !terminal::armConsoleKeyboard(key)) {
               return S_BUSY;
             }
-            Thread& thread = current->thread[currentThread];
+            Thread& thread = *threads[currentThread];
             thread.waitConsole = request;
             thread.block(key.object, key.reason, 0);
           }
@@ -1778,7 +1794,7 @@ namespace task {
           }
           request.extra = 0;
         }
-        current->thread[currentThread].deferMemory = waitOp != WaitReason::NONE;
+        threads[currentThread]->deferMemory = waitOp != WaitReason::NONE;
         r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd);
         if (waitOp != WaitReason::NONE && waitNeeded(r)) {
           o = handle_get(current->handles, request.handle, ObjType::TERM_CLIENT, 0);
@@ -2196,12 +2212,18 @@ namespace task {
       leave();
       return 0;
     case SYS_YIELD:
-      current->thread[currentThread].sleep(a > 1000 ? 1000 : a);
+      threads[currentThread]->sleep(a > 1000 ? 1000 : a);
       suspendCurrent();
       return 0;
     case SYS_TICKS:
 #ifdef SINO_SHELL_BRIDGE
-      if (a == 0x912 && current->thread[currentThread].irqProbe) {
+      if (current->stackProbe) {
+        if (a == 0x915) { return (int)mm::page_watermark(); }
+        if (a == 0x916) { return (int)current->lowStackPages; }
+        if (a == 0x917) { return (int)current->kernelStackPages; }
+        if (a == 0x918) { return (int)current->space.stackPages; }
+      }
+      if (a == 0x912 && threads[currentThread]->irqProbe) {
         const u32 begin = ticks;
         for (u32 spins = 0; ticks - begin < 3 && spins < 200000000u; ++spins) { __asm__ volatile("pause"); }
         if (ticks - begin < 3) { return S_TIMEOUT; }
@@ -2245,7 +2267,12 @@ namespace task {
         if (c > MAX_FILE) {
           return S_INVALID;
         }
+        for (;;) {
         UACCESS_TRY(uaccess_prepare(user_pd, b, c, UserAccess::READ));
+        legacy::VolumeScope volume; if (!volume) return S_CLOSED;
+        const int checked = uaccess_resident(user_pd, b, c, UserAccess::READ);
+        if (checked == S_AGAIN) continue;
+        if (checked) return checked;
         n = vfs_lookup(path);
         if (n >= 0 && nodes[n].dir) {
           return S_INVALID;
@@ -2264,6 +2291,7 @@ namespace task {
           return S_IO;
         }
         return 0;
+        }
       }
     case SYS_MKDIR:
       r = homepath(a, path, 1);
@@ -2341,13 +2369,13 @@ namespace task {
     case SYS_THREAD_CREATE:
       return createThread(a, b, c);
     case SYS_THREAD_JOIN: {
-      Thread& caller = current->thread[currentThread];
+      Thread& caller = *threads[currentThread];
       int result = joinResult(caller, *f);
       if (waitNeeded(result) && c == THREAD_JOIN_BLOCK_FLAG) {
         Thread* target = threadTarget(a);
         target->joiner = &caller;
         caller.joinTarget = target;
-        result = blockWait(f, target->joinObject, WaitReason::JOIN, f->esi, result);
+        result = blockWait(f, target->index + 1, WaitReason::JOIN, f->esi, result);
       } else { caller.releaseJoinClaim(); }
       return result;
     }
@@ -2420,12 +2448,12 @@ namespace task {
         v->state = processInfoState(p->life);
         v->exit_code = p->code;
         memcpy(v->name, p->name, 32);
-        for (int j = 0; j < MaxThreads; j++) {
-          if (p->thread[j].state != ThreadState::UNUSED && p->thread[j].state != ThreadState::EXITED) {
+        for (const auto& t : p->thread) {
+          if (t.state != ThreadState::UNUSED && t.state != ThreadState::EXITED) {
             v->threads++;
           }
         }
-        v->pages = p->space.pages_used;
+        v->pages = p->space.pages_used + p->space.stackPages;
       }
     }
     return (int)count;
@@ -2440,9 +2468,7 @@ namespace task {
 
   static bool reclaimEligible(const Process& process) {
     if (process.life != ProcessLife::Live || accessClosed(process) || !process.space.pd || process.reclaim_priority < 0) { return false; }
-    for (const auto& thread : process.thread) {
-      if (thread.memory.active()) { return false; }
-    }
+    if (process.memoryWaiters || process.deviceWaiters) { return false; }
     return true;
   }
 
@@ -2470,10 +2496,12 @@ namespace task {
       pr_debug(" kind="); pr_debug_hex((u32)tx.kind); pr_debug(" code="); pr_debug_hex((u32)tx.result); pr_debug("\n");
     }
 #endif
-    if (tx.kind != mm::TransactionKind::Purge && tx.initiator < MaxThreads) { auto& thread = p.thread[tx.initiator]; thread.waitResult = tx.result; enqueueReady(thread); }
+    Thread* initiator = tx.kind != mm::TransactionKind::Purge && tx.initiator < GlobalThreads ? threads[tx.initiator] : nullptr;
+    const int result = tx.result;
     ++memory_maintenance_stats.transactionsDone;
     memory_maintenance_stats.releasedLow += tx.releasedLow; memory_maintenance_stats.releasedHigh += tx.releasedHigh;
     tx = {}; transactionIndex(p, false); openAccess(p); requestPurge();
+    if (initiator && initiator->process == &p) { initiator->waitResult = result; enqueueReady(*initiator); }
   }
   void serviceTransactions() {
     using Work = mm::MaintenanceWork;
@@ -2546,7 +2574,7 @@ namespace task {
       if (pages > p->space.pages_used || pages > n->resident || lowPages > p->space.lowAnonPages || lowPages > p->space.lowUserPages) {
         panic("Transaction resident ownership", p->pid, pages);
       }
-      p->space.pages_used -= pages; n->resident -= pages; p->space.lowUserPages -= lowPages; p->space.lowAnonPages -= lowPages;
+      p->space.pages_used -= pages; p->space.residentPages -= pages; n->resident -= pages; p->space.lowUserPages -= lowPages; p->space.lowAnonPages -= lowPages;
       tx.releasedLow += mm::page_pool_low().free - low; tx.releasedHigh += mm::page_pool_high().free - high;
       if (!done) { return; }
       tx.phase = TransactionPhase::Complete;
@@ -2561,7 +2589,9 @@ namespace task {
   }
 
   ReclaimProgress reclaimLowest(ReclaimScope scope) {
-    if (maintenanceCommitted || transactionWork() || cleanupWork() || object_cleanup_work()) { return ReclaimProgress::ScanPending; }
+    if (maintenanceCommitted || transactionWork() || object_cleanup_work()) { return ReclaimProgress::ScanPending; }
+    if (!maintenanceBudget.owners(MaxProcesses)) { return ReclaimProgress::ScanPending; }
+    if (cleanupWork()) { return ReclaimProgress::ScanPending; }
     if (scope == ReclaimScope::High) { return ReclaimProgress::Exhausted; }
     const bool low = scope == ReclaimScope::Low;
     // Selection cannot survive a scheduler turn: candidates and watermarks may
@@ -2574,10 +2604,10 @@ namespace task {
       if (low && p.poolProbeProtected) { eligible = false; }
 #endif
       if (!eligible) { continue; }
-      u32 pages = p.space.pages_used;
+      u32 pages = p.space.residentPages + paging_user_table_count(p.space.pd) + 1 + p.kernelStackPages;
       if (low) {
         pages = p.space.lowUserPages + paging_user_table_count(p.space.pd) + 1;
-        for (const auto& thread : p.thread) { pages += thread.kernelStack.lowPageCount(); }
+        pages += p.lowStackPages;
       }
       if (!scan.pid || p.reclaim_priority > scan.priority ||
           (p.reclaim_priority == scan.priority && pages > scan.pages)) {
@@ -2586,6 +2616,7 @@ namespace task {
     }
     Process* victim = findProcess(scan.pid);
     if (!victim) { return ReclaimProgress::Exhausted; }
+    if (!maintenanceBudget.owners(victim->threadCount)) { return ReclaimProgress::ScanPending; }
     maintenanceCommitted = true;
     victim->cleanup.reclaimLog = true;
     victim->cleanup.groupBarrier = victim->pid;

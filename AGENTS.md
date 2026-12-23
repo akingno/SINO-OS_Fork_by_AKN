@@ -127,6 +127,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 有界块设备与卷视图 | src32/fs/block_device.h/cpp、disk_limits.h；契约 docs/block-device.md | `node 'Source Code/tests/host/test-vfs.js' block`，3 项，先加 --list；新增单元做 BuildOnly；实际初始化/旧卷筛选/提交变化才按 TESTING 追加启动/persistence；不代表真实ext2或实体PIO时序验收 |
 | 运行时卷发现、身份选择及旧准入 | src32/vfs/volume.h/cpp、storage.cpp:identify、tools/vm-volumes.js；契约 docs/volume-selection.md | 同一稳定VFS入口 `selection` 4项，先加 --list；旧来源/适配变化加persistence4，VM映射/身份变化加vm-config4；新卷不自动初始化，脚本probe不代表真实ext2格式校验 |
 | 私有新旧卷隔离及受控夹具 | src32/vfs/test_fixture.*、tests/host/test-volume-isolation.js；契约 docs/volume-isolation.md | `node 'Source Code/tests/host/test-volume-isolation.js' --build-dir '<本轮ShellBridge目录>'`，先 --list 预览4项；内含旧保存/冷恢复、完整卷哈希和共享预算清理，不调用persistence套件；普通镜像另boot1，维护预算调用变化加maintenance4；fixture仅ShellBridge且需固定保护卷标记，删除条件见tests/development/INDEX.md |
+| 新 VFS 睡眠并发 | src32/vfs/node.cpp、io.cpp、path.cpp、synchronization.h；契约 docs/vfs-core.md | `test-vfs.js concurrency` 12 项（先 --list）；与 reference/path/range/prepare/cleanup/dirabi/sdk/client 共 45 项。构建两种镜像核对栈预算；非睡眠卸载影响夹具时另 isolation 4、普通 boot 1，共 50；正式 syscall/uaccess 接入留到 10.1 |
 | 新 VFS 节点、挂载与观察 | src32/vfs/vfs.h、backend.h、mount.cpp、node.cpp、observation.cpp | `node 'Source Code/tests/host/test-vfs.js' reference`，6 项，先 --list；新增编译单元做 BuildOnly，仅接入启动时加普通启动；契约 docs/vfs-core.md |
 | 新 VFS 路径、固定挂载与目录修改检查 | src32/vfs/path.cpp、mount.cpp、BackendOps.parent | `node 'Source Code/tests/host/test-vfs.js' path`，4 项，先 --list；挂载/引用生命周期或后端操作表变化加 reference 6 项；构建及启动追加规则同上 |
 | 新 VFS 范围与修改/发布 | src32/vfs/io.cpp、NodeReservation、Stage | `node 'Source Code/tests/host/test-vfs.js' range`，6 项，先 --list；后端/引用/观察变化加 reference 6，命名空间检查变化加 path 4；专项说明 tests/host/vfs/README.md |
@@ -148,9 +149,9 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 
 ## 关键边界
 
-- 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。用户栈有 16 KiB 映射和紧邻下方的 16 KiB 无映射 Guard VMA。主栈顶为 `0x80010000`，工作栈及 Guard 在 `[0x80010000, 0x80030000)` first-fit。拒绝 v1 与资源回收由 process 专项覆盖
+- 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。主栈映射 16 KiB，工作栈默认 16 KiB、可选 4 KiB–1 MiB 页对齐长度，创建只填栈顶一页，其余按需填充，下方均有 16 KiB 无映射 Guard VMA。主栈顶为 `0x80010000`；工作栈使用 AddressSpace 动态空洞及低区回退。拒绝 v1 与资源回收由 process 专项覆盖
 - `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 GCC `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 30 项，映像边界变化加 images 7 项，详见 TESTING.md
-- AddressPolicy 默认 128 份匿名分配、512 个片段，显式记录使用非回绕 64 位身份；预留/匿名驻留各有独立策略与计数。匿名选址优先 `[0x80030000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。整个参数/栈窗口永久布局保留。ANON_MAX_BYTES 为 USER_END - USER_BASE 的 ABI 请求上界，约 2040 MiB 首选容量单列 ANON_PREFERRED_BYTES；实际申请仍受连续洞限制。范围操作接入同一事务/门禁/退出清理，整份解除不申请新元数据。按实际接口选测，见 TESTING.md
+- AddressPolicy 默认 128 份匿名分配、512 个片段，显式记录使用非回绕 64 位身份；预留/匿名驻留各有独立策略与计数。匿名选址优先 `[0x80010000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。仅参数/主栈窗口永久布局保留。ANON_MAX_BYTES 为 USER_END - USER_BASE 的 ABI 请求上界，约 2040 MiB 首选容量单列 ANON_PREFERRED_BYTES；实际申请仍受连续洞限制。范围操作接入同一事务/门禁/退出清理，整份解除不申请新元数据。按实际接口选测，见 TESTING.md
 - `SYS_ANON_MAP=0x14e` 通过 EAX 返回非零页对齐地址或 `0xffffffe0..0xffffffff` 中的错误编码。SDK `AnonMap` 返回 `u32`，用 `AnonMapStatus` 解码。返回约定变化按 TESTING.md 选测
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
@@ -160,18 +161,18 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节。每页一次 `BackendOps.iterate`，由 `DirectorySink` 限制最多读取 64 KiB 目录数据；提交记录或跳过空槽的内部位置严格前进。页满、扫描额度不足或出错时先返回已验证的安全前缀。枚举无需逐项 stat/load，SDK 对 Again 最多自动重试两次。正式legacy调用者使用v1，独立核心只执行v2。
 - 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。读写先返回已确认字节数，零进展时才返回原错误；按返回值续传，追加仍使用 offset=0。allocated_bytes 来自后端，commit 成功必须给出非零后端序号。Stage 的重复确认和 Changed 保留历史结果，目录每次提交所在卷。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit/DirectoryCommit 的整个头先准备为可读写，错误报告遵守 v2 契约。
 - 用户文件助手采用根句柄+路径式 cwd；只拼接原始输入，成功 open 后才更新 cwd。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。普通Shell使用现行行/argv容量；助手契约见docs/fs-client.md。
-- 64 个用户进程，另有独立内核进程槽；每进程 4 线程，24 句柄
+- 64 个用户进程，另有独立内核进程槽；全局 1024 个稳定线程槽，每进程 64 条记录（含首线程和 EXITED），24 句柄
 - 每线程内核栈 8 KiB 可用，槽底 4 KiB 保护页不分配物理页。两张栈页逐页分配，优先高端池，由调度上下文回收。低端回收同分排序只计来自低端池的栈页。构建检查 6 KiB 栈预算，验收按 TESTING.md 选测。
 - 原地睡眠及终止解栈专项 `test-kernel-sleep.js <ShellBridge 目录>` 3 项，先 `--list`。Terminating 允许内核解栈但禁止返回 Ring 3；最后一个内核调用栈退出后才进入 Cleaning。系统调用保存现场后开 IRQ，内核不可抢占。详见 TESTING.md。
-- task::step 按就绪 FIFO 长度快照限制候选，至多派发一个线程；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 5 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 29 + shell-waits 5 + 普通启动 1 + test-task-queues.js 4（--list），合计 47。task_schedule_stats 为 60 字节宿主观察布局，不是用户 ABI。
+- task::step 按普通/内核唤醒两条就绪 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 5 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 29 + shell-waits 5 + 普通启动 1 + test-task-queues.js 4（--list），合计 47。task_schedule_stats 为 60 字节宿主观察布局，不是用户 ABI。
 - 底层 Write 更新内存、Sync 提交用户目录快照；可写 gsh 的写入/创建/改名/删除命令成功后自动提交，再返回提示符，无需手动 sync；`/boot` 只读
 - 启动镜像 2.88 MB，布局入口 `src32/boot-layout.h`；769 个保留扇区，4 KiB loader 后内核最多 380 KiB，止于 loader 的 0x70000 bounce buffer；NASM 和镜像构造器共同核对加载边界，容量从共享布局推导
 - Feature 掩码 8388607（23 个已实现机制，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_PRIORITY=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.snx 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。
 - 回收优先级独立于 CPU 调度。可信启动 conhost 为 −800，兼容进程默认 200，独立严格进程默认 400，带交互 CliInfo 的进程按终端前后台在 0 与 200 间切换。兼容且至少有一项能力的进程可查询自身评分，并在 0–400 内调高。
 - 独立启动、宿主 managed run 和新终端会话根进程以自身完整 PID 为组号。`SYS_RUN_START` 继承调用者的组及评分加 100，评分限于 0–400。交互命令继承发起请求的 Shell 的组。`SYS_PROCESS_GROUP` 查询自身组。
 - 物理页水位按全局或各池已发布页数计算。全局 LOW 和 CRITICAL 限制评分 400 的新匿名区。low 为 CRITICAL 时先按实际低端收益丢弃，再尝试搬迁低端私有匿名页，迁移结束或暂停后仍临界才回收进程。high 单独受压只触发定向丢弃。每轮最多丢弃一块区域或选择一个进程，同组其他合格成员下一轮释放。
-- 负分及有效内存准备请求的进程受终止保护。Ring 3 匿名数据页与页表 OOM 进入线程内嵌请求，页表按 low 资源域恢复，不依赖全局临界。每请求实际补页至多重试 4 次；服务轮数保护按全部用户地址空间及片段几何计算，预留最多一张页表和一张数据页，取消/退出立即归还。缺页和 syscall 缓冲准备在调用栈上原地睡眠，醒来复查完整范围；对象等待复用原 WaitKey、绝对期限、通知交接及 join 占用，关闭通过预置观察索引唤醒内存子阶段，其余 OOM 沿既有 `S_NOMEM` 返回，无效映射返回 `S_INVALID`。丢弃保留预留与配额，重新落零页后 `AnonQuery` 仍返回 `S_CHANGED`，直到持锁重建并重新标记。详见 [内存契约](Source%20Code/docs/mm-access.md)。
-- 主线程槽保留，3 个 worker 槽含 joinable 退出记录。线程退出立即归还栈与 Guard，记录由成功 join（含非阻塞 query）或 detach 消费，最后活动线程退出即结束进程。每条 joinable 记录占 1 个私有 THREAD Object，共用 256 对象预算。TID 为全局不回绕 28 位代数加 3 位槽号，耗尽返回 S_LIMIT。join 只允许同进程，一个阻塞消费者占用目标。`0x111`、`0x112` 为无实现空号。
+- 负分及有效内存准备请求的进程受终止保护。Ring 3 匿名页、工作栈页与页表 OOM 进入线程内嵌请求，页表按 low 资源域恢复，不依赖全局临界。每请求实际补页至多重试 4 次；服务轮数保护按全部用户地址空间及片段几何计算，预留最多一张页表和一张数据页，取消/退出立即归还。缺页和 syscall 缓冲准备在调用栈上原地睡眠，醒来复查完整范围；对象等待复用原 WaitKey、绝对期限、通知交接及 join 占用，关闭通过预置观察索引唤醒内存子阶段，其余 OOM 沿既有 `S_NOMEM` 返回，无效映射返回 `S_INVALID`。丢弃保留预留与配额，重新落零页后 `AnonQuery` 仍返回 `S_CHANGED`，直到持锁重建并重新标记。详见 [内存契约](Source%20Code/docs/mm-access.md)。
+- 首线程、用户工作线程和内核线程共用全局创建核心；TID 为每槽 20 位代数加 11 位非零槽号，失败预留不耗代数、末代释放后退役。Join 记录内嵌线程槽，不消耗私有 Object；主线程与内核线程不可被用户 Join。ThreadCreateSpec 为 28 字节 v2（末字段 stackBytes，0 表示默认）。定时堆按全局线程槽加进程节点定容，回收资格/低端评分与设备退出待办使用计数，实际链表按预算清理。
 - PID 是正整数 `(每槽 24 位代数 << 7) | (进程槽 + 1)`，仅完整比较；失败预留不消耗代数，资源回收完成才复用槽。Object 为每槽 32 位不回绕代数；Handle 保持 `(23 位 cookie << 8) | (句柄槽 + 1)`，cookie 按槽号全局计数、均衡选空槽，不按进程重置。达到末代后退役/返回 S_LIMIT，详见 [identifier-lifetime.md](Source Code/docs/identifier-lifetime.md)。PID 专项 `test-pids.js <ShellBridge 目录>` 8 项、宿主 `test-identifiers.js` 6 项（均 --list），追加条件见 TESTING.md。
 - 网络使用回环接口
 - 严格策略（caps=0）默认拒绝，按白名单授权；兼容策略保留旧应用访问
@@ -195,3 +196,5 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 仅在用户明确要求时 push，并核对目标：origin 是 AKN fork，upstream 是原项目。结束时报告实际验证结果；修改入口、限制或测试命令时同步更新此页。
 
 9.13 内核 init、磁盘等待、睡眠锁和旧卷锁验收见 tests/TESTING.md；稳定专项 test-disk-waits.js 接收本轮 ShellBridge 与普通目录，4 项。无盘 RAM 模式同样解除启动关口；主循环处理 ShellBridge 控制包，普通命令由独占缓冲的内核线程执行。
+
+工作栈驻留和准入专项 `test-stack-memory.js` 4 项；ps 页数为匿名加工作栈驻留，全局回收按全部用户驻留、页表和实际内核栈页比较。Low/Critical 背景进程不新增线程。门禁只在安全用户边界停车，持锁内核路径先解栈；有等待者的事务之间先 FIFO 让出。调度按校准 TSC 累计执行周期，睡眠不计费。实际设备阻塞的终止进程满 100 tick 后允许转选，其他受害者仍串行清理。VFS 路径只核对沿途目录移动版本，核心最多 8 次重查；挂载检查与目录移动/删除互斥。相关选测均见 TESTING.md。

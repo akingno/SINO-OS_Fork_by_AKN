@@ -165,13 +165,14 @@ processes and operate within the calling process.
 
 | Call | Registers / result |
 | --- | --- |
-| THREAD_CREATE=0x152 | EBX=ThreadCreateSpec pointer, ECX=24, EDX=0; positive TID or S_* |
+| THREAD_CREATE=0x152 | EBX=ThreadCreateSpec pointer, ECX=28, EDX=0; positive TID or S_* |
 | THREAD_JOIN=0x153 | EBX=TID, ECX=ThreadResult pointer; EDX>=16 for nonblocking join, or EDX=THREAD_JOIN_BLOCK_FLAG=1 and ESI=timeout for blocking join |
 | THREAD_DETACH=0x154 | EBX=TID, ECX=EDX=0 |
 | THREAD_EXIT_CODE=0x155 | EBX=signed 32-bit code, ECX=EDX=0; does not return on success |
 
-ThreadCreateSpec consists of six u32 fields: size=24, version=1, entry,
-argument, trampoline, flags. ThreadCreateFlags is a u32 enum class: Joinable=0,
+ThreadCreateSpec consists of seven u32 fields: size=28, version=2, entry,
+argument, trampoline, flags, stackBytes. stackBytes is zero (default 16384) or
+a page-aligned value from 4096 through 1048576; version 1 is rejected. ThreadCreateFlags is a u32 enum class: Joinable=0,
 Detached=1; unknown flags are rejected. Entry and trampoline must point past the
 SNX header into a mapped, read-only user page of the caller's executable Image VMA.
 Argument is opaque; the kernel does not
@@ -184,7 +185,10 @@ For exclusive stack top T, the kernel prepares `[T-12]=0`, `[T-8]=entry`,
 current compiler contract requires 4-byte alignment. The SDK's C ABI
 `sino_thread_start` calls `int entry(void*)`, sends its return value to
 THREAD_EXIT_CODE, and terminates the process with an error if that syscall
-unexpectedly returns. Each stack has 16 KiB of mapped space and a 16 KiB Guard
+unexpectedly returns. Each worker stack reserves the requested size (default 16 KiB), initially backs only
+the top page, and fills further pages on demand. Resident worker stack pages share
+the anonymous resident quota and contribute to ProcessInfo.pages. Background
+processes cannot create threads at global Low/Critical watermarks. Each stack has a 16 KiB Guard
 VMA directly below it with zero permissions and no page-table mappings.
 
 ThreadResult consists of size=16, version=1, tid and signed code. Both blocking
@@ -205,21 +209,20 @@ an exited target consumes its record. Repeated detach of a live detached target
 is S_INVALID; after reclamation the old TID is stale.
 
 Joinable exit immediately releases the stack and guard ranges and retains an EXITED record
-in its thread slot, backed by one private THREAD Object. It retains no extra
-user handle. The record competes for the existing global Object quota and is
+in its global thread slot without a private Object or user handle. The record is
 freed by successful join, detach, or process reclamation. Detached exit
-reclaims the slot directly. Records count against the fixed slot quota but
+reclaims the slot directly. Records count against both the global and per-process thread quotas but
 not as live execution: the last live thread ends the process even if records
 remain, with its explicit exit code. SYS_EXIT
 still ends the whole process. Exit, kill and fault cleanup revoke all claims,
 queues, timers, records and mappings.
 
-TIDs are positive `(generation << 3) | (slot + 1)`, with a global nonwrapping
-28-bit generation and three low slot bits. Slot zero remains reserved for the
-main thread; the three worker slots are reusable after join/detach. Generation
-is assigned only at publication, and exhaustion returns S_LIMIT. The token
-is resolved only in the current process; this does not promise unlimited
-generation reuse or enlarge the 64-process / 4-thread limits.
+TIDs are positive `(generation << 11) | (slot + 1)`, with 1024 global slots
+and independent nonwrapping 20-bit generations. Failed reservations consume no
+generation; a slot is retired after its last generation is released. Default
+policy is 64 records per process, including the initial thread and EXITED
+records. Initial and kernel threads use the same creation core and receive
+internal TIDs but cannot be joined. No self-TID query is exposed.
 
 SDK namespace `sino::thread` provides `create`, `query`, `join`, `detach`, `exit`
 and `available`. `query` is a nonblocking join and consumes success, not a peek.
@@ -236,9 +239,9 @@ only `FEATURE_ANON_MEMORY` allocate and zero the entire mapping up front.
 
 - `SYS_ANON_MAP` (`0x14e`) takes the requested byte count in EBX. The kernel
   rounds up to 4096 bytes and chooses a page-aligned base in
-  `[0x80030000, 0xFF800000)` first, then in `[0x40000000, 0x80000000)`
-  while avoiding the loaded image. `[0x80000000, 0x80030000)` stays reserved
-  for arguments and all potential thread stacks even when slots are unused.
+  `[0x80010000, 0xFF800000)` first, then in `[0x40000000, 0x80000000)`
+  while avoiding the loaded image. `[0x80000000, 0x80010000)` stays reserved
+  for arguments and the initial main stack. Worker stacks use dynamic gaps.
   EAX contains that nonzero base on success. EAX
   values `0xffffffe0` through `0xffffffff` encode errors `-32` through `-1`.
   A successful address may use bit 31. Keep user space below the reserved
@@ -386,15 +389,15 @@ SNX v2 uses the magic `0x31584e53`, a 32-byte header and link base
 
 The loader places the read-only argument and executable strings at
 `0x80000000` and the main stack top at `0x80010000`. Worker stacks and their
-adjacent guards use first-fit in `[0x80010000, 0x80030000)`. Anonymous allocation
+adjacent guards use the AddressSpace dynamic gap search, with fallback below parameters. Anonymous allocation
 prefers the region after the stacks through the supervisor KMAP boundary, and
-falls back below the fixed argument address. The entire argument/stack window
-stays reserved independently of which thread stacks currently exist. The repository linker script emits
+falls back below the fixed argument address. Only the fixed argument/main-stack window stays reserved; released worker
+stack ranges become available to the dynamic gap search. The repository linker script emits
 version 2 for each application and probe.
 
 The kernel publishes E820 RAM above 64 MiB after switching to its formal
-supervisor page tables. The identity window ends at 1 GiB, where SNX user
-addresses begin. Pages marked unavailable, boot reserves and allocator metadata
+supervisor page tables. The identity window ends at the guarded kernel-stack area below 1 GiB;
+SNX user addresses begin at 1 GiB. Pages marked unavailable, boot reserves and allocator metadata
 stay outside the pool. Development, release and acceptance VMs default to 4096 MiB
 and one virtual CPU, verified with QMP. Non-PAE manages only usable pages below
 4 GiB. ShellBridge-only read-only probes inject allocation failures

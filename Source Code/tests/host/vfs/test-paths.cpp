@@ -265,9 +265,9 @@ static void failure() {
   EXPECT(directory_move_status(source, grant), Status::Invalid);
   OK(namespace_change_status(source.node)); OK(directory_move_status(source, dest));
   NodeRef extra;
-  OK(retain(source.node, extra)); EXPECT(namespace_change_status(source.node), Status::Busy);
-  EXPECT(directory_move_status(source, dest), Status::Busy); release(extra);
-  OK(retain(grant.node, extra)); EXPECT(namespace_change_status(grant.node), Status::Busy); release(extra);
+  OK(retain(source.node, extra)); OK(namespace_change_status(source.node));
+  OK(directory_move_status(source, dest)); release(extra);
+  OK(retain(grant.node, extra)); OK(namespace_change_status(grant.node)); release(extra);
   // Simulate the successful backend move. Existing descendant grant stays bound
   // to its own object; the new ancestor does not become accessible through '..'.
   s.inode(a).parent = destination;

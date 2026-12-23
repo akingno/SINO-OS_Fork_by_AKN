@@ -12,6 +12,7 @@
 
 extern "C" {
   task::ScheduleStats task_schedule_stats;
+  u64 task_cycles_per_tick;
   u32 task_sleep_stats[16]; // Eight sites: suspensions, then terminated returns.
   mm::MaintenanceStats memory_maintenance_stats;
 }
@@ -22,13 +23,36 @@ namespace task {
   u32 schedulerContext;
   bool dispatchedUser;
   bool needReschedule;
+  u64 dispatchStarted;
+  u64 cycleClock() {
+    u32 low, high;
+    __asm__ volatile("xorl %%eax,%%eax; cpuid; rdtsc" : "=a"(low), "=d"(high) :: "ebx", "ecx", "memory");
+    return (static_cast<u64>(high) << 32) | low;
+  }
+  void calibrateClock() {
+    u32 before, changed;
+    __asm__ volatile("pushfl; popl %0" : "=r"(before));
+    u32 probe = before ^ (1u << 21);
+    __asm__ volatile("pushl %1; popfl; pushfl; popl %0; pushl %2; popfl" : "=&r"(changed) : "r"(probe), "r"(before) : "memory", "cc");
+    if (!((before ^ changed) & (1u << 21))) { panic("CPU requires CPUID/TSC", 0, 0); }
+    u32 a = 1, b, c, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+    if (!(d & (1u << 4))) { panic("CPU requires TSC", d, 0); }
+    cli(); u32 edge = ticks;
+    do { idle_halt(); cli(); } while (ticks == edge);
+    const u64 start = cycleClock(); edge = ticks;
+    do { idle_halt(); cli(); } while (static_cast<u32>(ticks - edge) < 4);
+    task_cycles_per_tick = (cycleClock() - start) >> 2;
+    if (!task_cycles_per_tick) { panic("Invalid TSC calibration", 0, 0); }
+    sti(); pr_debug("TASK calibrated execution clock ready\n");
+  }
 
   UserFrame* entryFrame(Thread& t) {
     return reinterpret_cast<UserFrame*>(t.kernelStack.top() - sizeof(UserFrame));
   }
 
   [[noreturn]] void kernelEntry() {
-    auto& t = current->thread[currentThread];
+    auto& t = *threads[currentThread];
     t.firstDispatch = false; dispatchedUser = true;
     sti(); t.kernelEntry();
     if (t.heldLocks) { panic("Kernel thread exits holding mutex", t.index, t.heldLocks); }
@@ -54,11 +78,22 @@ namespace task {
 #endif
   }
 
-  u32 userAccessEpoch() { return current && currentThread >= 0 ? current->thread[currentThread].sleepEpoch : 0; }
+  u32 userAccessEpoch() { return current && currentThread >= 0 ? threads[currentThread]->sleepEpoch : 0; }
+
+  int awaitUserAccess() {
+    if (!current || currentThread < 0) { return S_INVALID; }
+    auto& t = *threads[currentThread];
+    while (current->life == ProcessLife::Live && accessClosed(*current)) {
+      if (t.heldLocks) { return S_AGAIN; }
+      parkAccess(t);
+      suspendCurrent();
+    }
+    return current->life == ProcessLife::Live ? S_OK : S_CLOSED;
+  }
 
   SleepResult suspendCurrent(SleepClass kind) {
     const auto flags = sync::saveAndDisable();
-    Thread& t = current->thread[currentThread];
+    Thread& t = *threads[currentThread];
     const u32 site = t.memory.active() ? 5 : accessClosed(*current) ? 6 :
       t.waitOp == WaitReason::PIPE_READ || t.waitOp == WaitReason::PIPE_WRITE ? 1 :
       t.waitOp == WaitReason::COMPLETION ? 2 : t.waitOp == WaitReason::JOIN ? 4 :
@@ -82,9 +117,14 @@ namespace task {
 
   // Called after the interrupt handler has finished, including the PIC EOI.
   extern "C" void task_irq_tail() {
-    Thread& t = current->thread[currentThread];
+    Thread& t = *threads[currentThread];
+    if (current->life == ProcessLife::Live && accessClosed(*current)) {
+      t.inKernel = true;
+      if (awaitUserAccess() == S_AGAIN) { panic("User return holding a lock", t.index, t.heldLocks); }
+      t.inKernel = false;
+    }
     if (current->life != ProcessLife::Live) { t.switchRequested = true; }
-    if (needReschedule) { t.switchRequested = true; }
+    if (needReschedule || kernelReady()) { t.switchRequested = true; }
     if (!t.switchRequested) { return; }
     t.inKernel = false;
     t.firstDispatch = false;
@@ -94,7 +134,7 @@ namespace task {
 
   // First dispatch only. Suspended activations return through task_switch.
   extern "C" UserFrame* task_first_entry() {
-    Thread& t = current->thread[currentThread];
+    Thread& t = *threads[currentThread];
     if (current->life != ProcessLife::Live) {
       t.cancel(); task_switch(&t.context, schedulerContext);
       panic("Terminated first entry resumed", current->pid, t.index);
@@ -114,7 +154,6 @@ namespace task {
   mm::MaintenanceBudget maintenanceBudget;
   bool maintenanceCommitted;
   namespace {
-    u32 quantum_end;
     phys_t kernelDirectory;
     mm::PageWatermark observedWatermark, observedLowWatermark, observedHighWatermark;
     bool reclaimPending;
@@ -326,7 +365,7 @@ namespace task {
   void initScheduler() {
     kernelDirectory = read_cr3();
     Process& p = processes[0];
-    Thread& t = p.thread[0];
+    Thread t{};
     const u32 now = ticks;
     if (hasWork(now)) { panic("Scheduler initial work", 0, 0); }
     p.life = ProcessLife::Live;
@@ -365,10 +404,8 @@ namespace task {
     }
     task_schedule_stats.idleHalts++;
   }
-  /* 【简化实现：抢占边界】仅处理 Ring 3 的切出，用户态到期可被抢占，内核态
-  * 系统调用必须执行完或显式挂起后才调度；长磁盘操作仍会拖延其他进程。
-  * 替换方向：先限制内核长路径并引入可阻塞 I/O；若进一步支持内核抢占，
-  * 必须配套线程内核上下文、临界区和共享状态同步，不能直接放开中断切换。 */
+  // Ring 3 can be preempted; kernel code switches only at explicit waits.
+  // Disk completion and lock handoff resume with the remaining slice.
   int interrupt(Frame* f) {
     if ((f->cs & 3) != 3) {
       return 0;
@@ -377,16 +414,19 @@ namespace task {
       panic("Orphan user frame", f->eip, 0);
     }
     if (f->vector < 32) {
+      const u32 faultAddress = f->vector == 14 ? read_cr2() : 0;
+      // User faults retire a dynamic thread list. Let each cancellation use its
+      // own short IRQ guard; kernel execution is still nonpreemptible.
+      sti();
       if (f->vector == 14 && (f->error & ~3u) == 4u) {
-        u32 address = read_cr2();
-        sti();
+        u32 address = faultAddress;
         const u32 page = page_floor(address);
         const auto status = resolveUserPage(*current, page, (f->error & 2u) != 0, true);
         if (status == UserPageStatus::Ok) {
           return 1;
         }
         logAnonOom(status, address);
-        Thread& thread = current->thread[currentThread];
+        Thread& thread = *threads[currentThread];
         thread.inKernel = true;
         const auto recovered = recoverUserPage(page, (f->error & 2u) != 0, status);
         thread.inKernel = false;
@@ -398,7 +438,7 @@ namespace task {
       return 1;
     }
     if (f->vector == 0x80) {
-      Thread& t = current->thread[currentThread];
+      Thread& t = *threads[currentThread];
       t.inKernel = true;
       t.deferMemory = false;
       sti();
@@ -417,16 +457,14 @@ namespace task {
     return 0;
   }
   void tick(Frame* frame) {
-    if (!current || (i32)(ticks - quantum_end) < 0) { return; }
+    if (!current || cycleClock() - dispatchStarted < threads[currentThread]->sliceRemaining) { return; }
     needReschedule = true;
     if ((frame->cs & 3) == 3) { leave(); }
-  }
-  void reschedulePoint() {
-    if (current && needReschedule) { suspendCurrent(); }
   }
   // FIFO 就绪队列；候选预算取本轮队列快照，重试失败后不会在本轮无限重访。
   StepResult step() {
     requireUnbound(true);
+    if (!task_cycles_per_tick) { calibrateClock(); }
     task_schedule_stats.passes++;
     maintenanceBudget.begin(memory_maintenance_stats);
     maintenanceBudget.turn();
@@ -476,7 +514,7 @@ namespace task {
       attempts++;
       Process* p = t->process;
       if (p->life != ProcessLife::Live && p->life != ProcessLife::Terminating) { panic("Retired process in ready queue", p->pid, 0); }
-      if (p->life == ProcessLife::Live && accessClosed(*p)) { parkAccess(*t); sti(); continue; }
+      if (p->life == ProcessLife::Live && accessClosed(*p) && !t->inKernel) { parkAccess(*t); sti(); continue; }
       current = p;
       currentThread = (int)t->index;
       t->switchRequested = false;
@@ -485,8 +523,12 @@ namespace task {
       if (t->firstDispatch) { prepareContext(*t); }
       dispatchedUser = !t->firstDispatch;
       needReschedule = false;
-      quantum_end = ticks + 2;
+      if (!t->sliceRemaining) { t->sliceRemaining = task_cycles_per_tick * 2; }
+      dispatchStarted = cycleClock();
       task_switch(&schedulerContext, t->context);
+      const u64 used = cycleClock() - dispatchStarted;
+      t->runCycles += used;
+      t->sliceRemaining = used >= t->sliceRemaining ? 0 : t->sliceRemaining - used;
       if (dispatchedUser) {
         if (p != &kernelProcess) { process_switches++; }
         task_schedule_stats.dispatches++;
@@ -498,8 +540,9 @@ namespace task {
       currentThread = -1;
       finishTermination(*p);
       if (p->life == ProcessLife::Live) {
-        if (t->state == ThreadState::EXITED || t->state == ThreadState::UNUSED) { t->kernelStack.release(); }
+        if (t->state == ThreadState::EXITED) { releaseThreadStack(*t); }
         if (t->state == ThreadState::RUNNING) { enqueueReady(*t); }
+        if (t->state == ThreadState::UNUSED) { releaseThread(*t); }
       }
       requireUnbound(false);
       task_schedule_stats.cleanups++;

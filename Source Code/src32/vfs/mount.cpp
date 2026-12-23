@@ -2,10 +2,11 @@
 #include "../mm/kmalloc.h"
 
 namespace vfs {
-namespace detail { Registry registry{}; }
+namespace detail { Registry registry{}; Mutex topology{}; }
 using namespace detail;
 
 Status register_backend(const BackendOps& ops, void* context, bool readonly, MountRef& out) {
+  Lock topology_lock(topology); if (!topology_lock) { return Status::Closed; }
   if (out.valid() || !ops.root || !ops.load || !ops.forget || !ops.stat) { return Status::Invalid; }
   u32 slot = 0;
   while (slot < MountCapacity && registry.slots[slot]) { ++slot; }
@@ -14,6 +15,7 @@ Status register_backend(const BackendOps& ops, void* context, bool readonly, Mou
   if (!mount) { return Status::NoMemory; }
   u64 key = 0;
   Status status = ops.root(context, key);
+  if (status == Status::Ok && cancelled()) status = Status::Closed;
   if (status != Status::Ok || !key) {
     kfree(mount); return status == Status::Ok ? Status::Corrupt : status;
   }
@@ -25,6 +27,8 @@ Status register_backend(const BackendOps& ops, void* context, bool readonly, Mou
   return Status::Ok;
 }
 Status unregister_backend(MountRef& ref) {
+  // No sleep/callback below: maintenance may detach only while topology is idle.
+  if (topology.locked() || registry.walkers || registry.namespace_writers) return Status::Busy;
   Mount* mount = Access::get(ref);
   if (!mount) { return Status::BadHandle; }
   if (mount->attached || mount->refs.value != 2 || mount->nodes) { return Status::Busy; }
@@ -63,6 +67,7 @@ Status inspect_path(const PathRef& path, bool require_attached) {
   Node* node = Access::get(path.node);
   if (!mount || !node) { return Status::BadHandle; }
   if (node->mount != mount) { return Status::Invalid; }
+  if (node->deleted) { return Status::NotFound; }
   if (require_attached && !mount->attached) { return Status::BadHandle; }
   return Status::Ok;
 }
@@ -105,6 +110,8 @@ Status follow_mounts(PathRef& path) {
 }
 }
 Status attach_root(const MountRef& ref) {
+  if (registry.walkers || registry.namespace_writers) { return Status::Busy; }
+  Lock topology_lock(topology); if (!topology_lock) { return Status::Closed; }
   Mount* mount = Access::get(ref);
   if (!mount) { return Status::BadHandle; }
   if (mount->attached || registry.namespace_root) { return Status::Busy; }
@@ -115,6 +122,8 @@ Status attach_root(const MountRef& ref) {
   return Status::Ok;
 }
 Status attach_mount(const MountRef& ref, const PathRef& covered) {
+  if (registry.walkers || registry.namespace_writers) { return Status::Busy; }
+  Lock topology_lock(topology); if (!topology_lock) { return Status::Closed; }
   Mount* mount = Access::get(ref);
   if (!mount) { return Status::BadHandle; }
   if (mount->attached) { return Status::Busy; }
@@ -135,6 +144,8 @@ Status attach_mount(const MountRef& ref, const PathRef& covered) {
   mount->attached = true; return Status::Ok;
 }
 Status detach_mount(const MountRef& ref) {
+  // No sleep/callback below: maintenance may detach only while topology is idle.
+  if (topology.locked() || registry.walkers || registry.namespace_writers) return Status::Busy;
   Mount* mount = Access::get(ref);
   if (!mount) { return Status::BadHandle; }
   if (!mount->attached) { return Status::Invalid; }
@@ -142,7 +153,7 @@ Status detach_mount(const MountRef& ref) {
   if (registry.namespace_root == mount) { registry.namespace_root = nullptr; }
   mount->attached = false; release(mount->covered); return Status::Ok;
 }
-Status namespace_root(PathRef& out) {
+Status detail::namespace_root_locked(PathRef& out) {
   if (out.mount.valid() || out.node.valid()) { return Status::Invalid; }
   Mount* mount = registry.namespace_root;
   if (!mount) { return Status::NotFound; }
@@ -151,5 +162,16 @@ Status namespace_root(PathRef& out) {
     release(out); return Status::Corrupt;
   }
   return status;
+}
+}
+
+namespace vfs {
+Status namespace_root(PathRef& out) {
+  if (out.mount.valid() || out.node.valid()) return Status::Invalid;
+  // Maintenance can inspect an empty namespace without entering a sleepable
+  // path. There is no scheduling point between this check and the return.
+  if (!detail::registry.namespace_root) return Status::NotFound;
+  detail::Lock lock(detail::topology); if (!lock) { return Status::Closed; }
+  return detail::namespace_root_locked(out);
 }
 }

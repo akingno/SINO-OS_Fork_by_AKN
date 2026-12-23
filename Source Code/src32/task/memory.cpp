@@ -29,11 +29,12 @@ void releaseReservation(MemoryRequest& request) {
 }
 
 bool park() {
-  Thread& thread = current->thread[currentThread];
+  Thread& thread = *threads[currentThread];
   auto& request = thread.memory;
   const auto status = request.failure;
   if (status != UserPageStatus::DataNoMemory && status != UserPageStatus::TableNoMemory) { return false; }
   if (!request.active()) {
+    ++thread.process->memoryWaiters;
     request.kind = MemoryKind::Page;
     request.pid = current->pid;
     request.space = &current->space;
@@ -91,8 +92,9 @@ bool validPage(const Thread& thread, u32* visits = nullptr, mm::PageResolution* 
   if (p.pid != r.pid || &p.space != r.space || p.space.identity != r.lifetime || p.life != ProcessLife::Live) { return false; }
   const auto resolution = p.space.inspect(r.page, r.write, visits);
   if (result) { *result = resolution; }
-  return resolution.region && resolution.region->type == mm::VmaType::Anonymous &&
-    (resolution.action == mm::PageAction::Ready || resolution.action == mm::PageAction::ZeroAnonymous);
+  return resolution.region && (resolution.region->type == mm::VmaType::Anonymous ||
+      (resolution.region->type == mm::VmaType::Stack && resolution.region->hasFlag(mm::VmaNode::Flag::LazyStack))) &&
+    (resolution.action == mm::PageAction::Ready || resolution.action == mm::PageAction::ZeroAnonymous || resolution.action == mm::PageAction::ZeroStack);
 }
 
 bool reserve(MemoryRequest& r) {
@@ -119,12 +121,13 @@ void cancelMemory(Thread& thread) {
     thread.schedLink.owner->erase(thread);
   }
   releaseReservation(r);
+  if (r.active()) { --thread.process->memoryWaiters; }
   r = {};
 }
 
 void noteMemoryFailure(u32 page, bool write, UserPageStatus status) {
   if (!current || currentThread < 0 || status == UserPageStatus::Ok) { return; }
-  auto& request = current->thread[currentThread].memory;
+  auto& request = threads[currentThread]->memory;
   request.page = page;
   request.write = write;
   request.failure = status;
@@ -139,7 +142,7 @@ void noteMemoryFailure(u32 page, bool write, UserPageStatus status) {
 }
 
 UserPageStatus recoverUserPage(u32 page, bool write, UserPageStatus status) {
-  Thread& thread = current->thread[currentThread];
+  Thread& thread = *threads[currentThread];
   cancelMemory(thread);
   while (status == UserPageStatus::DataNoMemory || status == UserPageStatus::TableNoMemory) {
     if (current->life != ProcessLife::Live) { return UserPageStatus::Invalid; }
@@ -150,6 +153,7 @@ UserPageStatus recoverUserPage(u32 page, bool write, UserPageStatus status) {
     if (wake == SleepResult::Terminated || (observed && thread.waitOp == WaitReason::NONE)) {
       cancelMemory(thread); return UserPageStatus::Invalid;
     }
+    if (awaitUserAccess() != S_OK) { cancelMemory(thread); return UserPageStatus::Invalid; }
     auto& r = thread.memory;
     if (r.recheck) { forgetMemoryWait(thread); return UserPageStatus::Ok; }
     if (r.failed) { status = r.failure; break; }

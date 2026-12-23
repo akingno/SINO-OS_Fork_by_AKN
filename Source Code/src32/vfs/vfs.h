@@ -1,6 +1,7 @@
 #ifndef SINO_VFS_VFS_H
 #define SINO_VFS_VFS_H
 #include "../types.h"
+#include "synchronization.h"
 
 namespace vfs {
 enum class Status : i32 {
@@ -36,6 +37,8 @@ namespace detail { struct Mount; struct Node; struct Access; }
 
 // Explicit ownership: never copy a reference. retain(src, empty_dst) can fail;
 // release clears it. No destructor performs hidden cleanup or device access.
+// Each in-flight caller must own/pin its references and Stage until it returns;
+// release must not race an operation using the same storage.
 template<typename T> class Reference {
   T* pointer_ = nullptr;
   friend struct detail::Access;
@@ -82,10 +85,9 @@ Status resolve(ResolveMode, const PathRef* anchor, PathView, PathRef&);
 // be absent; the mutation dispatcher enforces require_directory on that target.
 Status resolve_parent(ResolveMode, const PathRef* anchor, PathView, ParentPath&);
 void release(ParentPath&);
-// The target has exactly one transient operation reference. Any additional
-// direct directory reference protects that directory, not all its ancestors.
+// Roots and covered mountpoints cannot be removed or moved. Ordinary open
+// and transient references preserve lifetime but do not block directory changes.
 Status namespace_change_status(const NodeRef& target);
-Status directory_move_status(const PathRef& source, const PathRef& target_parent);
 
 enum class Operation : u32 {
   Root, Lookup, Stat, Iterate, ReadAt, Create, Remove, Rename,
@@ -98,13 +100,15 @@ enum class ChangeKind : u32 { Content, DirectoryEntries };
 class ChangeTicket {
   NodeRef node_;
   u64 change_ = 0, directory_ = 0;
+  bool owns_lock_ = false;
   friend struct detail::Access;
 };
+// Public prepare_change holds the node mutex until finish_change on the same
+// thread; do not call other locking VFS operations while holding that ticket.
 // Reserve nonwrapping tokens BEFORE a backend mutation. Failures without effects
 // keep the visible tokens; finish is allocation-free and cannot fail afterwards.
 // changed describes actual visible effects: a partial write followed by I/O
 // failure still changes the token, while a failure before any effect does not.
-Status prepare_change(const NodeRef&, ChangeKind, ChangeTicket&);
 void finish_change(ChangeTicket&, bool changed);
 
 enum class Expectation : u32 { Present, Absent };
@@ -121,7 +125,6 @@ class Observation {
 // These helpers own only the stage's observation, not its data/publication.
 Status observe(const NodeRef& parent, Name, Expectation, const NodeRef* file,
                u64 expected_change, Observation&);
-Status check_observation(const Observation&);
 void release(Observation&);
 
 constexpr u32 IoMax = 65536;
@@ -142,12 +145,13 @@ IoResult write_at(const NodeRef&, u64 offset, const void*, u32 bytes);
 IoResult append(const NodeRef&, const void*, u32 bytes);
 // The object/handle layer must reserve its open result before create/truncate.
 // create also requires a same-mount NodeReservation and an empty NodeRef.
-Status create(const ParentPath&, NodeKind, NodeReservation&, NodeRef&);
+Status create(const ParentPath&, NodeKind, NodeReservation&, NodeRef&, bool exclusive = true, bool* created = nullptr);
 Status truncate(const NodeRef& opened_file, u64 length);
 Status remove(const ParentPath&, NodeKind expected_kind);
 Status rename(const ParentPath& source, const ParentPath& destination);
 
 class Stage {
+  mutable detail::Mutex mutex_{};
   Observation observation_;
   NodeRef data_;
   u64 published_change_ = 0;

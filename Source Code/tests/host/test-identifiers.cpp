@@ -4,7 +4,7 @@
 static void check(bool ok) { if (!ok) { std::abort(); } }
 int main() {
   {
-    ids::ProcessPool<8, 4, 3> pool{};
+    ids::IdentityPool<8, 4, 3> pool{};
     for (u32 round = 1; round <= 3; round++) {
       u32 tokens[8]{};
       for (u32 i = 0; i < 8; i++) {
@@ -19,7 +19,7 @@ int main() {
     std::puts("PASS identifiers.pid.capacity-reuse-and-retirement");
   }
   {
-    ids::ProcessPool<8, 4, 1> pool{};
+    ids::IdentityPool<8, 4, 1> pool{};
     for (u32 i = 0; i < 100; i++) {
       check(pool.reserve() == 0 && pool.lookup(17) == -1 && pool.abort(0) && !pool.abort(0));
     }
@@ -28,7 +28,7 @@ int main() {
     std::puts("PASS identifiers.pid.reservation-rollback-without-consumption");
   }
   {
-    ids::ProcessPool<8, 4, 0x07ffffffu> pool{};
+    ids::IdentityPool<8, 4, 0x07ffffffu> pool{};
     check(pool.reserve() == 0);
     const u32 old = pool.commit(0);
     check(pool.release(old) && pool.reserve() == 0);
@@ -66,10 +66,21 @@ int main() {
   }
   {
     ids::Counter<0xffffffffu> object{0xfffffffeu};
-    ids::Counter<0x0fffffffu> thread{0x0ffffffeu};
+    ids::IdentityPool<1024, 11, 0xfffffu> thread{};
+    thread.slots[0].generation.value = 0xffffeu;
+    int slot = thread.reserve(); check(slot == 0);
+    check(thread.abort(slot) && thread.slots[0].generation.value == 0xffffeu);
+    slot = thread.reserve(); const u32 tid = thread.commit(slot);
+    check(tid == 0x7ffff801u && thread.lookup(tid) == 0);
+    check(thread.release(tid) && thread.lookup(tid) == -1 && thread.reserve() == 1);
+    for (auto& record : thread.slots) { record.state = ids::State::Retired; }
+    thread.slots[1023].state = ids::State::Free;
+    thread.slots[1023].generation.value = 0xffffeu;
+    check(thread.reserve() == 1023);
+    const u32 last = thread.commit(1023);
+    check(last == 0x7ffffc00u && thread.lookup(last) == 1023);
+    check(thread.release(last) && thread.reserve() == -1 && thread.lookup(last) == -1);
     check(object.issue() == 0xffffffffu && !object.available() && !object.issue());
-    check(thread.issue() == 0x0fffffffu && !thread.available() && !thread.issue());
-    check((thread.value << 3 | 4) == 0x7ffffffcu);
     std::puts("PASS identifiers.object-tid.full-width-nonwrapping-counters");
   }
 }

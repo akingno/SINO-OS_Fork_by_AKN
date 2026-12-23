@@ -17,10 +17,10 @@ struct Config {
   bool self;
   volatile u32 entered;
 };
-Config configs[3];
+Config configs[63];
 int worker(void* raw) {
   Config* c = (Config*)raw;
-  require(c >= configs && c < configs + 3, "argument pointer");
+  require(c >= configs && c < configs + 63, "argument pointer");
   c->entered = 1;
   if (c->gate > 0) { require(event::wait(c->gate) == S_OK, "worker gate"); }
   if (c->self) {
@@ -76,7 +76,7 @@ void exitedRecord() {
           thread::query(tid, (ThreadResult*)0xfffffff8u) == S_INVALID,
           "invalid result does not consume record");
   const int other = createCaptured(worker, configs[1].stack);
-  require(other > 0 && ((u32)other & 7u) != ((u32)tid & 7u), "unclaimed record holds its TID slot");
+  require(other > 0 && ((u32)other & 2047u) != ((u32)tid & 2047u), "unclaimed record holds its TID slot");
   joined(other, 0);
   require(configs[1].stack.top() == top, "unclaimed record does not hold the stack address");
   ThreadResult out;
@@ -85,7 +85,7 @@ void exitedRecord() {
   require(thread::query(tid, &out) == S_BADHANDLE && thread::detach(tid) == S_BADHANDLE,
           "result consumed once");
   int next = createCaptured(worker, sample);
-  require(next > 0 && next != tid && (((u32)next & 7) == ((u32)tid & 7)) &&
+  require(next > 0 && next != tid && (((u32)next & 2047) == ((u32)tid & 2047)) &&
           thread::join(tid, &out, 1) == S_BADHANDLE, "stale TID after reuse");
   joined(next, -91);
   require(sample.top() == top, "released stack address reused");
@@ -155,22 +155,23 @@ bool prefix(const char* value, const char* text) {
   return true;
 }
 int eventMatchingFirstWorkerSlot() {
-  int held[24];
-  u32 count = 0;
-  int matching = S_LIMIT;
-  // The first worker uses slot 1, so its TID ends in slot + 1 in the low three bits.
-  while (count < sizeof(held) / sizeof(held[0])) {
-    const int handle = event::create();
-    require(handle > 0, "allocate independent event for handle/TID collision");
-    if ((handle & 7) == 2) {
-      matching = handle;
-      break;
+  const int sample = thread::create(worker, &configs[0]);
+  require(sample > 0, "sample global worker slot");
+  joined(sample, 0);
+  const u32 slot = (u32)sample & 2047u;
+  require(slot <= 24, "collision slot fits a handle slot");
+  int held[24]; u32 count = 0;
+  for (u32 attempt = 0; attempt < 65536; ++attempt) {
+    const int h = event::create();
+    require(h > 0, "allocate collision event");
+    if (((u32)h & 255u) != slot) { held[count++] = h; continue; }
+    if (((u32)h & 2047u) == slot && h > sample) {
+      while (count) { require(Close(held[--count]) == S_OK, "close collision helper"); }
+      return h;
     }
-    held[count++] = handle;
+    require(Close(h) == S_OK, "advance collision cookie");
   }
-  while (count) { require(Close(held[--count]) == S_OK, "close temporary event"); }
-  require(matching > 0, "event handle matches the first worker slot bits");
-  return matching;
+  require(false, "construct exact handle/TID collision"); return S_LIMIT;
 }
 void competition() {
   const int collision = eventMatchingFirstWorkerSlot();
@@ -216,28 +217,91 @@ void competition() {
   require(thread::query(target, &out) == S_BADHANDLE && Close(config.gate) == S_OK,
           "consumer wins exactly once");
 }
+ProcessInfo processSnapshot[64];
+int snapshot() {
+  const int n = api(SYS_PROCESSES, 0, (u32)processSnapshot, 64);
+  require(n > 0, "global quota process snapshot"); return n;
+}
+void globalQuota() {
+  int handles[17]{}; u32 children[17]{}; u32 count = 0;
+  for (; count < 17; ++count) {
+    u32 before[64]; const int oldCount = snapshot();
+    for (int i = 0; i < oldCount; ++i) { before[i] = processSnapshot[i].pid; }
+    const int handle = SpawnTracked("/boot/probe.snx", "/thread-global-child");
+    if (handle == S_LIMIT) { break; }
+    require(handle > 0, "global quota child admission"); handles[count] = handle;
+    int n = snapshot();
+    for (int i = 0; i < n; ++i) {
+      bool old = false;
+      for (int j = 0; j < oldCount; ++j) { old |= before[j] == processSnapshot[i].pid; }
+      if (!old) { children[count] = processSnapshot[i].pid; }
+    }
+    require(children[count] != 0, "global quota child identity");
+    const u32 begin = (u32)api(SYS_TICKS, 0, 0, 0);
+    for (;;) {
+      n = snapshot(); u32 total = 0, childThreads = 0;
+      for (int i = 0; i < n; ++i) {
+        total += processSnapshot[i].threads;
+        if (processSnapshot[i].pid == children[count]) { childThreads = processSnapshot[i].threads; }
+      }
+      if (childThreads == 64 || total >= 1023) { break; }
+      require((u32)api(SYS_TICKS, 0, 0, 0) - begin < 500, "global quota child fills slots");
+      Yield(1);
+    }
+  }
+  require(count >= 15 && count < 17, "global capacity reached across processes");
+  // The parent has no workers: failure cannot be its per-process quota.
+  const int spare = thread::create(worker, &configs[0]);
+  if (spare > 0) { require(thread::create(worker, &configs[0]) == S_LIMIT, "last global slot exhausted"); }
+  else { require(spare == S_LIMIT, "global thread admission refused"); }
+  for (u32 i = 0; i < count; ++i) { require(CancelProcess(handles[i]) == S_OK, "cancel full thread process"); }
+  for (u32 i = 0; i < count; ++i) {
+    ProcessCompletion result;
+    require(WaitProcess(handles[i], &result, 2000) == S_OK && result.reason == PROCESS_CANCELED && Close(handles[i]) == S_OK,
+            "global quota cleanup publishes completion");
+  }
+  if (spare > 0) { joined(spare, 0); }
+  const int next = thread::create(worker, &configs[0]);
+  require(next > 0, "global quota capacity restored"); joined(next, 0);
+}
+void globalChild() {
+  configs[0].gate = event::create(); require(configs[0].gate > 0, "global child gate");
+  for (u32 i = 0; i < 63; ++i) {
+    const int tid = thread::create(worker, &configs[0]);
+    if (tid == S_LIMIT) { break; }
+    require(tid > 0, "global child worker");
+  }
+  event::wait(configs[0].gate);
+  require(false, "global child must be canceled");
+}
 void wireAndQuota() {
   require(api(SYS_THREAD_EXIT_CODE, 99, 1, 0) == S_INVALID, "exit reserved argument");
-  ThreadCreateSpec spec{sizeof(spec), 1, (u32)worker, (u32)&configs[0], (u32)sino_thread_start, 0};
+  ThreadCreateSpec spec{sizeof(spec), 2, (u32)worker, (u32)&configs[0], (u32)sino_thread_start, 0, StackBytes};
   require(api(SYS_THREAD_CREATE, 0xfffffff8u, sizeof(spec), 0) == S_INVALID &&
           api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec) - 1, 0) == S_INVALID &&
           api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 1) == S_INVALID, "create wire bounds");
-  spec.version = 2;
+  spec.version = 1;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "create version");
-  spec.version = 1; spec.flags = 2;
+  spec.version = 2; spec.flags = 2;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "create flags");
   spec.flags = 0; spec.entry = (u32)&configs[0];
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "writable worker rejected");
   spec.entry = (u32)worker; spec.trampoline = 0x100000;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "kernel trampoline rejected");
-  spec.trampoline = (u32)sino_thread_start; spec.entry = USER_BASE;
+  spec.trampoline = (u32)sino_thread_start;
+  const u32 invalidSizes[] = {1u, 4095u, 4097u, 1024u * 1024 + 4096u};
+  for (u32 bytes : invalidSizes) {
+    spec.stackBytes = bytes;
+    require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "stack size rejected");
+  }
+  spec.stackBytes = StackBytes; spec.entry = USER_BASE;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "SNX header is not an entry point");
   spec.entry = (u32)worker; spec.trampoline = USER_ARGUMENTS;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "read-only parameters are not code");
-  int ids[3];
+  int ids[63];
   const int gate = event::create();
   require(gate > 0, "stack inspection gate");
-  for (u32 i = 0; i < 3; i++) {
+  for (u32 i = 0; i < 63; i++) {
     configs[i].code = (int)i;
     configs[i].gate = gate;
     ids[i] = createCaptured(worker, configs[i].stack);
@@ -260,13 +324,15 @@ void wireAndQuota() {
           thread::join(ids[0], &out, STREAM_WAIT_MAX + 1) == S_INVALID &&
           api(SYS_THREAD_DETACH, (u32)ids[0], 1, 0) == S_INVALID &&
           thread::query(1, &out) == S_BADHANDLE, "join/detach wire and legacy slot rejection");
-  for (u32 i = 0; i < 3; i++) { joined(ids[i], (int)i); }
+  for (u32 i = 0; i < 63; i++) { joined(ids[i], (int)i); }
   require(Close(gate) == S_OK, "close stack inspection gate");
   configs[0].gate = 0;
   int next = thread::create(worker, &configs[0]);
-  require(next > 0 && ((u32)next >> 3) == ((u32)ids[2] >> 3) + 1,
+  require(next > 0 && ((u32)next >> 11) == ((u32)ids[0] >> 11) + 1,
           "failed creates did not publish or consume TID");
   joined(next, 0);
+  next = thread::create(worker, &configs[0], ThreadCreateFlags::Joinable, 65536);
+  require(next > 0, "custom dynamic stack"); joined(next, 0);
 }
 void parked(bool fault) {
   int old = thread::create(worker, &configs[0]);
@@ -302,7 +368,8 @@ int run(const char* mode) {
   else if (streq(mode, "/thread-timeout")) { timeoutAndUnmap(); }
   else if (streq(mode, "/thread-detach")) { detached(); }
   else if (streq(mode, "/thread-compete")) { competition(); }
-  else if (streq(mode, "/thread-wire")) { wireAndQuota(); }
+  else if (streq(mode, "/thread-wire")) { wireAndQuota(); globalQuota(); }
+  else if (streq(mode, "/thread-global-child")) { globalChild(); }
   else if (streq(mode, "/thread-cancel")) { parked(false); }
   else if (streq(mode, "/thread-fault")) { parked(true); }
   else if (streq(mode, "/thread-last")) { lastThread(); }

@@ -16,11 +16,10 @@ namespace mm { struct VmaNode; }
 
 // 仅 task 实现使用；其他子系统通过 task.h 的窄接口访问。
 namespace task {
-static_assert(MaxThreads < 8, "TID ABI reserves three low bits for slot + 1");
+static_assert(GlobalThreads < (1u << ThreadSlotBits), "TID reserves slot zero");
 inline constexpr u32 UserStackBytes = 16384u;
 inline constexpr u32 UserStackGuardBytes = 16384u;
-static_assert((MaxThreads - 1) * (UserStackBytes + UserStackGuardBytes) <=
-              USER_STACK_END - USER_MAIN_STACK_TOP, "worker stacks must fit their window");
+
 
 struct UserFrame {
   Frame frame;
@@ -70,6 +69,7 @@ struct Thread {
   Thread* waitPrevious;
   Thread* waitNext;
   u32 heldLocks;
+  u64 sliceRemaining, runCycles;
   ThreadState state;
   u32 waitObject;
   u32 waitGeneration;
@@ -98,7 +98,9 @@ struct Thread {
   Process* process;
   u32 index;
   u32 stackTop;
-  u32 tid, joinObject;
+  u32 tid, stackBytes;
+  bool joinable, deviceWaiting;
+  Thread *processPrevious, *processNext;
   int exitCode;
   Thread* joiner;
   Thread* joinTarget;
@@ -106,7 +108,7 @@ struct Thread {
   QueueLink<Thread>& queueLink() { return schedLink; }
   WaitKey waitKey() const { return {waitObject, waitGeneration, waitOp}; }
   int prepare();
-  void initialize(Process* owner, u32 slot, u32 entry, u32 top, u32 initialBytes = 0, u32 token = 0, u32 record = 0);
+  void initialize(u32 entry, u32 top, u32 initialBytes = 0, bool canJoin = false);
   void releaseJoinClaim();
   void dropJoinRecord();
   void block(u32 object, WaitReason op, u32 timeout, u32 handle = 0);
@@ -142,9 +144,22 @@ struct Process {
   CleanupCursor cleanup;
   mm::AddressSpace space;
   IntrusiveQueue<Thread> gated;
+  bool rangeAdmissionYield;
   u32 group_id;
   int code;
-  Thread thread[MaxThreads];
+  struct ThreadList {
+    Thread* first;
+    struct Iterator {
+      Thread* value;
+      Thread& operator*() const { return *value; }
+      Iterator& operator++() { value = value->processNext; return *this; }
+      bool operator!=(Iterator other) const { return value != other.value; }
+    };
+    Iterator begin() const { return {first}; }
+    Iterator end() const { return {nullptr}; }
+  } thread;
+  Thread* mainThread;
+  u32 threadCount, memoryWaiters, lowStackPages, kernelStackPages, deviceWaiters, retiredAt;
   Handle handles[HANDLES];
   char name[32];
   u32 policy;
@@ -158,7 +173,7 @@ struct Process {
   i16 reclaim_priority;
   bool reclaimPeer;
 #ifdef SINO_SHELL_BRIDGE
-  bool poolProbeProtected;
+  bool poolProbeProtected, stackProbe;
 #endif
   QueueLink<Process> reapLink;
   TimerNode timer;
@@ -171,6 +186,14 @@ extern Process processes[MaxProcesses];
 extern Process kernelProcess;
 extern Process* current;
 extern int currentThread;
+extern Thread* threads[GlobalThreads];
+extern u32 terminatingDeviceWaits;
+int reserveThread(Process& owner, Thread*& result);
+void publishThread(Thread& thread);
+void releaseThreadStack(Thread& thread);
+void releaseThread(Thread& thread);
+Thread* lookupThread(u32 tid);
+void threadPublished(Thread& thread);
 void reapAndExpireRuns();
 void serviceCleanup();
 void serviceTransactions();
@@ -203,6 +226,8 @@ extern u32 terminatingProcesses;
 void initScheduler();
 void waitSelfTest();
 void enqueueReady(Thread& thread);
+void enqueueKernelReady(Thread& thread);
+bool kernelReady();
 Thread* takeReady();
 u32 readyCount();
 void armTimer(TimerNode& timer, u32 deadline, TimerKind kind, void* target);
@@ -216,7 +241,6 @@ void setEntryStack(u32 top);
 void leave();
 SleepResult suspendCurrent(SleepClass kind = SleepClass::Interruptible);
 bool consumeWake(Thread& thread);
-void reschedulePoint();
 void finishTermination(Process& process);
 int waitCondition(Thread* thread, Frame* frame);
 void cancelMemory(Thread& thread);

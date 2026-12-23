@@ -4,6 +4,7 @@ namespace vfs {
 using namespace detail;
 Status observe(const NodeRef& parent, Name name, Expectation expectation,
                const NodeRef* file, u64 expected_change, Observation& out) {
+  NodeLocks locks(Access::get(parent), file ? Access::get(*file) : nullptr); if (!locks) { return Status::Closed; }
   if (Access::parent(out).valid() || Access::target(out).valid()) { return Status::Invalid; }
   if (expectation != Expectation::Present && expectation != Expectation::Absent) { return Status::Invalid; }
   Node* observed = nullptr;
@@ -21,7 +22,7 @@ Status observe(const NodeRef& parent, Name name, Expectation expectation,
   Status status = valid_name(name);
   if (status != Status::Ok) { return status; }
   NodeRef current;
-  status = lookup(parent, name, current);
+  status = lookup_locked(parent, name, current);
   if (expectation == Expectation::Absent) {
     if (status == Status::Ok) { release(current); return Status::Changed; }
     if (status != Status::NotFound) { return status; }
@@ -43,11 +44,11 @@ Status observe(const NodeRef& parent, Name name, Expectation expectation,
   Access::expectation(out) = expectation;
   return Status::Ok;
 }
-Status check_observation(const Observation& observation) {
+Status detail::check_observation_locked(const Observation& observation) {
   const NodeRef& parent = Access::parent(observation);
   if (!parent.valid()) { return Status::BadHandle; }
   NodeRef current;
-  Status status = lookup(parent, Access::name(observation), current);
+  Status status = lookup_locked(parent, Access::name(observation), current);
   if (Access::expectation(observation) == Expectation::Absent) {
     if (status == Status::NotFound) { return Status::Ok; }
     if (status == Status::Ok) { release(current); return Status::Changed; }
@@ -63,5 +64,13 @@ Status check_observation(const Observation& observation) {
 void release(Observation& observation) {
   release(Access::target(observation)); release(Access::parent(observation));
   Access::change(observation) = 0;
+}
+}
+
+namespace vfs {
+Status check_observation(const Observation& observation) {
+  detail::NodeLocks locks(detail::Access::get(detail::Access::parent(observation)), detail::Access::get(detail::Access::target(observation)));
+  if (!locks) { return Status::Closed; }
+  return detail::check_observation_locked(observation);
 }
 }

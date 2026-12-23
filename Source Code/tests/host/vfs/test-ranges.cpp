@@ -123,7 +123,7 @@ static void mutations() {
     target("/dest/moved", from); target("/dest/moved/kid/new", to);
     EXPECT(rename(from, to), Status::Invalid); release(to);
     EXPECT(remove(from, NodeKind::Directory), Status::NotEmpty);
-    NodeRef direct; open("/dest/moved", direct); EXPECT(remove(from, NodeKind::Directory), Status::Busy);
+    NodeRef direct; open("/dest/moved", direct); EXPECT(remove(from, NodeKind::Directory), Status::NotEmpty);
     release(direct); release(from); release(grant);
     const u64 covered = s.add(1, "vol", NodeKind::Directory); (void)covered;
     OK(resolve(ResolveMode::KernelAbsolute, nullptr, {"/vol", 4}, result)); Backend child;

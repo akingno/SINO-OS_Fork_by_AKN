@@ -375,9 +375,9 @@ inline bool available() {
   return QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_THREAD_JOIN) != 0;
 }
 inline int create(Entry entry, void* argument = nullptr,
-                  ThreadCreateFlags flags = ThreadCreateFlags::Joinable) {
-  ThreadCreateSpec spec{sizeof(spec), 1, (u32)entry, (u32)argument,
-                        (u32)sino_thread_start, (u32)flags};
+                  ThreadCreateFlags flags = ThreadCreateFlags::Joinable, u32 stackBytes = 16384) {
+  ThreadCreateSpec spec{sizeof(spec), 2, (u32)entry, (u32)argument,
+                        (u32)sino_thread_start, (u32)flags, stackBytes};
   return api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0);
 }
 inline int query(int tid, ThreadResult* out) {

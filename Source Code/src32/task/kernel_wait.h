@@ -11,6 +11,7 @@ public:
   u32 epoch() const { return epoch_; }
   bool wait(u32 observed, u32 deadline = 0, bool device = false);
   void notifyAll();
+  void* notifyOne();
   void remove(Thread& thread);
 };
 bool inThread();
@@ -19,5 +20,6 @@ void* threadIdentity();
 void heldLock(int delta);
 int startKernel(void (*entry)());
 bool deviceExitPending();
+void noteDeviceRetirement();
 }
 #endif

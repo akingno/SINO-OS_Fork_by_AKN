@@ -31,7 +31,7 @@ static void versions() {
   FileStatV2 output{}; STATUS(h.client.stat(file, &output), S_OK); assert(output.length == 5 && output.allocated_bytes == 4096);
   auto before = output; STATUS(h.client.stat(99999, &output), S_BADHANDLE); assert(std::memcmp(&before, &output, sizeof(output)) == 0);
   h.fail_prepare = 1; u32 calls = h.calls(); STATUS(h.client.stat(file, &output), S_NOMEM);
-  assert(h.calls() == calls && h.last.retry == RetryPoint::UserPreparation && std::memcmp(&before, &output, sizeof(output)) == 0); h.fail_prepare = 0;
+  assert(h.calls() == calls && std::memcmp(&before, &output, sizeof(output)) == 0); h.fail_prepare = 0;
   // Metadata codecs preserve the shared directory wire format and old requests
   // are selected before preparation; no fake v1 support in the new core.
   STATUS(h.call(SYS_DIR_READ, 1, 1, sizeof(DirPage)), S_NOTSUPPORTED); assert(!h.prepares);
@@ -107,7 +107,7 @@ static void ranges() {
   std::memset(buffer, '#', sizeof(buffer)); h.script().read_error = Status::Io;
   u32 reads = h.script().reads;
   int received = h.client.read(file, offset, buffer, 5); assert(received == 2);
-  assert(h.last.status == Status::Io && h.last.retry == RetryPoint::None && h.script().reads == reads + 1);
+  assert(h.last.status == Status::Io && h.script().reads == reads + 1);
   assert(std::memcmp(buffer, "CR#", 3) == 0);
   h.script().short_read = 0;
   STATUS(h.client.read(file, offset + received, buffer + received, 5 - received), S_IO);
@@ -116,6 +116,13 @@ static void ranges() {
   h.script().short_read = ~0u; h.script().overread = false; h.script().read_error = Status::Ok;
   assert(h.client.read(file, offset + received, buffer + received, 5 - received) == 3);
   assert(std::memcmp(buffer, text, 5) == 0);
+  // The backend completed a read, but its output mapping disappeared at copyout.
+  // Do not turn the undelivered prefix into a positive v2 byte count or retry.
+  std::memset(buffer, '#', sizeof(buffer)); h.fail_prepare = 3;
+  reads = h.script().reads;
+  STATUS(h.client.read(file, offset, buffer, 5), S_NOMEM);
+  assert(!h.last.bytes && h.script().reads == reads + 1);
+  assert(std::memcmp(buffer, "#####", 5) == 0); h.fail_prepare = 0;
 }
 static void partial_append() {
   Harness h; h.script().add(1, "log", NodeKind::Regular, "before:");
@@ -124,7 +131,7 @@ static void partial_append() {
   h.script().short_write = 3; h.script().write_error = Status::NoSpace;
   u32 writes = h.script().writes;
   int written = h.client.append(file, text, sizeof(text) - 1); assert(written == 3);
-  assert(h.last.status == Status::NoSpace && h.last.retry == RetryPoint::None && h.script().writes == writes + 1);
+  assert(h.last.status == Status::NoSpace && h.script().writes == writes + 1);
   auto partial = h.metadata(file); assert(partial.length == before.length + 3 && partial.change > before.change);
 
   const u32 remaining = sizeof(text) - 1 - written;
@@ -180,7 +187,7 @@ static void stage_token() {
   STATUS(h.client.stage(1, "file", current, old.change), S_CHANGED);
   int absent = h.client.stage(1, "created", 0, 0, FILE_STAGE_EXPECT_ABSENT); assert(absent > 0);
   h.fail_prepare = 1; published = h.script().publications; STATUS(h.client.publish(absent, &info), S_NOMEM);
-  assert(h.script().publications == published && h.last.retry == RetryPoint::UserPreparation && std::memcmp(&before, &info, sizeof(info)) == 0); h.fail_prepare = 0;
+  assert(h.script().publications == published && std::memcmp(&before, &info, sizeof(info)) == 0); h.fail_prepare = 0;
   STATUS(h.client.publish(absent, &info), S_OK); STATUS(h.client.commit(absent, &info), S_OK);
 }
 static void directory_commit() {
@@ -215,7 +222,7 @@ static void directory_commit() {
   assert(!h.prepares && h.calls() == calls);
   h.fail_prepare = 1;
   STATUS(h.client.commit_directory(directory, &info), S_NOMEM);
-  assert(h.last.retry == RetryPoint::UserPreparation && !h.last.execution_started && h.calls() == calls);
+  assert(!h.last.execution_started && h.calls() == calls);
   assert(std::memcmp(&saved, &info, sizeof(info)) == 0); h.fail_prepare = 0;
 
   int stage = h.client.stage(1, "draft", 0, 0, FILE_STAGE_EXPECT_ABSENT); assert(stage > 0);
@@ -237,7 +244,7 @@ static void directory_commit() {
     STATUS(h.client.commit_directory(handle, &info), status);
     assert(info.published && !info.durable && !info.commit_sequence && info.status == status);
     assert(info.mount_id == stat.mount_id && info.object_key == stat.object_key && info.change == stat.change);
-    assert(h.last.retry == RetryPoint::None);
+
   };
   failure(readonly, S_READONLY); assert(!h.extra->script.commits);
   h.base.backend.ops.commit = nullptr;

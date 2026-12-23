@@ -363,6 +363,7 @@ void kernel_tests(void) {
   mmtest::page_allocator_test();
   mm::slab_selftest();
   mmtest::kmalloc_selftest();
+  task::threadStorageSelfTest();
   mmtest::vma_selftest();
   mm::address_space_selftest();
   mm::range_selftest();
@@ -381,8 +382,24 @@ void kernel_tests(void) {
 #endif
   paging_protect_selftest();
 }
+static sync::Mutex handoffTest{};
+static u32 handoffOrder;
+static void mutex_waiter() {
+  sync::Lock lock(handoffTest);
+  if (!lock) { panic("Mutex waiter cancelled", 0, 0); }
+  ++handoffOrder;
+}
 static void init_thread() {
   legacy::threaded = true;
+  handoffTest.lock();
+  if (task::startKernel(mutex_waiter) < 0 || task::startKernel(mutex_waiter) < 0) {
+    panic("Mutex waiter allocation", 0, 0);
+  }
+  task::WaitQueue pause{}; pause.wait(pause.epoch(), ticks + 2);
+  handoffTest.unlock();
+  handoffTest.lock();
+  if (handoffOrder != 2) { panic("Mutex barged ahead of waiters", handoffOrder, 0); }
+  handoffTest.unlock();
   sync::Mutex test{};
   { sync::Lock lock(test); if (!lock || !test.owned()) panic("Mutex selftest", 0, 0); }
   { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }

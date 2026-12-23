@@ -7,6 +7,7 @@
 #include "rtc.h"
 /* SINO SH: project-specific shell, separate from the SINO32 kernel. */
 #include "vfs/legacy.h"
+#include "vfs/legacy_lock.h"
 #include "task/task.h"
 #include "storage.h"
 #include "disk.h"
@@ -602,6 +603,7 @@ static int clock_output(Sink* out, int date) {
       n += bytes;
     }
     work[n++] = '\n';
+    legacy::VolumeScope volume; if (!volume) return S_CLOSED;
     int index = vfs_create(argv[1], 0, 0);
     if (index < 0 || vfs_write(index, work, n, streq(cmd, "append")) < 0)
       return verror(out, cmd);
@@ -1090,6 +1092,7 @@ static int clock_output(Sink* out, int date) {
     if (capture.overflow)
       return error(outer, "output", "exceeds 8192-byte pipe/redirection limit");
     if (redirect[0] && !status) {
+      legacy::VolumeScope volume; if (!volume) return S_CLOSED;
       int index = vfs_create(redirect, 0, 0);
       if (index < 0 ||
           vfs_write(index, capture.data, capture.length, append) < 0)

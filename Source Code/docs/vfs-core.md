@@ -36,31 +36,55 @@
 
 `BackendOps` 定义 root/load/forget/stat、单名称 lookup、u64 cookie 目录迭代、u64 offset 范围读，以及 create/remove/rename/write_at/truncate/stage/publish/commit 的内部函数形状。root/load/forget/stat 是登记必需项，其余可选。`operation_status` 不执行后端操作；修改操作先返回只读错误，再判断可选操作是否存在。缺失操作返回 `NotSupported`，不默认成功。范围检查、VFS 结果节点预留与变更分派由 io.cpp 完成；用户 Object/Handle 和用户输出区准备属于上层执行器。
 
-create 使用已解析父节点和最终名称并排他创建；rename 不覆盖；stage 提供未链接私有对象；publish 替换目录项使其引用新 inode，旧链接和读句柄继续引用旧 inode。`BackendOps.commit` 确认该卷在调用前已生效的修改全部持久化。后端发生设备写失败后，同一挂载的后续整卷提交必须继续返回错误。写接口已由脚本后端驱动正式核心实现，内部后端函数形状仍可随真实 ext2 细化，但不能放宽观察协议、替换语义或错误/实际效果的区别。所有获取/后端调用遵守当前单核串行、同步返回模型；不得在同一挂载回调中重入 VFS 修改。将来设备等待可挂起时必须重验拓扑和观察，不能直接保留当前串行假设。
+create 使用已解析父节点和最终名称，默认排他创建，非排他请求原子选择已有节点；rename 不覆盖；stage 提供未链接私有对象；publish 替换目录项使其引用新 inode，旧链接和读句柄继续引用旧 inode。`BackendOps.commit` 确认该卷在调用前已生效的修改全部持久化。后端发生设备写失败后，同一挂载的后续整卷提交必须继续返回错误。写接口已由脚本后端驱动正式核心实现，内部后端函数形状仍可随真实 ext2 细化，但不能放宽观察协议、替换语义或错误/实际效果的区别。后端调用可在线程内睡眠，不得重入会取得 VFS 锁的操作。检查与修改按下述串行区间执行；设备完成后回到原调用栈，不能重放已有副作用。
 
 `Status`使用显式i32，与api.h的-1..-24映射一致；legacy错误值保持原含义。全部负值落在SYS_ANON_MAP的-32..-1预留区，SDK沿该区间解码。新核心不引用legacy的MAX_FILE/VFS_NODES，也不通过storage_tracks_node决定能力或只读属性。
 
+## 可睡眠操作的串行区间
+
+生产使用 `sync::Mutex` 和 `task::WaitQueue`，仅在线程上下文、IF=1 且无 IrqGuard 时进入可睡眠操作。内核仍是单核不可抢占；引用计数、活节点链和序列的无回调短更新不会切换线程，IRQ 不访问这些结构。宿主专项以相同的协作切换边界验证，不承诺 SMP 并发。
+
+锁序为 Stage → 挂载提交/修改域 → 节点（按非复用 instance 升序并去重）→ 后端内部 → 设备通道。只读操作不取得卷锁。核心 Mutex 可在副作用前取消，并按登记顺序直接交接；任何可见修改之后，后端只能使用不可打断的内部/设备等待，完成或有界隔离后解栈。后端不得反向取得核心锁。全局拓扑锁只用于初始化挂载，不跨正常路径查找持有。
+
+| 操作 | 持锁范围与发布点 |
+| --- | --- |
+| load/root | 同 key 首次 load 前挂入 loading 占位并保活挂载；竞争者按通知代数等待。成功发布唯一节点，失败/取消撤销占位并通知；成功 load 后取消配对 forget |
+| lookup/stat/iterate/read | 持父目录或目标节点锁跨后端调用；read 的大小采样和读取属于同一区间。lookup 返回 key 后完成 acquire 才释放父锁 |
+| write/append/truncate | 先取得卷锁，再以节点锁覆盖范围/EOF、ChangeTicket、后端修改及版本发布；部分 I/O 推进实际修改版本 |
+| create/remove/rename | 卷锁覆盖检查与修改；相关节点按 instance 排序。目录移动的祖先检查在同卷域中进行，到该卷根即停止；普通引用不代表 Busy。create 默认排他；请求层显式传入非排他模式时，在父锁内返回已有且类型相容的节点，截断仍按请求执行 |
+| stage | Stage → 卷，相关节点锁取得观察及属性快照，后端创建私有对象；后续变化由 publish 复核 |
+| publish | Stage → 卷 → 父/数据/旧目标节点；检查、后端发布和版本状态更新一次完成。先解开节点锁，再释放观察引用 |
+| Stage commit | Stage → 卷，卷锁稳定数据版本并排除所有修改；不持数据节点锁等待磁盘。重复确认、Changed 和历史确认序号保持原规则 |
+| Directory commit | 仅持卷锁调用同一 commit_volume，允许并行读取目录和文件。所有 Stage/目录提交及修改共用该卷域 |
+| resolve/resolve_parent | 每步锁当前目录，引用保活已走过的位置；不持全局锁等待。目录改名/删除交错按所经过目录的移动版本重验并有界重查 |
+
+后端修改与提交共用挂载锁，确认覆盖调用前已生效的修改，后来的修改排在其后。后端不得另建平行整卷锁。提交可更新后端私有持久化状态，但不能在没有节点保护时修改读者可见的目录项/内容；后端内部锁负责其元数据一致性。
+
+ChangeTicket 预留和发布版本，互斥由节点锁提供。prepare_change、check_observation、directory_move_status 已移入内部声明，供结构验证及内部组合使用；不是供其他子系统调用的公开接口。changing 保留为重复票据检测，不承担线程互斥。节点/Stage 调用者持有在途引用直到解锁；release 不与同一存储的使用竞争。
+
+forget、release 和 OpenFile 分批释放不睡眠，沿用共享维护预算。detach/unregister 在挂载锁忙、有活动遍历或目录变更时返回 Busy；维护夹具保留清理状态，下轮再试。最终磁盘清理由可睡眠线程执行；10.2 的后台回收必须取得同一卷域，不能从调度维护上下文直接调用。
+
 ## 路径与固定挂载设计
 
-路径分量与最终名称分开处理，参考 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的 component walk、mount 跳转和 lookup-parent 边界。Linux 为并发 rename/RCU-walk 维护复杂的重验和缓存；这里使用当前单核不可抢占、同步后端的串行约束，解析请求自己持有有界位置栈，不给每个目录永久保存祖先引用。若将来 I/O 等待可挂起，必须增加拓扑重验，不能把该串行假设当成异步安全性。
+路径分量与最终名称分开处理。遍历保留有界位置栈，`..` 仅退回本次已走过的位置；Beneath 起点不可越过。每个目录持有非回绕 u64 ancestry_version，删除/移动在持节点锁时令版本先变奇、完成后恢复偶数。遍历逐级采样自己的目录版本，在分量返回和最终输出前重验；相关移动正在进行时先等该节点锁释放，再清空输出、从原始路径重查，最多尝试 8 次。持续变化可耗尽次数并返回 Again；解析失败不重放后端副作用。无关目录移动不使本路径失效，不再使用全挂载版本。固定挂载接入与活动遍历/命名空间修改互斥；remove/rename 在可能睡眠的预检前登记 namespace_writers，挂载检查期间拒绝进入修改，避免挂载点在检查中被移走。此计数只保护固定挂载管理，不参与路径失效判断。引用保证寿命，目录版本重验保证移动期间不沿混合祖先链扩大授权。
 
 路径缓冲4096字节（含NUL），单名称255字节。内核入口显式区分KernelAbsolute与Beneath，使用带长度的内核字节视图，不隐含cwd。ABI层复制并准备用户路径后调用walker；每个目录句柄以本次起点为边界，祖先移动不授予新位置的父级权限。
 
-固定挂载表记录被覆盖目录的位置，命名空间根单独登记；挂载只允许接入已经可达的父挂载，阻止循环、重复覆盖和挂载根叠加。取消挂载仅作为没有活引用/子挂载时的初始化回滚接口，不提供用户动态挂载能力。挂载记录保活被覆盖目录，不保留普通打开目录的整条祖先链。目录移动的父链检查带固定步数预算，损坏或循环有界失败；根、挂载点及额外直接持有引用的目录自身保持 Busy。
+固定挂载表记录被覆盖目录的位置，命名空间根单独登记；挂载只允许接入已经可达的父挂载，阻止循环、重复覆盖和挂载根叠加。取消挂载仅作为没有活引用/子挂载时的初始化回滚接口，不提供用户动态挂载能力。挂载记录保活被覆盖目录，不保留普通打开目录的整条祖先链。目录移动的父链检查带固定步数预算，损坏或循环有界失败；根和挂载点保持 Busy；普通目录可在打开或临时引用仍存在时移动，空目录也可删除。
 
 `PathView.length` 不包含结尾 NUL；空路径、空指针或路径内部 NUL 返回 Invalid，长度达到 4096 返回 NameTooLong。KernelAbsolute 必须以 `/` 开始且不传 anchor；Beneath 必须传目录位置且路径不以 `/` 开始。重复 `/` 和 `.` 被接受；根的 `..` 留在根，Beneath 在本次起点遇到 `..` 立即 Denied，即使后面会重新进入也拒绝。非目录上的后续分量或末尾 `/` 返回 NotDirectory，缺少任意分量保持 NotFound，后端 I/O/格式错误原样返回。符号链接暂时返回 NotSupported，不跟随或伪装成缺失。
 
-`resolve`返回持有引用的最终位置。`resolve_parent`只解析已存在的中间目录，并复制最终普通名称到ParentPath，不查询或创建最终目标；末尾斜杠记录为require_directory，由创建/修改入口检查目标类型。根没有可修改的最终名称，返回Busy；最终点/点点返回Invalid。请求内按实际分量数分配引用栈，最多容纳4095字节路径的全部分量；不在32KiB入口栈上放长路径副本或大数组。失败释放已走过的位置，输出所有权保持为空；成功转交最终位置并清理其他帧。
+`resolve`返回持有引用的最终位置。`resolve_parent`只解析已存在的中间目录，并复制最终普通名称到ParentPath，不查询或创建最终目标；末尾斜杠记录为require_directory，由创建/修改入口检查目标类型。根没有可修改的最终名称，返回Busy；最终点/点点返回Invalid。请求内按实际分量数分配引用栈，最多容纳4095字节路径的全部分量；不在8KiB线程内核栈上放长路径副本或大数组。失败释放已走过的位置，输出所有权保持为空；成功转交最终位置并清理其他帧。
 
 `attach_root/attach_mount` 在后端登记后建立固定拓扑；后者记录被覆盖目录的引用，拒绝重复覆盖、隐藏旧子树中的接入及挂载根叠加。正常遍历进入被覆盖目录时跳入新挂载；`..` 退回本次记录的可见父位置。通用父链检查从挂载根上行时，使用挂载记录取得被覆盖目录的真实父目录，而不调用该挂载根 inode 的普通 `..`。`BackendOps.parent` 仅返回卷内实际目录父 key；目录硬链接不受支持。挂载/回滚接口只供初始化使用，必须在向用户授予目录引用之前完成固定布局。
 
-`namespace_change_status`接收操作自身持有的唯一临时节点引用：根/挂载点总是Busy，普通目录有额外直接引用才Busy，文件读引用不阻止替换。持有后代不额外引用或锁定全部祖先。`directory_move_status`检查挂载、类型、直接引用及目标父链；移动到自己/后代返回Invalid，跨挂载返回CrossDevice。父链最多前进2048次，循环、过深或自指链返回Loop，无效父key/非目录父节点返回Corrupt；后端错误保持原值。remove/rename在实际修改前完成这些检查。
+`namespace_change_status`保护卷根和挂载点，不以普通目录引用数判 Busy。成功删除空目录后，活节点标记 deleted；所有新 lookup、iterate、create、移入和路径起点检查返回 NotFound。后端保留未链接但有引用 inode 的身份，直到最后引用释放，不能复用为另一目录。删除非空目录仍返回 NotEmpty。改名检查同卷、类型及目标父链；移动到自身/后代返回 Invalid，跨卷返回 CrossDevice，循环/超过 2048 步返回 Loop，损坏父 key/类型返回 Corrupt。检查与修改在卷锁内完成。
 
 ## 目录授权
 
-授权沿用现有 FS_* 句柄权利，目录边界采用 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的显式相对起点/受限遍历思路。Linux 完整权限与并发 rename 模型不直接搬入：SINO 不检查 UID/GID/rwx/ACL，当前同步遍历复用现有 Beneath，未来可挂起 I/O 仍需重验拓扑。
+授权沿用现有 FS_* 句柄权利，目录边界采用 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的显式相对起点/受限遍历思路。Linux 完整权限与并发 rename 模型不直接搬入：SINO 不检查 UID/GID/rwx/ACL，Beneath 在引用栈上限制范围，并对并发目录移动执行版本重验。
 
-DirectoryAuthority持有唯一目录位置与可授予权利上限；AuthorityContext是该对象及当前句柄权利的借用视图。复制/委派只收缩视图，分享同一对象，不重新绑定目录或增加整条祖先引用。借用期间由对象层保持对象存活，不能跨关闭/重放保存借用；子目录open才建立独立对象，以子目录自身为边界。OpenFile持有目录内容，独立VFS不另建对象池、引用计数或句柄代数。
+DirectoryAuthority持有唯一目录位置与可授予权利上限；AuthorityContext是该对象及当前句柄权利的借用视图。复制/委派只收缩视图，分享同一对象，不重新绑定目录或增加整条祖先引用。在途操作由对象层持引用保活整个打开状态；关闭阻止新请求，最后释放须等待在途引用归还；子目录open才建立独立对象，以子目录自身为边界。OpenFile持有目录内容，独立VFS不另建对象池、引用计数或句柄代数。
 
 CAP_HOME 只在受信任代码取得已配置工作区根时使用，后续已授予目录/文件操作只看 FS_*。UID/GID/mode 是保存的数据，不赋予目录范围外访问、内核执行或控制台权限。权限检查先于路径解析/后端访问；用户路径副本在准备阶段复制。只读与后端支持仍由现有操作预检/分派分别判断。普通文件打开后按固定 READ/WRITE 操作，不沿其硬链接名称重新扩大目录授权。
 
@@ -68,7 +92,7 @@ CAP_HOME 只在受信任代码取得已配置工作区根时使用，后续已�
 
 filesys_acquire_directory在校验原句柄和旧节点后复用纯directory_rights/delegation_rights判定，RunSpec与交互启动沿该调用链检查。独立VFS的授权、请求准备和执行接口不改变legacy节点存储或syscall分派。
 
-接口在 `authority.h`，实现只依赖公共 FS_* 常量和新核心。bind_directory_authority 只供内核用已解析位置创建对象；authority_context 的 current_handle_rights 必须来自已经验证 cookie/类型/代数的真实 Handle，不能由用户伪造。视图本身不拥有引用、不另记句柄身份；当前对象的关闭会使其借用失效，重放必须重新取得对象和视图，不能在复用对象存储后继续使用旧借用。对象/句柄保活继续由现有 Object 层负责。
+接口在 `authority.h`，实现只依赖公共 FS_* 常量和新核心。bind_directory_authority 只供内核用已解析位置创建对象；authority_context 的 current_handle_rights 必须来自已经验证 cookie/类型/代数的真实 Handle，不能由用户伪造。视图本身不拥有引用、不另记句柄身份；新请求必须校验实际句柄；在途请求所需视图由 Object 引用保活，不能在复用对象存储后继续使用旧借用。对象/句柄保活继续由现有 Object 层负责。
 
 directory_rights 对空/未知请求位返回 Invalid；不足的句柄权利或缺少 DELEGATE 返回 BadHandle，越过目录边界返回 Denied；后续只读返回 ReadOnly、缺少后端操作返回 NotSupported。authorize 只判权、不读取 metadata 或调用后端，因此不把只读/格式支持混为账户权限。常用请求对应关系如下：
 
@@ -114,9 +138,9 @@ Stage 的 commit 在发布前返回 Again，确认发布版本时调用同一个
 
 ## 请求准备与执行
 
-参考 [Linux 用户内存访问 API](https://docs.kernel.org/core-api/mm-api.html#user-space-memory-access) 的先检查/复制用户输入、再使用内核副本，以及不可缺页复制前必须确保映射的边界。Linux 的用户复制可失败、可睡眠，并不承诺设备读或修改可以回滚。这里适配现有 SINO 的同步 syscall 重放：一次执行先准备所有用户区，再取得对象借用、预留结果资源、访问后端；只有用户准备返回 NoMemory 可以请求恢复后整段重入。准备后元数据/后端 NoMemory 是普通失败，不能进入重放。设备错误可能已经改变读缓冲或文件内容。
+参考 [Linux 用户内存访问 API](https://docs.kernel.org/core-api/mm-api.html#user-space-memory-access) 的先检查/复制用户输入、再使用内核副本，以及不可缺页复制前必须确保映射的边界。Linux 的用户复制可失败、可睡眠，并不承诺设备读或修改可以回滚。请求执行器在访问后端之前准备用户区并取得输入快照。真实适配器在原调用栈恢复用户页 OOM；准备阶段的 NoMemory 直接返回，execution_started 区分是否已经进入执行；不再提供 RetryPoint 或自动重放协议。设备错误可能已经改变文件内容，不能靠再次调用掩盖。
 
-`request.h/cpp` 提供唯一内部 `execute_request`，不是新 syscall 或 v2 线格式。输入头先复制到有界内核副本，再由 codec 解成内部 RequestSpec；路径完整复制，数据区和结果头检查范围/重叠并全部准备后，才校验真实句柄 cookie/类型/代数/当前权利。PreparedRequest 只活在本次同步调用，返回前归还借用、取消未发布预留和释放路径副本；没有跨恢复保存的用户地址、对象借用、kmap、IRQ guard、后端锁或块缓冲。适配层不得在准备回调中保存这些资源；后续若允许后端挂起，必须重新设计映射和拓扑重验。
+`request.h/cpp` 提供唯一内部 `execute_request`，不是新 syscall 或 v2 线格式。输入头先复制到有界内核副本，再由 codec 解成内部 RequestSpec；路径完整复制，数据区和结果头检查范围/重叠并全部准备后，才校验真实句柄 cookie/类型/代数/当前权利。PreparedRequest 只活在本次调用，返回前归还在途引用、取消未发布预留并释放路径及传输缓冲。每次非空 I/O 在执行前申请最多 64 KiB 的内核缓冲：Write 立即复制输入，Read/DirectoryRead 向内核缓冲写入已确认前缀。后端返回后重新准备用户输出再复制，不保存跨睡眠可直接解引用的用户映射。对象适配器的 acquire/drop 必须保活整个打开状态；这是后续 10.1 实际接入的要求，当前核心未接正式 syscall。
 
 | 请求 | 统一执行器准备 | 准备后执行 |
 | --- | --- | --- |
@@ -127,7 +151,7 @@ Stage 的 commit 在发布前返回 Again，确认发布版本时调用同一个
 | Stage / Publish / Commit | 输入、路径/观察参数、完整结果区 | 新取授权/观察节点；Stage 先预留打开结果；版本核对、发布/持久化及状态输出 |
 | DirectoryCommit | 完整的 `CommitInfoV2` 读写头 | 校验目录句柄及 `FS_COMMIT`，提交所在卷并报告结果 |
 
-UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead/Stat/Publish/Commit/DirectoryCommit 允许结果头恰好复用整个读写输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。数据和结果指针只是本轮已准备映射，在当前单核同步执行中有效；重试重新复制头/路径并新取所有借用。
+UserRegion 使用 32 位用户地址，范围用 u64 计算，拒绝回绕、单次数据超限、输入头/数据/结果重叠；DirectoryRead/Stat/Publish/Commit/DirectoryCommit 允许结果头恰好复用整个读写输入头，但禁止与数据区重叠。路径输出可别名，因为执行前已复制。copy_path 适配器逐段准备到 NUL（含 NUL，最多 4096 字节），不能要求整段 4096 字节都已映射。准备返回的映射只用于下一次睡眠之前的立即复制；后端执行后重新准备数据输出和结果头，失败不重放执行。读输出准备失败时已交付字节数为零，不能把留在内核缓冲中的前缀返回为用户可见成功。
 
 打开结果通过适配器预留对象/句柄的空存储，不建立平行对象池；reserve在后端lookup前完成，publish不分配、不访问用户内存且不能失败。新目录的挂载引用也在create前取得，成功后只转交所有权，不在可见创建/截断后为结果再分配或retain。取消把预留内容移交同一清理所有者。
 
@@ -171,7 +195,7 @@ SDK的 `file_v2.h` Client共用这些结构，经无所有权传输层发起原s
 
 `open_file.h/cpp` 定义打开内容，持有类型、权利上限、节点或目录授权或 Stage，以及释放阶段。`allocate_open_file` 分配内容并接管预留附件，`open_file_reservation` 对接请求的空结果容器，`publish_open_file` 验证绑定后转为 Live。复制打开对象分享同一内容。独立 open 各自拥有打开内容，其 `NodeRef` 可以指向同一 inode 并读取该节点的当前 `change`。APPEND 仍是一次显式操作。
 
-状态为Reserved→Live→Closing→释放存储，未发布失败直接Reserved→Closing。close_open_file幂等且先撤销可见性；Live的可选私有通知只执行一次，Reserved取消不通知。已有task::objectClosed通知的适配器不得重复通知等待者。目录权利同时撤销，节点/挂载为清理保活；close不遍历或访问设备，借用不能跨最后关闭保存。
+状态为Reserved→Live→Closing→释放存储，未发布失败直接Reserved→Closing。close_open_file幂等且先撤销可见性；Live的可选私有通知只执行一次，Reserved取消不通知。已有task::objectClosed通知的适配器不得重复通知等待者。目录权利同时撤销，节点/挂载为清理保活；close不遍历或访问设备，最后存储释放须等待在途引用归还。
 
 release_open_file_step 直接接收原清理 job 的 u32 cursor 和共享 MaintenanceBudget，自动逻辑关闭未发布结果；先分批清理附件，再逐项归还固定引用，最后释放内容。每次回调检查/实际资源工作/引用归还/固定存储释放分别按 Validate、附件实际种类、Reference、Unmap 收费；不生成或重置私人预算。附件每步必须推进 cursor 并实际收费，或明确返回装不下的下一步原子费用（至多 Turn−1），无进度假成功作为 Corrupt 有限终结。游标、附件和引用均由清理所有者持有，禁止借用用户地址或旧 syscall 栈。
 
