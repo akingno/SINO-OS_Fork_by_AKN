@@ -7,8 +7,7 @@
 
 namespace task {
 namespace {
-IntrusiveQueue<Thread> ready;
-IntrusiveQueue<Thread> kernelReadyQueue;
+FeedbackQueue<Thread> ready;
 IntrusiveQueue<Process> reaping;
 TimerHeap<GlobalThreads + MaxProcesses + 1> timers;
 struct WaitBucket {
@@ -28,16 +27,18 @@ WaitBucket& bucket(WaitKey key) {
   }
   return buckets[key.object - 1][(u32)key.reason];
 }
-void pushReady(Thread& t) {
+void pushReady(Thread& t, bool priority = false) {
+  const bool priorityEligible = priority && t.sliceRemaining;
+  prepareSchedule(t);
   if (!t.process || (t.process->life != ProcessLife::Live && t.process->life != ProcessLife::Terminating) ||
-      !ready.push(t)) {
+      !ready.push(t, effectiveRank(t), priorityEligible, scheduleEpoch)) {
     panic("Invalid ready enqueue", (u32)t.state, t.index);
   }
   t.state = ThreadState::READY;
 }
 void unlink(Thread& t) {
   if (t.schedLink.owner) {
-    t.schedLink.owner->erase(t);
+    if (ready.owns(t)) { ready.erase(t); } else { t.schedLink.owner->erase(t); }
   }
 }
 void dropTicket(Thread& t) {
@@ -100,23 +101,27 @@ void enqueueReady(Thread& t) {
   sync::IrqGuard guard;
   pushReady(t);
 }
-void enqueueKernelReady(Thread& t) {
+void enqueueKernelReady(Thread& t) { sync::IrqGuard guard; pushReady(t, true); }
+bool urgentReady() {
   sync::IrqGuard guard;
-  if (!t.sliceRemaining) {
-    pushReady(t); return;
-  }
-  if (!kernelReadyQueue.push(t)) { panic("Kernel ready ownership", t.index, 0); }
-  t.state = ThreadState::READY;
+  const Thread* next = ready.peek(scheduleEpoch);
+  return next && (effectiveRank(*next) < 2 || (!(next->readyLane & 1) && next->sliceRemaining));
 }
-bool kernelReady() { return !kernelReadyQueue.empty(); }
+bool schedulerPreempt() {
+  if (!current || currentThread < 0) { return false; }
+  const Thread& running = *threads[currentThread];
+  const Thread* next = ready.peek(scheduleEpoch);
+  if (!next) { return false; }
+  const u32 rank = effectiveRank(running), other = effectiveRank(*next);
+  return other < rank || (other == rank && !(next->readyLane & 1) && next->sliceRemaining);
+}
 Thread* takeReady() {
   sync::IrqGuard guard;
-  Thread* t = kernelReadyQueue.pop();
-  if (!t) { t = ready.pop(); }
-  if (t) { t->state = ThreadState::RUNNING; }
+  Thread* t = ready.pop(scheduleEpoch);
+  if (t) { prepareSchedule(*t); t->state = ThreadState::RUNNING; }
   return t;
 }
-u32 readyCount() { sync::IrqGuard guard; return ready.size() + kernelReadyQueue.size(); }
+u32 readyCount() { sync::IrqGuard guard; return ready.size(); }
 bool accessClosed(const Process& p) { return p.space.closed(); }
 void parkAccess(Thread& t) {
   sync::IrqGuard guard;
@@ -126,12 +131,8 @@ void parkAccess(Thread& t) {
   handoff(t.waitKey());
 }
 // TODO(8.7审查)：门禁冻结整个进程，不看线程访问的地址是否落在事务范围内；每个地址空间同时只有一个事务。
-// 每次 mprotect/unmap 至少停几个 step，大区按 maintenance.h 的维护吞吐计；purge 也会冻结受害进程。
+// 普通范围操作在线程内分批推进，purge由维护执行；两者仍会冻结目标地址空间。
 // 单核下可以接受；引入共享内存或多核时参考 Linux 的 per-VMA lock，改成按范围阻塞。
-void closeAccess(Process&) {
-  // Preserve FIFO order. Park only at a user boundary, never while unwinding
-  // device I/O or accepting a mutex handoff (which precedes heldLocks).
-}
 void openAccess(Process& p) {
   sync::IrqGuard guard;
   if (accessClosed(p)) { panic("Open active transaction", p.pid, 0); }
@@ -153,7 +154,8 @@ void disarmTimer(TimerNode& node) {
     panic("Timer ownership", node.slot, timers.size());
   }
 }
-bool queuedWork(u32 now) { return !ready.empty() || kernelReady() || !reaping.empty() || timers.due(now); }
+bool timersDue(u32 now) { return timers.due(now); }
+bool queuedWork(u32 now) { return !ready.empty() || !reaping.empty() || timers.due(now); }
 u32 terminatingProcesses;
 bool cleanupWork() {
   if (!reaping.empty()) { return true; }
@@ -405,8 +407,9 @@ void expireTimers(u32 now, mm::MaintenanceBudget* budget) {
       if (node->kind == TimerKind::Wait) { t.finishWait(S_TIMEOUT); }
       else {
         sync::IrqGuard guard;
+        const bool kernelWake = t.kernelWait != nullptr;
         if (t.kernelWait) { t.kernelWait->remove(t); }
-        if (t.state != ThreadState::READY) { enqueueKernelReady(t); }
+        if (t.state != ThreadState::READY) { if (kernelWake) { enqueueKernelReady(t); } else { enqueueReady(t); } }
       }
     }
   }

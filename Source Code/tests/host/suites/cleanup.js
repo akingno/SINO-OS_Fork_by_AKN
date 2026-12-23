@@ -42,12 +42,14 @@ async function run(api) {
                     await until(()=>log(offset).includes('CLEANUP GATE READY'),'live owner waiting');
                     const pd=parseInt(log(offset).match(/MM CLEANUP pd=(?:0x)?([0-9a-f]+)/i)?.[1],16);
                     const va=Number(log(offset).match(/CLEANUP OUTPUT (\d+)/)?.[1]);assert(pd&&va,'read-only output inspection');
-                    await pressure();
-                    await until(()=>log(offset).includes('MEM transaction commit pid='),'commit entered');
+                    await command('mmtest-hold 2 2'); await pressure();
+                    await until(()=>log(offset).includes('MEM test transaction held pid='),'commit held'); const heldAt=await value('ticks');
                     await command('echo ready > /home/user/.cleanup-feed');
                     await until(()=>log(offset).includes('CLEANUP FEED'),'another address space feeds input');
                     assert(!log(offset).includes('MEM purge pid='),'owner still gated at observation');
                     assert.equal(await byteAt(pd,va),0x7c,'no gated copy into user output');
+                    if(variant==='timeout') await until(async()=>((await value('ticks')-heldAt)>>>0)>=110,'wait deadline behind gate');
+                    await command('mmtest-hold 0 0');
                     await until(()=>log(offset).includes('CLEANUP PARENT PASS'),'original wait resumes after commit');await gone(pid);
                     await command('mmtest-watermark reset');await command('rm /home/user/.cleanup-feed');await settled(baseline);
                 }
@@ -56,8 +58,8 @@ async function run(api) {
             } else {
                 for(const phase of ['prepare','commit']) {
                     const offset=guestLog().length,pid=await start('cleanup-hold');
-                    await until(()=>log(offset).includes('CLEANUP CANCEL READY'),'cancelable cache ready');await pressure();
-                    await until(()=>log(offset).includes('MEM transaction '+phase+' pid='),'cancel in '+phase);
+                    await until(()=>log(offset).includes('CLEANUP CANCEL READY'),'cancelable cache ready');await command('mmtest-hold 2 '+(phase==='prepare'?1:2));await pressure();
+                    await until(()=>log(offset).includes('MEM test transaction held pid='),'cancel in '+phase);
                     assert(!log(offset).includes('MEM purge pid='),'cancel before transaction publishes');
                     await command('kill '+pid);await command('mmtest-watermark reset');await gone(pid);await settled(baseline);
                 }
@@ -65,7 +67,7 @@ async function run(api) {
             }
             assert((await stats()).maxUnits<=256,'all maintenance shares round budget');
             assert(await value('process_switches')>switches,'other address spaces make progress');
-        } finally {await command('mmtest-watermark reset');await command('kill '+spin);await gone(spin);}
+        } finally {await command('mmtest-hold 0 0');await command('mmtest-watermark reset');await command('kill '+spin);await gone(spin);}
         await settled(outer);
     });
 }

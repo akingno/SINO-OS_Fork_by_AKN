@@ -14,8 +14,8 @@ static int run(const char* mode) {
   }
   if (streq(mode, "/sleep-terminal")) {
     int control = TerminalCreate(80, 25);
-    int child = TestSpawn("/boot/probe.snx", "/sleep-terminal-child");
-    require(control > 0 && child > 0 && TerminalForeground(control, child) > 0);
+    int child = TestSpawn("/boot/probe.snx", "/sleep-terminal-child", control);
+    require(control > 0 && child > 0);
     ProcessCompletion result;
     return WaitProcess(child, &result, 0);
   }

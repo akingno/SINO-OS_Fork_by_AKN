@@ -16,6 +16,7 @@ int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, CliInfo&, void*&
 int prepareChild(Handle*, const ProcessCreateSpec&, u32 session, u32 group, void*& binding, u32& roles);
 bool isForeground(void* session, u32 group);
 void processStarted(u32 session, u32 group);
+bool protectsShell(u32 session, u32 pid);
 void processFinished(u32 session, u32 group, const ProcessCompletion& result);
 void created(void*, Handle*, const ProcessCreateSpec&, u32 pid, int status);
 struct ControlIdentity { u32 index, generation; };

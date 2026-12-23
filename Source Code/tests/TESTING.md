@@ -74,7 +74,7 @@
 | SNX 头和加载兼容性；`native_header_valid / launch_policy / linker.ld` | `images` 7 项、`process,policy` 10 项及普通启动 1 项 | process 现有 Ring 3 用例先运行 v2 副本，再修改同一文件的版本字段，验证 v1 拒绝和资源对账 |
 | 调度、进程/线程退出、故障回收；`process_step / serviceCleanup / entry.asm` | `.\regression.ps1 -Suite process`；8 项 | 完成通知/等待器变化加 `completion-waits`；管道/终端唤醒变化只加相应等待专项 |
 | 系统调用策略、权限、句柄授权；`launch_policy / syscall / object` | `.\regression.ps1 -Suite policy`；2 项 | 对象生命周期变化加受影响对象的套件；线程/进程资源变化加 `process` |
-| 内存回收优先级；`launch_policy / SYS_RECLAIM_PRIORITY / terminalForeground` | `.\regression.ps1 -Suite 'process,policy,shell-waits'`；15 项 | 进程启动与回收 8 项、评分 ABI/权限及 managed run 初始分 2 项、前台交接 5 项。另加普通启动 1 项，验证 conhost 与 gsh 的评分，共 16 项 |
+| 内存回收优先级；`launch_policy / SYS_RECLAIM_SCORE / terminalForeground` | `.\regression.ps1 -Suite 'process,policy,shell-waits'`；15 项 | 进程启动与回收 8 项、评分 ABI/权限及 managed run 初始分 2 项、前台交接 5 项。另加普通启动 1 项，验证 conhost 与 gsh 的评分，共 16 项 |
 | 物理页水位、回收待办和显式内存恢复；`page_watermark / reclaimLowest / task/memory.cpp` | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'`；9 项，先用 `reclaim --list` 预览 | 水位初始化和匿名落页接入加 `images` 7 项、`anonymous` 7 项；预留及定向回收加 `pools` 5、`purgeable` 5；进程回收及空闲决策变化加 `process` 8、`shell-waits` 5、普通启动 1。reclaim 用例覆盖 low-only 页表 OOM、持续失败上限、并发进程、同页线程竞争和取消归还。对象等待衔接按受影响对象另选 memory-waits 和相应等待专项 |
 | 双池页计数、水位、低端兜底与迁移；`page_watermark_low / page_watermark_high / page_alloc / paging_user_migrate_low` | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'`；5 项，先用 `pools --list` 预览 | 启动发布、落页策略或 PTE 迁移变化加 `images` 7 项、`anonymous` 7 项及普通启动 1 项。回收和丢弃变化加 `reclaim` 9 项、`purgeable` 5 项。宿主核对迁移前后的 PFN、PTE 和分池净变化，客户机核对数据及后续访问 |
 | 分池丢弃、低端进程选择与延后释放；`reclaimLow / selectPurge / reclaimLowest` | `pools` 5 项、`reclaim` 9 项和 `purgeable` 5 项 | 现有双池用例覆盖页表独占与共享的收益、分池排序及高端解锁重登记。调度接入加 `process,shell-waits` 13 项与普通启动 1 项，共 33 项。匿名落页通知或失败重试变化加 `anonymous` 7 项，通用用户页计数或加载回滚变化加 `images` 7 项 |
@@ -122,7 +122,7 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 调度/主循环空闲决策变化选 process 8 项、shell-waits 5 项、普通启动 1 项；后台待办查询涉及网络与 RTC 时各加对应 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.snx /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
 
-就绪、对象等待或定时队列的公共路径变更时，选 `process,completion-waits,pipe-waits,terminal-waits,shell-waits`，共 42 项；普通启动追加 1 项。真实集合算法另运行 `node 'Source Code/tests/host/test-task-queues.js'`（4 项，先 `--list`）：96 节点 FIFO/撤销、定时堆容量/取消、tick 回绕/同期限次序、移除重插。启动自检覆盖对象代数复用、重复通知及到期优先；`probe.snx /schedule` 覆盖通知后条件失效重试和剩余数据交接。宿主统计布局为 60 字节，含目标队列遍历、有限唤醒、广播和定时到期计数，不是用户 ABI。
+就绪、对象等待或定时队列的公共路径变更时，选 `process,completion-waits,pipe-waits,terminal-waits,shell-waits`，共 42 项；普通启动追加 1 项。真实集合算法另运行 `node 'Source Code/tests/host/test-task-queues.js'`（6 项，先 `--list`）：96 节点 FIFO/撤销、定时堆容量/取消、tick 回绕/同期限次序、移除重插。启动自检覆盖对象代数复用、重复通知及到期优先；`probe.snx /schedule` 覆盖通知后条件失效重试和剩余数据交接。宿主统计布局为 68 字节，含目标队列遍历、有限唤醒、广播和定时到期计数，不是用户 ABI。
 
 ## VM 配置基线
 
@@ -147,20 +147,38 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 
 临时测试放在 `tests/development/<模块>/<功能>/`，先在 [INDEX.md](development/INDEX.md) 登记模块、命令、用例数和启用条件；AI 仅查看当前功能对应条目。只有当前功能开发或明确的缺陷调查才执行，不自动加入稳定注册表。阶段/功能完成时必须逐项决定：提升为稳定契约、合并重复、迁入压力专项或删除临时验证，并清理登记。具体规则见 [README.md](development/README.md)。
 
-内核原地睡眠、终止解栈及 IRQ 交接变化另选 `node 'Source Code/tests/host/test-kernel-sleep.js' <ShellBridge 构建目录>`，3 项，先 `--list`。覆盖管道/完成/终端/join/内存/范围六类睡眠终止、同组终止先于关闭，以及长系统调用期间 tick 前进。使用只读 probe 和既有定向内存夹具，宿主读取独立 64 字节 `task_sleep_stats`，不改变用户 ABI。
+## 任务、会话与调度专项
 
-9.12 终止解栈期间的回收等待、持续 Critical 重选与低端迁移接续变更，选 process 8、reclaim 9、pools 5、purgeable 5、maintenance 4、kernel-sleep 3、memory-waits 13 和普通启动 1，共 48 项。复用同次 ShellBridge 构建；新增回归覆盖忙就绪队列下不连续误杀、多睡眠线程解栈、重复压力、无候选时空闲及后来出现的候选、迁移完成后继续低端回收。此组合不追加其他重叠组合。
+以下均为稳定专项，先用同一选项加 `--list` 预览，再传本轮构建目录；不自动并入统一 core。生产契约见 docs/task-subsystem.md、process-management.md、job-control.md，历史阶段记录不作为选测入口。
 
-9.15 全局线程表分两步验收：创建核心/动态栈/Join 等待为 thread-waits 8、images 7、anonymous 7、heap 7、memory-waits 13、kernel-sleep 3、disk-waits 4，共 49；标识观测/准入为 pids 8、identifiers 6、process 8、policy 2、vma 2、普通 boot 1，共 27。第一步的 thread-waits 在原 8 个 ID 内覆盖 64 条进程记录和 1024 个全局槽的真实耗尽、取消后恢复、精确句柄/TID 碰撞、动态栈地址复用与大小拒绝。第二步编号审计分别记录全部 TID、内核线程 TID 和由差值得到的用户 TID，主线程同样消耗身份；线程等待记录不再消耗 Object。页表 OOM 探针预留整个首选区，使工作栈回退现有映像 PDE，避免栈建表提前消耗目标注入。
+| 修改范围 | 独立入口与独有覆盖 | 相关组合 |
+| --- | --- | --- |
+| 原地睡眠、终止解栈、IRQ | `test-kernel-sleep.js` 3项：六类睡眠解栈、同组先撤销后关闭、`/schedule-irq` 长系统调用期间IRQ前进 | 解栈/回收衔接：process8、reclaim9、pools5、purgeable5、maintenance4、kernel-sleep3、memory-waits13、boot1，共48 |
+| 全局线程、动态栈与Join | thread-waits原8个ID覆盖64进程记录/1024全局槽、同值句柄/TID碰撞、栈复用及失败恢复；identifiers核对缩小范围的耗尽边界，pids核对实际身份消耗 | 创建/栈：thread-waits8、images7、anonymous7、heap7、memory-waits13、kernel-sleep3、disk-waits4，共49。身份/准入：pids8、identifiers6、process8、policy2、vma2、boot1，共27；按本次实际范围选一组合 |
+| 门禁安全点、实际周期扣账、慢设备回收 | `test-task-liveness.js` 5项：保存/门禁取消12轮、无关保存、八线程公平、大快照调度、慢设备宽限 | thread-waits8、kernel-sleep3、disk-waits4、memory-waits13、ranges2、maintenance4、process8、boot1、liveness5，共48；性能相关用例独占运行 |
+| 工作栈按需驻留与回收 | `test-stack-memory.js` 4项：63个最大虚拟栈、实际触页、低水位准入、触页OOM与实际驻留评分 | images7、anonymous7、vma2、reclaim9、pools5、vm-config4、thread-waits8、stack-memory4、boot1，共47 |
+| 通用创建、管理、执行授权与会话缓冲 | `test-process.js management` 9项、`create`4项；捕获仍由managed-cli验证，guest cli验证显式管道/完成记录 | 管理/记账：process8、interactive1、shell-waits5、console9、reclaim9、boot1、stack-memory4、management9，共46。创建/授权：files2、VFS authority3、terminal1、terminal-waits11、interactive1、shell-waits5、console9、boot1、create4，共37 |
+| 作业组、输入模式与整组取消 | `test-jobs.js` 5项：取消、原始Ctrl+C、组长先退、多成员输入、慢磁盘/卷锁解栈 | process8、shell-waits5、console9、terminal-waits11、interactive1、reclaim9、boot1、jobs5，共49；模式ABI变化加terminal1，共50 |
+| 反馈级别、参数布局和唤醒延迟 | `test-scheduling.js` 2项：字段/旧前缀/累计降级，以及1/8/63线程下的Event和定时唤醒；`--latency`仅选后者1项 | 公共就绪/到期边界：process8、completion-waits8、pipe-waits10、terminal-waits11、shell-waits5、task-queues6、boot1，共49；反馈时序变化再加scheduling --latency1，共50 |
+| 真实控制台在计算负载下回显 | `test-scheduling-console.js` 普通镜像1项；私有ISO替换gcmd产生63个计算线程，仅PS/2输入及VGA读取 | 控制台/字段相关变化按上表及下方组合选；不因调度实现文件改变而自动全跑 |
 
-9.15 收尾复查移除了进入 Cleaning 时的整链重复撤销，并使用户故障终止按线程短临界区推进；第二步因此补验 thread-waits 8、kernel-sleep 3，共 38 项（含既定 27）。第一步已通过的其他专项不机械重跑。
+调度探针职责互不重复：process的`/schedule`验证等待重试/期限/让出，kernel-sleep的`/schedule-irq`验证IRQ，scheduling的`/schedule-latency`独占长取样。共享scheduler_probe.cpp或其入口改动选择process8、kernel-sleep3、scheduling2，共13；三处等待上限均120秒，不以旧报告代替新镜像。延迟在63线程下先取4次冷启动样本，再取16次Event和16次定时样本；平均≤5tick、单次≤130tick仅为本机回归阈值，非普遍3tick承诺。
 
-门禁安全点、运行周期扣账、慢设备回收：`test-task-liveness.js <ShellBridge目录>` 5项（先 --list），覆盖保存/解除映射交错终止、无关保存、八线程门禁公平、大快照调度与慢设备回收宽限。改动组合 thread-waits8、kernel-sleep3、disk-waits4、memory-waits13、ranges2、maintenance4、process8、boot1 和该专项5，共48，不额外叠加公共队列组合。
+门禁交错使用`mmtest-hold`固定到目标完整PID，检查持有标记后才取消或发起无关保存；不以范围操作耗时或全局退出计数推测交错。夹具仅ShellBridge、仅probe/reclaim，1000tick自动撤销，终止绕过。liveness公平性跨400tick提升周期，服务上界427tick，并检查每个工作线程进展。
 
-工作栈按需驻留及回收（Stack VMA / createThread / residentPages）：`node 'Source Code/tests/host/test-stack-memory.js' '<ShellBridge 构建目录>'`，4 项，先 `--list`。覆盖 63 个 1 MiB 栈的稀疏驻留、上限实际触页、后台 Low 准入、首次缺页单次/持续 OOM、按驻留量选择回收对象。低/高池内核栈计数由启动自检覆盖，pools 的 1012 MiB VM 核对低端池；该自检同时核对归还。改动组合 images 7、anonymous 7、vma 2、reclaim 9、pools 5、vm-config 4、thread-waits 8、stack-memory 4、普通 boot 1，共 47 项。
+工作栈OOM探针保留首选区，使新栈回退已有映像PDE，避免提前消耗目标注入。低端内核栈评分和归还由启动自检及pools的1012MiB纯低端VM核对；身份观察区分全部/内核/用户TID，主线程同样消耗编号。
 
-9.16 通用进程创建、管理与会话按修订计划分步：入口迁移 process8/policy2/completion5/cli1/managed-cli12/interactive1/completion-waits8/pids8/shell-waits5，共50（pids为独立入口）。管理/记账选 process8、interactive1、shell-waits5、普通console9、reclaim9、boot1、stack-memory4及 `test-process.js management` 9，共46。执行授权/会话缓冲选 files2、VFS authority3、terminal1、terminal-waits11、interactive1、shell-waits5、console9、boot1及 `test-process.js create` 4，共37。两个新专项先 `node 'Source Code/tests/host/test-process.js' management --list` 或 `create --list`，再将 --list 换成本次 ShellBridge 构建目录。捕获只由 managed-cli 验证，guest cli 验证显式管道和通用完成记录。
+## 跨模块变更的选择
 
-9.16入口迁移补验：pipe1+pipe-waits10+memory-waits13，共24，验证显式管道、父进程超时后取消及多缓冲OOM重查。退役组查询/私有宿主快照收尾选process8+policy2+shell-waits5+reclaim9+普通boot1，共25；移除旧ProcessInfo声明时加thread-waits8，共33。组身份通过完整PID的内核观察记录核对，不恢复自身组查询。
+仅在表中机制实际变化时使用对应组合；不把多个组合机械相加超过50项。所有系统专项复用本步镜像；源码或测试身份变化后重建。性能与延迟专项独占VM运行。
 
-9.17作业控制：process8、shell-waits5、console9、terminal-waits11、interactive1、reclaim9、普通boot1、test-jobs.js5，共49；模式ABI变化另加terminal1，共50。新专项先`node tests/host/test-jobs.js --list`再传本次ShellBridge目录，覆盖整组取消、原始Ctrl+C、组长先退出、多成员广播输入和慢磁盘/卷锁取消。reclaim使用仅ShellBridge可用的mmtest-reclaim-score，对已在会话中运行的/boot/gcmd.snx调整测试评分，实际回收仍经过正常选择与Group清理；生产没有该命令。
+| 机制 | 选择与数量 |
+| --- | --- |
+| 普通范围在线程内执行/计费 | ranges2、cleanup3、anonymous7、e1/e2各6、liveness5、kernel-sleep3、memory-waits13、boot1、memory-performance2，共48；16MiB解除≤10tick，父进程检查CPU增长/降级 |
+| 退出清理配额/完成发布 | process8、management9、completion-waits8、cleanup3、maintenance4、purgeable5、reclaim9、boot1、`test-memory-performance.js --cleanup`2，共49；64MiB与计算竞争≤1秒，1GiB退出期间管道往返至少保留同机基线三分之一吞吐 |
+| 控制台输入/监督/输出及作业模式 | console9、`test-console.js --audit`5、scheduling-console1、jobs5、terminal1、terminal-waits11、interactive1、shell-waits5、process8、boot1，共47；私有夹具核对六次重启、满行/拒绝键、输出及交接取消 |
+| 内存请求者选择/OOM完成原因 | reclaim9、pools5、memory-waits13、stack-memory4、completion5、shell-waits5、boot1、console --oom1及--oom-large-shell1，共44；普通镜像1012MiB私有VM，大Shell驻留750MiB |
+| 测试会话绑定及退役前台接口 | terminal1、terminal-waits11、create4、memory-waits13、ranges2、cleanup3、kernel-sleep3、anonymous7、boot1，共45；全部通过CreateProcess绑定，前台撤销由真实交互请求触发，编号3只检查S_INVALID |
+| 宿主边界、存储/日志适配 | uaccess选test-mm-boundaries.js10；storage选test-src32-refactor.js --group storage-core15和storage-admission8；日志/语言选diagnostics16。按实际变化选组，各组先--list；三组与边界合计49，不自动运行未分组入口 |
+
+调度执行机制变化还需按受影响契约考虑management9、jobs5、ranges2、cleanup3；先按实际实施步骤划分，不将不相关全量组合拆开规避上限。managed-cli断连后切换观察窗口32tick覆盖两个最大时间片，不恢复100ms假设。控制台负载夹具仅按hash构建，不打包正式盘；显式`--baseline`只用于历史对照，不能作为当前源码验收。

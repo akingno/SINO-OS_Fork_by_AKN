@@ -96,6 +96,13 @@ namespace task {
     Process& p = processes[slot];
     return p.life != ProcessLife::Empty && p.pid == pid ? &p : nullptr;
   }
+  static WaitQueue processCleanupWait{};
+  void waitForProcessCleanup(u32 pid) {
+    while (findProcess(pid)) {
+      const u32 observed = processCleanupWait.epoch();
+      if (!processCleanupWait.wait(observed)) { return; }
+    }
+  }
   static Process* completionProcess(const Object& object) {
     Process* process = findProcess(completions[object.value].result.pid);
     const u32 index = (u32)(&object - objects) + 1;
@@ -240,13 +247,6 @@ namespace task {
     return (caller.pid && target.parentPid == caller.pid) ||
       (target.sessionId && target.sessionManager == caller.pid);
   }
-  int bindSession(u32 pid, u32 identity, u32 manager, bool commit) {
-    Process* target = findProcess(pid);
-    if (!target || !current || !canManage(*current, *target)) { return S_DENIED; }
-    if (target->sessionId && target->sessionId != identity) { return S_DENIED; }
-    if (commit) { if (!target->sessionId) { target->group_id = target->pid; } target->sessionId = identity; target->sessionManager = manager; }
-    return S_OK;
-  }
   static int manage(u32 pid) {
     Process* target = findProcess(pid);
     if (!target) { return S_NOTFOUND; }
@@ -263,7 +263,7 @@ namespace task {
     if (p.pid) {
       const int slot = objects[record - 1].value;
       completions[slot].result = ProcessCompletion{sizeof(ProcessCompletion), 2, p.pid, p.reason,
-        p.reason == PROCESS_EXITED ? p.code : 0, p.fault_vector, {0, 0},
+        p.reason == PROCESS_EXITED ? p.code : 0, p.fault_vector, p.terminationSource == Process::TerminationSource::Reclaim ? (u32)PROCESS_DETAIL_OOM : p.completionDetail, 0,
         static_cast<u64>(static_cast<u32>(ticks - p.startedTick)) * 10000u,
         microseconds(totalCycles), userTime(p, microseconds(totalCycles)),
         microseconds(totalCycles) - userTime(p, microseconds(totalCycles)), microseconds(p.childCycles)};
@@ -354,14 +354,14 @@ namespace task {
           if (c.objects.pending) { return false; }
           c.slot = 0; c.phase = CleanupPhase::Family; break;
         case CleanupPhase::Family:
-        while (c.slot < MaxProcesses) {
-          if (!budget.take(mm::MaintenanceWork::Owner)) { return false; }
-          Process& child = processes[c.slot++];
-          if (p.pid && child.parentPid == p.pid) { child.parentPid = 0; }
-        }
-        c.phase = CleanupPhase::Publish;
-        break;
-      case CleanupPhase::Publish:
+          while (c.slot < MaxProcesses) {
+            if (!budget.take(mm::MaintenanceWork::Owner)) { return false; }
+            Process& child = processes[c.slot++];
+            if (p.pid && child.parentPid == p.pid) { child.parentPid = 0; }
+          }
+          c.phase = CleanupPhase::Publish;
+          break;
+        case CleanupPhase::Publish:
           publishCleanup(p); c.phase = CleanupPhase::Final; break;
         case CleanupPhase::Final: return !c.objects.pending;
         default: panic("Invalid cleanup phase", p.pid, (u32)c.phase);
@@ -388,7 +388,7 @@ namespace task {
       pr_debug(p->reclaimPeer ? "MEM reclaim peer pid=" : "MEM reclaim pid="); pr_debug_hex(p->pid);
       if (p->reclaimPeer) { pr_debug(" group="); pr_debug_hex(p->group_id); }
       else {
-        pr_debug(" priority="); pr_debug_hex((u32)(i32)p->reclaim_priority);
+        pr_debug(" priority="); pr_debug_hex((u32)(i32)p->reclaimScore);
         pr_debug(" pages="); pr_debug_hex(c.initialPages);
       }
       pr_debug(" pass="); pr_debug_hex(task_schedule_stats.passes);
@@ -406,6 +406,7 @@ namespace task {
     if (pid ? !processIds.release(pid) : !processIds.abort(slot)) { panic("PID cleanup release", pid, slot); }
     if (!pid) { ++identifier_stats.abortedProcesses; ++memory_maintenance_stats.cleanupAborted; }
     else { ++memory_maintenance_stats.cleanupFinished; }
+    processCleanupWait.notifyAll();
   }
   void serviceCleanup() { serviceCleanupBudget(maintenanceBudget); }
   static mm::PageReservation* reservationFor(Process* p, u32 va) {
@@ -466,7 +467,7 @@ namespace task {
     }
     u32 basePage;
     if (!space.findAnonymous(pages, basePage)) { noteMemoryFailure(0, false, UserPageStatus::AddressLimit); return S_LIMIT; }
-    if (p->reclaim_priority >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) {
+    if (p->reclaimScore >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) {
       noteMemoryFailure(0, false, UserPageStatus::Admission); return S_NOMEM;
     }
     auto* allocation = space.createAllocation(basePage, pages);
@@ -479,6 +480,9 @@ namespace task {
     if (!insertRegion(p, region)) { kfree(region); space.releaseAllocation(allocation); return S_LIMIT; }
     return basePage * PAGE_SIZE;
   }
+  static bool transactionHeld(Process& p);
+  static bool executeRangeBatch(Process& p, mm::MaintenanceBudget& budget);
+  static void completeTransaction(Process& p);
   static int startRange(mm::TransactionKind kind, u32 base, u32 bytes, u32 protection = 0) {
     const bool whole = kind == mm::TransactionKind::UnmapAllocation;
     const bool write = protection == (u32)MemoryProtection::ReadWrite;
@@ -492,16 +496,29 @@ namespace task {
       if (current->rangeAdmissionYield && suspendCurrent() == SleepResult::Terminated) { return S_CLOSED; }
     } while (accessClosed(*current));
     mm::begin_range(current->space, {kind, base, whole ? base : base + bytes, write, true, kind == mm::TransactionKind::UnmapRange}, currentThread);
-    transactionIndex(*current, true); closeAccess(*current);
 #ifdef SINO_SHELL_BRIDGE
     if (current->space.traceRange) { pr_debug("MEM range prepare pid="); pr_debug_hex(current->pid); pr_debug("\n"); }
 #endif
-    Thread& thread = *threads[currentThread];
-    thread.waitResult = S_AGAIN;
-    thread.state = ThreadState::BLOCKED;
-    if (suspendCurrent() == SleepResult::Terminated) { return S_CLOSED; }
-    return thread.waitResult;
+    while (current->life == ProcessLife::Live) {
+      if (transactionHeld(*current)) {
+        WaitQueue pause{};
+        if (!pause.wait(pause.epoch(), ticks + 1)) { return S_CLOSED; }
+        continue;
+      }
+      // Finish the local batch before switching; its accounting never spans another owner.
+      mm::MaintenanceBudget budget{};
+      budget.begin(memory_maintenance_stats); budget.turn();
+      const bool done = executeRangeBatch(*current, budget);
+      budget.finish();
+      if (done) {
+        const int result = current->space.transaction.result;
+        completeTransaction(*current); return result;
+      }
+      if (!cooperate()) { return S_CLOSED; }
+    }
+    return S_CLOSED;
   }
+
   static int anon_purgeable(Process* p, u32 base, AnonPurgeableOp operation) {
     VmaNode* region = anon_region(p, base);
     if (!region) { return S_INVALID; }
@@ -755,11 +772,12 @@ namespace task {
     if (p->life != ProcessLife::Empty) { panic("PID slot still owned", reserved, p->pid); }
     memset((void*)p, 0, sizeof(*p));
     p->life = ProcessLife::Building;
+    p->schedulingClass = console ? SchedulingClass::System : SchedulingClass::User;
     p->completion_object = (u32)(completion + 1);
     if (adopted) { *adopted = true; }
-    p->reclaim_priority = (i16)(policy == PROCESS_STRICT ? ReclaimClass::Background
+    p->reclaimScore = (i16)(policy == PROCESS_STRICT ? ReclaimClass::Background
                                                        : ReclaimClass::InteractiveBackground);
-    if (console) { p->reclaim_priority = (i16)ReclaimClass::Service; }
+    if (console) { p->reclaimScore = (i16)ReclaimClass::Service; }
     if (!p->space.initialize()) { abortBuild(*p); return S_LIMIT; }
     p->space.pd = paging_user_create();
     const int threadStatus = p->space.pd ? reserveThread(*p, p->mainThread) : S_NOMEM;
@@ -767,13 +785,13 @@ namespace task {
     RunData* run = completion >= 0 ? completions[objects[completion].value].run : 0;
     const Process* parent = run && !run->newGroup ? findProcess(run->parent) : nullptr;
     if (parent) {
-      constexpr int ChildPriorityOffset = 100;
-      int score = parent->reclaim_priority + ChildPriorityOffset;
+      constexpr int ChildScoreOffset = 100;
+      int score = parent->reclaimScore + ChildScoreOffset;
       const int maxScore = (int)ReclaimClass::Background;
       const int minScore = (int)ReclaimClass::Foreground;
       if (score > maxScore) { score = maxScore; }
       else if (score < minScore) { score = minScore; }
-      p->reclaim_priority = (i16)score;
+      p->reclaimScore = (i16)score;
     }
 #ifdef SINO_SHELL_BRIDGE
     // 仅按只读 /boot 节点身份和精确模式启用；可写副本、普通镜像无此能力。
@@ -866,12 +884,12 @@ namespace task {
       if (copy || repeat || streq(probe_mode, "protect") || streq(probe_mode, "mp-retry-read") ||
           streq(probe_mode, "pool-recovery") || streq(probe_mode, "pool-recovery-fail") ||
           streq(probe_mode, "pool-release")) {
-        p->reclaim_priority = (i16)ReclaimClass::Service;
+        p->reclaimScore = (i16)ReclaimClass::Service;
       }
       // These probes use global admission as a barrier while exercising pool allocation.
       p->poolProbeProtected = streq(probe_mode, "pool-populate") || streq(probe_mode, "pool-denied");
       if (streq(probe_mode, "budget-fair")) {
-        p->reclaim_priority = (i16)ReclaimClass::Service;
+        p->reclaimScore = (i16)ReclaimClass::Service;
         mmtest::arm(p->space.pd, mmtest::Stage::HighFallback, 512, true);
       } else if (streq(probe_mode, "wait-pipe") || streq(probe_mode, "wait-retry") ||
           streq(probe_mode, "wait-timeout") || streq(probe_mode, "wait-close") ||
@@ -924,7 +942,7 @@ namespace task {
       if (streq(probe_mode, "oom-vma-guard") || streq(probe_mode, "oom-vma-stack") ||
           streq(probe_mode, "oom-stack-data") || streq(probe_mode, "oom-stack-publish")) {
         p->stackProbe = true;
-        p->reclaim_priority = (i16)ReclaimClass::Service;
+        p->reclaimScore = (i16)ReclaimClass::Service;
       }
       // Each worker failure probe first creates and joins one worker to sample its address.
       if (streq(probe_mode, "oom-vma-guard")) { mmtest::arm(p->space.pd, mmtest::Stage::Vma, 2); }
@@ -988,7 +1006,7 @@ namespace task {
       if (bound < 0) { abortBuild(*p); return bound; }
       p->consoleCompletion = terminal::controlIdentity(run->session ? run->session : run->childTerminal);
       if (run->session || terminal::isForeground(run->childTerminal, parent ? parent->group_id : prospective)) {
-        p->reclaim_priority = (i16)ReclaimClass::Foreground;
+        p->reclaimScore = (i16)ReclaimClass::Foreground;
       }
     }
     // 提交之后不再执行会失败的资源分配；完整 PID 先绑定完成记录，再进入就绪队列。
@@ -1020,7 +1038,7 @@ namespace task {
 #ifdef SINO_SHELL_BRIDGE
     p->mainThread->overflowProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") &&
       streq(arguments, "/kernel-stack-overflow");
-    p->mainThread->irqProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") && streq(arguments, "/schedule");
+    p->mainThread->irqProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") && streq(arguments, "/schedule-irq");
 #endif
     if (run && run->timed) {
       armTimer(p->timer, run->deadline, TimerKind::Run, p);
@@ -1030,8 +1048,9 @@ namespace task {
     pr_debug(" pid=");
     pr_debug_hex(p->pid);
     pr_debug(" reclaim=");
-    pr_debug_hex((u32)(i32)p->reclaim_priority);
+    pr_debug_hex((u32)(i32)p->reclaimScore);
     pr_debug("\n");
+    if (console) { pr_debug("PROCESS trusted scheduling class="); pr_debug_hex((u32)p->schedulingClass); pr_debug("\n"); }
     {
       pr_debug("PROCESS group pid=");
       pr_debug_hex(p->pid);
@@ -1167,12 +1186,11 @@ namespace task {
     return tracked_launch(owner, run->path, "", run);
   }
 #ifdef SINO_SHELL_BRIDGE
-  bool testJobReclaimScore(u32 pid, u32 score) {
+  bool testProtectReclaimHarness(u32 pid) {
     Process* p = findProcess(pid);
-    if (!p || p->life != ProcessLife::Live || !p->sessionId || !p->completion_object || score > 400) { return false; }
-    RunData* data = completions[objects[p->completion_object - 1].value].run;
-    if (!data || data->capture || !streq(data->path, "/boot/gcmd.snx")) { return false; }
-    p->reclaim_priority = (i16)score; return true;
+    if (!p || p->life != ProcessLife::Live || p->policy != PROCESS_COMPAT ||
+        !streq(p->name, "brokerqa.snx") || p->sessionId) { return false; }
+    p->reclaimHarness = true; return true;
   }
 #endif
   static bool validArguments(const CliInfo& cli) {
@@ -1295,15 +1313,6 @@ namespace task {
     process->retire(PROCESS_CANCELED, 0);
     return S_OK;
   }
-  Process* terminalTarget(Handle* owner, u32 handle) {
-    Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
-    if (!object || completions[object->value].complete) {
-      return nullptr;
-    }
-    Process* process = completionProcess(*object);
-    return process && process->life == ProcessLife::Live && process->policy == PROCESS_STRICT && current && canManage(*current, *process)
-      ? process : nullptr;
-  }
   Handle* interactiveHandles(u32 pid) {
     Process* p = findProcess(pid);
     return p && p->life == ProcessLife::Live && p->sessionId ? p->handles : nullptr;
@@ -1314,8 +1323,8 @@ namespace task {
     if (!p->pid || p->group_id != pid || p->life != ProcessLife::Live || !p->sessionId) { continue; }
     const i16 priority = (i16)(foreground ? ReclaimClass::Foreground
                                           : ReclaimClass::InteractiveBackground);
-    if (p->reclaim_priority != priority) {
-      p->reclaim_priority = priority;
+    if (p->reclaimScore != priority) {
+      p->reclaimScore = priority;
       pr_debug("PROCESS foreground ");
       pr_debug(p->name);
       pr_debug(" pid=");
@@ -1416,7 +1425,7 @@ namespace task {
         !threadCode(spec.entry) || !threadCode(spec.trampoline)) { return S_INVALID; }
     const u32 stackBytes = spec.stackBytes ? spec.stackBytes : UserStackBytes;
     if (stackBytes < PAGE_SIZE || stackBytes > 1024u * 1024 || (stackBytes & (PAGE_SIZE - 1))) { return S_INVALID; }
-    if (current->reclaim_priority >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) { return S_NOMEM; }
+    if (current->reclaimScore >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) { return S_NOMEM; }
     Thread* t;
     int result = reserveThread(*current, t);
     if (result != S_OK) { return result; }
@@ -1569,6 +1578,7 @@ namespace task {
   }
   int waitCondition(Thread* t, Frame* f) {
     for (;;) {
+      if (awaitUserAccess() != S_OK || t->waitOp == WaitReason::NONE) { return 1; }
       u32 now = ticks;
       int result = S_TIMEOUT;
       // 超时裁决的重审见 expireTimers() 中的 TODO；当前仍保持到期优先。
@@ -1622,6 +1632,7 @@ namespace task {
         if (status == UserPageStatus::Ok) { continue; }
         result = status == UserPageStatus::Invalid ? S_INVALID : S_NOMEM;
       }
+      if (t->waitOp == WaitReason::NONE || current->life != ProcessLife::Live) { return 1; }
       if (result == S_AGAIN) {
         /* Another waiter may have transferred first. Keep the original deadline. */
         t->reblock();
@@ -1754,27 +1765,27 @@ namespace task {
     case SYS_ANON_LOCK:
     case SYS_ANON_UNLOCK:
       return b || c ? S_INVALID : anon_lock(current, a, f->eax == SYS_ANON_LOCK);
-    case SYS_RECLAIM_PRIORITY:
+    case SYS_RECLAIM_SCORE:
       if (!current->caps) {
         return S_DENIED;
       }
       if (c) {
         return S_INVALID;
       }
-      switch ((ReclaimPriorityOp)a) {
-      case ReclaimPriorityOp::Query: {
-        const i32 priority = current->reclaim_priority;
+      switch ((ReclaimScoreOp)a) {
+      case ReclaimScoreOp::Query: {
+        const i32 priority = current->reclaimScore;
         return copy_to_user(user_pd, b, &priority, sizeof(priority));
       }
-      case ReclaimPriorityOp::Set:
+      case ReclaimScoreOp::Set:
         if (b > (u32)ReclaimClass::Background) {
           return S_INVALID;
         }
-        if ((i32)b < current->reclaim_priority) {
+        if ((i32)b < current->reclaimScore) {
           return S_DENIED;
         }
-        if (current->reclaim_priority != (i16)b) {
-          current->reclaim_priority = (i16)b;
+        if (current->reclaimScore != (i16)b) {
+          current->reclaimScore = (i16)b;
         }
         return S_OK;
       }
@@ -1884,7 +1895,7 @@ namespace task {
       ProcessList query;
       UACCESS_TRY(copy_from_user(user_pd, &query, a, sizeof(query)));
       if (query.size != sizeof(query) || query.version != 2 || query.capacity > MaxProcesses ||
-          query.stride < sizeof(ProcessInfoV2) || query.stride > PAGE_SIZE) { return S_INVALID; }
+          query.stride < ProcessInfoV2Prefix || query.stride > PAGE_SIZE) { return S_INVALID; }
       for (;;) {
         u32 epoch = userAccessEpoch();
         UACCESS_TRY(uaccess_prepare(user_pd, a, sizeof(query), UserAccess::WRITE));
@@ -1896,20 +1907,20 @@ namespace task {
         if (!process.pid || query.count == query.capacity) { continue; }
         if (!current->workspace_frontend && (!current->sessionId || current->sessionId != process.sessionId)) { continue; }
         ProcessInfoV2 info; information(process, info, canManage(*current, process));
-        memcpy(reinterpret_cast<void*>(query.buffer + query.count++ * query.stride), &info, sizeof(info));
+        memcpy(reinterpret_cast<void*>(query.buffer + query.count++ * query.stride), &info, query.stride < sizeof(info) ? query.stride : sizeof(info));
       }
       memcpy(reinterpret_cast<void*>(a), &query, sizeof(query)); return S_OK;
     }
     case SYS_PROCESS_INFO: {
-      if (c < sizeof(ProcessInfoV2) || c > PAGE_SIZE) { return S_INVALID; }
+      if (c < ProcessInfoV2Prefix || c > PAGE_SIZE) { return S_INVALID; }
       u32 header[2]; UACCESS_TRY(copy_from_user(user_pd, header, b, sizeof(header)));
       if (header[0] != c || header[1] != 2) { return S_INVALID; }
-      UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(ProcessInfoV2), UserAccess::WRITE));
+      UACCESS_TRY(uaccess_prepare(user_pd, b, c < sizeof(ProcessInfoV2) ? c : sizeof(ProcessInfoV2), UserAccess::WRITE));
       Process* target = findProcess(a);
       if (!target) { return S_NOTFOUND; }
       if (!canManage(*current, *target)) { return S_DENIED; }
       ProcessInfoV2 info; information(*target, info, true);
-      memcpy(reinterpret_cast<void*>(b), &info, sizeof(info)); return S_OK;
+      memcpy(reinterpret_cast<void*>(b), &info, c < sizeof(info) ? c : sizeof(info)); return S_OK;
     }
     case SYS_PROCESS_CREATE: {
       if (b != sizeof(ProcessCreateSpec) || !c) { return S_INVALID; }
@@ -2414,9 +2425,15 @@ namespace task {
     out = {}; out.size = sizeof(out); out.version = 2;
     out.pid = p.pid; out.parent_pid = p.parentPid; out.session = p.sessionId;
     out.state = processInfoState(p.life); out.started_tick = p.startedTick; out.started = p.started;
+    out.scheduling_class = (u32)p.schedulingClass;
+    out.scheduling_levels = p.schedulingClass == SchedulingClass::User ? UserLevels : 1;
+    out.scheduling_level = out.scheduling_levels - 1;
     bool ready = false;
     for (const auto& thread : p.thread) {
-      if (thread.state != ThreadState::UNUSED && thread.state != ThreadState::EXITED) { ++out.threads; }
+      if (thread.state != ThreadState::UNUSED && thread.state != ThreadState::EXITED) {
+        ++out.threads; const u32 rank=effectiveRank(thread); const u32 level=rank>=2 ? rank-2 : 0;
+        if(level<out.scheduling_level) { out.scheduling_level=level; }
+      }
       if (thread.state == ThreadState::READY || thread.state == ThreadState::RUNNING) { ready = true; }
     }
     if (p.life == ProcessLife::Live && !ready) { out.state = PROCESS_STATE_WAITING; }
@@ -2440,8 +2457,11 @@ namespace task {
   void reapAndExpireRuns() { expireTimers(ticks, &maintenanceBudget); }
 
   static bool reclaimEligible(const Process& process) {
-    if (process.life != ProcessLife::Live || accessClosed(process) || !process.space.pd || process.reclaim_priority < 0) { return false; }
-    if (process.memoryWaiters || process.deviceWaiters) { return false; }
+    if (process.life != ProcessLife::Live || accessClosed(process) || !process.space.pd || process.reclaimScore < 0) { return false; }
+    if (process.deviceWaiters || terminal::protectsShell(process.sessionId, process.pid)) { return false; }
+#ifdef SINO_SHELL_BRIDGE
+    if (process.reclaimHarness) { return false; }
+#endif
     return true;
   }
 
@@ -2457,10 +2477,28 @@ namespace task {
     tx.end = tx.base + n->pageCount * PAGE_SIZE;
     tx.expected = n->resident; tx.identity = n->identity; tx.revision = n->revision;
     tx.lowBefore = mm::page_pool_low().free; tx.highBefore = mm::page_pool_high().free;
-    transactionIndex(*p, true); closeAccess(*p);
+    transactionIndex(*p, true);
     pr_debug("MEM transaction prepare pid="); pr_debug_hex(p->pid); pr_debug("\n");
     return ReclaimProgress::ScanPending;
   }
+#ifdef SINO_SHELL_BRIDGE
+  static u32 holdKind, holdPhase, holdPid, holdDeadline;
+  bool testTransactionHold(u32 kind, u32 phase) {
+    if (kind>2 || phase>3 || (kind && !phase)) { return false; }
+    holdKind=kind; holdPhase=phase; holdPid=0; holdDeadline=ticks+1000; return true;
+  }
+  static bool transactionHeld(Process& p) {
+    const auto& tx=p.space.transaction;
+    const u32 kind=tx.kind==mm::TransactionKind::Purge ? 2 : 1;
+    const u32 phase=tx.stage==mm::RangeStage::Detach || tx.stage==mm::RangeStage::Insert ? 3 : tx.phase==TransactionPhase::Prepare ? 1 : 2;
+    if(!holdKind || (i32)(ticks-holdDeadline)>=0 || p.life!=ProcessLife::Live ||
+       (holdPid && holdPid!=p.pid) || (!streq(p.name,"reclaim.snx") && !streq(p.name,"probe.snx")) || kind!=holdKind || phase!=holdPhase) { return false; }
+    if(!holdPid) { holdPid=p.pid; pr_debug("MEM test transaction held pid="); pr_debug_hex(p.pid); pr_debug("\n"); }
+    return true;
+  }
+#else
+  static bool transactionHeld(Process&) { return false; }
+#endif
   static void completeTransaction(Process& p) {
     auto& tx = p.space.transaction;
 #ifdef SINO_SHELL_BRIDGE
@@ -2474,7 +2512,27 @@ namespace task {
     ++memory_maintenance_stats.transactionsDone;
     memory_maintenance_stats.releasedLow += tx.releasedLow; memory_maintenance_stats.releasedHigh += tx.releasedHigh;
     tx = {}; transactionIndex(p, false); openAccess(p); requestPurge();
-    if (initiator && initiator->process == &p) { initiator->waitResult = result; enqueueReady(*initiator); }
+    if (initiator && initiator->process == &p) { initiator->waitResult = result; if (initiator->state != ThreadState::RUNNING) { enqueueReady(*initiator); } }
+  }
+  static bool executeRangeBatch(Process& p, mm::MaintenanceBudget& budget) {
+    auto& tx = p.space.transaction;
+    const mm::RangeHooks hooks{&p,
+      [](void* owner, VmaNode& node) { forgetReclaim(*static_cast<Process*>(owner), node); },
+      [](void* owner, VmaNode& node) { refreshReclaim(*static_cast<Process*>(owner), node); }};
+    const bool preparing = tx.phase == TransactionPhase::Prepare;
+    const bool metadata = tx.stage == mm::RangeStage::Detach || tx.stage == mm::RangeStage::Insert;
+    const bool done = mm::range_step(p.space, budget, hooks);
+#ifdef SINO_SHELL_BRIDGE
+    if (preparing && tx.phase == TransactionPhase::Commit && p.space.traceRange) {
+      pr_debug("MEM range commit pid="); pr_debug_hex(p.pid); pr_debug("\n");
+    }
+    if (!metadata && (tx.stage == mm::RangeStage::Detach || tx.stage == mm::RangeStage::Insert) && p.space.traceRange) {
+      pr_debug("MEM range metadata pid="); pr_debug_hex(p.pid); pr_debug("\n");
+    }
+#else
+    (void)preparing; (void)metadata;
+#endif
+    return done;
   }
   void serviceTransactions() {
     using Work = mm::MaintenanceWork;
@@ -2490,26 +2548,7 @@ namespace task {
     transactionNext = ((u32)(p - processes) + 1) % MaxProcesses;
     auto& tx = p->space.transaction;
     if (p->life != ProcessLife::Live || tx.phase == TransactionPhase::None) { transactionIndex(*p, false); return; }
-    if (tx.kind != mm::TransactionKind::Purge) {
-      const mm::RangeHooks hooks{p,
-        [](void* owner, VmaNode& node) { forgetReclaim(*static_cast<Process*>(owner), node); },
-        [](void* owner, VmaNode& node) { refreshReclaim(*static_cast<Process*>(owner), node); }};
-      const bool preparing = tx.phase == TransactionPhase::Prepare;
-      const bool metadata = tx.stage == mm::RangeStage::Detach || tx.stage == mm::RangeStage::Insert;
-      const bool done = mm::range_step(p->space, maintenanceBudget, hooks);
-#ifdef SINO_SHELL_BRIDGE
-      if (preparing && tx.phase == TransactionPhase::Commit && p->space.traceRange) {
-        pr_debug("MEM range commit pid="); pr_debug_hex(p->pid); pr_debug("\n");
-      }
-      if (!metadata && (tx.stage == mm::RangeStage::Detach || tx.stage == mm::RangeStage::Insert) && p->space.traceRange) {
-        pr_debug("MEM range metadata pid="); pr_debug_hex(p->pid); pr_debug("\n");
-      }
-#else
-      (void)preparing; (void)metadata;
-#endif
-      if (!done) { return; }
-      completeTransaction(*p); return;
-    }
+    if (transactionHeld(*p)) { return; }
     if (!maintenanceBudget.available(36)) { return; }
     u32 visits = 0;
     auto* n = mm::vma_find_exact(p->space.vma_root, tx.base / PAGE_SIZE, &visits);
@@ -2539,6 +2578,7 @@ namespace task {
       tx.phase = TransactionPhase::Commit;
       pr_debug("MEM transaction commit pid="); pr_debug_hex(p->pid); pr_debug("\n");
     }
+    if (transactionHeld(*p)) { return; }
     if (tx.phase == TransactionPhase::Commit) {
       const auto before = tx.pages.freed;
       const u32 low = mm::page_pool_low().free, high = mm::page_pool_high().free;
@@ -2561,7 +2601,7 @@ namespace task {
     completeTransaction(*p);
   }
 
-  ReclaimProgress reclaimLowest(ReclaimScope scope) {
+  ReclaimProgress reclaimLowest(ReclaimScope scope, Process* requester) {
     if (maintenanceCommitted || transactionWork() || object_cleanup_work()) { return ReclaimProgress::ScanPending; }
     if (!maintenanceBudget.owners(MaxProcesses)) { return ReclaimProgress::ScanPending; }
     if (cleanupWork()) { return ReclaimProgress::ScanPending; }
@@ -2582,13 +2622,13 @@ namespace task {
         pages = p.space.lowUserPages + paging_user_table_count(p.space.pd) + 1;
         pages += p.lowStackPages;
       }
-      if (!scan.pid || p.reclaim_priority > scan.priority ||
-          (p.reclaim_priority == scan.priority && pages > scan.pages)) {
-        scan.pid = p.pid; scan.pages = pages; scan.priority = p.reclaim_priority;
+      if (!scan.pid || p.reclaimScore > scan.priority ||
+          (p.reclaimScore == scan.priority && pages > scan.pages)) {
+        scan.pid = p.pid; scan.pages = pages; scan.priority = p.reclaimScore;
       }
     }
     Process* victim = findProcess(scan.pid);
-    if (!victim) { return ReclaimProgress::Exhausted; }
+    if (!victim || victim == requester) { return ReclaimProgress::Exhausted; }
     if (!maintenanceBudget.owners(victim->threadCount)) { return ReclaimProgress::ScanPending; }
     maintenanceCommitted = true;
     victim->cleanup.reclaimLog = true;

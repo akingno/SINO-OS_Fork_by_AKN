@@ -74,7 +74,7 @@ after giving it up. The terminal changes those scores as part of its existing
 foreground handoff. Higher scores are preferred for reclaim during critical
 memory pressure. CPU scheduling is independent of the score. See [memory watermarks](mm-access.md#物理页水位与匿名回收).
 
-`SYS_RECLAIM_PRIORITY=0x156` applies to the calling process. Compatibility
+`SYS_RECLAIM_SCORE=0x156` applies to the calling process. Compatibility
 callers need at least one granted capability bit. Restricted or capability-free
 callers receive `S_DENIED` before argument or output validation.
 
@@ -86,7 +86,7 @@ callers receive `S_DENIED` before argument or output validation.
 Invalid selectors, reserved arguments, output ranges or scores return
 `S_INVALID`. Query uses the standard checked user copy and may return `S_NOMEM`
 if preparing an anonymous output page fails. The SDK exposes
-`QueryReclaimPriority` and `SetReclaimPriority`. Existing ABI layouts are
+`QueryReclaimScore` and `SetReclaimScore`. Existing ABI layouts are
 unchanged.
 
 ## Process groups
@@ -499,3 +499,7 @@ SYS_WORKSPACE=0x14c is restricted to the kernel-started console host. SYS_DIRECT
 SYS_CONSOLE=0x150 is restricted to the conhost process created by the trusted kernel boot entry. Strict processes, writable copies and ordinary launches of conhost receive S_DENIED. EBX=0 reads one decoded PS/2 key (ECX=EDX=0, zero means no input). EBX=1 presents a ConsoleFrame at ECX with EDX=sizeof(ConsoleFrame). The kernel validates the complete read buffer and cursor before writing 2000 VGA cells. Cursor 2000 hides the caret. EBX=2 waits for console work with a 24-byte ConsoleWaitRequest at ECX and EDX=24. See [text-console.md](text-console.md).
 
 用户缓冲区准备、部分匿名页驻留与复制失败的内核契约见 [mm-access.md](mm-access.md)。
+
+ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高有效级别/级别总数；见task-subsystem.md。SYS_RECLAIM_SCORE沿用0x156及原权限/数值语义，仅改名。
+
+完成记录ProcessCompletion的detail位于偏移24（原保留字）：0无附加原因，1为OOM；仍72字节v2，偏移28保留0。普通分配返回错误不等于进程OOM终止。RunSpec/RunRead/RunLimits/RunResult仅属run_capture.h私有测试通道，不是SDK用户接口。

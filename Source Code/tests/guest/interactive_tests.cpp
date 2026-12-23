@@ -139,7 +139,7 @@ static int gsh_smoke(int scenario) {
             Log("SHELL RECLAIM READY\n");
             ProcessCompletion commandResult, shellResult;
             require(ProcessWaitFor(child, &commandResult, 500) == S_OK &&
-                    GetProcessResult(shell, &shellResult) == S_AGAIN && commandResult.reason == PROCESS_KILLED,
+                    GetProcessResult(shell, &shellResult) == S_AGAIN && commandResult.reason == PROCESS_KILLED && commandResult.detail == PROCESS_DETAIL_OOM,
                     "reclaim command without ending Shell");
             require(InteractiveFinish(term, child) == S_OK, "reclaimed job gives foreground back");
             require(Close(child) == S_OK && Close(term) == S_OK &&

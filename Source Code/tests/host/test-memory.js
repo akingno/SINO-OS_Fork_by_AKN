@@ -541,6 +541,7 @@ async function reclaimContracts(source) {
                 const fault = await session.run('/boot/reclaim.snx', ['fault']);
                 assert.equal(fault.reason, 2, 'exhausted requester is faulted, not killed');
                 assert.equal(fault.vector, 14);
+                assert.equal(fault.detail, 1, 'OOM detail survives managed result transport');
                 const faultLog = guestLog().slice(faultOffset);
                 assert.equal([...faultLog.matchAll(/injected stage=0x00000004/g)].length, 5, 'original attempt plus four bounded reserved retries');
                 assert.match(faultLog, /MEM reclaim no eligible process[\s\S]*USER fault contained/);
@@ -676,8 +677,7 @@ async function reclaimContracts(source) {
             try {
                 await command(`echo wait > ${shellGate}`);
                 gatePresent = true;
-                // Exercise a reused slot for the session root; the score fixture below
-                // selects the separate command job rather than relying on slot order.
+                // Exercise a reused slot for the session root without changing its job score.
                 const holder = await launch('hold-small', 'RECLAIM HOLD READY', false);
                 const offset = guestLog().length;
                 await command('run /boot/brokerqa.snx shell-reclaim');
@@ -690,9 +690,10 @@ async function reclaimContracts(source) {
                 const shell = Number(log().match(/PROCESS start gsh\.snx pid=(0x[\da-f]+)/i)?.[1]);
                 const child = Number(log().match(/PROCESS start gcmd\.snx pid=(0x[\da-f]+)/i)?.[1]);
                 assert(shell && child, 'real Shell and a live foreground command');
-                // A narrow ShellBridge fixture raises only this live boot command score.
-                // The real selector and deferred Group cleanup still perform the reclaim.
-                await command(`mmtest-reclaim-score ${child} 400`);
+                // Protect only the test controller. Shell and command use production selection.
+                const harness = Number(log().match(/PROCESS start brokerqa\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                assert(harness, 'live test controller');
+                await command(`mmtest-reclaim-harness ${harness}`);
                 const available = await currentFree();
                 await override(available + 1, available + 256, 2);
                 await until(() => log().includes('SHELL RECLAIM PASS'));

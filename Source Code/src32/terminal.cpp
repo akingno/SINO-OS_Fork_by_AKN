@@ -133,6 +133,12 @@ bool terminal::isForeground(void* session, u32 group) {
   const auto* t = static_cast<const Terminal*>(session);
   return t && !t->closed && t->foreground == group;
 }
+bool terminal::protectsShell(u32 session, u32 pid) {
+  for (const auto* t : sessions) {
+    if (t && !t->closed && t->identity == session && t->shell == pid && t->jobGroup && t->jobMembers) { return true; }
+  }
+  return false;
+}
 void terminal::processStarted(u32 session, u32 group) {
   for (auto* t : sessions) {
     if (t && t->identity == session && t->jobGroup == group) { ++t->jobMembers; }
@@ -144,6 +150,7 @@ void terminal::processFinished(u32 session, u32 group, const ProcessCompletion& 
     if (!t->jobMembers) { panic("Job member accounting", group, result.pid); }
     if (result.pid == group) { t->jobResult = result; t->leaderDone = true; }
     if (!--t->jobMembers) { wake_console(*t); }
+    else if (t->leaderDone) { t->mode |= TERM_PROCESSED; }
   }
 }
 int terminal::prepareChild(Handle* owner, const ProcessCreateSpec& spec, u32 session, u32 group,
@@ -400,9 +407,8 @@ static int prepare_text(const Terminal& t, const u8* text, u32 bytes, TextInput&
         }
         continue;
       }
-      if (input.line_size == sizeof(t.line)) {
-        return S_LIMIT;
-      }
+      // Reserve the final byte for Enter, even after excess input.
+      if (input.line_size >= sizeof(t.line) - 1 && ch != '\n') { continue; }
       input.line()[input.line_size++] = ch;
       input.echo[input.echo_size++] = ch;
       if (ch == '\n') {
@@ -762,7 +768,7 @@ void terminal::created(void* session, Handle* owner, const ProcessCreateSpec& sp
 
 int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
                   u32* user_pd) {
-  if (r->op < TERM_CREATE || r->op > TERM_WAIT_INPUT)
+  if (r->op < TERM_CREATE || r->op > TERM_WAIT_INPUT || r->op == TERM_RETIRED_FOREGROUND)
     return S_INVALID;
   if (r->op == TERM_CREATE) {
     if (policy == PROCESS_STRICT)
@@ -843,23 +849,6 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
   }
   if (r->op >= IX_START && r->op <= IX_FINISH)
     return interactive_call(t, c, control, owner, pid, policy, r, user_pd);
-  if (r->op == TERM_FOREGROUND) {
-    if (t->shell)
-      return S_DENIED;
-    if (!control)
-      return S_BADHANDLE;
-    if (r->buffer || r->bytes || r->extra)
-      return S_INVALID;
-    u32 child;
-    Handle* handles = process_terminal_target(owner, r->value, &child);
-    if (!handles) { return S_BADHANDLE; }
-    int status = task::bindSession(child, t->identity, t->manager, false);
-    if (status < 0) { return status; }
-    status = attach(t, handles, child);
-    if (status < 0) { return status; }
-    task::bindSession(child, t->identity, t->manager, true);
-    return status;
-  }
   if (r->op == TERM_FEED) {
     if (!control)
       return S_BADHANDLE;

@@ -50,6 +50,47 @@ static int compute(void*) {
   return (int)(value & 0);
 }
 static int run(const char* mode) {
+  if (streq(mode,"/p16-sched-busy") || streq(mode,"/p16-sched-yield") || streq(mode,"/p16-sched-sleep")) {
+    const u32 begin=StreamTicks(); const u64 first=clock(); Yield(4);
+    const u64 half=(clock()-first)>>3;
+    while(StreamTicks()-begin<250) {
+      if(streq(mode,"/p16-sched-yield")) { Yield(0); }
+      else if(streq(mode,"/p16-sched-sleep")) { const u64 start=clock(); while(clock()-start<half) {} Yield(1); }
+    }
+    return 0;
+  }
+  if (streq(mode,"/p16-sched-root")) {
+    int children[3]={child("/p16-sched-busy"),child("/p16-sched-yield"),child("/p16-sched-sleep")};
+    bool lowered[3]={}; const u32 begin=StreamTicks();
+    while(StreamTicks()-begin<150) {
+      Yield(3); static ProcessInfoV2 rows[8];
+      ProcessList list{sizeof(list),2,(u32)rows,8,sizeof(ProcessInfoV2),0};
+      require(ListProcesses(&list)==S_OK,"scheduler list");
+      for(u32 i=0;i<3;++i) {
+        auto info=details(pidOf(children[i]));
+        require(info.scheduling_class==SCHED_CLASS_USER && info.scheduling_levels==4 && info.scheduling_level<4,"feedback ABI range");
+        lowered[i]=lowered[i] || info.scheduling_level>0;
+        bool found=false; for(u32 n=0;n<list.count;++n) if(rows[n].pid==info.pid) { found=true; require(rows[n].scheduling_class==info.scheduling_class,"list class"); }
+        require(found,"child visible in same session");
+      }
+    }
+    require(lowered[0] && lowered[1] && lowered[2],"CPU, yield and short-sleep all demote");
+    struct { u32 bytes[38]; u32 sentinel; } old{};
+    old.bytes[0]=152; old.bytes[1]=2; old.sentinel=0x12345678;
+    require(api(SYS_PROCESS_INFO,pidOf(children[0]),(u32)&old,152)==S_OK && old.bytes[1]==2 && old.sentinel==0x12345678,"old info prefix bounded");
+    struct { u8 bytes[152*8]; u32 sentinel; } oldList{}; oldList.sentinel=0x12345678;
+    ProcessList list{sizeof(list),2,(u32)oldList.bytes,8,152,0};
+    require(ListProcesses(&list)==S_OK && list.count==4 && oldList.sentinel==0x12345678,"old list stride bounded");
+    for(auto handle:children) { TestCancel(handle); done(handle); }
+    return 0;
+  }
+  if (streq(mode,"/p16-scheduling")) {
+    const int control=TerminalCreate(80,25); require(control>0,"scheduler session");
+    const int root=session(control,"/p16-sched-root"); const auto result=done(root);
+    require(result.reason==PROCESS_EXITED && !result.code,"scheduler field assertions"); Close(control);
+    Log("SCHED FIELDS PASS\n"); return 0;
+  }
+
   if (streq(mode, "/p16-spin")) { for (;;) { Yield(1); } }
   if (mode[0] == '/' && mode[5] == 'd' && mode[6] == ':') {
     u32 pid = 0; for (u32 i = 7; mode[i]; ++i) { pid = pid * 10 + (u32)(mode[i] - '0'); }
@@ -162,7 +203,7 @@ static int run(const char* mode) {
     require(ProcessDetails(pid, &extended.info) == S_OK && extended.info.size == sizeof(ProcessInfoV2) && extended.tail[0] == 0x12345678,
       "forward size negotiation leaves tail");
     ProcessInfoV2 info{sizeof(info), 1}; require(ProcessDetails(pid, &info) == S_INVALID, "unknown info version");
-    info.size = sizeof(info) - 1; info.version = 2; require(ProcessDetails(pid, &info) == S_INVALID, "short info prefix");
+    info.size = 151; info.version = 2; require(ProcessDetails(pid, &info) == S_INVALID, "short info prefix");
     require(extended.info.stack_reserved >= 16384 && extended.info.image_bytes > 0 && extended.info.resident_pages > 0, "VMA-derived segments");
     TestCancel(target); done(target);
   } else if (streq(mode, "/p16-subtick")) {
@@ -201,8 +242,8 @@ static int run(const char* mode) {
     for (u32 i = 0; i < 3072; i += 256) { require(TerminalFeed(control, TERM_TEXT, buffer + i, 256, 0) == S_OK, "input exceeds old capacity"); }
     require(!done(root).code, "large input delivered"); Close(control);
   } else if (streq(mode, "/p16-foreground")) {
-    int control = TerminalCreate(80, 25), target = child("/p16-spin");
-    require(api(SYS_DUP, target, 2, 0) == S_BADHANDLE && TerminalForeground(control, target) > 0, "foreground accepts wait-only completion");
+    int control = TerminalCreate(80, 25), target = session(control, "/p16-spin");
+    require(target > 0 && api(SYS_DUP, target, 2, 0) == S_BADHANDLE && TerminalCall(3, control, 0, 0, target, 0) == S_INVALID, "creation binds session; observer cannot grant foreground");
     Close(control); require(done(target).reason == PROCESS_CANCELED, "attached session hangs up");
   } else { require(false, "unknown test mode"); }
   Log("PROCESS MANAGEMENT PASS "); Log(mode); Log("\n"); return 0;

@@ -1,6 +1,7 @@
 #ifndef SINO_TASK_H
 #define SINO_TASK_H
 #include "../api.h"
+#include "../run_capture.h"
 #include "../interactive.h"
 #include "../kernel.h"
 #include "../object.h"
@@ -28,7 +29,6 @@ int process_run_start_bound(Handle *, const RunSpec *, u32, u32, const u32 *);
 int process_run_result(Handle *, u32, RunResult *);
 int process_run_read(Handle *, u32, u32, u32, void *, u32);
 int process_cancel_owned(Handle *, u32);
-Handle* process_terminal_target(Handle*,u32,u32*);
 Handle* process_interactive_handles(u32);
 int process_interactive_result(Handle*,u32,ProcessCompletion*);
 void process_run_limits(RunLimits *);
@@ -46,9 +46,9 @@ void threadStorageSelfTest();
 void endSession(u32 identity);
 int cancelGroup(u32 session, u32 group);
 #ifdef SINO_SHELL_BRIDGE
-bool testJobReclaimScore(u32 pid, u32 score);
+bool testProtectReclaimHarness(u32 pid);
+bool testTransactionHold(u32 kind, u32 phase);
 #endif
-int bindSession(u32 pid, u32 identity, u32 manager, bool commit);
 void handleClosed(Handle* table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.
 mm::AddressSpace* userAddressSpace(const u32* pd);

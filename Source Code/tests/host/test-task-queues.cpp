@@ -1,8 +1,12 @@
-#include "../../src32/task/collections.h"
+#include "../../src32/task/feedback.h"
 #include <cstdio>
 #include <cstdlib>
 
 using namespace task;
+struct Scheduled {
+  QueueLink<Scheduled> schedLink; u32 readyLane; u64 queuedEpoch;
+  QueueLink<Scheduled>& queueLink() { return schedLink; }
+};
 struct Node {
   QueueLink<Node> link;
   QueueLink<Node>& queueLink() { return link; }
@@ -56,5 +60,47 @@ int main() {
       check(heap.size() == 0);
     }
     std::puts("PASS task.queues.timer-revoke-and-reinsert");
+  }
+  {
+    Feedback state{}; u64 remaining=0;
+    state.refresh(1,remaining,100); check(remaining==200 && state.level==0);
+    check(!state.charge(70,remaining,true) && remaining==130);
+    state.refresh(1,remaining,100); check(remaining==130);
+    check(state.charge(130,remaining,true) && state.level==1);
+    remaining=400; check(!state.charge(399,remaining,true));
+    check(state.charge(1,remaining,true) && state.level==2);
+    FeedbackQueue<Scheduled> queue{}; Scheduled n[5]{};
+    check(queue.push(n[0],5,false,1) && queue.push(n[1],2,false,1));
+    check(queue.push(n[2],1,false,1) && queue.push(n[3],0,false,1));
+    check(queue.push(n[4],2,true,1));
+    check(queue.pop(1)==&n[3] && queue.pop(1)==&n[2]);
+    check(queue.pop(1)==&n[4] && queue.pop(1)==&n[1] && queue.pop(1)==&n[0]);
+    check(queue.empty() && queue.size()==0);
+    std::puts("PASS task.queues.feedback-order-and-accounting");
+  }
+  {
+    FeedbackQueue<Scheduled> queue{}; Scheduled n[96]{};
+    for(u32 i=0;i<96;++i) check(queue.push(n[i],2+i%4,false,1));
+    // Boost changes no owner. Cancel and gate arbitrary nodes immediately.
+    for(u32 i=0;i<96;i+=3) check(queue.erase(n[i]) && !queue.erase(n[i]));
+    for(u32 i=0;i<96;i+=3) check(queue.push(n[i],2,false,2));
+    u32 seen=0, old=0;
+    while(auto* n=queue.pop(2)) { ++seen; if(n->queuedEpoch==1) ++old; }
+    check(seen==96 && old==64 && queue.empty());
+    Feedback state{}; u64 remaining=1; state.level=3; state.epoch=1;
+    state.refresh(2,remaining,100); check(state.level==0 && remaining==200);
+    for(u32 i=0;i<96;++i) check(queue.push(n[i],5,false,2));
+    for(auto& item:n) check(queue.erase(item));
+    check(queue.empty() && queue.size()==0);
+    Scheduled stale{}, fresh{};
+    check(queue.push(stale,5,false,1));
+    bool served=false;
+    for(u32 i=0;i<8 && !served;++i) {
+      check(queue.push(fresh,2,false,2));
+      auto* next=queue.pop(2); served=next==&stale;
+      if(served) { check(queue.erase(fresh)); }
+    }
+    check(served && queue.empty());
+    std::puts("PASS task.queues.feedback-boost-revoke-and-gate");
   }
 }

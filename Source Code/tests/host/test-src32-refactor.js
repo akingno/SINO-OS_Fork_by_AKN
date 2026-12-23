@@ -9,8 +9,25 @@ const host = require('../../tools/host-tools');
 
 const root = path.resolve(__dirname, '../..');
 const baseline = process.argv.includes('--baseline');
-const unknown = process.argv.slice(2).filter(arg => arg !== '--baseline');
-assert.equal(unknown.length, 0, `Unknown arguments: ${unknown.join(' ')}`);
+const args=process.argv.slice(2).filter(arg=>arg!=='--baseline');
+const groupAt=args.indexOf('--group');
+const group=groupAt<0 ? 'all' : args[groupAt+1];
+const groups={
+ 'storage-core':['storage.no-disk','storage.blank-init','storage.clean-sync','storage.commit',
+  'storage.header-failure','storage.payload-failure','storage.payload-flush-failure','storage.commit-failure','storage.commit-flush-failure',
+  'storage.retry-clears-error','storage.retry-payload','storage.retry-flush','storage.retry-commit','storage.retry-commit-flush','storage.full-volume'],
+ 'storage-admission':['storage.volume-read-safe','storage.volume-read-reason','storage.volume-create-write-safe','storage.volume-create-write-reason',
+  'storage.volume-create-flush-safe','storage.volume-create-flush-reason','storage.initial-snapshot-retryable','storage.initial-snapshot-no-success-log'],
+ 'diagnostics':['klog.explicit-length','klog.hex-compatibility','klog.no-prefix-or-newline',
+  'locale.generator-roundtrip','locale.reject-missing','locale.reject-duplicate','locale.reject-parameters',
+  'locale.complete-catalog','locale.language-fallback','locale.invalid-key','locale.vfs-node-limit','locale.vfs-node-limit-en',
+  'locale.format-overflow','locale.format-zero-capacity','locale.live-language','runner.runtime-source-unchanged']
+};
+assert(group==='all'||Object.hasOwn(groups,group),'Unknown refactor group');
+const unknown=args.filter((arg,i)=>arg!=='--list' && !(groupAt>=0 && (i===groupAt || i===groupAt+1)));
+assert.equal(unknown.length,0,'Unknown arguments: '+unknown.join(' '));
+const expected=group==='all' ? Object.values(groups).flat() : groups[group];
+if(args.includes('--list')) {console.log(expected.join('\n')+'\n'+expected.length+' cases');process.exit(0);}
 const run = path.resolve(process.env.SINO_REFACTOR_REPORT_DIR || path.join(root,
   '../Build Output/dev/runs', `src32-contract-${new Date().toISOString().replace(/[:.]/g, '-')}`));
 fs.mkdirSync(run, {recursive: true});
@@ -39,6 +56,7 @@ function check(id, ok, detail) {
   console.log(`${result} ${id}`);
 }
 try {
+ if(group==='all'||group.startsWith('storage-')) {
   // Storage admission now uses the real bounded volume/ATA adapter. There are
   // no BIOS handoff dereferences to substitute in the host translation unit.
   let source = fs.readFileSync(path.join(root, 'src32/storage.cpp'), 'utf8');
@@ -53,14 +71,15 @@ try {
     '-I', run, '-I', path.join(root, 'src32'), '-std=c++17', '-O2',
     '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', path.join(root, 'src32/locale.cpp'),
     path.join(root, 'src32/fs/block_device.cpp'), path.join(root, 'src32/vfs/volume.cpp'), '-o', exe], {windowsHide: true, timeout: 30000});
-  const output = execFileSync(exe, [], {encoding: 'utf8', windowsHide: true, timeout: 30000});
+  const output = (group==='all' ? ['storage-core','storage-admission'] : [group]).map(selected=>execFileSync(exe, [selected], {encoding: 'utf8', windowsHide: true, timeout: 30000})).join('');
   fs.writeFileSync(path.join(run, 'storage-contract.txt'), output);
   for (const line of output.trim().split(/\r?\n/)) {
     const match = line.match(/^CHECK\t([\w.-]+)\t([01])$/);
     assert(match, `Unexpected host-test output: ${line}`);
     check(match[1], match[2] === '1');
   }
-  assert(report.checks.length >= 20, 'Host-test output is incomplete');
+ }
+ if(group==='all'||group==='diagnostics') {
 
   const klogExe=path.join(run,'klog-test.exe');
   execFileSync(host.tool('g++'),[path.join(__dirname,'test-klog.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',klogExe],{windowsHide:true,timeout:30000});
@@ -95,13 +114,17 @@ try {
   for (const line of execFileSync(localeExe,[],{encoding:'utf8',windowsHide:true,timeout:30000}).trim().split(/\r?\n/)) {
     const match=line.match(/^CHECK\t([\w.-]+)\t([01])$/); assert(match,line); check(match[1],match[2]==='1');
   }
+ }
 } catch (error) {
   console.error(error.stack || String(error));
   check('runner.execution', false, error.stack || String(error));
 } finally {
   const changed = Object.entries(report.sourceHashes).filter(([name, hash]) => sha256(path.join(root, name)) !== hash);
   report.runtimeModified = changed.length > 0;
-  check('runner.runtime-source-unchanged', !changed.length, changed.map(([name]) => name));
+  if(group==='all'||group==='diagnostics') check('runner.runtime-source-unchanged', !changed.length, changed.map(([name]) => name));
+  else if(changed.length) check('runner.source-changed',false,changed.map(([name])=>name));
+  const actual=report.checks.map(c=>c.id).sort();
+  if(JSON.stringify(actual)!==JSON.stringify([...expected].sort())) check('runner.case-plan',false,{expected,actual});
   report.finished = new Date().toISOString();
   report.summary = Object.fromEntries(['PASS', 'KNOWN-FAIL', 'FAIL'].map(result =>
     [result, report.checks.filter(c => c.result === result).length]));

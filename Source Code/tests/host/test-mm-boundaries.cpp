@@ -23,6 +23,7 @@ static VmaNode vmas[3];
 static mm::AddressSpace space;
 static u8* memory;
 namespace task {
+int awaitUserAccess() { return S_OK; }
 mm::AddressSpace* userAddressSpace(const u32* pd) { return pd == &directory ? &space : nullptr; }
 u32 userAccessEpoch() { return sleepEpoch; }
 int prepareUserPage(u32* pd, u32 address, bool write) {

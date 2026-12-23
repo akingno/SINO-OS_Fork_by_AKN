@@ -5,7 +5,7 @@ creation core. Ring3 RUN_START/RESULT/READ/LIMITS and their SDK wrappers are ret
 FEATURE_BOUNDED_RUN is no longer advertised. Ring3 clients use [CreateProcess](process-management.md)
 with explicit pipe streams and wait-only completion records.
 
-The internal host RunSpec is48bytes,version1, with absolute path, packed argv,
+The private run_capture.h RunSpec is48bytes,version1, with absolute path, packed argv,
 optional finite input and timeout. Maximum argv is3072bytes/16arguments; input,
 stdout and stderr each4096bytes. Eight capture slots are retained until their
 observer closes, including completed captures. Generic creation does not use
@@ -14,7 +14,7 @@ OUTPUT_LIMIT; deadline uses TIMEOUT. Neither is pipe backpressure.
 
 CliInfo is3168bytes,version2, with opaque role handles,16offsets and3072bytes.
 RunResult is88bytes:72-byte version2 ProcessCompletion followed by input_bytes,
-out_bytes,err_bytes,incomplete. Capture results and data remain repeatable after
+out_bytes,err_bytes,incomplete. Completion offset24 is detail (0 none, 1 OOM); offset28 remains zero. Capture results and data remain repeatable after
 cleanup. The first terminal event wins; fault/cancel/overflow/timeout mark incomplete.
 Host result/read/cancel paths are internal, not Ring3 system calls.
 

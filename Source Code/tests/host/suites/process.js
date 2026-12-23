@@ -4,10 +4,10 @@ const {RunSession} = require('../../../tools/run-channel');
 async function run(api) {
     const {check, guestLog, processes, native, resources, report, value, launch, until, gone, command, memory, symbols, channel} = api;
     async function scheduleStats() {
-        const bytes = await memory(symbols.task_schedule_stats, 60);
+        const bytes = await memory(symbols.task_schedule_stats, 68);
         const fields = ['passes', 'dispatches', 'noDispatch', 'candidates', 'sleepsAgain',
             'cleanups', 'continued', 'idleHalts', 'idleWithWork', 'maxCandidates',
-            'notifications', 'wakeVisited', 'finiteWakes', 'broadcastWakes', 'timerExpirations'];
+            'notifications', 'wakeVisited', 'finiteWakes', 'broadcastWakes', 'timerExpirations', 'boosts', 'exhaustions'];
         return Object.fromEntries(fields.map((name, index) => [name, bytes.readUInt32LE(index * 4)]));
     }
     await check('boot and kernel object contracts', async () => {
@@ -74,8 +74,13 @@ async function run(api) {
     }
     await check('user preemption permits a second process and Shell progress', async () => {
         const before = await scheduleStats();
-        await native('probe', '/schedule', 'SCHEDULER PROBE PASS:');
-        assert.match(guestLog(), /TASK long syscall IRQ progress PASS/);
+        const offset = guestLog().length;
+        const faults = await value('process_faults'), exits = await value('process_exits');
+        const probe = await launch('probe', '/schedule');
+        await until(() => guestLog().slice(offset).includes('SCHEDULER PROBE PASS:'), 'scheduler probe', 120000);
+        await gone(probe);
+        assert.equal(await value('process_faults'), faults);
+        assert.equal(await value('process_exits'), exits + 1);
         const after = await scheduleStats();
         assert(after.continued > before.continued, 'runnable work continues without HLT');
         assert(after.idleHalts > before.idleHalts, 'all sleeping/blocked permits idle');

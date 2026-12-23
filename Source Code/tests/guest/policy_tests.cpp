@@ -50,7 +50,7 @@ static_assert(SYS_DROP_ZONES == 0x12d, "ABI 1 syscall number");
 static_assert(SYS_WINDOW_SIZE == 0x12e, "ABI 1 syscall number");
 #define QUERY_SYSTEM 0x12fu
 #define QUERY_START 0x130u
-static_assert(SYS_RECLAIM_PRIORITY == 0x156 && FEATURE_RECLAIM == 131072u,
+static_assert(SYS_RECLAIM_SCORE == 0x156 && FEATURE_RECLAIM == 131072u,
               "reclaim priority ABI");
 static u32 buffer[16];
 static volatile int done;
@@ -179,27 +179,27 @@ static void query_tests(int strict) {
   }
   require(api(0xffffffffu,0,0,0)==S_INVALID,"unknown syscall");
 }
-static void reclaim_priority_tests(int strict) {
+static void reclaimScore_tests(int strict) {
   StartInfo start;
   require(QueryStartInfo(&start) == S_OK && (start.features & FEATURE_RECLAIM),
           "reclaim priority feature discovery");
   i32 score = -123;
   if (strict) {
-    require(QueryReclaimPriority(&score) == S_DENIED && score == -123 &&
-            SetReclaimPriority(400) == S_DENIED, "strict reclaim calls denied");
+    require(QueryReclaimScore(&score) == S_DENIED && score == -123 &&
+            SetReclaimScore(400) == S_DENIED, "strict reclaim calls denied");
     return;
   }
-  require(QueryReclaimPriority(&score) == S_OK && score == 200, "compat initial reclaim score");
+  require(QueryReclaimScore(&score) == S_OK && score == 200, "compat initial reclaim score");
   require(api(0x156, 0, USER_BASE, 0) == S_INVALID &&
           api(0x156, 0, (u32)&score, 1) == S_INVALID && score == 200 &&
           api(0x156, 2, 0, 0) == S_INVALID, "reclaim query pointer and selectors");
-  require(SetReclaimPriority(-1) == S_INVALID && SetReclaimPriority(401) == S_INVALID &&
-          SetReclaimPriority(199) == S_DENIED, "reclaim bounds and no added protection");
-  require(api(0x156, 1, 250, 1) == S_INVALID && QueryReclaimPriority(&score) == S_OK &&
+  require(SetReclaimScore(-1) == S_INVALID && SetReclaimScore(401) == S_INVALID &&
+          SetReclaimScore(199) == S_DENIED, "reclaim bounds and no added protection");
+  require(api(0x156, 1, 250, 1) == S_INVALID && QueryReclaimScore(&score) == S_OK &&
           score == 200, "invalid reclaim update leaves score intact");
-  require(SetReclaimPriority(250) == S_OK && SetReclaimPriority(400) == S_OK &&
-          SetReclaimPriority(400) == S_OK && SetReclaimPriority(250) == S_DENIED &&
-          QueryReclaimPriority(&score) == S_OK && score == 400, "reclaim score can only increase");
+  require(SetReclaimScore(250) == S_OK && SetReclaimScore(400) == S_OK &&
+          SetReclaimScore(400) == S_OK && SetReclaimScore(250) == S_DENIED &&
+          QueryReclaimScore(&score) == S_OK && score == 400, "reclaim score can only increase");
 }
 int main(void) {
   if (streq(Arguments(), "paging-a")) return paging_tests(1);
@@ -208,7 +208,7 @@ int main(void) {
   if (streq(Arguments(), "paging-c-fault")) return paging_window_tests(1);
   int strict=streq(Arguments(),"strict");
   query_tests(strict);
-  reclaim_priority_tests(strict);
+  reclaimScore_tests(strict);
   if (!strict) {
     FileInfo items[1];
     require(List("/home/user",items,1)>=0,"legacy file reads remain available");

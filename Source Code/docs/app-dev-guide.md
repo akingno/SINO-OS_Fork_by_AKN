@@ -66,7 +66,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 - `ManageProcess(pid)`：父进程或会话管理者按完整PID取消活动进程
 - `WaitProcess(handle, out, timeout)` / `WaitRun(handle, out, timeout)`：阻塞等待完成结果
 - `ListProcesses`/`ProcessDetails`：按会话可见范围列举，父进程/会话管理者查看详情；旧自身组查询退役
-- `QueryReclaimPriority(out)` / `SetReclaimPriority(priority)`：查询自身回收评分，或在 0–400 内调高；仅限持有能力位的兼容进程，严格进程返回 `S_DENIED`
+- `QueryReclaimScore(out)` / `SetReclaimScore(priority)`：查询自身回收评分，或在 0–400 内调高；仅限持有能力位的兼容进程，严格进程返回 `S_DENIED`
 
 ### 线程与事件
 

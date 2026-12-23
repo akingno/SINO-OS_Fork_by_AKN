@@ -156,7 +156,7 @@ node 'Source Code/verify-system.js'
 node 'Source Code/tests/host/test-src32-refactor.js'
 ```
 
-41 项独立检查，使用 `storage.cpp` 配合内存磁盘和受控 VFS 边界编译运行，测试 klog 字节/十六进制输出和 locale 查询/格式化（含 UTF-8 名称和容量错误），以及资源生成器的缺失/重复键拒绝。不修改运行时源码或日常磁盘。
+39 项独立检查（--group storage-core15、storage-admission8、diagnostics16；先--list预览），使用 `storage.cpp` 配合内存磁盘和受控 VFS 边界编译运行，测试 klog 字节/十六进制输出和 locale 查询/格式化（含 UTF-8 名称和容量错误），以及资源生成器的缺失/重复键拒绝。不修改运行时源码或日常磁盘。
 
 ## 内存与阻塞等待专项
 

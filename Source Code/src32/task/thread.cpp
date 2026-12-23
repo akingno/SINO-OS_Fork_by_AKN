@@ -71,7 +71,10 @@ int Thread::prepare() {
   return kernelStack.allocate();
 }
 void threadStorageSelfTest() {
-  Process owner{};
+  auto* storage = static_cast<Process*>(kmalloc(sizeof(Process)));
+  if (!storage) { panic("Thread accounting test storage", 0, 0); }
+  memset(storage, 0, sizeof(*storage));
+  Process& owner = *storage;
   Thread* thread;
   const bool high = mm::page_pool_high().free >= KernelStack::UsablePages;
   if (reserveThread(owner, thread) != S_OK || owner.threadCount != 1 ||
@@ -83,6 +86,7 @@ void threadStorageSelfTest() {
   if (owner.threadCount || owner.thread.first || owner.kernelStackPages || owner.lowStackPages) {
     panic("Thread physical stack release", owner.lowStackPages, owner.kernelStackPages);
   }
+  kfree(storage);
   pr_debug("TASK physical stack accounting self-check passed\n");
 }
 void Thread::initialize(u32 entry, u32 top, u32 initialBytes, bool canJoin) {

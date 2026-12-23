@@ -1,4 +1,4 @@
-# 进程创建、管理与记账（9.16）
+# 进程创建、管理与记账
 
 ## 创建与授权
 
@@ -22,9 +22,9 @@ conhost 使用同一入口启动 Shell 和命令。会话控制端加 request_id
 
 `ListProcesses` 接收24字节 version=2 的 ProcessList，输出 stride 至少152的 ProcessInfoV2 前缀；`ProcessDetails(pid, info)` 要求父进程或会话管理者。列表可见不代表详细权限：普通调用者仅见本会话，零会话不见任何列表项；可信 conhost 可列全部。没有自身详细信息特例。
 
-ProcessInfoV2 为152字节、version=2，调用者先填写 size/version，接受152..4096容量，写入已知前缀、保留尾部。字段含完整 PID/父 PID/会话、状态、线程数、开始tick与RTC、四项CPU微秒、VMA派生映像大小/栈预留/匿名与栈驻留、总驻留、名称及清零保留字段。状态0空、1活动、2清理、3构建、4终止、5等待。9.18 追加字段须保留这个前缀协商。
+ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接受152..4096容量，写入已知前缀、保留尾部。字段含完整 PID/父 PID/会话、状态、线程数、开始tick与RTC、四项CPU微秒、VMA派生映像大小/栈预留/匿名与栈驻留、总驻留、名称及清零保留字段。状态0空、1活动、2清理、3构建、4终止、5等待。附加调度类别、进程最高有效级别、级别总数及清零保留字，保留152字节前缀协商。
 
-总CPU时间复用PIT校准TSC和9.15 runCycles；线程释放前累计到进程历史，不丢失退出工作线程。运行中的IRQ计入当前线程；调度主循环和空闲不归进程。用户/内核划分按10ms tick采样比例缩放，总和等于CPU时间；没有样本时全部归内核。elapsed_us 按10ms tick计墙钟时间，CPU字段单位微秒但不承诺微秒采样精度。子进程清理发布时把自身及子孙CPU累计给当时父进程；孤儿累计给内核，已定稿父完成记录不会追溯改写。
+总CPU时间复用PIT校准TSC和线程 runCycles；线程释放前累计到进程历史，不丢失退出工作线程。运行中的IRQ计入当前线程；调度主循环和空闲不归进程。用户/内核划分按10ms tick采样比例缩放，总和等于CPU时间；没有样本时全部归内核。elapsed_us 按10ms tick计墙钟时间，CPU字段单位微秒但不承诺微秒采样精度。子进程清理发布时把自身及子孙CPU累计给当时父进程；孤儿累计给内核，已定稿父完成记录不会追溯改写。
 
 内存从活动VMA及residentPages派生，不把稀疏工作栈预留算为物理驻留。gcmd ps 显示PID、父PID、状态、开始时间、CPU和驻留；gsh status 读取上一命令完成记录显示 elapsed_us/user_us/system_us。
 
@@ -32,4 +32,9 @@ ProcessInfoV2 为152字节、version=2，调用者先填写 size/version，接�
 
 旧ProcessInfo v1已从公共api.h删除；ShellBridge的旧ps格式使用task.h内的私有ProcessSnapshot，不是用户ABI。FEATURE_PROCESS_GROUP仍表示组回收机制，旧自身组查询已退役。单个短参数同时镜像到旧Arguments槽，正式结构化参数仍由CliInfo提供；测试必须按启动策略区分控制器和工作进程。
 
-9.17补充：会话代理命令各自新建作业组，普通后代继承该组；终端流角色允许显式同会话/同组委派，但不隐式授予主客户端。作业完成、Ctrl+C及前台语义见[作业契约](job-control.md)。
+会话代理命令各自新建作业组，普通后代继承该组；终端流角色允许显式同会话/同组委派，但不隐式授予主客户端。作业完成、Ctrl+C及前台语义见[作业契约](job-control.md)。
+
+ProcessInfoV2扩展至168字节，旧152字节请求和列表步长继续合法；新调度字段及CPU/回收解耦规则见task-subsystem.md。
+
+ProcessCompletion仍为72字节v2：偏移24的原保留字为detail，0表示无附加原因，1（PROCESS_DETAIL_OOM）表示内存回收终止或不可恢复的缺页内存不足；偏移28仍保留且为0。显式分配失败不把随后正常退出标记为OOM。宿主RunSession和gsh共同消费该字段，后者显示`stopped: not enough memory`。
+普通内存范围事务的执行时间计入发起线程并参与反馈降级；进程退出后的清理仍归调度上下文。

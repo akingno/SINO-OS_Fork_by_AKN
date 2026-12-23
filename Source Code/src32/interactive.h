@@ -4,7 +4,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define TERM_INTERRUPT 7u
 enum { IX_SHELL = 3, IX_COMMAND = 4, IX_READTOOLS = 5, IX_WRITETOOLS = 6 };
 #define IX_BOOTTOOLS 7u
 #define IX_BOOTCOPY 8u

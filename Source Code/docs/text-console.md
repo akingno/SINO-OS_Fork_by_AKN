@@ -4,6 +4,7 @@
 conhost 创建文本会话、取得 `/home/user` 工作区授权并启动 PROCESS_STRICT、caps=0 的 `gsh.snx`。
 命令继续通过现有交互协议启动 gcmd、tview、writer，整组成员清理完成后恢复 Shell 前台。
 退出或 Ctrl+D 结束 Shell 时，conhost 关闭旧会话、清理观察句柄，再启动新会话。
+内核init线程等待conhost完整清理后重新启动；存活不足100 tick或启动失败时，先阻塞100 tick。正常存活期间不轮询、不周期唤醒。
 
 SYS_CONSOLE 只允许内核专门启动的 conhost 使用。程序路径相同、从可写文件复制或严格启动均不能获得屏幕/键盘权限。
 conhost 可读取解码按键、提交固定尺寸文字帧，并阻塞等候终端工作。用户页校验与进程隔离继续有效。
@@ -12,7 +13,8 @@ ShellBridge 测试镜像不自动启动 conhost/gsh，保持原有进程槽、�
 键盘使用 US 布局，提供 ASCII 输入。
 方向键、历史、Tab、退格、Ctrl+C 取消、Ctrl+D EOF 使用现有 Shell/终端机制。
 文字屏幕仅支持 ASCII，其他 Unicode 字符显示为问号；文件内容和 UTF-8 文件名不会被改写。
-输入背压时保留当前按键，暂停继续取键；不存在无限输入队列。
+输入背压S_AGAIN时保留当前按键，暂停继续取键；模式拒绝S_INVALID或容量拒绝S_LIMIT时丢弃该键，不能退出设备服务。不存在无限输入队列。
+每轮最多排出4 KiB输出，纯输出在同一tick内合并重画；按键变化和编辑帧立即显示。
 
 `SYS_CONSOLE` 的操作 2 接收 24 字节请求，六个 `u32` 依次为控制句柄、兴趣掩码、
 根 Shell 和前台命令的完成句柄、待投递的输入类型和值。位 0 至 5 分别等待键盘、
@@ -51,4 +53,6 @@ Shift+PageUp / Shift+PageDown 每次移动 23 行（历史区域为 24 行，保
 长输入的其他折行保留在历史中。普通输入或编辑键先返回当前输入位置，再交给 Shell；Ctrl+C / Ctrl+D 的原有行为不变。
 清屏和会话重启清空历史与滚动位置。conhost 管理历史和输入视图，内核只负责提交字符帧和固定灰白字黑底属性；panic 同样单色。
 
-9.17：conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消整组或交付原始按键。ConsoleWait保留组长观察句柄作为身份凭据，完成条件改为整组清理。见[job-control.md](job-control.md)。
+conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消整组或交付原始按键。ConsoleWait保留组长观察句柄作为身份凭据，完成条件改为整组清理。见[job-control.md](job-control.md)。
+
+审计补充入口：`test-console.js <普通目录> --audit`共5项，使用hash登记的私有conaudit/outaudit替换；仅私有conhost将Ctrl+R映射为退出。`--oom`和`--oom-large-shell`各1项，1012 MiB私有VM，后一项Shell先驻留750 MiB；验证OOM提示、原会话与后续命令。预览使用`--list`加相同选项，原ISO和正式启动盘不改写。

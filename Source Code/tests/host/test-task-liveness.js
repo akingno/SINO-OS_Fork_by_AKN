@@ -12,21 +12,38 @@ const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).d
 
 async function runCases(api) {
  const {check,command,launch,stop,gone,until,guestLog,native}=api;
- const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ async function heldSave() {
+  const offset=guestLog().length;
+  await command('mmtest-hold 1 2');
+  await command('disktest 0 2');
+  const pid=await launch('probe','/audit-gate');
+  const marker='MEM test transaction held pid=0x'+pid.toString(16).toUpperCase().padStart(8,'0');
+  await until(()=>guestLog().slice(offset).includes(marker),'exact saving process held at range gate');
+  assert(guestLog().slice(offset).includes('ATA test delayed wait'),'save entered delayed device I/O');
+  assert(!guestLog().slice(offset).includes('AUDIT GATE DONE'),'gate remains closed');
+  return {pid,offset};
+ }
  for(const item of cases) await check(item.name,async()=>{
   if(item.name==='cancel-gated-save') {
    for(let i=0;i<12;i++) {
-    const spin=await launch('spin'), offset=guestLog().length;
-    await command('disktest 0 2'); const pid=await launch('probe','/audit-gate');
-    await until(()=>guestLog().slice(offset).includes('AUDIT RANGE BEGIN'),'range during save');
-    await sleep(40); await stop(pid); await stop(spin); await command('sync');
+    try {
+     const {pid,offset}=await heldSave();
+     assert(!guestLog().slice(offset).includes('AUDIT SAVE DONE'),'save has not returned through closed gate');
+     await stop(pid); await command('sync');
+    } finally { await command('mmtest-hold 0 0'); }
    }
   } else if(item.name==='unrelated-save') {
-   const spin=await launch('spin'), offset=guestLog().length;
-   await command('disktest 0 2'); const pid=await launch('probe','/audit-gate');
-   await until(()=>guestLog().slice(offset).includes('AUDIT RANGE BEGIN'),'range begins');
-   const start=Date.now(); await native('probe','/disk-speed','DISK SPEED DONE');
-   assert(Date.now()-start<500,'unrelated save held behind memory gate'); await stop(spin); await gone(pid);
+   let held;
+   try {
+    held=await heldSave();
+    const offset=guestLog().length;
+    const other=await launch('probe','/disk-speed');
+    await until(()=>guestLog().slice(offset).includes('DISK SPEED DONE'),'unrelated save completes with gate held',5000);
+    await gone(other);
+    assert(!guestLog().slice(held.offset).includes('AUDIT GATE DONE'),'original gate still held after other save');
+    assert((await api.processes()).some(p=>p.pid===held.pid),'held process remains live');
+   } finally { await command('mmtest-hold 0 0'); }
+   await gone(held.pid);
   } else if(item.name==='gate-fairness') {
    await native('probe','/audit-fair','AUDIT FAIR DONE');
   } else if(item.name==='bulk-disk-fairness') {

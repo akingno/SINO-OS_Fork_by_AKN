@@ -10,8 +10,12 @@ const vm = require('../../tools/vm-config');
 const {tool} = require('../../tools/host-tools');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const persistence = process.argv.includes('--persistence');
+const audit = process.argv.includes('--audit');
+const oomLarge = process.argv.includes('--oom-large-shell');
+const oom = oomLarge || process.argv.includes('--oom');
+const memoryMiB = oom ? 1012 : vm.memoryMiB;
 const {volume} = require(path.join(root, 'tools/test-volume'));
-const cases = persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
+const cases = oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
     'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -33,6 +37,34 @@ async function main(arg) {
         ticksAddress = Number.parseInt(symbols.match(/^([0-9a-f]+) \w _ticks\s*$/m)?.[1],16);
         assert(Number.isInteger(scheduleStats) && Number.isInteger(ticksAddress),'scheduler inspection symbols');
     }
+    if (audit || oom) {
+        const layout=require('../../tools/boot-layout');
+        const manifest=JSON.parse(fs.readFileSync(path.join(buildDir,'boot-manifest.json')));
+        const boot=iso.readUInt32LE(iso.readUInt32LE(17*2048+71)*2048+40)*2048;
+        const rootSector=layout.BOOT_RESERVED_SECTORS+2*layout.BOOT_FAT_SECTORS;
+        const dataSector=rootSector+layout.BOOT_ROOT_ENTRIES/16;
+        const clusterBytes=layout.BOOT_CLUSTER_SECTORS*512;
+        const replacements=oom ? [['GCMD','outaudit'],...(oomLarge ? [['GSH','shlaudit']] : [])] : [['CONHOST','conaudit'],['GCMD','outaudit']];
+        for(const [target,name] of replacements) {
+            const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));
+            assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);
+            const file=manifest.files.find(f=>f.name===target+'.SNX');
+            assert(bytes.length<=file.clusters.length*clusterBytes,'private fixture fits');
+            for(let i=0;i<file.clusters.length;++i) {
+                const offset=boot+(dataSector+(file.clusters[i]-2)*layout.BOOT_CLUSTER_SECTORS)*512;
+                iso.fill(0,offset,offset+clusterBytes);
+                if(i*clusterBytes<bytes.length) bytes.copy(iso,offset,i*clusterBytes,Math.min(bytes.length,(i+1)*clusterBytes));
+            }
+            let found=false;
+            for(let i=0;i<layout.BOOT_ROOT_ENTRIES;++i) {
+                const offset=boot+rootSector*512+i*32;
+                if(iso.subarray(offset,offset+11).toString()===target.padEnd(8)+'SNX') {
+                    iso.writeUInt32LE(bytes.length,offset+28); found=true; break;
+                }
+            }
+            assert(found,'private fixture entry');
+        }
+    }
     fs.writeFileSync(path.join(directory,'SINO.iso'), iso);
     const disk = fs.openSync(path.join(directory,'data.img'),'wx'); fs.ftruncateSync(disk,16*1024*1024);fs.closeSync(disk);
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -43,7 +75,7 @@ async function main(arg) {
     function launch() {
     error = null;
     const stderr = fs.openSync(path.join(directory,'qemu-stderr.log'),'a');
-    child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(),'-vga','std',
+    child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(memoryMiB),'-vga','std',
         '-nic','none','-display','none','-serial','none','-monitor','none','-no-reboot',
         '-drive','file=SINO.iso,format=raw,media=cdrom,if=ide,index=2,readonly=on',
         '-drive','file=data.img,format=raw,if=ide,index=0','-boot','order=d',
@@ -76,10 +108,10 @@ async function main(arg) {
         assert(Array.from({length:2000},(_,i)=>b[i*2+1]).every(a=>a===7),'monochrome VGA');return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
     async function confirmIdle() {
         const begin=(await guestMemory(ticksAddress,4,'ticks.bin')).readUInt32LE();
-        const before=await guestMemory(scheduleStats,60,'schedule.bin');
+        const before=await guestMemory(scheduleStats,68,'schedule.bin');
         await until(async()=>(((await guestMemory(ticksAddress,4,'ticks.bin')).readUInt32LE()-begin)>>>0)>=225,
             'PIT ticks while the console is idle');
-        const after=await guestMemory(scheduleStats,60,'schedule.bin');
+        const after=await guestMemory(scheduleStats,68,'schedule.bin');
         assert.equal(after.readUInt32LE(4),before.readUInt32LE(4),'no idle user-thread dispatches');
         assert(after.readUInt32LE(28)>before.readUInt32LE(28),'idle_halt continues during PIT interrupts');
         await type('date\n');
@@ -93,8 +125,57 @@ async function main(arg) {
     async function check(id,fn){const item={id,result:'FAIL'};report.cases.push(item);await fn();item.result='PASS';console.log('PASS '+id);}
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
-        report.profile = await vm.verify(q);
-        if (persistence) {
+        report.profile = await vm.verify(q,memoryMiB);
+        if (oom) {
+            await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
+            await until(async()=>(await screen()).endsWith('gsh:/ $'),'initial prompt');
+            await check(cases[0],async()=> {
+                if(oomLarge) assert(log().includes('LARGE SHELL READY'));
+                const before=(log().match(/CONSOLE SHELL ready/g)||[]).length;
+                await type('echo oom\n');
+                await until(async()=>{const s=await screen();return s.includes('stopped: not enough memory')&&s.endsWith('gsh:/ $');},'OOM returns to surviving Shell',60000);
+                assert.equal((log().match(/CONSOLE SHELL ready/g)||[]).length,before,'same Shell survives');
+                assert(!log().includes('CONSOLE OOM UNEXPECTED SUCCESS'));
+                await command('echo bulk','OUTPUT DONE');
+            });
+        } else if (audit) {
+            await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
+            await until(async()=>(await screen()).endsWith('gsh:/ $'),'initial prompt');
+            const readyCount=()=> (log().match(/CONSOLE SHELL ready/g)||[]).length;
+            await check(cases[0],async()=> {
+                const before=readyCount(); await type('echo read\n');
+                await until(async()=>(await screen()).includes('INPUT READY'),'reader');
+                await key('up'); await key('esc'); await key('ctrl','c');
+                await until(async()=>(await screen()).endsWith('gsh:/ $'),'cancel after rejected keys');
+                assert.equal(readyCount(),before,'input rejection keeps original session');
+            });
+            await check(cases[1],async()=> {
+                const before=readyCount(); await type('echo read\n');
+                await until(async()=>(await screen()).endsWith('INPUT READY'),'line reader');
+                await type('x'.repeat(257)+'\n');
+                await until(async()=>{const s=await screen();return s.includes('LINE PASS')&&s.endsWith('gsh:/ $');},'full line still accepts Enter');
+                assert.equal(readyCount(),before,'line overflow keeps session');
+            });
+            await check(cases[2],async()=> {
+                for(let i=0;i<6;++i) {
+                    const before=readyCount(); await key('ctrl','r');
+                    await until(()=>readyCount()===before+1,'kernel restarts exited conhost',5000);
+                    await until(async()=>(await screen()).endsWith('gsh:/ $'),'replacement prompt');
+                }
+            });
+            await check(cases[3],async()=> {
+                await command('echo bulk','OUTPUT DONE');
+                assert(log().includes('CONSOLE BULK PASS')&&!log().includes('CONSOLE BULK FAIL'),'300 lines finish within 40 guest ticks');
+            });
+            await check(cases[4],async()=> {
+                const before=readyCount();
+                for(let i=0;i<8;++i) {
+                    await type('echo read\n'); await key('ctrl','c');
+                    await until(async()=>(await screen()).endsWith('gsh:/ $'),'handoff cancellation');
+                }
+                assert.equal(readyCount(),before,'handoff cancellation never terminates Shell');
+            });
+        } else if (persistence) {
             const snapshot = () => volume(path.join(directory,'data.img')).current.records;
             async function reboot() {
                 await stop(); launch();
@@ -134,7 +215,7 @@ async function main(arg) {
         await check(cases[1],async()=>{await type('echo helo');await key('left');await type('l');await key('ret');
             await until(async()=>/\nhello\n/.test(await screen()),'cursor edit');await key('up');await key('ret');
             await until(async()=>((await screen()).match(/\nhello\n/g)||[]).length===2,'history');});
-        await check(cases[2],async()=>{await command('ps','PPID');
+        await check(cases[2],async()=>{await command('ps','PPID'); assert((await screen()).includes('user '),'session user scheduling class');
             await command('status','elapsed_us=');
             assert((await screen()).includes('system_us='), 'status uses completion accounting');
             await command('echo saved > console.txt','');

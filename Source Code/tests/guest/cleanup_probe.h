@@ -56,20 +56,20 @@ int child(const char* mode, int directory = 0) {
   require(AnonSetPurgeable((void*)cache, true) == S_OK, "cancelable cache");
   Log("CLEANUP CANCEL READY\n"); hold();
 }
-int start(const char* mode, int directory = 0) {
+int start(const char* mode, int directory = 0, int control = 0) {
   const u32 offset = 0;
   return TestCreate("/boot/reclaim.snx", 1, strlen(mode) + 1, mode, &offset,
-    directory, directory ? FS_WORKSPACE_RIGHTS : 0);
+    directory, directory ? FS_WORKSPACE_RIGHTS : 0, 0, 0, 0, true, control);
 }
 int parent(const char* mode) {
   const bool dense = streq(mode, "cleanup-dense-parent");
   const int directory = dense ? GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS) : 0;
   require(!dense || directory > 0, "cleanup parent authority");
   const int terminal = dense ? 0 : TerminalCreate(80, 25);
-  const int childHandle = start(dense ? "cleanup-dense" : streq(mode, "cleanup-timeout-parent") ? "cleanup-timeout" : "cleanup-gate", directory);
+  const int childHandle = start(dense ? "cleanup-dense" : streq(mode, "cleanup-timeout-parent") ? "cleanup-timeout" : "cleanup-gate", directory, terminal);
   require(childHandle > 0, "start cleanup child");
   if (!dense) {
-    require(terminal > 0 && TerminalForeground(terminal, childHandle) > 0, "gated foreground child");
+    require(terminal > 0, "gated foreground child");
     char byte;
     while (Read(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }
     require(TerminalFeed(terminal, TERM_TEXT, "Q", 1, 0) == S_OK, "feed another address space during commit");

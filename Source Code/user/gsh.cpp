@@ -103,8 +103,7 @@ static void external(u32 program, u32 rights) {
   request.bytes = words.used;
   memcpy(request.offsets, words.offsets, sizeof(request.offsets));
   memcpy(request.argv, words.bytes, words.used);
-  int error = TerminalMode(terminal, TERM_LINE | TERM_ECHO | TERM_PROCESSED);
-  if (!error) { error = InteractiveSubmit(terminal, &request); }
+  int error = InteractiveSubmit(terminal, &request);
   if (error < 0) {
     put("request rejected\n");
     status(126, 0, error);
@@ -129,9 +128,8 @@ static void external(u32 program, u32 rights) {
     code = reason == PROCESS_CANCELED  ? 130
            : reason == PROCESS_FAULTED ? 128 + (i32)result.completion.vector
                                        : 137;
-    put("task ended reason=");
-    integer((i32)reason);
-    put("\n");
+    if (result.completion.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
+    else { put("task ended reason="); integer((i32)reason); put("\n"); }
   }
   /* Keep write workers minimally authorized. The Shell owns COMMIT and must
    * flush successful mutations before publishing its next prompt. */
@@ -219,9 +217,9 @@ static void redirect_echo(u32 op_pos) {
 }
 static void help_catalog(void) {
   put("Commands: help NAME for purpose, parameters and options.\n");
-  const u32 kinds[] = {0, 1, 2, 5, 6};
+  const u32 kinds[] = {0, 1, 2, 5};
   const char *labels[] = {"Shell", "Text/system", "Read files",
-      "Workspace (write session)", "Launch (write session)"};
+      "Workspace (write session)"};
   for (u32 group = 0; group < sizeof(kinds) / sizeof(*kinds); group++) {
     put(labels[group]);
     put(":\n  ");
@@ -332,7 +330,6 @@ static void execute(void) {
         put(item->kind == 0   ? ": builtin\n"
             : item->kind == 5 ? ": /boot/writer.snx (catalog 6)\n"
             : item->kind == 2 ? ": /boot/tview.snx (catalog 5)\n"
-            : item->kind == 6 ? ": desktop launch service\n"
                               : ": /boot/gcmd.snx (catalog 4)\n");
       }
     } else {

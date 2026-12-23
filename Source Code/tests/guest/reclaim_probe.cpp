@@ -47,11 +47,11 @@ int queryGroup() {
   return 0;
 }
 
-int startGroupChild(const char* mode) {
+int startGroupChild(const char* mode, int control = 0) {
   const u32 offset = 0;
   const RunSpec spec = {sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1,
                        strlen(mode) + 1, (u32)mode, (u32)&offset, 0, 0, 0, 0};
-  const int child = TestStart(&spec);
+  const int child = TestStart(&spec, control);
   require(child > 0, "start managed group child");
   return child;
 }
@@ -509,12 +509,14 @@ int purgeCache() {
 #include "maintenance_probe.h"
 #include "cleanup_probe.h"
 #include "range_probe.h"
+#include "memory_performance_probe.h"
 
 int main() {
   const char* mode = Arguments();
   CliInfo cli;
   char* argv[2];
   if (!*mode && CliArguments(&cli, argv, 2) == 1) { mode = argv[0]; }
+  if (mode[0]=='p' && mode[1]=='e' && mode[2]=='r' && mode[3]=='f' && mode[4]=='-') { return memoryperf::run(mode); }
   if (mode[0] == 'r' && mode[1] == 'a' && mode[2] == 'n' && mode[3] == 'g' && mode[4] == 'e' && mode[5] == '-') { return rangeprobe::main(mode); }
   if (mode[0] == 'c' && mode[1] == 'l' && mode[2] == 'e' && mode[3] == 'a' && mode[4] == 'n' && mode[5] == 'u' && mode[6] == 'p') {
     return cleanupprobe::main(mode);
@@ -616,7 +618,7 @@ int main() {
   }
   if (streq(mode, "group-parent") || streq(mode, "group-parent-max")) {
     if (streq(mode, "group-parent-max")) {
-      require(SetReclaimPriority(350) == S_OK, "raise parent score before managed run");
+      require(SetReclaimScore(350) == S_OK, "raise parent score before managed run");
     }
     const int group = queryGroup();
     const int shortChild = startGroupChild("group-id");

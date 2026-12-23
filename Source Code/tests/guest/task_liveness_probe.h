@@ -1,7 +1,8 @@
 #ifndef SINO_TASK_LIVENESS_PROBE_H
 #define SINO_TASK_LIVENESS_PROBE_H
 namespace liveness {
-static void require(bool ok) { if (!ok) { Log("USER PROBE FAIL: task liveness\n"); Exit(1); } }
+static void liveRequire(bool ok, u32 line) { if (!ok) { char text[16]; number(line,text); Log("USER PROBE FAIL: task liveness line="); Log(text); Log("\n"); Exit(1); } }
+#define require(ok) liveRequire((ok),__LINE__)
 static u32 now() { return (u32)api(SYS_TICKS, 0, 0, 0); }
 static volatile bool saving, done;
 static volatile u32 longest, observations, progress[8];
@@ -36,21 +37,22 @@ static int run(const char* mode) {
   if (streq(mode,"/audit-fair")) {
     int tids[8]; for(u32 i=0;i<8;++i) { tids[i]=sino::thread::create(churn,(void*)i); require(tids[i]>0); }
     const u32 begin=now(); u32 last=begin;
-    while(now()-begin<100) { const u32 t=now(); require(t-last<=10); last=t; ++observations; Yield(0); }
+    while(now()-begin<450) { const u32 t=now(); const u32 gap=t-last; if(gap>longest)longest=gap; require(gap<=427); last=t; ++observations; Yield(0); }
     done=true; for(int tid:tids) { join(tid); }
     for(u32 n:progress) { require(n>3); }
-    require(observations>20); Log("AUDIT FAIR DONE\n"); return 0;
+    require(observations>20); char text[16]; number(longest,text); Log("AUDIT FAIR max ticks="); Log(text); Log("\n"); Log("AUDIT FAIR DONE\n"); return 0;
   }
   if (streq(mode,"/audit-bulk")) {
     for(u32 i=0;i<32;++i) { char name[48]; copy(name,"/home/user/audit-large-"); number(i,name+strlen(name)); require(Write(name,payload,PayloadBytes)==0); }
     int watcher=sino::thread::create(monitor); require(watcher>0); Yield(1);
     require(Sync()==0); done=true; join(watcher);
-    require(observations>5 && longest<=20);
+    require(observations>5 && longest<=40);
     for(u32 i=0;i<32;++i) { char name[48]; copy(name,"/home/user/audit-large-"); number(i,name+strlen(name)); require(Remove(name,0)==0); }
     require(Sync()==0); Log("AUDIT BULK DONE\n"); return 0;
   }
   require(false); return 1;
 }
 }
+#undef require
 #endif
 

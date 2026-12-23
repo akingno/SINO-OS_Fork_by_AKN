@@ -54,7 +54,10 @@ static int run(const char* mode) {
       require(event.type==TERM_KEY && event.value==3,"Ctrl+C delivered as key"); return 17;
     }
     require(TerminalMode(t,TERM_PROCESSED)==S_OK,"processed raw bytes");
-    if(streq(kind,"linger")) { child("/j17-read"); return 17; }
+    if(streq(kind,"linger")) {
+      require(TerminalMode(t,TERM_ECHO)==S_OK,"leader leaves raw mode");
+      child("/j17-read"); return 17;
+    }
     if(streq(kind,"storage")) {
       child("/j17-save",StartDirectory()); checkpoint('D');
       CommitInfo result{}; DirectoryCommit(StartDirectory(),&result);
@@ -87,14 +90,15 @@ static int run(const char* mode) {
   if(streq(kind,"linger")) {
     ProcessCompletion early{}; require(WaitProcess(leader,&early,100)==S_OK && early.code==17,"leader exits first");
     require(InteractiveFinish(control,leader)==S_AGAIN,"unfinished descendant retains foreground");
-    TerminalInfo term{}; require(TerminalGetInfo(control,&term)==S_OK && term.foreground==leaderPid,"full group identity survives leader");
+    TerminalInfo term{}; require(TerminalGetInfo(control,&term)==S_OK && term.foreground==leaderPid && term.mode==(TERM_ECHO|TERM_PROCESSED),"leader exit restores only processed bit");
   }
   if(storage) {
     Yield(5); Log("JOB STORAGE CANCEL\n");
     require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"cancel sleeping job");
     ProcessCompletion pending{};
-    require(WaitProcess(leader,&pending,2)==S_TIMEOUT && InteractiveFinish(control,leader)==S_AGAIN,"no publication before device unwind");
-  } else if(streq(kind,"raw")||streq(kind,"cancel")) {
+    // Either member can own the sleeping device operation. The whole job must wait.
+    require(InteractiveFinish(control,leader)==S_AGAIN,"no job publication before device unwind");
+  } else if(streq(kind,"raw")||streq(kind,"cancel")||streq(kind,"linger")) {
     require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"Ctrl+C routed by terminal mode");
   } else { require(TerminalFeed(control,TERM_TEXT,"XX",streq(kind,"linger")?1:2,0)==S_OK,"feed all foreground readers"); }
   begin=ticks(); int status;

@@ -414,7 +414,16 @@ static void init_thread() {
   terminal::consoleSelfTest();
   shell_bridge_init();
 #else
-  if (process_launch_console() < 0) panic("Console host launch failed", 0, 0);
+  pr_debug("SINO CLI ready\n");
+  for (;;) {
+    const u32 started = ticks;
+    const int pid = process_launch_console();
+    if (pid > 0) { task::waitForProcessCleanup((u32)pid); }
+    pr_debug("CONSOLE host restarting\n");
+    if (pid < 0 || ticks - started < 100) {
+      pause.wait(pause.epoch(), ticks + 100);
+    }
+  }
 #endif
   pr_debug("SINO CLI ready\n");
 }

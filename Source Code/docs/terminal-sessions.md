@@ -7,16 +7,17 @@ terminal binding at process launch.
 
 ## Authority and lifecycle
 
-A compatibility frontend creates a session and holds its control handle. Only
-an owned WAIT completion handle for a live strict task may be selected as
-foreground; the argument is a handle, never an arbitrary PID. Selection grants
-a new child-local client handle, obtained by TerminalCurrent. An opt-in program
-must wait with a bounded deadline for attachment after StartRun: this is a
-separate operation, not atomic ProcessCreateSpec startup binding. Selection leaves
-the task's existing stdio and startup structures unchanged.
+A compatibility frontend creates a session and holds its control handle.
+CreateProcess binds the root program with control and request_id=0 before
+publishing its first thread. Later commands use the same control and the ID of
+a request submitted by that root. TerminalCurrent and standard streams are
+installed atomically at creation; no post-launch attachment is needed.
+Completion handles grant observation only. Former terminal operation 3 is
+reserved and returns S_INVALID; its SDK wrapper and test-only binding path
+have been removed.
 
 Controllers can feed text/events, resize, drain output and cancel only that
-session's foreground task. Strict tasks cannot create controls. Client handles
+session's foreground job. Strict tasks cannot create controls. Client handles
 cannot impersonate controllers. Clients are PID-bound and all input, output,
 event and mode operations require current foreground ownership; background
 clients receive S_DENIED. Metadata queries on an owned client remain permitted.
@@ -24,10 +25,10 @@ No arbitrary client/control inheritance or global keyboard access is provided.
 
 Switching foreground clears pending input, the edit line, EOF and queued events,
 and restores LINE|ECHO|PROCESSED (Shell handoff restores raw). Output history remains for the frontend to drain. Another
-session's buffers/mode/size are independent. Switching back to a task already
-attached to this session reuses its client; attaching a task belonging to another
-session is S_BUSY. Pending allocations are rolled back before a failed attach
-can change foreground state.
+session's buffers/mode/size are independent. Command completion restores the
+root client's foreground ownership. Failed creation rolls back pending
+allocations before publishing a runnable process; accepted request failures
+publish a startup result through the same interactive protocol.
 
 The last client-object reference closes that process binding. A live job retains foreground ownership even when its leader client closes; only final member cleanup completes the job. Foreground changes broadcast to the actual clients in the group. Last controller close cancels all session members and resets input/mode. See [job control](job-control.md).
 

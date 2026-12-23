@@ -2,9 +2,9 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
 const {execFileSync} = require('node:child_process');
 const {tool} = require('../../tools/host-tools');
 const names = ['fifo-ownership-and-revoke-96', 'timer-capacity-and-cancel-96',
-    'timer-wrap-and-fifo-ties', 'timer-revoke-and-reinsert'].map(n => 'task.queues.' + n);
+    'timer-wrap-and-fifo-ties', 'timer-revoke-and-reinsert', 'feedback-order-and-accounting', 'feedback-boost-revoke-and-gate'].map(n => 'task.queues.' + n);
 if (process.argv.length === 3 && process.argv[2] === '--list') {
-    console.log(names.join('\n') + '\n4 cases');
+    console.log(names.join('\n') + '\n6 cases');
 } else {
     assert.equal(process.argv.length, 2, 'Only --list is accepted');
     const runs = path.resolve(__dirname, '../../../Build Output/dev/runs');
@@ -20,7 +20,7 @@ if (process.argv.length === 3 && process.argv[2] === '--list') {
         const ids = output.trim().split(/\r?\n/).map(line => { assert(line.startsWith('PASS ')); return line.slice(5); });
         assert.deepEqual(ids, names);
         report.cases = ids.map(id => ({id, result:'PASS'})); report.result = 'PASS';
-        console.log('PASS task queues: 4 cases');
+        console.log('PASS task queues: 6 cases');
     } catch (e) {
         report.error = e.stack;
         fs.writeFileSync(path.join(directory, 'failure.log'), String(e.stderr || e.stack));

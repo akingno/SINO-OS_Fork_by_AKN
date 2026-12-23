@@ -39,7 +39,7 @@
 
 ## 独立系统专项（QEMU）
 
-9.16新增稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一258项。
+进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一258项。
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
@@ -91,10 +91,10 @@
 | `test-mm-boundaries.js` → `test-mm-boundaries.cpp` | 10 | 编译同名 C++，验证地址溢出、E820、活动页目录、权限、准备先于分配、部分落页 OOM 和用户复制 |
 | `test-identifiers.js` → `test-identifiers.cpp` | 6 | 编译生产编号算法，验证缩小代数耗尽、预留撤销、陈旧/畸形标识、cookie 均衡与不回绕 |
 | `test-vfs.js reference / path / range / authority / prepare / cleanup / dirabi / sdk / client / block / selection / concurrency` → `vfs/test-*.cpp` | 6 / 4 / 6 / 3 / 3 / 3 / 3 / 5 / 3 / 3 / 4 / 12 | 编译正式 VFS/SDK/文件助手及块设备/卷选择；共55项；dirabi/sdk/client另含 i386 编译；显式选组并支持 --list，不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
-| `test-task-queues.js` → `test-task-queues.cpp` | 4 | 编译生产 FIFO/定时堆，验证 96 节点、撤销、容量、tick 回绕和同期限次序 |
+| `test-task-queues.js` → `test-task-queues.cpp` | 6 | 编译生产 FIFO/定时堆/反馈队列，验证96节点、撤销、容量、tick回绕、同期限次序、额度累计和代数提升后的选择/撤销/新线程竞争 |
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
-| `test-src32-refactor.js` | 41 | 编译 `test-src32-storage.cpp`、`test-klog.cpp`、`test-locale.cpp` 并验证语言生成器；纳入 infrastructure |
+| `test-src32-refactor.js --group <组>` | 39 | 编译 `test-src32-storage.cpp`、`test-klog.cpp`、`test-locale.cpp` 并验证语言生成器；storage-core15、storage-admission8、diagnostics16；纳入 infrastructure |
 | infrastructure 中的 C++ 模型 | 6 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-file-text.cpp`、`test-text-scan.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
 | rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样与缓存 |
 
@@ -141,3 +141,7 @@
 工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 258 项注册表。选择组合见 TESTING.md。
 
 稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一258个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
+
+调度稳定独立专项：test-scheduling.js 2项（调度字段/前缀兼容/累计降级、长唤醒取样；--latency仅后者1项），test-scheduling-console.js 1项（私有负载下PS/2到VGA延迟）；test-task-queues扩展至6项。统一注册表固定ID数量不变，分步组合见TESTING.md。
+
+稳定新增专项：test-console.js --audit5、--oom1、--oom-large-shell1（普通构建目录）；test-memory-performance.js2及--cleanup2（ShellBridge目录）。预览使用--list加相同选项，选测组合见TESTING.md。

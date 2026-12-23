@@ -47,8 +47,8 @@ class RunSession {
         if(reply.status===-6){assert.equal(reply.body.length,0);return null;}
         assert.equal(reply.status,0,'run result');assert.equal(reply.body.length,88);
         const b=reply.body;assert.equal(b.readUInt32LE(),72);assert.equal(b.readUInt32LE(4),2);
-        assert.equal(b.readUInt32LE(24),0);assert.equal(b.readUInt32LE(28),0);
-        const result={pid:b.readUInt32LE(8),reason:b.readUInt32LE(12),code:b.readInt32LE(16),vector:b.readUInt32LE(20),
+        assert(b.readUInt32LE(24)<=1,'known completion detail');assert.equal(b.readUInt32LE(28),0);
+        const result={pid:b.readUInt32LE(8),reason:b.readUInt32LE(12),code:b.readInt32LE(16),vector:b.readUInt32LE(20),detail:b.readUInt32LE(24),
             elapsedUs:Number(b.readBigUInt64LE(32)),cpuUs:Number(b.readBigUInt64LE(40)),userUs:Number(b.readBigUInt64LE(48)),systemUs:Number(b.readBigUInt64LE(56)),childrenUs:Number(b.readBigUInt64LE(64)),
             inputBytes:b.readUInt32LE(72),stdoutBytes:b.readUInt32LE(76),stderrBytes:b.readUInt32LE(80),incomplete:!!b.readUInt32LE(84)};
         assert(result.stdoutBytes<=4096&&result.stderrBytes<=4096);return result;

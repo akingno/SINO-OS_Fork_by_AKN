@@ -22,11 +22,13 @@ int main(void) {
     if (AnonMapStatus((u32)entries) != S_OK) { return 1; }
     ProcessList list{sizeof(ProcessList), 2, (u32)entries, 64, sizeof(ProcessInfoV2), 0};
     if (ListProcesses(&list)) { AnonUnmap(entries); return 1; }
-    put("PID PPID STATE START CPU_US RESIDENT_KIB NAME\n");
+    put("PID PPID STATE CLASS LEVEL START CPU_US RESIDENT_KIB NAME\n");
     for (u32 i = 0; i < list.count; ++i) {
       const auto& p = entries[i]; char text[21];
       const u64 fields[] = {p.pid, p.parent_pid, p.state};
       for (u64 field : fields) { process_number(field, text); put(text); put(" "); }
+      put(p.scheduling_class == SCHED_CLASS_SYSTEM ? "system " : p.scheduling_class == SCHED_CLASS_KERNEL ? "kernel " : "user ");
+      process_number(p.scheduling_level, text); put(text); put("/"); process_number(p.scheduling_levels, text); put(text); put(" ");
       process_number(p.started.hour, text); put(text); put(":");
       process_number(p.started.minute, text); put(text); put(":");
       process_number(p.started.second, text); put(text); put(" ");

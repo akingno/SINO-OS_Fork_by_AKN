@@ -169,6 +169,8 @@ int main(void) {
     return eventprobe::run(arg);
   }
   if (arg[0] == '/' && arg[1] == 's' && arg[2] == 'l' && arg[3] == 'e' && arg[4] == 'e' && arg[5] == 'p' && arg[6] == '-') { return sleepprobe::run(arg); }
+  if (streq(arg, "/schedule-irq")) { return schedulerprobe::irq(); }
+  if (streq(arg, "/schedule-latency")) { schedulerprobe::measure(); Log("SCHED LATENCY PASS\n"); return 0; }
   if (streq(arg, "/schedule")) {
     return schedulerprobe::run();
   }

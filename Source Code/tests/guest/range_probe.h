@@ -7,6 +7,9 @@ const char* Feed = "/home/user/.range-feed";
 volatile u8* output;
 volatile bool entered;
 u32 timeout;
+volatile u8 otherByte;
+volatile bool otherEntered;
+int otherReader(void*) { otherEntered=true; return TerminalReadBlocking(TerminalCurrent(),(void*)&otherByte,1,0); }
 int reader(void*) { entered = true; return TerminalReadBlocking(TerminalCurrent(), (void*)output, 1, timeout); }
 int child(const char* mode) {
   auto* data = reserve(Pages);
@@ -15,7 +18,7 @@ int child(const char* mode) {
     for (u32 i = 1; i < 16; i += 2) { require(sino::mprotect((void*)(data + i * PageBytes), PageBytes, MemoryProtection::Read) == S_OK, "prepare fragmented metadata exit"); }
   }
   const bool gate = streq(mode, "range-gate") || streq(mode, "range-timeout");
-  int worker = 0, terminal = 0;
+  int worker = 0, second = 0, terminal = 0;
   if (gate) {
     while ((terminal = TerminalCurrent()) <= 0) { Yield(1); }
     require(TerminalMode(terminal, 0) == S_OK, "range raw terminal");
@@ -23,6 +26,7 @@ int child(const char* mode) {
     timeout = streq(mode, "range-timeout") ? 100 : 0;
     worker = sino::thread::create(reader); require(worker > 0, "range gate waiter");
     while (!entered) { Yield(0); }
+    if(timeout) { second=sino::thread::create(otherReader); require(second>0,"second range reader"); while(!otherEntered) { Yield(0); } }
   }
   Log("RANGE READY\n"); Yield(20);
   if (streq(mode, "range-unmap")) { require(AnonUnmap((void*)data) == S_OK, "large unmap commit"); }
@@ -40,8 +44,8 @@ int child(const char* mode) {
     ThreadResult result;
     require(sino::thread::join(worker, &result, 1000) == S_OK, "gated read joins after commit");
     if (timeout) {
-      char byte;
-      require(result.code == S_TIMEOUT && output[0] == 0x7c && TerminalRead(terminal, &byte, 1) == 1 && byte == 'Q',
+      ThreadResult other; require(sino::thread::join(second,&other,1000)==S_OK && other.code==1 && otherByte=='Q',"remaining reader consumes notified byte");
+      require(result.code == S_TIMEOUT && output[0] == 0x7c,
               "original deadline expires while the range gate is closed");
     } else { require(result.code == 1 && output[0] == 'Q', "notification transfers after range commit"); }
     Log("RANGE GATE PASS\n");
@@ -53,8 +57,8 @@ int parent(const char* mode) {
   const u32 offset = 0;
   RunSpec spec{sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1, strlen(childMode) + 1,
               (u32)childMode, (u32)&offset, 0, 0, 0, 0};
-  const int terminal = TerminalCreate(80, 25), handle = TestStart(&spec);
-  require(terminal > 0 && handle > 0 && TerminalForeground(terminal, handle) > 0, "range child foreground");
+  const int terminal = TerminalCreate(80, 25), handle = TestStart(&spec, terminal);
+  require(terminal > 0 && handle > 0, "range child foreground");
   char byte;
   while (Read(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }
   require(TerminalFeed(terminal, TERM_TEXT, "Q", 1, 0) == S_OK, "notify gated range from another address space");

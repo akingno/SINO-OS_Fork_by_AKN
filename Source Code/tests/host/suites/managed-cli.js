@@ -101,8 +101,9 @@ async function run(api) {
         item.leaseGuestTicks=((await value('ticks'))-began)>>>0;
         assert(item.leaseGuestTicks>=200 && item.leaseGuestTicks<=275,'two-second lease plus bounded request/observation delay');
         await until(async()=>JSON.stringify(await resources())===JSON.stringify(independent),'disconnected run cleanup');
-        const switches=await value('process_switches');await sleep(100);
-        assert((await value('process_switches'))>switches,'unrelated user process remains runnable');
+        const switches=await value('process_switches'), observedAt=await value('ticks');
+        await until(async()=>(await value('process_switches'))>switches,'unrelated user process remains runnable',1000);
+        assert((((await value('ticks'))-observedAt)>>>0)<=32,'progress within two maximum user slices');
     });
 }
 module.exports={run};

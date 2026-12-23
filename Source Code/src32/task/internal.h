@@ -6,6 +6,7 @@
 #include "limits.h"
 #include "schedule.h"
 #include "collections.h"
+#include "feedback.h"
 #include "wait.h"
 #include "kernel_wait.h"
 #include "../terminal.h"
@@ -70,6 +71,9 @@ struct Thread {
   Thread* waitNext;
   u32 heldLocks;
   u64 sliceRemaining, runCycles;
+  Feedback feedback;
+  u64 queuedEpoch;
+  u32 readyLane;
   ThreadState state;
   u32 waitObject;
   u32 waitGeneration;
@@ -165,7 +169,7 @@ struct Process {
   u32 policy;
   bool workspace_frontend;
   u32 completion_object;
-  u32 reason, fault_vector;
+  u32 reason, fault_vector, completionDetail;
   enum class TerminationSource : u8 { None, Input, Session, Reclaim, Manager };
   TerminationSource terminationSource;
   u32 directory;
@@ -173,10 +177,11 @@ struct Process {
   u32 parentPid, sessionManager, sessionId, startedTick;
   CalendarTime started;
   u64 retiredCycles, childCycles, userSamples, kernelSamples;
-  i16 reclaim_priority;
+  i16 reclaimScore;
+  SchedulingClass schedulingClass;
   bool reclaimPeer;
 #ifdef SINO_SHELL_BRIDGE
-  bool poolProbeProtected, stackProbe;
+  bool poolProbeProtected, stackProbe, reclaimHarness;
 #endif
   QueueLink<Process> reapLink;
   TimerNode timer;
@@ -203,14 +208,13 @@ void serviceTransactions();
 bool transactionWork();
 void abandonProcess(Process& process);
 void queueReap(Process& process);
-void closeAccess(Process& process);
 void openAccess(Process& process);
 void parkAccess(Thread& thread);
 bool accessClosed(const Process& process);
 void revokeReclaim(Process& process);
 enum class ReclaimScope : u8 { Global, Low, High };
 enum class ReclaimProgress : u8 { Exhausted, ScanPending, Released };
-ReclaimProgress reclaimLowest(ReclaimScope scope);
+ReclaimProgress reclaimLowest(ReclaimScope scope, Process* requester = nullptr);
 ReclaimProgress purgeOneRegion(ReclaimScope scope);
 extern mm::MaintenanceBudget maintenanceBudget;
 extern bool maintenanceCommitted;
@@ -230,9 +234,17 @@ void initScheduler();
 void waitSelfTest();
 void enqueueReady(Thread& thread);
 void enqueueKernelReady(Thread& thread);
-bool kernelReady();
+bool schedulerPreempt();
+bool urgentReady();
+bool cooperate();
+void schedulerBoost(u32 now);
+void prepareSchedule(Thread&);
+u32 effectiveRank(const Thread&);
+void chargeSchedule(Thread&, u64 used);
+extern u64 scheduleEpoch;
 Thread* takeReady();
 u32 readyCount();
+bool timersDue(u32 now);
 void armTimer(TimerNode& timer, u32 deadline, TimerKind kind, void* target);
 void disarmTimer(TimerNode& timer);
 void expireTimers(u32 now, mm::MaintenanceBudget* budget = nullptr);
@@ -254,7 +266,7 @@ void forgetMemoryWait(Thread& thread);
 void recheckMemoryWait(Thread& thread);
 void serviceMemory();
 bool memoryHasWork();
-ReclaimProgress recoverMemoryResource(MemoryDomain domain);
+ReclaimProgress recoverMemoryResource(MemoryDomain domain, Process* requester);
 u32 dispatchSyscall(Frame* frame);
 int joinResult(Thread& caller, Frame& frame);
 extern "C" void task_switch(u32* savedEsp, u32 nextEsp);
@@ -277,7 +289,6 @@ int runStartBound(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
 int runResult(Handle * a0, u32 a1, RunResult * a2);
 int runRead(Handle * a0, u32 a1, u32 a2, u32 a3, void * a4, u32 a5);
 int cancelOwned(Handle * a0, u32 a1);
-Process* terminalTarget(Handle* owner, u32 handle);
 Handle* interactiveHandles(u32 a0);
 int interactiveResult(Handle* a0, u32 a1, ProcessCompletion* a2);
 void runLimits(RunLimits * a0);

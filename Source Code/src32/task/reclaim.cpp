@@ -49,7 +49,7 @@ VmaNode* lookup(Process& p, u32 base) {
 }
 VmaNode* resolve(const Key& key, Process*& p) {
   p = findProcess(key.pid);
-  if (!p || p->life != ProcessLife::Live || accessClosed(*p) || !p->space.pd || p->reclaim_priority != key.priority) { return nullptr; }
+  if (!p || p->life != ProcessLife::Live || accessClosed(*p) || !p->space.pd || p->reclaimScore != key.priority) { return nullptr; }
   auto* n = lookup(*p, key.base / PAGE_SIZE);
   return n && canPurge(*n) && n->identity == key.identity && n->revision == key.revision &&
     (n->startPage + n->pageCount) * PAGE_SIZE == key.end ? n : nullptr;
@@ -178,7 +178,7 @@ ReclaimProgress selectPurge(ReclaimScope scope, Process*& owner, mm::VmaNode*& r
       if (!n || !canPurge(*n)) { n = p.space.purgeFirst; }
       s.nextBase = n->purgeNext ? n->purgeNext->startPage : p.space.purgeFirst->startPage;
       s.candidate = {p.pid, n->startPage * PAGE_SIZE, (n->startPage + n->pageCount) * PAGE_SIZE,
-        scope == ReclaimScope::Global ? n->resident : 0, n->identity, n->revision, p.reclaim_priority};
+        scope == ReclaimScope::Global ? n->resident : 0, n->identity, n->revision, p.reclaimScore};
       s.estimating = true; s.address = s.candidate.base; s.sampleCount = s.validate = s.tableEnd = 0;
       // A winner invalidated after the pass must not immediately beat all
       // stable alternatives again. Its queue turn resumes after this pass.

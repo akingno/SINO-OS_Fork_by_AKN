@@ -55,11 +55,11 @@ static inline int QuerySystemInfo(SystemInfo *out) {
 static inline int QueryStartInfo(StartInfo *out) {
   return api(SYS_START_INFO, (u32)out, sizeof(*out), 0);
 }
-static inline int QueryReclaimPriority(i32* out) {
-  return api(SYS_RECLAIM_PRIORITY, (u32)ReclaimPriorityOp::Query, (u32)out, 0);
+static inline int QueryReclaimScore(i32* out) {
+  return api(SYS_RECLAIM_SCORE, (u32)ReclaimScoreOp::Query, (u32)out, 0);
 }
-static inline int SetReclaimPriority(i32 priority) {
-  return api(SYS_RECLAIM_PRIORITY, (u32)ReclaimPriorityOp::Set, (u32)priority, 0);
+static inline int SetReclaimScore(i32 priority) {
+  return api(SYS_RECLAIM_SCORE, (u32)ReclaimScoreOp::Set, (u32)priority, 0);
 }
 static inline int AnonSetPurgeable(void* base, bool enabled) {
   return api(SYS_ANON_PURGEABLE, (u32)base, (u32)(enabled ? AnonPurgeableOp::Mark : AnonPurgeableOp::Clear), 0);
@@ -89,7 +89,7 @@ static inline int CreateProcess(const ProcessCreateSpec* spec, u32* pid) {
 static inline int ManageProcess(u32 pid) { return api(SYS_PROCESS_MANAGE, pid, (u32)ProcessManageOp::Cancel, 0); }
 static inline int ListProcesses(ProcessList* list) { return api(SYS_PROCESS_LIST, (u32)list, sizeof(*list), 0); }
 static inline int ProcessDetails(u32 pid, ProcessInfoV2* info) { return api(SYS_PROCESS_INFO, pid, (u32)info, info->size); }
-/* The child is strict; this call returns an owned observation/cancel handle. */
+/* Completion handles grant WAIT only; cancellation uses an authorized full PID. */
 static inline int GetProcessResult(int handle, ProcessCompletion *out) {
   return api(SYS_PROCESS_RESULT, (u32)handle, (u32)out, sizeof(*out));
 }
@@ -118,7 +118,6 @@ static inline int TerminalEditWait(int t) {
 }
 static inline int TerminalCreate(u32 w,u32 h){return TerminalCall(TERM_CREATE,0,0,0,w,h);}
 static inline int TerminalCurrent(void){return TerminalCall(TERM_CURRENT,0,0,0,0,0);}
-static inline int TerminalForeground(int t,int task){return TerminalCall(TERM_FOREGROUND,t,0,0,(u32)task,0);}
 static inline int TerminalGetInfo(int t,TerminalInfo* out){return TerminalCall(TERM_INFO,t,out,sizeof(*out),0,0);}
 static inline int TerminalMode(int t,u32 flags){return TerminalCall(TERM_MODE,t,0,0,flags,0);}
 static inline int TerminalRead(int t,void* b,u32 n){return TerminalCall(TERM_READ,t,b,n,0,0);}

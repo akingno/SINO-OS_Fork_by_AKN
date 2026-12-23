@@ -13,12 +13,15 @@ async function run(api) {
   try{
    if(item.name==='live'){
     for(const mode of ['gate','timeout']){
+     await command('mmtest-hold 1 2');
      const offset=guestLog().length,pid=await start('range-'+mode+'-parent',false),log=()=>guestLog().slice(offset);
      await until(()=>log().includes('RANGE READY'),'live range owner');
      const pd=parseInt(log().match(/MM RANGE pd=(?:0x)?([0-9a-f]+)/i)?.[1],16),va=Number(log().match(/RANGE OUTPUT (\d+)/)?.[1]);assert(pd&&va);
-     await until(()=>log().includes('MEM range commit pid='),'range commit');
+     await until(()=>log().includes('MEM test transaction held pid='),'range commit held'); const heldAt=await value('ticks');
      await command('echo ready > /home/user/.range-feed');await until(()=>log().includes('RANGE FED'),'another address space notifies');
      assert(!log().includes('RANGE GATE PASS'),'no result while gated');assert.equal(await byteAt(pd,va),0x7c,'no gated user copy');
+     if(mode==='timeout') await until(async()=>((await value('ticks')-heldAt)>>>0)>=110,'deadline expires behind gate');
+     await command('mmtest-hold 0 0');
      await until(()=>log().includes('RANGE PARENT PASS'),'read resumes after committed metadata');await gone(pid);await command('rm /home/user/.range-feed');await settled(liveBase);
     }
     assert((await stats()).gates>before.gates,'gate membership observed');
@@ -29,14 +32,15 @@ async function run(api) {
      const offset=guestLog().length,pid=await start(mode),log=()=>guestLog().slice(offset);// Constructing 512 alternating fragments under a competing CPU thread is setup,
      // not the transaction under test; exact CPU charging can require over 15 seconds.
      await until(()=>log().includes('RANGE READY'),'cancelable range ready',40000);
+     await command('mmtest-hold 1 '+({prepare:1,commit:2,metadata:3}[phase]));
      const operation=()=>log().slice(log().indexOf('RANGE READY'));
-     await until(()=>operation().includes('MEM range '+phase+' pid='),'exit during '+phase);
+     await until(()=>operation().includes('MEM test transaction held pid='),'exit during '+phase);
      assert(!log().includes('RANGE PASS') && !operation().includes('MEM range done pid='),'transaction remains unfinished');await command('kill '+pid);await gone(pid);await settled(liveBase);
     }
     assert((await stats()).done>=before.done+4,'all exits finish through the common cleanup');
    }
    assert((await stats()).max<=256,'one shared maintenance budget');assert(await value('process_switches')>switches,'unrelated runnable address space progresses');
-  }finally{await command('kill '+spin);await gone(spin);}
+  }finally{await command('mmtest-hold 0 0');await command('kill '+spin);await gone(spin);}
   await settled(baseline);
  });
 }

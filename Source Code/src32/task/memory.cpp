@@ -213,7 +213,7 @@ void serviceMemory() {
     if (!r.recovering && reserve(r)) { ++r.attempts; wake(*thread); continue; }
     r.lowEpoch = mm::lowReleaseEpoch(); r.highEpoch = mm::highReleaseEpoch();
     r.recovering = true;
-    const auto progress = recoverMemoryResource(r.domain);
+    const auto progress = recoverMemoryResource(r.domain, thread->process);
     if (!maintenanceBudget.available(32)) {
       rotate(*thread);
       continue;

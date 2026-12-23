@@ -72,11 +72,12 @@ int main(void) {
   int announced = 0;
   for (;;) {
     if (start()) { cleanup(); Log("CONSOLE SHELL start failed\n"); return 1; }
-    int pending = 0;
+    int pending = 0, dirty = 0;
+    u32 presentedAt = (u32)api(SYS_TICKS, 0, 0, 0) - 1;
     for (;;) {
       ProcessCompletion done;
       const bool shell_done = GetProcessResult(shell, &done) == S_OK;
-      int dirty = 0;
+      bool inputChanged = false;
       if (!shell_done && child > 0) {
         int status = InteractiveFinish(control, child);
         if (!status) { Close(child); child = 0; pending = 0; }
@@ -96,6 +97,7 @@ int main(void) {
         if (!pending) pending = ConsoleReadKey();
         if (pending < 0) { cleanup(); return 1; }
         if (!pending) break;
+        inputChanged = true;
         if (pending == KEY_SHIFT_PAGE_UP || pending == KEY_SHIFT_PAGE_DOWN) {
           int page = (int)model.rows - 2;
           terminal_model_scroll(&model, pending == KEY_SHIFT_PAGE_UP ? page : -page);
@@ -105,11 +107,12 @@ int main(void) {
         int status = input(classify_input(pending));
         if (status == S_AGAIN) break;
         if (status == S_CLOSED) { pending = 0; break; }
+        if (status == S_INVALID || status == S_LIMIT) { pending = 0; continue; }
         if (status < 0) { cleanup(); return 1; }
         pending = 0;
       }
       u8 bytes[256];
-      for (int i = 0; i < 4; i++) {
+      for (int i = 0; i < 16; i++) {
         int n = TerminalDrain(control, bytes, sizeof(bytes));
         if (n <= 0) break;
         terminal_model_write(&model, bytes, (u32)n); dirty = 1;
@@ -118,8 +121,13 @@ int main(void) {
       if (edited) {
         terminal_edit_apply(&model, &view, &edit); dirty = 1;
       }
+      if (dirty && !edited && !inputChanged &&
+          presentedAt == (u32)api(SYS_TICKS, 0, 0, 0)) {
+        Yield(1); continue;
+      }
       if (dirty) {
         if (present() < 0) { cleanup(); return 1; }
+        dirty = 0; presentedAt = (u32)api(SYS_TICKS, 0, 0, 0);
         if (!announced && view.active) { Log("CONSOLE SHELL ready\n"); announced = 1; }
       }
       if (edited && TerminalCall(TERM_EDIT_ACK, control, 0, 0, edit.serial, 0) < 0) {

@@ -23,9 +23,11 @@ async function run(api) {
       before = await stats(); const offset = guestLog().length;
       const spin = await start('spin', ''); const range = await start('reclaim', 'range-cancel');
       await until(()=>guestLog().slice(offset).includes('RANGE READY'), 'range prepared');
-      await until(async()=>(await stats())[6] > before[6], 'range sleeping');
+      await command('mmtest-hold 1 2');
+      await until(()=>guestLog().slice(offset).includes('MEM test transaction held pid='), 'range deliberately suspended');
       assert(!guestLog().slice(offset).includes('MEM range done pid='), 'range remains pending at cancellation');
       await command('kill ' + range); await gone(range);
+      await command('mmtest-hold 0 0');
       await command('kill ' + spin); await gone(spin);
       await settled(base); assert((await stats())[14] > before[14], 'range initiator unwound');
     } else if (item.name === 'group') {
@@ -39,7 +41,12 @@ async function run(api) {
       await settled(base); assert((await stats())[9] >= before[9]+2, 'both group members unwound');
     } else {
       const offset = guestLog().length;
-      await native('probe', '/schedule', 'SCHEDULER PROBE PASS:');
+      const faults=await api.value('process_faults'), exits=await api.value('process_exits');
+      const pid=await start('probe','/schedule-irq');
+      await until(()=>guestLog().slice(offset).includes('SCHED IRQ PASS'),'IRQ progress probe',120000);
+      await gone(pid);
+      assert.equal(await api.value('process_faults'),faults);
+      assert.equal(await api.value('process_exits'),exits+1);
       assert.match(guestLog().slice(offset), /TASK long syscall IRQ progress PASS/);
       await settled(base);
     }

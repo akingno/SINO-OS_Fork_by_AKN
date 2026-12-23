@@ -64,8 +64,9 @@ void WaitQueue::notifyAll() {
 int startKernel(void (*entry)()) {
   if (kernelProcess.life == ProcessLife::Empty) {
     kernelProcess.life = ProcessLife::Live;
+    kernelProcess.schedulingClass = SchedulingClass::Kernel;
     kernelProcess.pid = MaxProcesses + 1;
-    kernelProcess.reclaim_priority = (i16)ReclaimClass::System;
+    kernelProcess.reclaimScore = (i16)ReclaimClass::System;
   }
   Thread* t;
   const int status = reserveThread(kernelProcess, t);

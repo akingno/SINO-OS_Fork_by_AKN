@@ -98,11 +98,11 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 高页、SNX v2 与匿名内存 | src32/mm/page.cpp、src32/mm/paging.cpp、user/linker.ld | `tests/host/test-memory.js images <ShellBridge 构建目录>` 或 `anonymous <同一构建目录>`，各 7 项 |
 | 调度、故障回收 | src32/task/scheduler.cpp:step / interrupt；task/process.cpp:serviceCleanup；src32/entry.asm | `regression.ps1 -Suite process`；8 项 |
 | 系统调用与权限 | src32/api.h → src32/task/process.cpp:dispatchSyscall → src32/object.cpp；同步 user/sdk.h | `regression.ps1 -Suite policy`；契约 docs/os-interface.md |
-| 内存回收优先级 | src32/task/process.cpp:launch_policy / SYS_RECLAIM_PRIORITY；src32/terminal.cpp:set_foreground | `regression.ps1 -Suite 'process,policy,shell-waits'` 15 项 + 普通启动 1 项；契约 docs/os-interface.md |
+| 内存回收优先级 | src32/task/process.cpp:launch_policy / SYS_RECLAIM_SCORE；src32/terminal.cpp:set_foreground | `regression.ps1 -Suite 'process,policy,shell-waits'` 15 项 + 普通启动 1 项；契约 docs/os-interface.md |
 | 物理页水位与回收 | src32/mm/page.cpp:page_watermark；task/process.cpp:reclaimLowest；task/memory.cpp:serviceMemory / recoverUserPage；task/scheduler.cpp:step | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'` 9 项（`reclaim --list`）；OOM 恢复选测见 TESTING.md；契约 docs/mm-access.md |
 | 双池水位、低端兜底与迁移 | src32/mm/page.cpp:page_watermark_low / page_watermark_high / page_alloc；src32/mm/paging.cpp:paging_user_migrate_low；task/scheduler.cpp:migrateLowPages | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'` 5 项（`pools --list`）；PTE 迁移变化加 images 7、anonymous 7、普通启动 1；契约 docs/mm-access.md |
 | 分池丢弃与进程回收 | src32/task/reclaim.cpp:selectPurge、scheduler.cpp:reclaimLow、process.cpp:purgeOneRegion / reclaimLowest | pools 5、reclaim 9、purgeable 5；预算接入组合见 TESTING.md |
-| 共享维护预算、候选索引与页表 present 计数 | task/reclaim.cpp、task/scheduler.cpp、mm/maintenance.h、mm/paging.cpp、mm/page.cpp | `test-maintenance.js <ShellBridge 目录>` 4 项（--list）；组合见 TESTING.md；准备/迁移/提交/清理及嵌套析构共用 256 单位；普通切片 64，单次 AVL 更新可按高度借用更大额度后立即让出，整轮仍受 256 限制；事务门禁保护普通访问 |
+| 共享维护预算、候选索引与页表 present 计数 | task/reclaim.cpp、task/scheduler.cpp、mm/maintenance.h、mm/paging.cpp、mm/page.cpp | `test-maintenance.js <ShellBridge 目录>` 4 项（--list）；组合见 TESTING.md；准备/迁移/提交/清理及嵌套析构共用 256 单位；普通切片 64，单次 AVL 更新可按高度借用更大额度后立即让出，每批仍受 256 限制；普通范围由发起线程计费，退出清理可在前次派发实际时长内重复批次（无就绪线程时放宽，上限5ms）并优先服务/设备唤醒；事务门禁保护普通访问 |
 | 进程组 | src32/task/process.cpp:createProcess / terminal::prepareCreate / reclaimLowest | `regression.ps1 -Suite 'process,cli,shell-waits'` 14 项、`reclaim` 9 项、普通启动 1 项；契约 docs/os-interface.md |
 | 可丢弃匿名内存 | src32/task/process.cpp:anon_purgeable / anon_lock / purgeOneRegion；src32/task/scheduler.cpp:step | `test-memory.js purgeable <ShellBridge 构建目录>` 5 项、anonymous 7、reclaim 9、process 8、shell-waits 5、普通启动 1；契约 docs/os-interface.md |
 | 地址空间所有权与增强空洞搜索 | mm/address_space.h/.cpp、mm/vma.cpp、task/process.cpp、mm/uaccess.cpp | anonymous 7、e2 6、普通启动 1；同一所有者贯通加载/触页/恢复/回收，追加规则见 TESTING.md |
@@ -140,7 +140,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 键盘解码 | src32/keyboard.cpp | tests/host/test-keyboard.js（宿主逻辑） |
 | 时钟与 RTC | src32/rtc.cpp、src32/task/process.cpp:SYS_TIME | `regression.ps1 -Suite rtc-driver` |
 | 网络 | src32/net.h、src32/net.cpp:net_poll、user/netlib.cpp | `regression.ps1 -Suite network`（仅回环） |
-| 日志与语言资源 | src32/klog.cpp/.h、src32/locale.cpp/.h、resources/locale/ | tests/host/test-src32-refactor.js（41 项） |
+| 日志与语言资源 | src32/klog.cpp/.h、src32/locale.cpp/.h、resources/locale/ | tests/host/test-src32-refactor.js --group diagnostics（16 项）；存储用storage-core15 / storage-admission8，共39项可分组选测 |
 | QEMU 测试基础设施 | tools/shell-test.js、tools/qmp.js、tests/support/regression-vm.js | 按改动选择；verify-system.js 仅宿主键盘检查 |
 | VM 配置（RAM、CPU、QMP 身份） | tools/vm-config.js | `node 'Source Code/tests/host/test-vm-config.js'`；4 项，`--list` 预览 |
 | 分配失败注入 | src32/mm/test_fault.cpp | 仅 ShellBridge 构建含此后端，由只读探针绑定页目录后定向注入；契约 docs/mm-access.md |
@@ -164,10 +164,10 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - 64 个用户进程，另有独立内核进程槽；全局 1024 个稳定线程槽，每进程 64 条记录（含首线程和 EXITED），24 句柄
 - 每线程内核栈 8 KiB 可用，槽底 4 KiB 保护页不分配物理页。两张栈页逐页分配，优先高端池，由调度上下文回收。低端回收同分排序只计来自低端池的栈页。构建检查 6 KiB 栈预算，验收按 TESTING.md 选测。
 - 原地睡眠及终止解栈专项 `test-kernel-sleep.js <ShellBridge 目录>` 3 项，先 `--list`。Terminating 允许内核解栈但禁止返回 Ring 3；最后一个内核调用栈退出后才进入 Cleaning。系统调用保存现场后开 IRQ，内核不可抢占。详见 TESTING.md。
-- task::step 按普通/内核唤醒两条就绪 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 5 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 29 + shell-waits 5 + 普通启动 1 + test-task-queues.js 4（--list），合计 47。task_schedule_stats 为 60 字节宿主观察布局，不是用户 ABI。
+- task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 5 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 29 + shell-waits 5 + 普通启动 1 + test-task-queues.js 6（--list），合计 49。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
 - 底层 Write 更新内存、Sync 提交用户目录快照；可写 gsh 的写入/创建/改名/删除命令成功后自动提交，再返回提示符，无需手动 sync；`/boot` 只读
 - 启动镜像 2.88 MB，布局入口 `src32/boot-layout.h`；769 个保留扇区，4 KiB loader 后内核最多 380 KiB，止于 loader 的 0x70000 bounce buffer；NASM 和镜像构造器共同核对加载边界，容量从共享布局推导
-- Feature 掩码 16777199（23 个已实现机制，退役BOUNDED_RUN并新增PROCESS_CREATE，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_PRIORITY=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.snx 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。
+- Feature 掩码 16777199（23 个已实现机制，退役BOUNDED_RUN并新增PROCESS_CREATE，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_SCORE=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.snx 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。
 - 回收优先级独立于 CPU 调度。可信启动 conhost 为 −800，兼容进程默认 200，独立严格进程默认 400，带交互 CliInfo 的进程按终端前后台在 0 与 200 间切换。兼容且至少有一项能力的进程可查询自身评分，并在 0–400 内调高。
 - 独立启动、宿主 managed run 和新终端会话根进程以自身完整 PID 为组号。`SYS_PROCESS_CREATE` 创建的普通子进程继承调用者的组及评分加 100，评分限于 0–400。交互命令各自建立以完整PID为号的作业组，普通后代继承；Shell单独一组。`SYS_PROCESS_GROUP` 已退役；进程组由内核维护、宿主观察验证。
 - 物理页水位按全局或各池已发布页数计算。全局 LOW 和 CRITICAL 限制评分 400 的新匿名区。low 为 CRITICAL 时先按实际低端收益丢弃，再尝试搬迁低端私有匿名页，迁移结束或暂停后仍临界才回收进程。high 单独受压只触发定向丢弃。每轮最多丢弃一块区域或选择一个进程，同组其他合格成员下一轮释放。
@@ -195,10 +195,14 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 
 仅在用户明确要求时 push，并核对目标：origin 是 AKN fork，upstream 是原项目。结束时报告实际验证结果；修改入口、限制或测试命令时同步更新此页。
 
-9.13 内核 init、磁盘等待、睡眠锁和旧卷锁验收见 tests/TESTING.md；稳定专项 test-disk-waits.js 接收本轮 ShellBridge 与普通目录，4 项。无盘 RAM 模式同样解除启动关口；主循环处理 ShellBridge 控制包，普通命令由独占缓冲的内核线程执行。
+内核 init、磁盘等待、睡眠锁和旧卷锁验收见 tests/TESTING.md；稳定专项 test-disk-waits.js 接收本轮 ShellBridge 与普通目录，4 项。无盘 RAM 模式同样解除启动关口；主循环处理 ShellBridge 控制包，普通命令由独占缓冲的内核线程执行。
 
 工作栈驻留和准入专项 `test-stack-memory.js` 4 项；ps 页数为匿名加工作栈驻留，全局回收按全部用户驻留、页表和实际内核栈页比较。Low/Critical 背景进程不新增线程。门禁只在安全用户边界停车，持锁内核路径先解栈；有等待者的事务之间先 FIFO 让出。调度按校准 TSC 累计执行周期，睡眠不计费。实际设备阻塞的终止进程满 100 tick 后允许转选，其他受害者仍串行清理。VFS 路径只核对沿途目录移动版本，核心最多 8 次重查；挂载检查与目录移动/删除互斥。相关选测均见 TESTING.md。
 
-9.16：通用创建CreateProcess/ProcessCreateSpec(72,v1)，完成72字节v2、CliInfo3168字节v2，argv3072/16。ManageProcess按完整PID核对父进程/会话管理者，完成对象仅WAIT。FS_EXECUTE=256；工作区默认不带执行。独立test-process.js management9/create4及分步选测见TESTING.md；契约docs/process-management.md。旧Spawn/Kill/Cancel/Processes/Run系列和TERM_DESKTOP_RUN/IX_START退役。
+通用创建CreateProcess/ProcessCreateSpec(72,v1)，完成72字节v2、CliInfo3168字节v2，argv3072/16。ManageProcess按完整PID核对父进程/会话管理者，完成对象仅WAIT。FS_EXECUTE=256；工作区默认不带执行。独立test-process.js management9/create4及分步选测见TESTING.md；契约docs/process-management.md。旧Spawn/Kill/Cancel/Processes/Run系列和TERM_DESKTOP_RUN/IX_START退役。
 
-9.17作业控制契约见Source Code/docs/job-control.md；TERM_PROCESSED=4，原始Ctrl+C为TERM_KEY/value3。ConsoleWait按整组清理完成，组长观察句柄仅作身份凭据；test-jobs.js5与修订组合共50项，见TESTING.md。
+作业控制契约见Source Code/docs/job-control.md；TERM_PROCESSED=4，原始Ctrl+C为TERM_KEY/value3。ConsoleWait按整组清理完成，组长观察句柄仅作身份凭据；test-jobs.js5及按修改范围选择的组合，见TESTING.md。
+
+可信conhost固定系统类，其他用户进程四级反馈（2/4/8/16tick累计额度，400tick代数提升）；回收评分不参与CPU调度。ProcessInfoV2为168字节并保留152字节前缀。调度字段/延迟专项2项（--latency单选1），控制台负载专项1项，完整分步选择见tests/TESTING.md，契约见docs/task-subsystem.md。
+
+内存等待者参与受害者选择，选中申请者只失败其请求；有存活作业时Shell受保护，OOM完成detail=1（72字节不变）。普通范围在线程内分批合作让出；退出清理按前次实际派发时长配额，无就绪线程时放宽、上限5ms，批次至多256单位。conhost由内核init监督，短于1秒退出时退避1秒。新增控制台/性能/宿主分组选测与39项refactor见tests/TESTING.md。

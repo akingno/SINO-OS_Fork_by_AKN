@@ -89,6 +89,15 @@ function record(directory) {
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
         createdAt:new Date().toISOString()
     };
+    const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/schedload.snx'));
+    fs.writeFileSync(path.join(directory,'schedload.snx'),fixture);
+    build.schedulerFixtureSha256 = sha(fixture);
+    build.consoleFixtures = {};
+    for (const name of ['conaudit','outaudit','shlaudit']) {
+        const bytes = fs.readFileSync(path.join(sourceRoot,'build32/user/'+name+'.snx'));
+        fs.writeFileSync(path.join(directory,name+'.snx'),bytes);
+        build.consoleFixtures[name] = sha(bytes);
+    }
     writeJSON(path.join(directory,'boot-manifest.json'),manifest);
     writeJSON(path.join(directory,'build.json'),build);
     return build;

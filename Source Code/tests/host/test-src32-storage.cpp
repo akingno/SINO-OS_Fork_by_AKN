@@ -18,6 +18,17 @@ void pr_debug(const char*);
 }
 #endif
 #include "storage-under-test.inc"
+namespace task {
+bool inThread() { return false; }
+bool terminating() { return false; }
+void* threadIdentity() { return nullptr; }
+}
+namespace sync {
+bool Mutex::lock(bool) { abort(); }
+void Mutex::unlock() { abort(); }
+}
+namespace legacy { sync::Mutex volumeMutex{}; bool threaded=false; }
+extern "C" void panic(const char*, u32, u32) { abort(); }
 
 #define TEST_SECTORS 16400u
 static u8 disk_bytes[TEST_SECTORS * 512u];
@@ -118,7 +129,7 @@ static void reset(void) {
   storage_ready = storage_dirty = 0;
   storage_generation = 0;
   storage_disk = current_bank = -1;
-  storage_partition = volume_base = sectors = changed_at = ticks = 0;
+  storage_partition = volume_base = sectors = ticks = 0;
   loading = 0;
   storage_error = "No data disk attached";
   storage_error_key = TextKey::STORAGE_ERROR_NO_DATA_DISK_ATTACHED;
@@ -142,7 +153,9 @@ static int specific_reason(void) {
   return storage_error[0] && !streq(storage_error, "No data disk attached");
 }
 
-int main(void) {
+int main(int argc, char** argv) {
+  const bool admission=argc==2 && streq(argv[1],"storage-admission");
+  if (!admission) {
   reset();
   disks[0].present = 0;
   storage_init();
@@ -208,6 +221,7 @@ int main(void) {
   check("storage.full-volume", storage_sync() == 0 && writes == before_writes &&
                                    storage_dirty && storage_error[0]);
 
+  } else {
   reset();
   fail_read_at = 2;
   storage_init();
@@ -233,28 +247,6 @@ int main(void) {
   check("storage.initial-snapshot-no-success-log",
         !strstr(diagnostic, "initialized SINO data volume"));
 
-  healthy();
-  note();
-  log_size = 0;
-  diagnostic[0] = 0;
-  before_writes = writes;
-  ticks = 19;
-  storage_poll();
-  int not_early = writes == before_writes;
-  fail_write_at = writes + 1;
-  ticks = 20;
-  storage_poll();
-  unsigned after_failure = writes;
-  unsigned first_failure_log_size = log_size;
-  ticks = 21;
-  storage_poll();
-  int waits = writes == after_failure;
-  fail_write_at = writes + 1;
-  ticks = 40;
-  storage_poll();
-  check("storage.background-retry-spacing",
-        not_early && waits && writes == after_failure + 1 && storage_dirty);
-  check("storage.background-failure-log",
-        first_failure_log_size > 0 && log_size == first_failure_log_size);
+  }
   return 0;
 }

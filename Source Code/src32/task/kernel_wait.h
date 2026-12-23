@@ -19,6 +19,7 @@ bool terminating();
 void* threadIdentity();
 void heldLock(int delta);
 int startKernel(void (*entry)());
+void waitForProcessCleanup(u32 pid);
 bool deviceExitPending();
 void noteDeviceRetirement();
 }

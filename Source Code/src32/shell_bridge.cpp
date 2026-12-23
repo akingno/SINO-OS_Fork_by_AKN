@@ -901,9 +901,14 @@ static int clock_output(Sink* out, int date) {
     return process_kill(pid) < 0 ? error(out, cmd, "no such process") : 0;
   }
 #ifdef SINO_SHELL_BRIDGE
-  if (streq(cmd, "mmtest-reclaim-score")) {
-    u32 pid, score;
-    if (argc != 3 || !parse_number(argv[1], &pid) || !parse_number(argv[2], &score) || !task::testJobReclaimScore(pid, score)) { return error(out, cmd, "expected live command PID and score 0..400"); }
+  if (streq(cmd, "mmtest-hold")) {
+    u32 kind, phase;
+    if(argc!=3 || !parse_number(argv[1],&kind) || !parse_number(argv[2],&phase) || !task::testTransactionHold(kind,phase)) { return error(out,cmd,"expected kind 0..2 and phase 0..3"); }
+    return 0;
+  }
+  if (streq(cmd, "mmtest-reclaim-harness")) {
+    u32 pid;
+    if (argc != 2 || !parse_number(argv[1], &pid) || !task::testProtectReclaimHarness(pid)) { return error(out, cmd, "expected live sessionless brokerqa harness PID"); }
     return 0;
   }
   if (streq(cmd, "mmtest-watermark")) {

@@ -157,8 +157,8 @@ int terminalChild(bool hard) {
 int terminalParent() {
   for (int hard = 0; hard < 2; ++hard) {
     const int control = TerminalCreate(80, 25);
-    const int child = startGroupChild(hard ? "wait-terminal-hard" : "wait-terminal");
-    require(control > 0 && child > 0 && TerminalForeground(control, child) > 0, "terminal memory wait attach");
+    const int child = startGroupChild(hard ? "wait-terminal-hard" : "wait-terminal", control);
+    require(control > 0 && child > 0, "terminal memory wait attach");
     require(TerminalFeed(control, TERM_TEXT, "t\n", 2, 0) == S_OK &&
             TerminalFeed(control, TERM_EOF, nullptr, 0, 0) == S_OK, "terminal input plus EOF broadcast");
     ProcessCompletion out;

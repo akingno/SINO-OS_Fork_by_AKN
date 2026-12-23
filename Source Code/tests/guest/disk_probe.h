@@ -1,7 +1,8 @@
 #ifndef SINO_DISK_PROBE_H
 #define SINO_DISK_PROBE_H
 namespace diskprobe {
-static void require(bool ok) { if (!ok) { Log("USER PROBE FAIL: disk wait\n"); Exit(1); } }
+static void diskRequire(bool ok, u32 line) { if (!ok) { char text[16]; number(line,text); Log("USER PROBE FAIL: disk wait line="); Log(text); Log("\n"); Exit(1); } }
+#define require(ok) diskRequire((ok),__LINE__)
 static u8 bytes[8192];
 static int stageHandle;
 static void* output;
@@ -9,7 +10,7 @@ static int replacement;
 static int closer(void*) {
   Yield(2);
   require(Close(stageHandle) == 0 && AnonUnmap(output) == 0);
-  const int home = GrantDirectory("/home/user", FS_RIGHTS);
+  const int home = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
   replacement = FileStage(home, "replacement", 0);
   require(replacement > 0 && FileWriteAt(replacement, 0, "untouched", 9) == 9);
   require(Close(home) == 0);
@@ -38,7 +39,7 @@ static int run(const char* mode) {
     Log("DISK COLD VERIFIED\n"); return 0;
   }
   if (streq(mode, "/disk-output")) {
-    const int home = GrantDirectory("/home/user", FS_RIGHTS);
+    const int home = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
     stageHandle = FileStage(home, "disk-output", 0);
     require(home > 0 && stageHandle > 0 && FileWriteAt(stageHandle, 0, "pin", 3) == 3);
     CommitInfo published;
@@ -64,4 +65,5 @@ static int run(const char* mode) {
   Log(a ? "DISK A DONE\n" : "DISK B DONE\n"); return 0;
 }
 }
+#undef require
 #endif

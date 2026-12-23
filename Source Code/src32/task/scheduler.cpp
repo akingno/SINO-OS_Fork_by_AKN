@@ -19,11 +19,35 @@ extern "C" {
 
 
 namespace task {
+  u64 scheduleEpoch = 1;
+  static u32 lastBoost;
+  u32 effectiveRank(const Thread& t) {
+    if (t.process->schedulingClass == SchedulingClass::Kernel) { return 0; }
+    if (t.process->schedulingClass == SchedulingClass::System) { return 1; }
+    return 2 + (t.process->life == ProcessLife::Terminating || t.feedback.epoch != scheduleEpoch ? 0 : t.feedback.level);
+  }
+  void prepareSchedule(Thread& t) {
+    t.feedback.refresh(scheduleEpoch, t.sliceRemaining, task_cycles_per_tick);
+    if (t.process->life == ProcessLife::Terminating && t.feedback.level) {
+      t.feedback.level=0;
+      if(t.sliceRemaining > task_cycles_per_tick*2) { t.sliceRemaining=task_cycles_per_tick*2; }
+    }
+    if (!t.sliceRemaining) { t.sliceRemaining=task_cycles_per_tick * SliceTicks[effectiveRank(t)>=2 ? effectiveRank(t)-2 : 0]; }
+  }
+  void chargeSchedule(Thread& t, u64 used) {
+    t.runCycles += used;
+    if (t.feedback.charge(used, t.sliceRemaining,
+        t.process->schedulingClass == SchedulingClass::User && t.process->life == ProcessLife::Live)) {
+      ++task_schedule_stats.exhaustions;
+    }
+  }
   namespace {
   u32 schedulerContext;
   bool dispatchedUser;
   bool needReschedule;
+  bool maintenancePending;
   u64 dispatchStarted;
+  u64 previousDispatchCycles;
   u64 cycleClock() {
     u32 low, high;
     __asm__ volatile("xorl %%eax,%%eax; cpuid; rdtsc" : "=a"(low), "=d"(high) :: "ebx", "ecx", "memory");
@@ -115,6 +139,15 @@ namespace task {
       objectWait && (t.waitResult == S_BADHANDLE || t.waitResult == S_CLOSED) ? SleepResult::Closed : SleepResult::Woken;
   }
 
+  bool cooperate() {
+    if (current->life != ProcessLife::Live) { return false; }
+    const auto& thread = *threads[currentThread];
+    if (needReschedule || schedulerPreempt() || cycleClock() - dispatchStarted >= thread.sliceRemaining) {
+      return suspendCurrent() != SleepResult::Terminated;
+    }
+    return true;
+  }
+
   // Called after the interrupt handler has finished, including the PIC EOI.
   extern "C" void task_irq_tail() {
     Thread& t = *threads[currentThread];
@@ -124,7 +157,7 @@ namespace task {
       t.inKernel = false;
     }
     if (current->life != ProcessLife::Live) { t.switchRequested = true; }
-    if (needReschedule || kernelReady()) { t.switchRequested = true; }
+    if (needReschedule || schedulerPreempt()) { t.switchRequested = true; }
     if (!t.switchRequested) { return; }
     t.inKernel = false;
     t.firstDispatch = false;
@@ -330,7 +363,7 @@ namespace task {
 
   }
 
-  ReclaimProgress recoverMemoryResource(MemoryDomain domain) {
+  ReclaimProgress recoverMemoryResource(MemoryDomain domain, Process* requester) {
 
     const bool low = domain == MemoryDomain::Low ||
       (!mm::page_pool_high().free && mm::page_watermark_low() == mm::PageWatermark::Critical);
@@ -343,7 +376,7 @@ namespace task {
       if (mm::lowReleaseEpoch() != epoch) { return ReclaimProgress::Released; }
       if (migrationState == MigrationState::Scanning) { return ReclaimProgress::ScanPending; }
     }
-    const auto result = reclaimLowest(scope);
+    const auto result = reclaimLowest(scope, requester);
     if (!low && result == ReclaimProgress::Exhausted) { reportGlobalExhaustion(); }
     return result;
   }
@@ -430,6 +463,9 @@ namespace task {
         thread.inKernel = true;
         const auto recovered = recoverUserPage(page, (f->error & 2u) != 0, status);
         thread.inKernel = false;
+        if (recovered == UserPageStatus::DataNoMemory || recovered == UserPageStatus::TableNoMemory) {
+          current->completionDetail = PROCESS_DETAIL_OOM;
+        }
         if (recovered == UserPageStatus::Ok && current->life == ProcessLife::Live) { return 1; }
       }
       // A process ended while its fault slept for memory is not a user fault.
@@ -456,19 +492,35 @@ namespace task {
     }
     return 0;
   }
+  void schedulerBoost(u32 now) {
+    const u32 elapsed = now - lastBoost;
+    if (elapsed < BoostTicks) { return; }
+    if (current && currentThread >= 0) {
+      const u64 clock=cycleClock(); chargeSchedule(*threads[currentThread],clock-dispatchStarted); dispatchStarted=clock;
+    }
+    scheduleEpoch += elapsed / BoostTicks; lastBoost += (elapsed / BoostTicks) * BoostTicks;
+    ++task_schedule_stats.boosts;
+    if (current && currentThread>=0) { prepareSchedule(*threads[currentThread]); }
+  }
   void tick(Frame* frame) {
+    schedulerBoost(ticks);
     if (current && currentThread >= 0 && current != &kernelProcess) {
       if ((frame->cs & 3) == 3) { ++current->userSamples; } else { ++current->kernelSamples; }
     }
-    if (!current || cycleClock() - dispatchStarted < threads[currentThread]->sliceRemaining) { return; }
+    if (!current) { return; }
+    if (!timersDue(ticks) && !maintenancePending && cycleClock() - dispatchStarted < threads[currentThread]->sliceRemaining) { return; }
     needReschedule = true;
     if ((frame->cs & 3) == 3) { leave(); }
   }
-  // FIFO 就绪队列；候选预算取本轮队列快照，重试失败后不会在本轮无限重访。
+  // 多级就绪队列；候选预算取本轮队列快照，重试失败后不会在本轮无限重访。
   StepResult step() {
     requireUnbound(true);
     if (!task_cycles_per_tick) { calibrateClock(); }
     task_schedule_stats.passes++;
+    const u64 maximumCleanup = task_cycles_per_tick / 2;
+    const u64 cleanupCycles = readyCount() && previousDispatchCycles < maximumCleanup
+      ? previousDispatchCycles : maximumCleanup;
+    const u64 cleanupDeadline = cycleClock() + cleanupCycles;
     maintenanceBudget.begin(memory_maintenance_stats);
     maintenanceBudget.turn();
     reapAndExpireRuns();
@@ -478,7 +530,7 @@ namespace task {
     for (u32 count = 0; count < 8; ++count) {
       maintenanceBudget.turn();
       switch ((firstLane + count) % 8) {
-        case 0: serviceCleanup(); break;
+        case 0: if (!urgentReady()) { serviceCleanup(); } break;
         case 1:
           object_cleanup_step(maintenanceBudget);
 #ifdef SINO_SHELL_BRIDGE
@@ -507,6 +559,17 @@ namespace task {
     }
     observeWatermark();
     maintenanceBudget.finish();
+    // Repeat batches for at most the preceding dispatch runtime (capped at 5 ms).
+    // With no runnable threads, use the full window.
+    // Never hold a batch across a thread switch; newly ready service/device work wins.
+    while (!urgentReady() && cycleClock() < cleanupDeadline && (cleanupWork() || object_cleanup_work())) {
+      maintenanceBudget.begin(memory_maintenance_stats);
+      maintenanceBudget.turn(); serviceCleanup();
+      maintenanceBudget.turn(); object_cleanup_step(maintenanceBudget);
+      maintenanceBudget.finish();
+      if (!maintenanceBudget.used) { break; }
+    }
+    maintenancePending = cleanupWork() || memoryHasWork() || transactionWork() || object_cleanup_work();
     const u32 budget = readyCount();
     StepResult result = StepResult::NoDispatch;
     u32 attempts = 0;
@@ -526,12 +589,14 @@ namespace task {
       if (t->firstDispatch) { prepareContext(*t); }
       dispatchedUser = !t->firstDispatch;
       needReschedule = false;
-      if (!t->sliceRemaining) { t->sliceRemaining = task_cycles_per_tick * 2; }
-      dispatchStarted = cycleClock();
+      prepareSchedule(*t);
+      const u64 sliceStarted = cycleClock();
+      dispatchStarted = sliceStarted;
       task_switch(&schedulerContext, t->context);
-      const u64 used = cycleClock() - dispatchStarted;
-      t->runCycles += used;
-      t->sliceRemaining = used >= t->sliceRemaining ? 0 : t->sliceRemaining - used;
+      const u64 finished = cycleClock();
+      previousDispatchCycles = finished - sliceStarted;
+      const u64 used = finished - dispatchStarted;
+      chargeSchedule(*t, used);
       if (dispatchedUser) {
         if (p != &kernelProcess) { process_switches++; }
         task_schedule_stats.dispatches++;
