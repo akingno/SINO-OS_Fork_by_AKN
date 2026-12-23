@@ -9,6 +9,7 @@
 #include "task_liveness_probe.h"
 #include "stack_memory_probe.h"
 #include "process_management_probe.h"
+#include "job_probe.h"
 #endif
 static volatile int worker_done;
 static int event_handle;
@@ -152,6 +153,7 @@ int main(void) {
   const char *arg = Arguments();
   static CliInfo sleepCli; char* sleepArgv[17];
   if (!*arg && CliArguments(&sleepCli, sleepArgv, 17) > 0) { arg = sleepArgv[0]; }
+  if (arg[0]=='/' && arg[1]=='j' && arg[2]=='1' && arg[3]=='7' && arg[4]=='-') { return jobprobe::run(arg); }
   if (arg[0] == '/' && arg[1] == 'p' && arg[2] == '1' && arg[3] == '6' && arg[4] == '-') { return processprobe::run(arg); }
   if (arg[0]=='/' && arg[1]=='s' && arg[2]=='t' && arg[3]=='a' && arg[4]=='c' && arg[5]=='k' && arg[6]=='-') { return stackmemory::run(arg); }
   if (streq(arg,"/audit-gate") || streq(arg,"/audit-fair") || streq(arg,"/audit-bulk")) { return liveness::run(arg); }

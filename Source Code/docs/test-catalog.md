@@ -139,3 +139,5 @@
 独立 `test-task-liveness.js <ShellBridge目录>`：5项，支持 --list；用户门禁/磁盘锁交错、公平性、实际运行周期和慢设备回收。保持统一入口的固定ID数量不变。
 
 工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 258 项注册表。选择组合见 TESTING.md。
+
+稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一258个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。

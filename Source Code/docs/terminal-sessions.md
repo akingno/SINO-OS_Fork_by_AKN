@@ -23,19 +23,13 @@ clients receive S_DENIED. Metadata queries on an owned client remain permitted.
 No arbitrary client/control inheritance or global keyboard access is provided.
 
 Switching foreground clears pending input, the edit line, EOF and queued events,
-and restores LINE|ECHO. Output history remains for the frontend to drain. Another
+and restores LINE|ECHO|PROCESSED (Shell handoff restores raw). Output history remains for the frontend to drain. Another
 session's buffers/mode/size are independent. Switching back to a task already
 attached to this session reuses its client; attaching a task belonging to another
 session is S_BUSY. Pending allocations are rolled back before a failed attach
 can change foreground state.
 
-The last client-object reference closes its binding. If it is still foreground,
-normal exit, explicit close, fault, timeout, cancellation or external kill thus
-restore the default mode and clear foreground/input/events. Closing an old
-background client cannot reset the new foreground task. Last controller close
-marks the session hung up and cancels every session member. An application cannot resume after cancellation; surviving observers handle
-S_CLOSED or have a managed task deadline. Client references retain the session
-until cleanup. Dup extends the corresponding object's lifetime as usual.
+The last client-object reference closes that process binding. A live job retains foreground ownership even when its leader client closes; only final member cleanup completes the job. Foreground changes broadcast to the actual clients in the group. Last controller close cancels all session members and resets input/mode. See [job control](job-control.md).
 
 ## Bounds and input/output
 
@@ -43,7 +37,7 @@ There are at most two live sessions, one metadata page each. An attached
 client is a small kernel heap object that shares slab pages. Sessions use the
 common process, object and handle limits. A session has 4096-byte input and output buffers, a
 256-byte uncommitted canonical line (including the newline), and eight typed
-events. Dimensions are 1..240 columns and 1..100 rows. Default mode is LINE|ECHO.
+events. Dimensions are 1..240 columns and 1..100 rows. Default mode is LINE|ECHO|PROCESSED.
 
 TEXT feeds accept <=256 bytes atomically. In LINE mode, data is withheld until
 newline; backspace/delete removes the last UTF-8 byte sequence from the edit
@@ -68,13 +62,7 @@ get S_CLOSED, distinct from EOF=0. Event polling can likewise return S_CLOSED on
 queued events are consumed. Controller drain returns 0 when closed and empty.
 Client zero-byte I/O validates ownership then returns 0 without probing closure.
 
-The frontend converts Ctrl+C into CANCEL. It cancels only the bound foreground
-task with PROCESS_CANCELED, without CAP_MANAGE. Sending byte 0x03 as TEXT is just
-data; it is not an implicit privileged operation. Readiness, stream I/O and
-deadline helpers use the same session checks. StreamRead/Write/Ready accept the
-client handle, so user/stream.h can be reused. Per-call session I/O is <=4096
-bytes; no capture of terminal bytes is added to RunResult. Stdout/stderr are not
-automatically rebound: applications explicitly use TerminalCurrent's handle.
+The frontend reports Ctrl+C as TERM_KEY/value3. PROCESSED mode cancels the entire foreground group; raw mode queues the key for the program. TERM_CANCEL is an equivalent control-side input alias and obeys the same mode. EOF remains separate. See [job control](job-control.md).
 
 ## Wire ABI
 
@@ -112,8 +100,8 @@ keeps its existing error contract. See [memory waits](mm-access.md#对象等待�
 
 Event types: TEXT=1, KEY=2, EOF=3, HANGUP=4, CANCEL=5, RESIZE=6. KEY uses extra
 as its opaque key value; RESIZE uses (width<<16)|height. Others require extra=0.
-Modes: LINE=1, ECHO=2; zero is raw without echo. TerminalInfo: size=32, version=1,
-width, height, mode, foreground PID, closed, reserved=0. TerminalEvent: type,
+Modes: LINE=1, ECHO=2, PROCESSED=4; zero is raw without echo. TerminalInfo: size=32, version=1,
+width, height, mode, foreground group ID, closed, reserved=0. TerminalEvent: type,
 value, width, height. INFO/EVENT failure leaves output unchanged; query tails
 remain untouched. Nonblocking empty reads/event/drain return S_AGAIN while live.
 

@@ -15,7 +15,12 @@ struct ClientIdentity {
   u32 index; /* Object index + 1, or zero when detached. */
   u32 generation;
 };
-typedef struct {
+struct Client;
+struct Terminal {
+  Client* clients;
+  u32 jobGroup, jobMembers;
+  bool leaderDone;
+  ProcessCompletion jobResult;
   u32 refs, width, height, mode, foreground;
   u32 foreground_object, control_object; /* Object index + 1. */
   u32 input_size, output_size, line_size, events;
@@ -28,11 +33,13 @@ typedef struct {
   InteractiveResult result;
   TerminalEdit edit;
   bool closed, eof, edit_pending, editing;
-} Terminal;
-typedef struct {
+};
+struct Client {
   Terminal* terminal;
-  u32 pid;
-} Client;
+  u32 pid, group, object;
+  Client *previous, *next;
+};
+static Terminal* sessions[2];
 static constexpr u32 BufferBytes = 4096;
 static u32 nextIdentity;
 static u32 count;
@@ -93,25 +100,65 @@ void terminal::wakeWaiter(u32 object, task::WaitReason reason) {
   const Client* c = (const Client*)objects[object - 1].value;
   const Terminal* t = c->terminal;
   const bool writing = reason == task::WaitReason::TERM_WRITE;
-  if (t->closed || t->foreground_object != object || (!writing && t->eof)) {
+  if (t->closed || t->foreground != c->group || (!writing && t->eof)) {
     task::notify(object, reason, true);
     return;
   }
   const bool ready = writing ? t->output_size < BufferBytes
                              : input_ready(*t, reason == task::WaitReason::TERM_INPUT);
   if (ready) {
-    task::notify(object, reason);
+    task::notify(object, reason, true);
   }
 }
-static void wake_readers(Terminal* t) {
-  terminal::wakeWaiter(t->foreground_object, task::WaitReason::TERM_READ);
-  terminal::wakeWaiter(t->foreground_object, task::WaitReason::TERM_INPUT);
+static void wake_group(Terminal* t, task::WaitReason reason) {
+  for (Client* c = t->clients; c; c = c->next) {
+    if (c->group == t->foreground) { task::notify(c->object, reason, true); }
+  }
 }
-static void wake_events(Terminal* t) {
-  terminal::wakeWaiter(t->foreground_object, task::WaitReason::TERM_INPUT);
+static void wake_readers(Terminal* t) { wake_group(t, task::WaitReason::TERM_READ); wake_group(t, task::WaitReason::TERM_INPUT); }
+static void wake_events(Terminal* t) { wake_group(t, task::WaitReason::TERM_INPUT); }
+static void wake_writers(Terminal* t) { wake_group(t, task::WaitReason::TERM_WRITE); }
+static void link_client(Client* c, u32 object) {
+  c->object = object; c->next = c->terminal->clients;
+  if (c->next) { c->next->previous = c; }
+  c->terminal->clients = c;
 }
-static void wake_writers(Terminal* t) {
-  terminal::wakeWaiter(t->foreground_object, task::WaitReason::TERM_WRITE);
+static void unlink_client(Client* c) {
+  if (!c->object) { return; }
+  if (c->previous) { c->previous->next = c->next; } else { c->terminal->clients = c->next; }
+  if (c->next) { c->next->previous = c->previous; }
+  c->object = 0;
+}
+bool terminal::isForeground(void* session, u32 group) {
+  const auto* t = static_cast<const Terminal*>(session);
+  return t && !t->closed && t->foreground == group;
+}
+void terminal::processStarted(u32 session, u32 group) {
+  for (auto* t : sessions) {
+    if (t && t->identity == session && t->jobGroup == group) { ++t->jobMembers; }
+  }
+}
+void terminal::processFinished(u32 session, u32 group, const ProcessCompletion& result) {
+  for (auto* t : sessions) {
+    if (!t || t->identity != session || t->jobGroup != group) { continue; }
+    if (!t->jobMembers) { panic("Job member accounting", group, result.pid); }
+    if (result.pid == group) { t->jobResult = result; t->leaderDone = true; }
+    if (!--t->jobMembers) { wake_console(*t); }
+  }
+}
+int terminal::prepareChild(Handle* owner, const ProcessCreateSpec& spec, u32 session, u32 group,
+    void*& binding, u32& roles) {
+  const u32 handles[] = {spec.in, spec.out, spec.err};
+  for (u32 i = 0; i < 3; ++i) {
+    Object* object = handle_get(owner, handles[i], ObjType::TERM_CLIENT, 0);
+    if (!object) { continue; }
+    auto* c = reinterpret_cast<Client*>(object->value);
+    if (!handle_get(owner, handles[i], ObjType::TERM_CLIENT, i ? 12 : 10) ||
+        c->group != group || c->terminal->identity != session || c->terminal->closed) { return S_BADHANDLE; }
+    if (binding && binding != c->terminal) { return S_DENIED; }
+    binding = c->terminal; roles |= 1u << i;
+  }
+  return S_OK;
 }
 static void wake_shell(Terminal* t, task::WaitReason reason) {
   const ClientIdentity identity = t->shell_client;
@@ -136,15 +183,12 @@ static void publish_result(Terminal* t) {
   wake_shell(t, task::WaitReason::IX_RESULT);
 }
 static void reset(Terminal* t) {
-  if (t->foreground_object) {
+  if (t->foreground) {
     task::terminalForeground(t->foreground, false);
-    task::notify(t->foreground_object, task::WaitReason::TERM_READ, true);
-    task::notify(t->foreground_object, task::WaitReason::TERM_INPUT, true);
-    task::notify(t->foreground_object, task::WaitReason::TERM_WRITE, true);
-    task::notify(t->foreground_object, task::WaitReason::TERM_EDIT_ACK, true);
+    wake_readers(t); wake_writers(t); wake_group(t, task::WaitReason::TERM_EDIT_ACK);
   }
   t->edit_pending=t->editing=0;
-  t->mode = TERM_LINE | TERM_ECHO;
+  t->mode = TERM_LINE | TERM_ECHO | TERM_PROCESSED;
   t->foreground = t->foreground_object = 0;
   t->input_size = t->line_size = t->events = t->eof = 0;
   wake_console(*t);
@@ -155,6 +199,7 @@ static void set_foreground(Terminal* t, u32 pid, u32 object) {
   t->foreground_object = object;
   if (pid == t->shell) {
     remember_shell_client(t, object);
+    t->mode = 0;
   }
   task::terminalForeground(pid, true);
 }
@@ -166,6 +211,7 @@ static void unref(Terminal* t) {
     if (t->input) { object_cleanup_charge(mm::MaintenanceWork::Unmap); kpage_free(t->input); }
     if (t->output) { object_cleanup_charge(mm::MaintenanceWork::Unmap); kpage_free(t->output); }
     if (t->request) { object_cleanup_charge(mm::MaintenanceWork::Unmap); kfree(t->request); }
+    for (auto& session : sessions) { if (session == t) { session = nullptr; } }
     kfree(t);
     count--;
   }
@@ -178,8 +224,8 @@ void terminal::close(const Object& object) {
         t->shell_client.generation == object.generation) {
       t->shell_client = {};
     }
-    if (t->foreground == c->pid)
-      reset(t);
+    if (t->foreground == c->pid && t->jobGroup != c->group) { reset(t); }
+    unlink_client(c);
   } else {
     Terminal* t = (Terminal*)object.value;
     t->closed = 1;
@@ -191,6 +237,7 @@ void terminal::close(const Object& object) {
     t->control_object = 0; // objectClosed already notified the console wait.
     t->shell_client = {};
     task::endSession(t->identity);
+    reset(t);
     kfree(t->request); t->request = nullptr;
   }
 }
@@ -227,6 +274,7 @@ static int create(Handle* owner, u32 pid, u32 w, u32 h) {
   t->height = h;
   reset(t);
   count++;
+  for (auto& session : sessions) { if (!session) { session = t; break; } }
   int o = object_new(ObjType::TERM_CONTROL, (int)t);
   if (o < 0) {
     unref(t);
@@ -268,13 +316,13 @@ static int attach(Terminal* t, Handle* target, u32 pid) {
     if (!c)
       return S_NOMEM;
     c->terminal = t;
-    c->pid = pid;
+    c->pid = pid; c->group = pid;
     int o = object_new(ObjType::TERM_CLIENT, (int)c);
     if (o < 0) {
       kfree(c);
       return o;
     }
-    t->refs++;
+    t->refs++; link_client(c, (u32)o + 1);
     handle = handle_open(target, o, 1);
     if (handle < 0) {
       object_unref(o);
@@ -303,13 +351,13 @@ static int event(Terminal* t, u32 type, u32 value, u32 w, u32 h) {
 static bool editing_input(const Terminal& t) {
   return t.editing && t.foreground == t.shell && !t.mode;
 }
-static int feed_status(const Terminal& t, u32 type, u32 bytes) {
+static int feed_status(const Terminal& t, u32 type, u32 bytes, u32 value = 0) {
   if (t.closed) {
     return S_CLOSED;
   }
-  if (type == TERM_CANCEL) {
-    return t.shell && t.foreground == t.shell && !t.editing && t.events == 8
-      ? S_AGAIN : S_OK;
+  if (type == TERM_CANCEL || (type == TERM_KEY && value == 3)) {
+    if (!t.foreground) { return S_AGAIN; }
+    return (t.mode & TERM_PROCESSED) || t.editing || t.events < 8 ? S_OK : S_AGAIN;
   }
   if (type == TERM_HANGUP || type == TERM_RESIZE) {
     return S_OK;
@@ -384,6 +432,8 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
     return S_DENIED;
   }
   const u32 interests = request.interests;
+  completed &= ~CONSOLE_CHILD_DONE;
+  if (t.task && t.leaderDone && !t.jobMembers) { completed |= CONSOLE_CHILD_DONE; }
   if ((interests & completed) ||
       ((interests & CONSOLE_KEY) && key_pending()) ||
       ((interests & CONSOLE_OUTPUT) && (t.output_size || t.edit_pending)) ||
@@ -392,7 +442,7 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
   }
   if (interests & CONSOLE_INPUT_RETRY) {
     const bool text = request.input_type == TERM_TEXT;
-    int status = feed_status(t, request.input_type, text ? 1u : 0u);
+    int status = feed_status(t, request.input_type, text ? 1u : 0u, request.input_value);
     if (status == S_OK && text && !editing_input(t)) {
       TextInput input;
       const u8 byte = (u8)request.input_value;
@@ -422,18 +472,25 @@ void terminal::consoleSelfTest() {
   const int eventSpace = consoleReady(control, request, shell, 0, 0);
   t->input_size--;
   const int bothSpaces = consoleReady(control, request, shell, 0, 0);
-  t->mode = TERM_LINE | TERM_ECHO;
+  t->mode = TERM_LINE | TERM_ECHO | TERM_PROCESSED;
   t->output_size = BufferBytes;
   request.input_type = TERM_TEXT;
   request.input_value = 'x';
   const int fullEcho = consoleReady(control, request, shell, 0, 0);
   t->output_size--;
   const int echoSpace = consoleReady(control, request, shell, 0, 0);
+  t->task = t->jobGroup = 2; t->jobMembers = 1; t->leaderDone = true;
+  request = {0, CONSOLE_CHILD_DONE, 0, 1, 0, 0};
+  const int leaderOnly = consoleReady(control, request, shell, 2, CONSOLE_CHILD_DONE);
+  t->jobMembers = 0;
+  const int wholeJob = consoleReady(control, request, shell, 2, 0);
+  const int foreignJob = consoleReady(control, request, shell, 3, CONSOLE_CHILD_DONE);
   t->closed = true;
   const int closed = consoleReady(control, request, shell, 0, 0);
   kfree(t);
   if (full != S_AGAIN || eventSpace != S_AGAIN || bothSpaces != S_OK ||
-      fullEcho != S_AGAIN || echoSpace != S_OK || closed != S_CLOSED) {
+      fullEcho != S_AGAIN || echoSpace != S_OK || closed != S_CLOSED ||
+      leaderOnly != S_AGAIN || wholeJob != S_OK || foreignJob != S_DENIED) {
     panic("Console input wait predicate", full, closed);
   }
 }
@@ -442,22 +499,14 @@ static int feed(Terminal* t, const TerminalRequest* r) {
   if (r->value < TERM_TEXT || r->value > TERM_RESIZE) {
     return S_INVALID;
   }
-  const int status = feed_status(*t, r->value, r->bytes);
+  const int status = feed_status(*t, r->value, r->bytes, r->extra);
   if (status) {
     return status;
   }
-  if (r->value == TERM_CANCEL) {
-    if (t->shell && t->foreground == t->shell) {
-      if (t->editing) {
-        t->events = 0;
-      }
-      event(t, TERM_INTERRUPT, 0, 0, 0);
-      t->input_size = t->line_size = t->eof = 0;
-      wake_events(t);
-      wake_console(*t);
-      return S_OK;
-    }
-    return process_terminal_cancel(t->foreground);
+  if (r->value == TERM_CANCEL || (r->value == TERM_KEY && r->extra == 3)) {
+    if (t->mode & TERM_PROCESSED) { return task::cancelGroup(t->identity, t->foreground); }
+    if (t->editing) { t->events = 0; t->input_size = t->line_size = t->eof = 0; }
+    event(t, TERM_KEY, 3, 0, 0); wake_events(t); wake_console(*t); return S_OK;
   }
   if (r->value == TERM_HANGUP) {
     t->closed = 1;
@@ -469,6 +518,7 @@ static int feed(Terminal* t, const TerminalRequest* r) {
     wake_console(*t);
     t->shell_client = {};
     task::endSession(t->identity);
+    reset(t);
     kfree(t->request); t->request = nullptr;
     return S_OK;
   }
@@ -530,8 +580,8 @@ static int feed(Terminal* t, const TerminalRequest* r) {
   }
   return S_OK;
 }
-int terminal_bind_interactive(void* session, Handle* handles, u32 pid,
-                              CliInfo* cli) {
+int terminal_bind_interactive(void* session, Handle* handles, u32 pid, u32 group,
+                              CliInfo* cli, bool foreground, u32 roles) {
   Terminal* t = (Terminal*)session;
   if (t->closed)
     return S_CLOSED;
@@ -539,30 +589,34 @@ int terminal_bind_interactive(void* session, Handle* handles, u32 pid,
   if (!c)
     return S_NOMEM;
   c->terminal = t;
-  c->pid = pid;
+  c->pid = pid; c->group = group;
   int object = object_new(ObjType::TERM_CLIENT, (int)c);
   if (object < 0) {
     kfree(c);
     return object;
   }
-  t->refs++;
-  int h[4];
+  t->refs++; link_client(c, (u32)object + 1);
+  int h[4]{}; u32 opened = 0;
   u32 rights[4] = {1, 10, 12, 12};
   for (int i = 0; i < 4; i++) {
-    if (i)
-      objects[object].refs++;
+    if ((!i && !foreground) || (i && !(roles & (1u << (i - 1))))) { continue; }
+    if (opened) { objects[object].refs++; }
     h[i] = handle_open(handles, object, rights[i]);
     if (h[i] < 0) {
       object_unref(object);
       for (int j = i - 1; j >= 0; j--)
-        handle_close(handles, h[j]);
+        if (h[j]) { handle_close(handles, h[j]); }
       return h[i];
     }
+    ++opened;
   }
-  cli->in = h[1];
-  cli->out = h[2];
-  cli->err = h[3];
-  set_foreground(t, pid, (u32)object + 1);
+  if (h[1]) { cli->in = h[1]; }
+  if (h[2]) { cli->out = h[2]; }
+  if (h[3]) { cli->err = h[3]; }
+  if (foreground) {
+    if (t->phase == 1) { t->jobGroup = group; t->jobMembers = 0; t->leaderDone = false; t->jobResult = {}; }
+    set_foreground(t, group, (u32)object + 1);
+  }
   return 0;
 }
 static int interactive_call(Terminal* t, Client* c, Object* control,
@@ -641,6 +695,8 @@ static int interactive_call(Terminal* t, Client* c, Object* control,
       return status;
     if (result.pid != t->task)
       return S_DENIED;
+    if (t->jobMembers || !t->leaderDone) { return S_AGAIN; }
+    result = t->jobResult;
     Handle* shell = 0;
     /* Resolve the session-owned shell by its primary client, without PID
      * authority from the caller. */
@@ -650,7 +706,7 @@ static int interactive_call(Terminal* t, Client* c, Object* control,
     status = attach(t, shell, t->shell);
     if (status < 0)
       return status;
-    t->task = 0;
+    t->task = t->jobGroup = 0;
     t->result = (InteractiveResult){sizeof(InteractiveResult), 1, t->request_id,
                                     0, result};
     publish_result(t);
@@ -697,6 +753,7 @@ void terminal::created(void* session, Handle* owner, const ProcessCreateSpec& sp
       if (root) { ++root->refs; t->root = (u32)(root - objects) + 1; }
     }
   } else if (spec.request_id) {
+    if (!t->closed && t->shell_client.index && process_alive(t->shell)) { set_foreground(t, t->shell, t->shell_client.index); }
     t->result = {}; t->result.size = sizeof(t->result); t->result.version = 1;
     t->result.id = t->request_id; t->result.status = status; publish_result(t);
   }
@@ -830,11 +887,11 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
   } else {
     if (!c)
       return S_BADHANDLE;
-    if (t->foreground != pid)
+    if (t->foreground != c->group)
       return S_DENIED;
   }
   if (r->op == TERM_MODE) {
-    if (r->buffer || r->bytes || r->extra || (r->value & ~3u))
+    if (r->buffer || r->bytes || r->extra || (r->value & ~(TERM_LINE | TERM_ECHO | TERM_PROCESSED)))
       return S_INVALID;
     if (t->closed)
       return S_CLOSED;

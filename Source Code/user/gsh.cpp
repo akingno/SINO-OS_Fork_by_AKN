@@ -103,7 +103,8 @@ static void external(u32 program, u32 rights) {
   request.bytes = words.used;
   memcpy(request.offsets, words.offsets, sizeof(request.offsets));
   memcpy(request.argv, words.bytes, words.used);
-  int error = InteractiveSubmit(terminal, &request);
+  int error = TerminalMode(terminal, TERM_LINE | TERM_ECHO | TERM_PROCESSED);
+  if (!error) { error = InteractiveSubmit(terminal, &request); }
   if (error < 0) {
     put("request rejected\n");
     status(126, 0, error);
@@ -707,11 +708,12 @@ int main(void) {
           execute();
         return last_code;
       }
-      if (event.type == TERM_INTERRUPT) {
+      if (event.type == TERM_KEY && event.value == 3) {
         render_edit(1);
         line_set(&editor, "");
         position = available;
         recall = -1;
+        draft[0] = 0;
         utf_used = utf_need = 0;
         rejected = 0;
         status(130, PROCESS_CANCELED, 0);

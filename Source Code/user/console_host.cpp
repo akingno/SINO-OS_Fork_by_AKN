@@ -34,7 +34,7 @@ static int present(void) {
   return ConsolePresent(&frame);
 }
 static void cleanup(void) {
-  if (control > 0) Close(control); /* Hangup cancels owned root and worker. */
+  if (control > 0) Close(control); /* Session close cancels every member, including descendants. */
   if (child > 0) Close(child);
   if (shell > 0) Close(shell);
   if (directory > 0) Close(directory);
@@ -55,7 +55,6 @@ struct PendingInput {
   u32 type, value;
 };
 static PendingInput classify_input(int key) {
-  if (key == 3) { return {TERM_CANCEL, 0}; }
   if (key == 4) { return {TERM_EOF, 0}; }
   if (key == 13 || key == 8 || key == 9 || (key >= 32 && key < 127)) {
     return {TERM_TEXT, key == 13 ? (u32)'\n' : (u32)key};

@@ -146,7 +146,14 @@ async function main(arg) {
             await until(async()=>{const s=await screen();return s.includes('\nlast\n')&&s.endsWith('gsh:/ $');},
                 'pager resumes and returns to the Shell');});
         await check(cases[3],async()=>{await type('sleep 30\n');await sleep(300);await key('ctrl','c');
-            await until(async()=>(await screen()).endsWith('gsh:/ $'),'cancel');await command('echo resumed','\nresumed\n');});
+            await until(async()=>(await screen()).endsWith('gsh:/ $'),'cancel');await command('echo resumed','\nresumed\n');
+            await command('clear',''); await key('ctrl','c'); await command('status','status code=130');
+            await command('clear',''); await type('echo unwanted'); await key('ctrl','c');
+            await until(async()=>(await screen()).endsWith('gsh:/ $'),'draft canceled');
+            await key('up'); await key('down');
+            assert((await screen()).endsWith('gsh:/ $'),'history does not restore canceled draft');
+            await command('status','status code=130'); await command('echo fresh','\nfresh\n');
+            assert(!(await screen()).includes('\nunwanted\n'),'canceled draft never executes');});
         await check(cases[4],async()=>{await key('ctrl','spc');await command('echo nihao','\nnihao\n');});
         await check(cases[5],async()=>{const before=log().length;await key('ctrl','d');
             await until(()=>log().slice(before).includes('CONSOLE SHELL restarting'),'restart');

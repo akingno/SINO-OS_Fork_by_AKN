@@ -30,7 +30,6 @@ int process_run_read(Handle *, u32, u32, u32, void *, u32);
 int process_cancel_owned(Handle *, u32);
 Handle* process_terminal_target(Handle*,u32,u32*);
 Handle* process_interactive_handles(u32);
-int process_terminal_cancel(u32);
 int process_interactive_result(Handle*,u32,ProcessCompletion*);
 void process_run_limits(RunLimits *);
 int process_list(ProcessSnapshot *, u32);
@@ -45,6 +44,10 @@ namespace mm { struct AddressSpace; }
 namespace task {
 void threadStorageSelfTest();
 void endSession(u32 identity);
+int cancelGroup(u32 session, u32 group);
+#ifdef SINO_SHELL_BRIDGE
+bool testJobReclaimScore(u32 pid, u32 score);
+#endif
 int bindSession(u32 pid, u32 identity, u32 manager, bool commit);
 void handleClosed(Handle* table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.

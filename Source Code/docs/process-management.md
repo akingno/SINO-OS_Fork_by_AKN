@@ -31,3 +31,5 @@ ProcessInfoV2 为152字节、version=2，调用者先填写 size/version，接�
 验证入口与分步组合见 tests/TESTING.md；新增 test-process.js management 9项和create 4项，真实控制台用例核对ps/status消费。
 
 旧ProcessInfo v1已从公共api.h删除；ShellBridge的旧ps格式使用task.h内的私有ProcessSnapshot，不是用户ABI。FEATURE_PROCESS_GROUP仍表示组回收机制，旧自身组查询已退役。单个短参数同时镜像到旧Arguments槽，正式结构化参数仍由CliInfo提供；测试必须按启动策略区分控制器和工作进程。
+
+9.17补充：会话代理命令各自新建作业组，普通后代继承该组；终端流角色允许显式同会话/同组委派，但不隐式授予主客户端。作业完成、Ctrl+C及前台语义见[作业契约](job-control.md)。

@@ -32,8 +32,8 @@ async function shell(api) {
             assert.match(echoLog, /PROCESS start gsh\.snx pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
             const commandPid = command[1];
             assert.deepEqual([...echoLog.matchAll(/PROCESS group pid=(0x[0-9A-F]{8}) id=(0x[0-9A-F]{8})\n/g)]
-                .filter(([, pid]) => pid === commandPid).map(([, pid, group]) => [pid, group]), [[commandPid, shellPid]],
-                'each session root starts a group and the command inherits the shell group');
+                .filter(([, pid]) => pid === commandPid).map(([, pid, group]) => [pid, group]), [[commandPid, commandPid]],
+                'each command starts its own group, separate from the Shell');
             await quietShell(context, log, {
                 waiting: 'SHELL SLEEP WAIT', resumed: 'SHELL SLEEP WAKE', reportKey: 'sleepWait'
             });

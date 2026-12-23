@@ -162,3 +162,5 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 9.16 通用进程创建、管理与会话按修订计划分步：入口迁移 process8/policy2/completion5/cli1/managed-cli12/interactive1/completion-waits8/pids8/shell-waits5，共50（pids为独立入口）。管理/记账选 process8、interactive1、shell-waits5、普通console9、reclaim9、boot1、stack-memory4及 `test-process.js management` 9，共46。执行授权/会话缓冲选 files2、VFS authority3、terminal1、terminal-waits11、interactive1、shell-waits5、console9、boot1及 `test-process.js create` 4，共37。两个新专项先 `node 'Source Code/tests/host/test-process.js' management --list` 或 `create --list`，再将 --list 换成本次 ShellBridge 构建目录。捕获只由 managed-cli 验证，guest cli 验证显式管道和通用完成记录。
 
 9.16入口迁移补验：pipe1+pipe-waits10+memory-waits13，共24，验证显式管道、父进程超时后取消及多缓冲OOM重查。退役组查询/私有宿主快照收尾选process8+policy2+shell-waits5+reclaim9+普通boot1，共25；移除旧ProcessInfo声明时加thread-waits8，共33。组身份通过完整PID的内核观察记录核对，不恢复自身组查询。
+
+9.17作业控制：process8、shell-waits5、console9、terminal-waits11、interactive1、reclaim9、普通boot1、test-jobs.js5，共49；模式ABI变化另加terminal1，共50。新专项先`node tests/host/test-jobs.js --list`再传本次ShellBridge目录，覆盖整组取消、原始Ctrl+C、组长先退出、多成员广播输入和慢磁盘/卷锁取消。reclaim使用仅ShellBridge可用的mmtest-reclaim-score，对已在会话中运行的/boot/gcmd.snx调整测试评分，实际回收仍经过正常选择与Group清理；生产没有该命令。

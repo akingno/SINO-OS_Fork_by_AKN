@@ -901,6 +901,11 @@ static int clock_output(Sink* out, int date) {
     return process_kill(pid) < 0 ? error(out, cmd, "no such process") : 0;
   }
 #ifdef SINO_SHELL_BRIDGE
+  if (streq(cmd, "mmtest-reclaim-score")) {
+    u32 pid, score;
+    if (argc != 3 || !parse_number(argv[1], &pid) || !parse_number(argv[2], &score) || !task::testJobReclaimScore(pid, score)) { return error(out, cmd, "expected live command PID and score 0..400"); }
+    return 0;
+  }
   if (streq(cmd, "mmtest-watermark")) {
     if (argc == 2 && streq(argv[1], "reset")) {
       mmtest::restoreWatermarks();

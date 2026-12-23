@@ -171,3 +171,5 @@ Join 与对象等待共用登记、重试、绝对期限、MemoryWatch 和撤销
 开门先释放按实际到达顺序排列的门禁等待者，再唤醒事务发起者。若此次开门放行了等待者，后续范围事务关闭门禁前先在普通 FIFO 让出一次，恢复时若又有事务则重新等门、重新让出，避免连续事务反复冻结同一批线程。该让出不刷新 CPU 额度。内存恢复跨门禁时，先等门开启，再验证目标映射、原对象等待和期限。
 
 9.16父子、会话、CPU记账及对外查询契约见[进程管理](process-management.md)。CleanupFamily逐槽收养后才发布完成；退出线程周期累计到进程，子进程在最终发布时入账。
+
+9.17：交互作业在终端持有组长历史结果及已发布成员计数；提交PID计入、publishCleanup减去，最终完成才唤醒ConsoleWait。实际Client链表广播前台组等待者，不扫描全局线程。Process::retire记录Input/Session/Reclaim/Manager来源，所有终止仍沿Terminating解栈边界。详见[job-control.md](job-control.md)。

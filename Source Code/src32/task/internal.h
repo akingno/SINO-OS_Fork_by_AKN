@@ -166,6 +166,8 @@ struct Process {
   bool workspace_frontend;
   u32 completion_object;
   u32 reason, fault_vector;
+  enum class TerminationSource : u8 { None, Input, Session, Reclaim, Manager };
+  TerminationSource terminationSource;
   u32 directory;
   u32 boot_directory;
   u32 parentPid, sessionManager, sessionId, startedTick;
@@ -179,7 +181,7 @@ struct Process {
   QueueLink<Process> reapLink;
   TimerNode timer;
   QueueLink<Process>& queueLink() { return reapLink; }
-  void retire(u32 why, int result, u32 vector = 0);
+  void retire(u32 why, int result, u32 vector = 0, TerminationSource source = TerminationSource::None);
 };
 static_assert(__is_trivially_copyable(Process), "released process slots can be zeroed");
 
@@ -277,7 +279,6 @@ int runRead(Handle * a0, u32 a1, u32 a2, u32 a3, void * a4, u32 a5);
 int cancelOwned(Handle * a0, u32 a1);
 Process* terminalTarget(Handle* owner, u32 handle);
 Handle* interactiveHandles(u32 a0);
-int terminalCancel(u32 a0);
 int interactiveResult(Handle* a0, u32 a1, ProcessCompletion* a2);
 void runLimits(RunLimits * a0);
 int list(ProcessSnapshot * a0, u32 a1);

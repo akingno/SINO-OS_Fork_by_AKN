@@ -139,11 +139,12 @@ static int gsh_smoke(int scenario) {
             Log("SHELL RECLAIM READY\n");
             ProcessCompletion commandResult, shellResult;
             require(ProcessWaitFor(child, &commandResult, 500) == S_OK &&
-                    ProcessWaitFor(shell, &shellResult, 500) == S_OK &&
-                    commandResult.reason == PROCESS_KILLED && shellResult.reason == PROCESS_KILLED,
-                    "reclaim ends both members of the interactive group");
-            require(Close(child) == S_OK && Close(shell) == S_OK && Close(term) == S_OK && Close(dir) == S_OK,
-                    "interactive reclaim resources released");
+                    GetProcessResult(shell, &shellResult) == S_AGAIN && commandResult.reason == PROCESS_KILLED,
+                    "reclaim command without ending Shell");
+            require(InteractiveFinish(term, child) == S_OK, "reclaimed job gives foreground back");
+            require(Close(child) == S_OK && Close(term) == S_OK &&
+                    ProcessWaitFor(shell, &shellResult, 500) == S_OK && Close(shell) == S_OK && Close(dir) == S_OK,
+                    "session close after isolated command reclaim");
             Log("SHELL RECLAIM PASS\n");
             return 0;
           }
@@ -228,6 +229,7 @@ int main(void) {
     }
     int automatic = streq(cli.bytes, "auto") || streq(cli.bytes, "auto-fail") ||
                     streq(cli.bytes, "auto-spin");
+    require(TerminalMode(t, 0) == S_OK, "root edits in raw mode");
     u32 id = 0;
     output(&cli, "G2 ready\n");
     for (;;) {
@@ -237,7 +239,7 @@ int main(void) {
         for (;;) {
           TerminalEvent event;
           while (TerminalNextEvent(t, &event) == 0)
-            if (event.type == TERM_INTERRUPT) {
+            if (event.type == TERM_KEY && event.value == 3) {
               output(&cli, "\nG2 interrupt\nG2 ready\n");
             }
           n = StreamRead(cli.in, line, 31);
@@ -252,7 +254,7 @@ int main(void) {
       line[n] = 0;
       TerminalEvent e;
       while (TerminalNextEvent(t, &e) == 0)
-        if (e.type == TERM_INTERRUPT)
+        if (e.type == TERM_KEY && e.value == 3)
           output(&cli, "G2 interrupt\n");
       const char* mode =
           (automatic && !streq(cli.bytes, "auto-spin")) || streq(line, "go\n")

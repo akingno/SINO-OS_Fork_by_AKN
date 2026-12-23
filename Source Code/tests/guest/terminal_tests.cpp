@@ -398,8 +398,8 @@ int main(void){
   CliInfo cli;check(QueryCliInfo(&cli)==0,"cli");int t;
   u32 begin=StreamTicks();while((t=call(2,0,0,0,0,0))==S_NOTFOUND && StreamTicks()-begin<100)Yield(1);
   check(t>0,"explicit terminal attachment");
-  check(call(6,t,0,0,0,0)==0,"raw mode");
-  check(call(1,0,0,0,80,25)==S_DENIED&&call(3,t,0,0,0,0)==S_BADHANDLE&&call(6,t,0,0,4,0)==S_INVALID,"client cannot acquire control or invalid mode");
+  check(call(6,t,0,0,TERM_PROCESSED,0)==0,"raw bytes with processed control keys");
+  check(call(1,0,0,0,80,25)==S_DENIED&&call(3,t,0,0,0,0)==S_BADHANDLE&&call(6,t,0,0,8,0)==S_INVALID,"client cannot acquire control or invalid mode");
   const char* mode=cli.bytes+cli.offsets[0];
   if(mode[0]=='b' && mode[1]==':'){blocking_child(t,mode+2);return 0;}
   if(mode[0]=='w' && mode[1]==':'){writing_child(t,mode+2);return 0;}
@@ -433,7 +433,7 @@ int main(void){
  int a=call(1,0,0,0,80,25),b=call(1,0,0,0,40,20);
  check(a>0&&b>0,"session creation");check(call(1,0,0,0,80,25)==S_LIMIT,"bounded session quota");
  check(call(99,0,0,0,0,0)==S_INVALID&&call(4,a,0,0,99,0)==S_INVALID,"unknown operation and event rejected before state checks");
- check(call(5,a,info,32,0,0)==0&&info[0]==32&&info[2]==80&&info[3]==25&&info[4]==3,"default mode size");
+ check(call(5,a,info,32,0,0)==0&&info[0]==32&&info[2]==80&&info[3]==25&&info[4]==7,"default mode size");
  check(call(5,a,(void*)USER_BASE,32,0,0)==S_INVALID&&call(5,a,info,31,0,0)==S_INVALID&&call(4,a,0,0,6,0)==S_INVALID,"query memory and resize validation");
  check(call(7,a,bytes,1,0,0)==S_BADHANDLE,"controller cannot impersonate program");
  check(call(4,a,bytes,257,1,0)==S_INVALID,"input bound");
@@ -453,7 +453,7 @@ int main(void){
  check(ProcessWaitFor(p, &previous, 600) == S_OK &&
        previous.reason == PROCESS_EXITED && !previous.code,
        "foreground target completes");
- check(call(5,a,info,32,0,0)==0&&info[4]==3&&!info[5],"exit restores mode and foreground");
+ check(call(5,a,info,32,0,0)==0&&info[4]==7&&!info[5],"exit restores mode and foreground");
  call(9,a,bytes,256,0,0);
  int replacement = start("fault");
  check(replacement > 0 && TerminalForeground(a, p) == S_BADHANDLE &&
@@ -461,13 +461,13 @@ int main(void){
  check(TerminalForeground(a, replacement) > 0 && Close(p) == S_OK,
        "live replacement can take foreground");
  done(replacement, PROCESS_FAULTED);
- check(call(5,a,info,32,0,0)==0&&info[4]==3&&!info[5],"fault restores mode");call(9,a,bytes,256,0,0);
+ check(call(5,a,info,32,0,0)==0&&info[4]==7&&!info[5],"fault restores mode");call(9,a,bytes,256,0,0);
  p=start("spin");check(p>0&&call(3,a,0,0,p,0)>0,"cancel attach");
  begin=StreamTicks();while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5,"raw special key checkpoint");
- for(int i=0;i<8;i++)check(call(4,a,0,0,2,(u32)i)==0,"bounded key events");
+ for(int i=0;i<8;i++)check(call(4,a,0,0,2,32u+(u32)i)==0,"bounded key events");
  check(call(4,a,0,0,2,9)==S_AGAIN&&call(4,a,0,0,6,(120u<<16)|40)==S_AGAIN&&call(5,a,info,32,0,0)==0&&info[2]==100,"event backpressure preserves size");
  check(call(4,a,0,0,5,0)==0,"session Ctrl C authority");done(p,PROCESS_CANCELED);
- check(call(5,a,info,32,0,0)==0&&!info[5]&&info[4]==3,"cancel resets session");
+ check(call(5,a,info,32,0,0)==0&&!info[5]&&info[4]==7,"cancel resets session");
  int old=start("background"),next=start("spin");check(old>0&&next>0&&call(3,a,0,0,old,0)>0,"background attach");
  begin=StreamTicks();while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5,"background ready");
  check(call(3,a,0,0,next,0)>0,"foreground switch");done(old,PROCESS_EXITED);

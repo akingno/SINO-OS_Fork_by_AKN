@@ -96,8 +96,7 @@ unchanged.
 Independent launches use their full PID as the group ID. This includes ordinary
 kernel launches, host-managed runs, and each new interactive session root.
 Ordinary children created with `SYS_PROCESS_CREATE` inherit the caller's group and start at the
-caller's reclaim score plus 100, clamped to 0–400. Interactive commands inherit
-the requesting shell's group and keep the terminal's foreground scoring rules.
+caller's reclaim score plus 100, clamped to 0–400. Interactive commands start a new group with their own full PID; ordinary descendants inherit that job group. Terminal foreground scoring remains independent of CPU scheduling.
 
 Group IDs remain stable if the original process exits. Full PID generations keep
 remaining group members separate from later occupants of the same process slot.

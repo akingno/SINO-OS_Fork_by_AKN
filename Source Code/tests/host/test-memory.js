@@ -676,8 +676,8 @@ async function reclaimContracts(source) {
             try {
                 await command(`echo wait > ${shellGate}`);
                 gatePresent = true;
-                // The broker and background Shell tie on reclaim score and resident pages.
-                // Give the Shell the first slot so reclaim selects it before the broker.
+                // Exercise a reused slot for the session root; the score fixture below
+                // selects the separate command job rather than relying on slot order.
                 const holder = await launch('hold-small', 'RECLAIM HOLD READY', false);
                 const offset = guestLog().length;
                 await command('run /boot/brokerqa.snx shell-reclaim');
@@ -690,11 +690,14 @@ async function reclaimContracts(source) {
                 const shell = Number(log().match(/PROCESS start gsh\.snx pid=(0x[\da-f]+)/i)?.[1]);
                 const child = Number(log().match(/PROCESS start gcmd\.snx pid=(0x[\da-f]+)/i)?.[1]);
                 assert(shell && child, 'real Shell and a live foreground command');
+                // A narrow ShellBridge fixture raises only this live boot command score.
+                // The real selector and deferred Group cleanup still perform the reclaim.
+                await command(`mmtest-reclaim-score ${child} 400`);
                 const available = await currentFree();
                 await override(available + 1, available + 256, 2);
-                await until(() => log().includes('SHELL RECLAIM PASS') && reclaimedPeers(log()).length > 0);
-                assert.deepEqual(victims(log()).map(item => item.pid), [shell]);
-                assert.deepEqual(reclaimedPeers(log()).map(item => [item.pid, item.group]), [[child, shell]]);
+                await until(() => log().includes('SHELL RECLAIM PASS'));
+                assert.deepEqual(victims(log()).map(item => item.pid), [child]);
+                assert.deepEqual(reclaimedPeers(log()), [], 'command job does not contain Shell');
             } finally {
                 if (gatePresent) { await command(`rm ${shellGate}`); }
                 await cleanup();

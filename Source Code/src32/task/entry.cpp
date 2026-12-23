@@ -28,7 +28,6 @@ extern "C" {
     return process->handles;
   }
   Handle* process_interactive_handles(u32 a0) { return task::interactiveHandles(a0); }
-  int process_terminal_cancel(u32 a0) { return task::terminalCancel(a0); }
   int process_interactive_result(Handle* a0, u32 a1, ProcessCompletion* a2) { return task::interactiveResult(a0, a1, a2); }
   void process_run_limits(RunLimits * a0) { task::runLimits(a0); }
   int process_list(ProcessSnapshot * a0, u32 a1) { return task::list(a0, a1); }

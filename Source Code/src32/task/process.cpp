@@ -30,6 +30,8 @@ namespace task {
     CliInfo cli;
     bool capture, newGroup;
     void* session;
+    void* childTerminal;
+    u32 terminalRoles;
     u32 sessionId, manager, parent, pending_boot, boot_rights;
     char path[128];
     u8 *buffer[3];
@@ -221,8 +223,18 @@ namespace task {
   void endSession(u32 identity) {
     if (!identity) { return; }
     for (auto& p : processes) {
-      if (p.pid && p.sessionId == identity) { p.retire(PROCESS_CANCELED, 0); }
+      if (p.pid && p.sessionId == identity) { p.retire(PROCESS_CANCELED, 0, 0, Process::TerminationSource::Session); }
     }
+  }
+  int cancelGroup(u32 session, u32 group) {
+    if (!session || !group) { return S_NOTFOUND; }
+    bool found = false;
+    for (auto& p : processes) {
+      if (p.pid && p.sessionId == session && p.group_id == group) {
+        found = true; p.retire(PROCESS_CANCELED, 0, 0, Process::TerminationSource::Input);
+      }
+    }
+    return found ? S_OK : S_NOTFOUND;
   }
   static bool canManage(const Process& caller, const Process& target) {
     return (caller.pid && target.parentPid == caller.pid) ||
@@ -232,14 +244,14 @@ namespace task {
     Process* target = findProcess(pid);
     if (!target || !current || !canManage(*current, *target)) { return S_DENIED; }
     if (target->sessionId && target->sessionId != identity) { return S_DENIED; }
-    if (commit) { target->sessionId = identity; target->sessionManager = manager; }
+    if (commit) { if (!target->sessionId) { target->group_id = target->pid; } target->sessionId = identity; target->sessionManager = manager; }
     return S_OK;
   }
   static int manage(u32 pid) {
     Process* target = findProcess(pid);
     if (!target) { return S_NOTFOUND; }
     if (!canManage(*current, *target)) { return S_DENIED; }
-    target->retire(PROCESS_CANCELED, 0); return S_OK;
+    target->retire(PROCESS_CANCELED, 0, 0, Process::TerminationSource::Manager); return S_OK;
   }
   static void publishCleanup(Process& p) {
     const u64 totalCycles = cycles(p);
@@ -255,6 +267,7 @@ namespace task {
         static_cast<u64>(static_cast<u32>(ticks - p.startedTick)) * 10000u,
         microseconds(totalCycles), userTime(p, microseconds(totalCycles)),
         microseconds(totalCycles) - userTime(p, microseconds(totalCycles)), microseconds(p.childCycles)};
+      terminal::processFinished(p.sessionId, p.group_id, completions[slot].result);
       completions[slot].complete = 1;
       if (completions[slot].run && p.reason != PROCESS_EXITED) { completions[slot].run->incomplete = 1; }
       notify(record, WaitReason::COMPLETION, true);
@@ -282,7 +295,7 @@ namespace task {
           if (peer.group_id == p.group_id && reclaimEligible(peer)) {
             // Every group member is revoked before any member closes its handles.
             ObjectReleaseScope peerScope(&peer.cleanup.objects, &budget);
-            peer.reclaimPeer = true; peer.retire(PROCESS_KILLED, 0);
+            peer.reclaimPeer = true; peer.retire(PROCESS_KILLED, 0, 0, Process::TerminationSource::Reclaim);
             if (peer.life == ProcessLife::Live) { panic("Group member retained user eligibility", p.pid, peer.pid); }
             peer.cleanup.groupBarrier = p.pid;
           }
@@ -968,12 +981,15 @@ namespace task {
         *handles[i] = (u32)handle;
       }
     }
-    if (run && run->session) {
+    if (run && (run->session || run->childTerminal)) {
       const u32 prospective = ((processIds.slots[reserved].generation.value + 1) << 7) | (reserved + 1);
-      int bound = terminal_bind_interactive(run->session, p->handles, prospective, &run->cli);
+      int bound = terminal_bind_interactive(run->session ? run->session : run->childTerminal, p->handles, prospective,
+        parent ? parent->group_id : prospective, &run->cli, run->session != nullptr, run->session ? 7u : run->terminalRoles);
       if (bound < 0) { abortBuild(*p); return bound; }
-      p->consoleCompletion = terminal::controlIdentity(run->session);
-      p->reclaim_priority = (i16)ReclaimClass::Foreground;
+      p->consoleCompletion = terminal::controlIdentity(run->session ? run->session : run->childTerminal);
+      if (run->session || terminal::isForeground(run->childTerminal, parent ? parent->group_id : prospective)) {
+        p->reclaim_priority = (i16)ReclaimClass::Foreground;
+      }
     }
     // 提交之后不再执行会失败的资源分配；完整 PID 先绑定完成记录，再进入就绪队列。
     p->pid = processIds.commit((u32)reserved);
@@ -982,6 +998,7 @@ namespace task {
     p->parentPid = run ? run->parent : 0;
     p->sessionId = run ? run->sessionId : 0;
     p->sessionManager = run ? run->manager : 0;
+    terminal::processStarted(p->sessionId, p->group_id);
     p->startedTick = ticks;
     RtcDateTime started{}; rtc_read(&started);
     p->started = {sizeof(CalendarTime), 1, started.year, started.month, started.day, started.hour, started.minute, started.second};
@@ -1149,6 +1166,15 @@ namespace task {
     }
     return tracked_launch(owner, run->path, "", run);
   }
+#ifdef SINO_SHELL_BRIDGE
+  bool testJobReclaimScore(u32 pid, u32 score) {
+    Process* p = findProcess(pid);
+    if (!p || p->life != ProcessLife::Live || !p->sessionId || !p->completion_object || score > 400) { return false; }
+    RunData* data = completions[objects[p->completion_object - 1].value].run;
+    if (!data || data->capture || !streq(data->path, "/boot/gcmd.snx")) { return false; }
+    p->reclaim_priority = (i16)score; return true;
+  }
+#endif
   static bool validArguments(const CliInfo& cli) {
     u32 next = 0;
     if (cli.argc > RUN_ARGC || cli.argv_bytes > RUN_ARGS) { return false; }
@@ -1189,10 +1215,14 @@ namespace task {
       int grant = filesys_acquire_directory(current->handles, spec.boot_directory, spec.boot_rights);
       if (grant < 0) { status = grant; } else { data->pending_boot = grant + 1; data->boot_rights = spec.boot_rights; }
     }
+    if (!status && !spec.control) {
+      status = terminal::prepareChild(current->handles, spec, current->sessionId, current->group_id,
+        data->childTerminal, data->terminalRoles);
+    }
     const u32 streams[] = {spec.in, spec.out, spec.err};
     for (u32 i = 0; !status && i < 3; ++i) {
       if (spec.control && streams[i]) { status = S_INVALID; }
-      else if (streams[i]) {
+      else if (streams[i] && !(data->terminalRoles & (1u << i))) {
         int object = pipe_acquire(current->handles, streams[i], i != 0);
         if (object < 0) { status = object; } else { data->pending_pipe[i] = object + 1; }
       }
@@ -1200,7 +1230,7 @@ namespace task {
     void* session = data->session;
     if (status) { run_free(data); }
     else {
-      data->newGroup = spec.control && !spec.request_id;
+      data->newGroup = spec.control != 0;
       status = tracked_launch(current->handles, data->path, data->cli.argc == 1 && data->cli.argv_bytes <= 256 ? data->cli.bytes : "", data);
       if (status >= 0) {
         Object* object = handle_get(current->handles, status, ObjType::PROCESS, PROCESS_WAIT);
@@ -1279,10 +1309,9 @@ namespace task {
     return p && p->life == ProcessLife::Live && p->sessionId ? p->handles : nullptr;
   }
   void terminalForeground(u32 pid, bool foreground) {
-    Process* p = findProcess(pid);
-    if (!p || p->life != ProcessLife::Live || !p->sessionId) {
-      return;
-    }
+    for (auto& process : processes) {
+    Process* p = &process;
+    if (!p->pid || p->group_id != pid || p->life != ProcessLife::Live || !p->sessionId) { continue; }
     const i16 priority = (i16)(foreground ? ReclaimClass::Foreground
                                           : ReclaimClass::InteractiveBackground);
     if (p->reclaim_priority != priority) {
@@ -1290,17 +1319,12 @@ namespace task {
       pr_debug("PROCESS foreground ");
       pr_debug(p->name);
       pr_debug(" pid=");
-      pr_debug_hex(pid);
+      pr_debug_hex(p->pid);
       pr_debug(" reclaim=");
       pr_debug_hex((u32)(i32)priority);
       pr_debug("\n");
     }
-  }
-  int terminalCancel(u32 pid) {
-    Process* p = findProcess(pid);
-    if (!p) { return S_NOTFOUND; }
-    p->retire(PROCESS_CANCELED, 0);
-    return S_OK;
+    }
   }
   int kill(u32 pid) {
     Process* p = findProcess(pid);
@@ -2569,7 +2593,7 @@ namespace task {
     maintenanceCommitted = true;
     victim->cleanup.reclaimLog = true;
     victim->cleanup.groupBarrier = victim->pid;
-    victim->retire(PROCESS_KILLED, 0);
+    victim->retire(PROCESS_KILLED, 0, 0, Process::TerminationSource::Reclaim);
     return ReclaimProgress::ScanPending;
 
   }

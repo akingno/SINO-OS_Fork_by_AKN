@@ -342,10 +342,11 @@ void detachProcess(Process& p) {
   // Published threads were revoked by retire(); unpublished records have no
   // queue ownership. Final per-record cancellation belongs to budgeted cleanup.
 }
-void Process::retire(u32 why, int result, u32 vector) {
+void Process::retire(u32 why, int result, u32 vector, TerminationSource source) {
   if (life != ProcessLife::Live) { return; }
   if (!why || why > PROCESS_TIMEOUT) { panic("Invalid process retirement reason", pid, why); }
   reason = why;
+  terminationSource = source;
   code = result;
   fault_vector = vector;
   if (pid) {
