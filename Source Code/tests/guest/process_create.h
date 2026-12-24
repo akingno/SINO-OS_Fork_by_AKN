@@ -1,7 +1,6 @@
 #ifndef SINO_TEST_PROCESS_CREATE_H
 #define SINO_TEST_PROCESS_CREATE_H
 #include "../../user/stream.h"
-#include "../../src32/run_capture.h" // Private test adapter only.
 // Test scaffolding uses explicit image/child grants; no ambient process syscall.
 struct TestChildIdentity { int handle; u32 pid; };
 static TestChildIdentity test_children[64];
@@ -41,10 +40,5 @@ static int TestDetached(const char* path, const char* args) {
   int handle = TestSpawn(path, args); if (handle < 0) { return handle; }
   for (const auto& item : test_children) { if (item.handle == handle) { u32 pid = item.pid; Close(handle); return (int)pid; } }
   return S_IO;
-}
-// Existing fixture builders describe argv and grants with the kernel host-run structures.
-// Capture/time limits are deliberately not carried into the user creation ABI.
-static int TestStart(const RunSpec* spec, u32 control = 0) {
-  return TestCreate((const char*)spec->path, spec->argc, spec->argv_bytes, (const void*)spec->argv, (const u32*)spec->offsets, 0, 0, 0, 0, 0, true, control);
 }
 #endif

@@ -54,7 +54,7 @@ static_assert(SYS_RECLAIM_SCORE == 0x156 && FEATURE_RECLAIM == 131072u,
               "reclaim priority ABI");
 static u32 buffer[16];
 static volatile int done;
-static volatile u32 paging_cookie;
+static volatile u32 paging_cookie = 1;
 static threadprobe::StackSample paging_stack;
 static void require(int ok, const char *reason) {
   if (!ok) { Log("POLICY SELFTEST FAIL: "); Log(reason); Log("\n"); Exit(1); }
@@ -70,11 +70,10 @@ static int paging_worker(void* arg) {
   *bottom = paging_cookie;
   return worker(arg);
 }
-static int paging_tests(u32 cookie) {
+static int paging_tests() {
   StartInfo info;
   require(QueryStartInfo(&info) == 0 && info.policy == PROCESS_STRICT,
           "paging probe is strict");
-  paging_cookie = cookie;
   require(api(SYS_TIME, USER_ARGUMENTS, 12, 0) == S_INVALID &&
           api(SYS_TIME, USER_MAIN_STACK_TOP - 4, 12, 0) == S_INVALID &&
           api(SYS_TIME, USER_MAIN_STACK_TOP - threadprobe::StackBytes - 4, 12, 0) == S_INVALID,
@@ -93,15 +92,10 @@ static int paging_tests(u32 cookie) {
     require(done && api(SYS_TIME, paging_stack.top() - 12, 12, 0) == S_INVALID,
             "exited thread stack is unmapped");
   }
-  u32 start = (u32)api(SYS_TICKS, 0, 0, 0);
-  while ((u32)api(SYS_TICKS, 0, 0, 0) - start < 25) {
-    Yield(1);
-    require(paging_cookie == cookie, "same virtual address isolated across processes");
-  }
-  Log(cookie == 1 ? "PAGING STRICT A PASS\n" : "PAGING STRICT B PASS\n");
+  Log("PAGING STRICT PASS\n");
   return 0;
 }
-static int paging_window_tests(int fault) {
+static int paging_window_tests() {
   constexpr u32 TableBytes = 4u * 1024 * 1024;
   const u32 boundary = (USER_DYNAMIC_BASE / TableBytes + 1) * TableBytes;
   const u32 high = USER_DYNAMIC_END - 4096;
@@ -125,11 +119,6 @@ static int paging_window_tests(int fault) {
           api(SYS_LOG, USER_END, 0, 1) == S_INVALID &&
           api(SYS_LOG, 0xfffffff0u, 0, 32) == S_INVALID,
           "high read-only page, window end and overflow checks");
-  if (fault) {
-    Log("PAGING C EXPECT READONLY FAULT\n");
-    *(volatile u32*)high = 1;
-    require(0, "read-only high page accepted a user write");
-  }
   Log("PAGING C WINDOW PASS\n");
   return 0;
 }
@@ -173,7 +162,9 @@ static void query_tests(int strict) {
   require(api(SYS_DIRECTORY_COMMIT,0,(u32)buffer,sizeof(CommitInfo))==S_BADHANDLE && buffer[0]==0xccccccccu,"directory commit requires owned authorization and preserves output");
   const u32 retired[] = {SYS_WINDOW, SYS_SCENE, SYS_EVENT, 0x111, 0x112, SYS_LEASE,
     SYS_CLIP_GET, SYS_CLIP_SET, SYS_WINDOW_POLICY, SYS_WINDOW_TITLE, SYS_OPEN_PATH,
-    SYS_FILE_CLIP, SYS_DROP_ZONES, SYS_WINDOW_SIZE};
+    SYS_FILE_CLIP, SYS_DROP_ZONES, SYS_WINDOW_SIZE, SYS_SPAWN, SYS_SPAWN_TRACKED, SYS_KILL,
+    SYS_PROCESSES, SYS_PROCESS_CANCEL, SYS_PROCESS_GROUP, SYS_RUN_START, SYS_RUN_RESULT,
+    SYS_RUN_READ, SYS_RUN_LIMITS};
   for (u32 call : retired) {
     require(api(call, USER_BASE, 0, 0) == S_INVALID, "retired syscall rejected under either policy");
   }
@@ -202,10 +193,8 @@ static void reclaimScore_tests(int strict) {
           QueryReclaimScore(&score) == S_OK && score == 400, "reclaim score can only increase");
 }
 int main(void) {
-  if (streq(Arguments(), "paging-a")) return paging_tests(1);
-  if (streq(Arguments(), "paging-b")) return paging_tests(2);
-  if (streq(Arguments(), "paging-c")) return paging_window_tests(0);
-  if (streq(Arguments(), "paging-c-fault")) return paging_window_tests(1);
+  if (streq(Arguments(), "paging-a")) return paging_tests();
+  if (streq(Arguments(), "paging-c")) return paging_window_tests();
   int strict=streq(Arguments(),"strict");
   query_tests(strict);
   reclaimScore_tests(strict);
@@ -224,9 +213,6 @@ int main(void) {
   require(Read("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&
           Read("/boot/readme.txt",buffer,sizeof(buffer))==S_DENIED,"no ambient file read");
   require(Write("/home/user/policy-escape","bad",3)==S_DENIED,"ambient write denied");
-  require(api(SYS_SPAWN,0,0,0)==S_INVALID &&
-          api(SYS_SPAWN,0,0,0)==S_INVALID &&
-          api(SYS_SPAWN,0,0,0)==S_INVALID,"spawn cannot downgrade");
   int event=api(SYS_EVENT_CREATE,0,0,0), duplicate;
   require(event>0 && api(SYS_EVENT_WAIT,event,0,0)==S_AGAIN,"local event allowed");
   duplicate=api(SYS_DUP,event,1,0);

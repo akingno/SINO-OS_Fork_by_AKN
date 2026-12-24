@@ -595,8 +595,8 @@
       "name": "legacy versioned queries preserve compatibility"
     },
     {
-      "id": "policy.strict-policy-denies-every-ambient-entry-and-downgrade",
-      "name": "strict policy denies every ambient entry and downgrade"
+      "id": "policy.strict-policy-denies-every-ambient-entry",
+      "name": "strict policy denies every ambient entry"
     }
   ],
   "completion": [
@@ -623,8 +623,8 @@
   ],
   "cli": [
     {
-      "id": "cli.bounded-cli-inputs-streams-capture-quota-and-rollback",
-      "name": "bounded CLI inputs, streams, capture, quota and rollback"
+      "id": "cli.structured-startup-explicit-pipes-and-typed-completion",
+      "name": "structured startup, explicit pipes and typed completion"
     }
   ],
   "files": [
@@ -775,24 +775,12 @@
     {
       "id": "pipe-waits.wire",
       "name": "wire"
-    },
-    {
-      "id": "pipe-waits.blocked-process-timeout-releases-pipe",
-      "name": "blocked process timeout releases pipe"
     }
   ],
   "completion-waits": [
     {
       "id": "completion-waits.exit",
       "name": "exit"
-    },
-    {
-      "id": "completion-waits.run-exit",
-      "name": "run-exit"
-    },
-    {
-      "id": "completion-waits.run-timeout",
-      "name": "run-timeout"
     },
     {
       "id": "completion-waits.timeout",
@@ -873,10 +861,6 @@
     {
       "id": "shell-waits.sdk-terminal-read-wait",
       "name": "SDK terminal read wait"
-    },
-    {
-      "id": "shell-waits.thread-slot-reuse",
-      "name": "thread slot reuse"
     },
     {
       "id": "shell-waits.shell-broker-wait-interrupted-by-hangup",

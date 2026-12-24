@@ -7,8 +7,7 @@ static int call(u32 op,u32 h,const void* b,u32 n,u32 v,u32 x){Request r={op,h,(u
 static void check(int ok,const char* why){if(!ok){Log("TERMINAL SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}}
 static u8 bytes[256];
 static u32 info[8];
-static int start_program(const char* path,const char* mode,int control){u32 offset=0;RunSpec s={48,1,0,(u32)path,1,strlen(mode)+1,(u32)mode,(u32)&offset,0,0,500,0};return TestStart(&s,control);}
-static int start(const char* mode,int control){return start_program("/boot/termtest.snx",mode,control);}
+static int start(const char* mode,int control){return TestSpawn("/boot/termtest.snx",mode,control);}
 static int submit_replacement(void*) {
   Yield(8); // Reader/writer must enter its blocking operation first.
   InteractiveSpec request{}; request.size=sizeof(request); request.version=1;
@@ -30,17 +29,17 @@ static void fresh_session(int& control) {
   control=TerminalCreate(100,30); check(control>0,"new root session");
 }
 static void done(int h,u32 reason){ProcessCompletion r;check(ProcessWaitFor(h,&r,600)==0&&r.reason==reason&&!r.code,"typed child result");check(Close(h)==0,"close observer");}
-static int uaccess_terminal_parent(void) {
+static void uaccess_terminal_test(void) {
+  memset(bytes, 0, sizeof(bytes)); // Earlier cases leave their output here.
   const u32 base = AnonMap(4096);
   check(AnonMapStatus(base) == S_OK, "terminal test page");
   auto* edge = (u8*)base;
   u8* tail = edge + 4092;
   check(api(SYS_TERMINAL, (u32)tail, sizeof(Request), 0) == S_INVALID,
         "bad outer terminal request stops before dispatch");
-  u32 offset = 0;
-  RunSpec bad = {48, 1, 0, (u32)"/boot/termtest.snx", 1, 8,
-                 (u32)tail, (u32)&offset, 0, 0, 100, 0};
-  check(TestStart(&bad) == S_INVALID, "bad nested argv cannot start a process");
+  const u32 offset = 0;
+  check(TestCreate("/boot/termtest.snx", 1, 8, tail, &offset) == S_INVALID,
+        "bad nested argv cannot start a process");
   int control = call(TERM_CREATE, 0, 0, 0, 80, 25);
   int child = start("uaccess-child",control);
   check(control > 0 && child > 0,
@@ -61,8 +60,6 @@ static int uaccess_terminal_parent(void) {
   done(child, PROCESS_EXITED);
   check(Close(control) == S_OK, "terminal control released");
   check(AnonUnmap(edge) == S_OK, "release terminal test page");
-  Log("UACCESS TERMINAL PASS\n");
-  return 0;
 }
 static int uaccess_terminal_child(int term) {
   const u32 base = AnonMap(4096);
@@ -79,22 +76,6 @@ static int uaccess_terminal_child(int term) {
         StreamRead(term, bytes, 1) == S_AGAIN,
         "bad terminal read preserves input and invalid feed enqueues nothing");
   check(AnonUnmap(edge) == S_OK, "release terminal child test page");
-  return 0;
-}
-static int anon_fault_parent(void) {
-  int control = TerminalCreate(80, 25);
-  int child = start_program("/boot/fstest.snx", "anon-fault-oom",control);
-  check(control > 0 && child > 0,
-        "attach anonymous OOM child");
-  ProcessCompletion result;
-  check(ProcessWaitFor(child, &result, 600) == S_OK &&
-        result.reason == PROCESS_FAULTED && result.vector == 14,
-        "anonymous user OOM produces a typed page fault");
-  TerminalInfo state;
-  check(TerminalGetInfo(control, &state) == S_OK && !state.foreground &&
-        state.mode == (TERM_LINE | TERM_ECHO | TERM_PROCESSED), "OOM fault restores terminal foreground and mode");
-  check(Close(child) == S_OK && Close(control) == S_OK, "OOM probe releases handles");
-  Log("ANON TERMINAL FAULT PASS\n");
   return 0;
 }
 static int blocking_read(int term, void* out, u32 length, u32 timeout) {
@@ -413,14 +394,12 @@ static int blocking_parent(const char* args) {
 int main(void){
  StartInfo startInfo{}; check(QueryStartInfo(&startInfo) == S_OK, "startup policy");
  if(startInfo.policy == PROCESS_COMPAT && Arguments()[0]=='b' && Arguments()[1]==':') return blocking_parent(Arguments());
- if(streq(Arguments(),"uaccess-parent")) return uaccess_terminal_parent();
- if(streq(Arguments(),"anon-fault-parent")) return anon_fault_parent();
  if(!streq(Arguments(),"suite")){
   CliInfo cli;check(QueryCliInfo(&cli)==0,"cli");int t;
   u32 begin=StreamTicks();while((t=call(2,0,0,0,0,0))==S_NOTFOUND && StreamTicks()-begin<100)Yield(1);
   check(t>0,"explicit terminal attachment");
   check(call(6,t,0,0,TERM_PROCESSED,0)==0,"raw bytes with processed control keys");
-  check(call(1,0,0,0,80,25)==S_DENIED&&call(3,t,0,0,0,0)==S_INVALID&&call(6,t,0,0,8,0)==S_INVALID,"client cannot acquire control or invalid mode");
+  check(call(1,0,0,0,80,25)==S_DENIED&&call(6,t,0,0,8,0)==S_INVALID,"client cannot acquire control or invalid mode");
   const char* mode=cli.bytes+cli.offsets[0];
   if(streq(mode,"b:foreground") || streq(mode,"w:foreground") || streq(mode,"background")) {
     check(sino::thread::create(submit_replacement,nullptr,ThreadCreateFlags::Detached)>0,"replacement submitter");
@@ -456,18 +435,13 @@ int main(void){
  }
  int a=call(1,0,0,0,80,25),b=call(1,0,0,0,40,20);
  check(a>0&&b>0,"session creation");check(call(1,0,0,0,80,25)==S_LIMIT,"bounded session quota");
- check(call(99,0,0,0,0,0)==S_INVALID&&call(4,a,0,0,99,0)==S_INVALID,"unknown operation and event rejected before state checks");
+ check(call(99,0,0,0,0,0)==S_INVALID&&call(TERM_RETIRED_FOREGROUND,a,0,0,0,0)==S_INVALID&&call(4,a,0,0,99,0)==S_INVALID,"unknown or retired operation and unknown event rejected before state checks");
  check(call(5,a,info,32,0,0)==0&&info[0]==32&&info[2]==80&&info[3]==25&&info[4]==7,"default mode size");
  check(call(5,a,(void*)USER_BASE,32,0,0)==S_INVALID&&call(5,a,info,31,0,0)==S_INVALID&&call(4,a,0,0,6,0)==S_INVALID,"query memory and resize validation");
  check(call(7,a,bytes,1,0,0)==S_BADHANDLE,"controller cannot impersonate program");
  check(call(4,a,bytes,257,1,0)==S_INVALID,"input bound");
  int p = start("echo",a);
  check(p > 0, "launch foreground target");
- int wait_only = api(SYS_DUP, p, PROCESS_WAIT, 0);
- check(wait_only > 0 && api(SYS_DUP, p, 2, 0) == S_BADHANDLE &&
-       call(3,a,0,0,wait_only,0) == S_INVALID,
-       "wait-only observer cannot rebind foreground");
- check(Close(wait_only) == S_OK, "release alternate observer");
  u32 begin=StreamTicks();int n;while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);
  check(n==5,"raw checkpoint");check(call(9,b,bytes,5,0,0)==S_AGAIN,"session output isolation");
  check(call(4,a,"a\0b",3,1,0)==0,"raw input feed");
@@ -481,10 +455,7 @@ int main(void){
  call(9,a,bytes,256,0,0);
  fresh_session(a);
  int replacement = start("fault",a);
- check(replacement > 0 && call(3,a,0,0,p,0) == S_INVALID &&
-       TestCancel(p) == S_OK, "completed handle cannot target a replacement");
- check(Close(p) == S_OK,
-       "live replacement can take foreground");
+ check(replacement > 0 && Close(p) == S_OK, "new session root after the first target completes");
  done(replacement, PROCESS_FAULTED);
  check(call(5,a,info,32,0,0)==0&&info[4]==7&&!info[5],"fault restores mode");call(9,a,bytes,256,0,0);
  fresh_session(a); p=start("spin",a);check(p>0,"bound cancel target");
@@ -503,8 +474,9 @@ int main(void){
  fresh_session(a); p=start("hangup",a);check(p>0,"bound hangup target");
  begin=StreamTicks();while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5,"hangup ready");
  check(call(4,a,0,0,4,0)==0,"controller hangup");done(p,PROCESS_CANCELED);
- check(call(3,a,0,0,0,0)==S_INVALID&&Close(a)==0,"closed session cleanup");
+ check(Close(a)==0,"closed session cleanup");
  p=start("lost-controller",b);check(p>0,"bound controller loss target");
  begin=StreamTicks();while((n=call(9,b,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5&&Close(b)==0,"last controller close");done(p,PROCESS_CANCELED);
+ uaccess_terminal_test();
  Log("TERMINAL SUITE PASS\n");return 0;
 }

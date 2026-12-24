@@ -71,7 +71,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\regression.ps1 -Suite core -Full
 ```
 
-`core` 由 23 个功能组、249 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
+`core` 由 23 个功能组、245 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
 
 独立验证持久化：
 
@@ -98,7 +98,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\test-summary.ps1 -ReportFile 'Build Output/dev/runs/<构建编号>/<专项目录>/shell-report.json'
 ```
 
-`test-memory.js` 各模式以及 cleanup、maintenance、ranges、event-waits、thread-waits、memory-waits、pids 专项只在全部通过后写入构建目录下的 `<专项>-report.json`。失败时该文件不会更新，应读取本次 `<专项目录>/shell-report.json` 和命令输出。
+cleanup、maintenance、ranges、event-waits、thread-waits、memory-waits、pids、kernel-sleep 专项一开始就在构建目录写入状态为 FAIL 的 `<专项>-report.json`，全部通过才改为 PASS；失败时记录第一个失败原因和已执行用例的状态。process、jobs、scheduling、stack-memory、memory-performance、task-liveness 专项和 `test-memory.js` 各模式只在全部通过后写这个文件，失败时旧文件不会更新，应读取本次 `<专项目录>/shell-report.json` 和命令输出。
 
 成功只读取摘要；失败只查看列出的失败用例和对应日志片段。脚本不展开通过项的输出；最多展示三条失败用例详情，每条文本截断到 360 字符。不存在、损坏、空列表、重复 ID 或未完成/失败状态均返回非零。统一回归模式同时检查注册表选择、用例身份和报告中的构建标识；独立模式只核对已保存的状态与数量，不替代专项的计划或构建身份验证。两种模式都不重新验证当前源码/ISO；旧报告不能用作当前改动的验收证据。
 
@@ -118,6 +118,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 - `tests/support/guest-context.js`：命令通道、探针、资源计数和内存检查。
 - `tests/support/regression-suites.js`、`regression-catalog.js`：组合关系、业务入口、显式冷启动种子。
 - `tests/host/test-core.js`、`tests/support/regression-vm.js`：调度、私有 VM 生命周期、构建身份及结果检查。
+- `tests/support/specialty.js`：独立专项共用的启动入口，核对构建身份与符号、运行私有 VM、写报告；专项脚本只提供名称、用例清单和业务套件。
 
 报告按独立业务组展示；格式版本为 4，包含计划总数和实际执行的固定用例 ID。`test-report-summary.js --group contracts|selections|io` 分别验证 18/4/12 项报告契约，默认全部 34 项；日常按修改范围选组。
 

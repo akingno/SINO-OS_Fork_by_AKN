@@ -29,10 +29,7 @@ static int run(const char* mode) {
     ThreadResult result; return sino::thread::join(tid, &result, 0);
   }
   if (streq(mode, "/sleep-group")) {
-    const char* args = "/sleep-pipe"; const u32 offset = 0;
-    const RunSpec spec = {sizeof(spec), 1, 0, (u32)"/boot/probe.snx", 1,
-      12, (u32)args, (u32)&offset, 0, 0, 0, 0};
-    require(TestStart(&spec) > 0);
+    require(TestSpawn("/boot/probe.snx", "/sleep-pipe") > 0);
     volatile u8* page = (volatile u8*)AnonMap(4096); require(AnonMapStatus((u32)page) == S_OK); *page = 1;
   }
   PipePair pipe; require(PipeCreate(1, &pipe) == S_OK);

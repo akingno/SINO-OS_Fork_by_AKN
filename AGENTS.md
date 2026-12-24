@@ -34,7 +34,7 @@
 - 通过后停止。仅因新的修改、失败或明确的未验证影响扩大或重跑；50/20 是上限，不是目标。测试器检查仅在测试框架变化时运行，纯文档/目录说明修改不启动系统回归。
 - `-Full` 仅供用户显式全量验收，AI 不以此绕过本步限制。压力和全量 core 不自动追加。同一轮共用构建与摘要；源码/测试身份变化后遵守重建检查，不强行复用旧镜像。
 
-稳定业务用例在 tests/host/suites/，不互相调用；固定 ID 在 tests/support/regression-cases.json，组合仅放在 regression-suites.js / regression-catalog.js。统一入口保留 24 个功能组 / 258 个固定 ID（core 23 组 / 249 项，stress 1 组 / 9 项）。新增或修改入口时同步更新模块指南；全部数量和其他专项见 [当前测试目录](Source Code/docs/test-catalog.md)。
+稳定业务用例在 tests/host/suites/，不互相调用；固定 ID 在 tests/support/regression-cases.json，组合仅放在 regression-suites.js / regression-catalog.js。新增独立专项用 tests/support/specialty.js 启动，不复制启动代码。统一入口保留 24 个功能组 / 254 个固定 ID（core 23 组 / 245 项，stress 1 组 / 9 项）。新增或修改入口时同步更新模块指南；全部数量和其他专项见 [当前测试目录](Source Code/docs/test-catalog.md)。
 
 常用测试选择（仓库根目录，PowerShell）：
 
@@ -85,38 +85,38 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 物理页分配、启动页表 | src32/mm/page.cpp:page_init / kpage_alloc_contiguous、page_internal.h:BuddyZone、src32/mm/paging.cpp:paging_bootstrap / init_kernel_page_tables | 普通镜像无窗口启动，核对启动日志 |
 | 内核 slab 缓存 | src32/mm/slab.h、src32/mm/slab.cpp、src32/mm/page.h:PageFrame | 普通启动与 process 核对启动自检；页归属变更加 images、anonymous，详见 TESTING.md |
 | 内核通用堆 | src32/mm/kmalloc.h、src32/mm/kmalloc.cpp、src32/mm/page.cpp:heap_page_alloc / heap_page_free | 普通启动与 process 核对大小类、清零、多页精确兜底、释放及页归属，基线见 TESTING.md |
-| 用户页表、权限和线程栈 | src32/mm/paging.cpp、src32/mm/uaccess.cpp:uaccess_prepare、src32/task/process.cpp:launch_policy / alloc_user_stack | ShellBridge 中 `run -s /boot/poltest.snx paging-a/b` |
-| 多用户页表与动态地址窗口 | src32/mm/paging.cpp:paging_user_map、src32/mm/vma.cpp:vma_find_gap | ShellBridge 中 `run -s /boot/poltest.snx paging-c` 系列；VMA 选址按 TESTING.md 验证 |
+| 用户页表、权限和线程栈 | src32/mm/paging.cpp、src32/mm/uaccess.cpp:uaccess_prepare、src32/task/process.cpp:launch_policy / alloc_user_stack | `test-memory.js images <ShellBridge 构建目录>` 7 项，其中 `paging-a` 核对只读参数页、栈间隙和线程栈复用 |
+| 多用户页表与动态地址窗口 | src32/mm/paging.cpp:paging_user_map、src32/mm/vma.cpp:vma_find_gap | 同一 `images`，其中 `paging-c` 核对跨页目录映射，`paging-c-oom` 核对页表失败回滚；VMA 选址按 TESTING.md 验证 |
 | 加载器与用户栈 VMA 登记 | src32/task/process.cpp:launch_policy / alloc_user_stack、src32/mm/vma.cpp | `node 'Source Code/tests/host/test-memory.js' vma '<ShellBridge 构建目录>'` 2 项（`vma --list`）；组合见 TESTING.md |
 | 范围事务与配额 | mm/range.cpp、mm/address_space.cpp、task/process.cpp | `test-ranges.js <ShellBridge 目录>` 2 项（先 --list）；验证回滚、门禁及退出接管，追加规则见 TESTING.md |
 | 匿名内存 | src32/task/process.cpp:anon_map / startRange，mm/range.cpp、address_space.cpp | ShellBridge 中 `run -s /boot/fstest.snx anon-*` 系列；范围改权与部分解除映射按 TESTING.md 选 e1 / e2 |
 | 用户态 slab 分配器 | user/heap.h | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 |
 | SDK 堆与线程同步 | user/runtime.cpp、user/sdk.h | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览；选测组合见 TESTING.md |
 | 内存范围与用户复制边界 | src32/mm/e820.h、addr.h、uaccess.cpp；docs/mm-access.md | `node 'Source Code/tests/host/test-mm-boundaries.js'`；10 项，`--list` 预览；系统验收按 images / anonymous 选测 |
-| 用户缓冲区校验 | src32/mm/uaccess.cpp、src32/task/process.cpp | ShellBridge 中 fstest.snx / termtest.snx 的 uaccess 系列 |
-| 匿名页按需分配 | src32/task/process.cpp:anon_map；mm/address_space.cpp:AddressSpace::prepare / inspect；task/scheduler.cpp:interrupt | ShellBridge 中 anon-lazy / anon-oom / anon-fault |
+| 用户缓冲区校验 | src32/mm/uaccess.cpp、src32/task/process.cpp | `regression.ps1 -Suite 'files,terminal'`；3 项，含文件、目录、管道和终端的坏指针；契约 docs/mm-access.md |
+| 匿名页按需分配 | src32/task/process.cpp:anon_map；mm/address_space.cpp:AddressSpace::prepare / inspect；task/scheduler.cpp:interrupt | `test-memory.js anonymous <ShellBridge 构建目录>`；7 项 |
 | 高页、SNX v2 与匿名内存 | src32/mm/page.cpp、src32/mm/paging.cpp、user/linker.ld | `tests/host/test-memory.js images <ShellBridge 构建目录>` 或 `anonymous <同一构建目录>`，各 7 项 |
 | 调度、故障回收 | src32/task/scheduler.cpp:step / interrupt；task/process.cpp:serviceCleanup；src32/entry.asm | `regression.ps1 -Suite process`；8 项 |
 | 系统调用与权限 | src32/api.h → src32/task/process.cpp:dispatchSyscall → src32/object.cpp；同步 user/sdk.h | `regression.ps1 -Suite policy`；契约 docs/os-interface.md |
-| 内存回收优先级 | src32/task/process.cpp:launch_policy / SYS_RECLAIM_SCORE；src32/terminal.cpp:set_foreground | `regression.ps1 -Suite 'process,policy,shell-waits'` 15 项 + 普通启动 1 项；契约 docs/os-interface.md |
+| 内存回收优先级 | src32/task/process.cpp:launch_policy / SYS_RECLAIM_SCORE；src32/terminal.cpp:set_foreground | `regression.ps1 -Suite 'process,policy,shell-waits'` 14 项 + 普通启动 1 项；契约 docs/os-interface.md |
 | 物理页水位与回收 | src32/mm/page.cpp:page_watermark；task/process.cpp:reclaimLowest；task/memory.cpp:serviceMemory / recoverUserPage；task/scheduler.cpp:step | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'` 9 项（`reclaim --list`）；OOM 恢复选测见 TESTING.md；契约 docs/mm-access.md |
 | 双池水位、低端兜底与迁移 | src32/mm/page.cpp:page_watermark_low / page_watermark_high / page_alloc；src32/mm/paging.cpp:paging_user_migrate_low；task/scheduler.cpp:migrateLowPages | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'` 5 项（`pools --list`）；PTE 迁移变化加 images 7、anonymous 7、普通启动 1；契约 docs/mm-access.md |
 | 分池丢弃与进程回收 | src32/task/reclaim.cpp:selectPurge、scheduler.cpp:reclaimLow、process.cpp:purgeOneRegion / reclaimLowest | pools 5、reclaim 9、purgeable 5；预算接入组合见 TESTING.md |
 | 共享维护预算、候选索引与页表 present 计数 | task/reclaim.cpp、task/scheduler.cpp、mm/maintenance.h、mm/paging.cpp、mm/page.cpp | `test-maintenance.js <ShellBridge 目录>` 4 项（--list）；组合见 TESTING.md；准备/迁移/提交/清理及嵌套析构共用 256 单位；普通切片 64，单次 AVL 更新可按高度借用更大额度后立即让出，每批仍受 256 限制；普通范围由发起线程计费，退出清理可在前次派发实际时长内重复批次（无就绪线程时放宽，上限5ms）并优先服务/设备唤醒；事务门禁保护普通访问 |
-| 进程组 | src32/task/process.cpp:createProcess / terminal::prepareCreate / reclaimLowest | `regression.ps1 -Suite 'process,cli,shell-waits'` 14 项、`reclaim` 9 项、普通启动 1 项；契约 docs/os-interface.md |
-| 可丢弃匿名内存 | src32/task/process.cpp:anon_purgeable / anon_lock / purgeOneRegion；src32/task/scheduler.cpp:step | `test-memory.js purgeable <ShellBridge 构建目录>` 5 项、anonymous 7、reclaim 9、process 8、shell-waits 5、普通启动 1；契约 docs/os-interface.md |
+| 进程组 | src32/task/process.cpp:createProcess / terminal::prepareCreate / reclaimLowest | `regression.ps1 -Suite 'process,cli,shell-waits'` 13 项、`reclaim` 9 项、普通启动 1 项；契约 docs/os-interface.md |
+| 可丢弃匿名内存 | src32/task/process.cpp:anon_purgeable / anon_lock / purgeOneRegion；src32/task/scheduler.cpp:step | `test-memory.js purgeable <ShellBridge 构建目录>` 5 项、anonymous 7、reclaim 9、process 8、shell-waits 4、普通启动 1；契约 docs/os-interface.md |
 | 地址空间所有权与增强空洞搜索 | mm/address_space.h/.cpp、mm/vma.cpp、task/process.cpp、mm/uaccess.cpp | anonymous 7、e2 6、普通启动 1；同一所有者贯通加载/触页/恢复/回收，追加规则见 TESTING.md |
 | 统一分批清理与地址空间门禁 | task/process.cpp:serviceCleanup / serviceTransactions、object.cpp、task/wait.cpp | `test-cleanup.js <ShellBridge 目录>` 3 项（--list）；完成发布、门禁和退出接管，追加规则见 TESTING.md |
 | 完成记录 | src32/task/process.cpp:serviceCleanup / SYS_PROCESS_CREATE / SYS_PROCESS_RESULT | `regression.ps1 -Suite completion`；契约 docs/os-interface.md |
-| 进程完成阻塞等待 | src32/task/process.cpp:serviceCleanup / user_completion_result / waitCondition；tests/guest/completion_tests.cpp | `tests/host/test-completion-waits.js <ShellBridge 构建目录>`（8 项）；契约 docs/os-interface.md |
+| 进程完成阻塞等待 | src32/task/process.cpp:serviceCleanup / user_completion_result / waitCondition；tests/guest/completion_tests.cpp | `tests/host/test-completion-waits.js <ShellBridge 构建目录>`（6 项）；契约 docs/os-interface.md |
 | 有限 CLI | src32/task/process.cpp:process_run_start、run_bridge.cpp、shell_bridge.cpp | `regression.ps1 -Suite cli` / `managed-cli`；run.ps1；契约 docs/bounded-cli.md |
 | 目录授权与文件对象 | src32/filesys.cpp、vfs/legacy.cpp、task/process.cpp:ProcessCreateSpec；tests/guest/file_tests.cpp | `regression.ps1 -Suite files`；契约 docs/file-objects.md |
 | 管道与标准流 | src32/pipe.cpp/.h、object.cpp、task/process.cpp:ProcessCreateSpec；tests/guest/pipe_tests.cpp | `regression.ps1 -Suite pipes`；契约 docs/stream-pipes.md |
-| 管道阻塞读写 | src32/task/process.cpp:transfer_pipe / waitCondition、src32/pipe.cpp:pipe_release | `tests/host/test-pipe-waits.js <ShellBridge 构建目录>`（10 项）；契约 docs/stream-pipes.md |
+| 管道阻塞读写 | src32/task/process.cpp:transfer_pipe / waitCondition、src32/pipe.cpp:pipe_release | `tests/host/test-pipe-waits.js <ShellBridge 构建目录>`（9 项）；契约 docs/stream-pipes.md |
 | 对象等待中的用户缓冲区 OOM | task/memory.cpp:recoverUserPage、task/process.cpp:waitCondition、task/wait.cpp:observeMemoryWait / handleClosed、object.cpp:handle_close | `tests/host/test-memory-waits.js <ShellBridge 目录>`（13 项，先 --list）；共用原 WaitKey/期限/join 占用和清理路径，选测组合见 TESTING.md |
 | 文本会话后端 | src32/terminal.cpp/.h、task/process.cpp:SYS_TERMINAL；tests/guest/terminal_tests.cpp | `regression.ps1 -Suite terminal`；契约 docs/terminal-sessions.md |
 | 终端阻塞读写与组合输入等待 | src32/terminal.cpp:wakeWaiter、task/process.cpp:SYS_TERMINAL / SYS_STREAM_WRITE / waitCondition；user/sdk.h:TerminalWaitInput | `.\regression.ps1 -Suite terminal-waits`（11 项）；Shell 和 SDK 调用变化按 TESTING.md 追加；契约 docs/terminal-sessions.md |
-| 阻塞等待 SDK 与 Shell | user/stream.h、user/sdk.h、user/interactive.h、user/gsh.cpp:external | `tests/host/test-shell-waits.js <ShellBridge 构建目录>`（5 项，目录须含同次构建的 kernel-normal.exe）；契约 docs/os-interface.md |
+| 阻塞等待 SDK 与 Shell | user/stream.h、user/sdk.h、user/interactive.h、user/gsh.cpp:external | `tests/host/test-shell-waits.js <ShellBridge 构建目录>`（4 项，目录须含同次构建的 kernel-normal.exe）；契约 docs/os-interface.md |
 | 交互启动代理 | src32/interactive.h、task/process.cpp、terminal.cpp；tests/guest/interactive_tests.cpp | `regression.ps1 -Suite interactive`；契约 docs/interactive-runs.md |
 | Shell | user/gsh.cpp、gsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
 | 只读文件工具 | user/tview.cpp、file_text.h | tests/host/test-file-text.cpp 宿主模型；契约 docs/file-tools.md |
@@ -150,7 +150,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 ## 关键边界
 
 - 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。主栈映射 16 KiB，工作栈默认 16 KiB、可选 4 KiB–1 MiB 页对齐长度，创建只填栈顶一页，其余按需填充，下方均有 16 KiB 无映射 Guard VMA。主栈顶为 `0x80010000`；工作栈使用 AddressSpace 动态空洞及低区回退。拒绝 v1 与资源回收由 process 专项覆盖
-- `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 GCC `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 30 项，映像边界变化加 images 7 项，详见 TESTING.md
+- `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 GCC `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 29 项，映像边界变化加 images 7 项，详见 TESTING.md
 - AddressPolicy 默认 128 份匿名分配、512 个片段，显式记录使用非回绕 64 位身份；预留/匿名驻留各有独立策略与计数。匿名选址优先 `[0x80010000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。仅参数/主栈窗口永久布局保留。ANON_MAX_BYTES 为 USER_END - USER_BASE 的 ABI 请求上界，约 2040 MiB 首选容量单列 ANON_PREFERRED_BYTES；实际申请仍受连续洞限制。范围操作接入同一事务/门禁/退出清理，整份解除不申请新元数据。按实际接口选测，见 TESTING.md
 - `SYS_ANON_MAP=0x14e` 通过 EAX 返回非零页对齐地址或 `0xffffffe0..0xffffffff` 中的错误编码。SDK `AnonMap` 返回 `u32`，用 `AnonMapStatus` 解码。返回约定变化按 TESTING.md 选测
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
@@ -164,7 +164,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - 64 个用户进程，另有独立内核进程槽；全局 1024 个稳定线程槽，每进程 64 条记录（含首线程和 EXITED），24 句柄
 - 每线程内核栈 8 KiB 可用，槽底 4 KiB 保护页不分配物理页。两张栈页逐页分配，优先高端池，由调度上下文回收。低端回收同分排序只计来自低端池的栈页。构建检查 6 KiB 栈预算，验收按 TESTING.md 选测。
 - 原地睡眠及终止解栈专项 `test-kernel-sleep.js <ShellBridge 目录>` 3 项，先 `--list`。Terminating 允许内核解栈但禁止返回 Ring 3；最后一个内核调用栈退出后才进入 Cleaning。系统调用保存现场后开 IRQ，内核不可抢占。详见 TESTING.md。
-- task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 5 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 29 + shell-waits 5 + 普通启动 1 + test-task-queues.js 6（--list），合计 49。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
+- task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 4 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 26 + shell-waits 4 + 普通启动 1 + test-task-queues.js 6（--list），合计 45。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
 - 底层 Write 更新内存、Sync 提交用户目录快照；可写 gsh 的写入/创建/改名/删除命令成功后自动提交，再返回提示符，无需手动 sync；`/boot` 只读
 - 启动镜像 2.88 MB，布局入口 `src32/boot-layout.h`；769 个保留扇区，4 KiB loader 后内核最多 380 KiB，止于 loader 的 0x70000 bounce buffer；NASM 和镜像构造器共同核对加载边界，容量从共享布局推导
 - Feature 掩码 16777199（23 个已实现机制，退役BOUNDED_RUN并新增PROCESS_CREATE，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_SCORE=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.snx 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。

@@ -190,7 +190,7 @@ expected_revision. No kernel pointer or node index crosses the API.
 
 `regression.ps1 -Suite files` exercises CPL3 grants and attenuation, path
 containment, range I/O, revision conflicts, private staging, reference protection,
-handle exhaustion and launch/fault cleanup. The host compares page and object
+handle exhaustion, bad user pointers and launch/fault cleanup. The host compares page and object
 baselines and validates committed bytes after a cold boot. Persistence and
 storage fault checks are selected by the affected interface through the
 [module guide](../tests/TESTING.md); a passing group establishes only the

@@ -95,8 +95,6 @@ static void contracts_files(int verify_only) {
 static void contracts_headless(void) {
   check(streq(Executable(), "/boot/probe.snx"), "immutable executable path");
   check(api(0xffffffffu, 0, 0, 0) == S_INVALID, "unknown syscall rejected");
-  check(api(SYS_KILL, 0xdeadbeefu, 0, 0) == S_INVALID,
-        "foreign process management denied");
   check(Read("/boot/readme.txt", (void *)USER_ARGUMENTS, 4) == S_INVALID,
         "readonly launch page output denied");
   check(Write("/home/user/contracts-invalid", (const void *)0x100000, 4) ==
@@ -176,19 +174,6 @@ int main(void) {
   }
   if (streq(arg, "/mark-legacy-snx")) {
     return mark_legacy_snx();
-  }
-  if (streq(arg, "/boot-extent")) {
-    int directory = GrantDirectory("/boot", FS_READ | FS_LOOKUP);
-    check(directory > 0, "boot extent directory");
-    int file = OpenAt(directory, "extent.txt", FS_READ, 0);
-    check(file > 0, "boot extent file");
-    u8 range[24];
-    check(FileReadAt(file, 1020, range, 23) == 23, "cross cluster range");
-    const char *expected = "aaa\nEXPANDED TAIL PASS\n";
-    for (u32 i = 0; i < 23; i++) check(range[i] == (u8)expected[i], "extent exact range byte");
-    Close(file); Close(directory);
-    Log("BOOT EXTENT RANGE PASS\n");
-    return 0;
   }
   if (streq(arg, "/contracts-fail"))
     check(0, "intentional core runner failure");

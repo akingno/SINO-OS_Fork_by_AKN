@@ -15,9 +15,9 @@ void history() {
   require(old > 0 && WaitProcess(old, &before, 100) == S_OK && before.code == 73,
           "historical child result");
   int next = TestSpawn("/boot/probe.snx", "/pid-child-spin");
-  require(next > 0 && TestCancel(old) == S_OK, "cancel completed record is harmless");
+  require(next > 0 && ManageProcess(before.pid) == S_NOTFOUND, "finished PID is no longer manageable");
   ProcessCompletion after;
-  require(GetProcessResult(next, &after) == S_AGAIN, "old completion cannot cancel new life");
+  require(GetProcessResult(next, &after) == S_AGAIN, "old PID cannot cancel new life");
   require(TestCancel(next) == S_OK && WaitProcess(next, &after, 100) == S_OK &&
           after.reason == PROCESS_CANCELED && after.pid != before.pid &&
           (after.pid & PidSlotMask) == (before.pid & PidSlotMask), "same slot, distinct life");

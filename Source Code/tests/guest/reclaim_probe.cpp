@@ -40,18 +40,8 @@ volatile u8* reserveInNewPageTable() {
   return base + offset;
 }
 
-int queryGroup() {
-  SystemInfo info;
-  require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_PROCESS_GROUP), "group mechanism advertised");
-  require(api(SYS_PROCESS_GROUP, 0, 0, 0) == S_INVALID, "old self group query retired");
-  return 0;
-}
-
 int startGroupChild(const char* mode, int control = 0) {
-  const u32 offset = 0;
-  const RunSpec spec = {sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1,
-                       strlen(mode) + 1, (u32)mode, (u32)&offset, 0, 0, 0, 0};
-  const int child = TestStart(&spec, control);
+  const int child = TestSpawn("/boot/reclaim.snx", mode, control);
   require(child > 0, "start managed group child");
   return child;
 }
@@ -609,28 +599,28 @@ int main() {
     hold();
   }
 
-  if (streq(mode, "group-id")) { return queryGroup(); }
+  if (streq(mode, "group-exit")) { return 0; }
   if (streq(mode, "group-hold")) {
     volatile u8* memory = reserve(2);
     memory[0] = memory[PageBytes] = 1;
-    logNumber("RECLAIM GROUP MEMBER ", (u32)queryGroup());
+    Log("RECLAIM GROUP MEMBER\n");
     hold();
   }
   if (streq(mode, "group-parent") || streq(mode, "group-parent-max")) {
     if (streq(mode, "group-parent-max")) {
       require(SetReclaimScore(350) == S_OK, "raise parent score before managed run");
     }
-    const int group = queryGroup();
-    const int shortChild = startGroupChild("group-id");
+    SystemInfo info;
+    require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_PROCESS_GROUP), "group mechanism advertised");
+    const int shortChild = startGroupChild("group-exit");
     ProcessCompletion result;
-    require(ProcessWaitFor(shortChild, &result, 500) == S_OK && result.pid != (u32)group &&
-            result.reason == PROCESS_EXITED && result.code == group,
-            "child publishes its completion; host verifies group identity");
+    require(ProcessWaitFor(shortChild, &result, 500) == S_OK &&
+            result.reason == PROCESS_EXITED && !result.code, "short group member exits");
     require(Close(shortChild) == S_OK, "close completed child handle");
     volatile u8* memory = reserve(1);
     *memory = 1;
     startGroupChild("group-hold");
-    logNumber("RECLAIM GROUP PARENT ", (u32)group);
+    Log("RECLAIM GROUP PARENT\n");
     hold();
   }
 

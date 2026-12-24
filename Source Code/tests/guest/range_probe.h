@@ -54,10 +54,7 @@ int child(const char* mode) {
 }
 int parent(const char* mode) {
   const char* childMode = streq(mode, "range-timeout-parent") ? "range-timeout" : "range-gate";
-  const u32 offset = 0;
-  RunSpec spec{sizeof(spec), 1, 0, (u32)"/boot/reclaim.snx", 1, strlen(childMode) + 1,
-              (u32)childMode, (u32)&offset, 0, 0, 0, 0};
-  const int terminal = TerminalCreate(80, 25), handle = TestStart(&spec, terminal);
+  const int terminal = TerminalCreate(80, 25), handle = TestSpawn("/boot/reclaim.snx", childMode, terminal);
   require(terminal > 0 && handle > 0, "range child foreground");
   char byte;
   while (Read(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }

@@ -1,8 +1,8 @@
 #include "process_create.h"
-/* Stage D regression client for the text gate and cold-boot byte checks. */
+/* File object, directory grant, anonymous memory and cold-boot byte checks. */
 #include "sdk.h"
 #include "thread_probe.h"
-static_assert(SYS_DIR_GRANT == 0x13b && SYS_FILE_COMMIT == 0x146, "Stage D wire IDs");
+static_assert(SYS_DIR_GRANT == 0x13b && SYS_FILE_COMMIT == 0x146, "file object wire IDs");
 static_assert(sizeof(ProcessCreateSpec) == 72, "creation ABI");
 static_assert(sizeof(FileStat) == 32 && sizeof(CommitInfo) == 32, "file query ABI");
 static_assert(sizeof(DirPage) == 24 && sizeof(DirEntry) == 44, "directory ABI");
@@ -43,7 +43,6 @@ static void result(int h, u32 reason) {
 }
 static int anon_io_test(void);
 static int uaccess_io_test(void);
-static int anon_oom_test(int fault);
 static int child(void) {
   CliInfo info; char* argv[2];
   require(CliArguments(&info, argv, 2) == 1, "structured child arguments");
@@ -52,20 +51,11 @@ static int child(void) {
           "grant does not restore ambient caps");
   if (streq(argv[0], "anon-io")) return anon_io_test();
   if (streq(argv[0], "uaccess-io")) return uaccess_io_test();
-  if (streq(argv[0], "anon-fault-oom")) {
-    int terminal;
-    for (int i = 0; (terminal = TerminalCurrent()) == S_NOTFOUND && i < 100; i++)
-      Yield(1);
-    require(terminal > 0 && TerminalMode(terminal, 0) == S_OK,
-            "OOM probe owns the foreground in raw mode");
-    return anon_oom_test(1);
-  }
   int dir = StartDirectory();
   require(dir > 0, "child receives directory context");
   require(GrantDirectory("/home/user", FS_READ | FS_LOOKUP) == S_DENIED &&
           Read("/home/user/contracts-persist.bin", output, sizeof(output)) == S_DENIED &&
-          Sync() == S_DENIED && api(SYS_SPAWN, 0, 0, 0) == S_INVALID,
-          "ambient paths, commit and downgrade stay denied");
+          Sync() == S_DENIED, "ambient paths and commit stay denied");
   require(OpenAt(dir, "../contracts-persist.bin", FS_READ, 0) == S_DENIED,
           "child cannot escape handed-in directory");
   int file = OpenAt(dir, "child", FS_READ, 0);
@@ -89,7 +79,7 @@ static int anon_mapping_test(void) {
   SystemInfo system;
   StartInfo start;
   require(QuerySystemInfo(&system) == S_OK &&
-          (system.features & FEATURE_ANON_MEMORY) &&
+          (system.features & FEATURE_ANON_MEMORY) && (system.features & FEATURE_ANON_LAZY) &&
           QueryStartInfo(&start) == S_OK && start.policy == PROCESS_STRICT,
           "anonymous memory advertised to strict processes");
   require(AnonMapStatus(AnonMap(0)) == S_INVALID && AnonMapStatus(AnonMap(0xffffffffu)) == S_INVALID &&
@@ -270,6 +260,10 @@ static int anon_io_test(void) {
           StreamWrite(pipe.write, out + 4080, 32) == 32 &&
           StreamRead(pipe.read, out + 4112, 32) == 32 &&
           same(in + 4080, out + 4112, 32), "anonymous buffers work with streams");
+  u8* untouched = map_test_pages(4096);
+  out[0] = out[1] = 1;
+  require(StreamWrite(pipe.write, untouched, 2) == 2 && StreamRead(pipe.read, out, 2) == 2 &&
+          !out[0] && !out[1] && AnonUnmap(untouched) == S_OK, "syscall input from an untouched page reads zeros");
   require(Close(pipe.read) == S_OK && Close(pipe.write) == S_OK &&
           Close(file) == S_OK && RemoveAt(dir, "phase-d-anon.bin", 0) == S_OK &&
           Close(dir) == S_OK, "file and pipe resources released");
@@ -327,37 +321,8 @@ static int uaccess_io_test(void) {
   require(Close(pipe.read) == S_OK && Close(pipe.write) == S_OK && Close(file) == S_OK &&
           RemoveAt(dir, "uae", 0) == S_OK && Close(dir) == S_OK, "uaccess fixture cleanup");
   require(AnonUnmap(edge) == S_OK && AnonUnmap(buffer) == S_OK, "unmap uaccess buffers");
-  Log("UACCESS FILE AND PIPE PASS\n");
   return 0;
 }
-static int anon_lazy_test(void) {
-  SystemInfo info;
-  require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_ANON_LAZY),
-          "on-demand mapping is discoverable");
-  volatile u8* first = map_test_pages(8192);
-  volatile u8* second = map_test_pages(8192);
-  require(first && second && (u32)second >= (u32)first + 8192,
-          "untouched reservations cannot overlap");
-  require(QueryStartInfo((StartInfo*)((u32)second + 8188)) == S_INVALID,
-          "unreserved tail rejected before preparing the anonymous prefix");
-  Log("ANON LAZY RESERVED\n");
-  Yield(80);
-  require(first[0] == 0, "first direct read receives a zero page");
-  first[0] = 0x5a;
-  Log("ANON LAZY TOUCHED\n");
-  Yield(80);
-  require(second[0] == 0 && first[0] == 0x5a, "separate regions keep independent contents");
-  PipePair pipe;
-  require(PipeCreate(16, &pipe) == S_OK &&
-          StreamWrite(pipe.write, (const void*)(first + 4096), 2) == 2,
-          "syscall read materializes an untouched page");
-  u8 data[2] = {1, 1};
-  require(StreamRead(pipe.read, data, 2) == 2 && !data[0] && !data[1],
-          "syscall input receives the zero-filled contents");
-  Log("ANON LAZY PASS\n");
-  return 0;
-}
-
 static int anon_oom_test(int fault) {
   u8* edge = map_test_pages(3 * 4096);
   PipePair pipe;
@@ -404,7 +369,6 @@ int main(void) {
   }
   if (streq(Arguments(), "anon-d-quota")) { return anon_window_test(); }
   if (streq(Arguments(), "anon-map")) return anon_mapping_test();
-  if (streq(Arguments(), "anon-lazy")) return anon_lazy_test();
   if (streq(Arguments(), "anon-oom")) return anon_oom_test(0);
   if (streq(Arguments(), "anon-fault-oom")) return anon_oom_test(1);
   if (streq(Arguments(), "anon-fault")) {
@@ -418,15 +382,13 @@ int main(void) {
     *(volatile u8*)(u32)base = 1;
     require(0, "released mapping still writable");
   }
-  if (streq(Arguments(), "anon-parent") || streq(Arguments(), "uaccess-parent")) {
-    int uaccess = streq(Arguments(), "uaccess-parent");
+  if (streq(Arguments(), "anon-parent")) {
     int dir = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
     require(dir > 0, "grant private test workspace");
-    u32 rights = FS_READ | FS_WRITE | FS_LOOKUP | FS_CREATE | FS_REMOVE;
-    result(child_run(dir, rights | (uaccess ? FS_ENUM : 0),
-                     uaccess ? "uaccess-io" : "anon-io", "/boot/fstest.snx"), PROCESS_EXITED);
+    result(child_run(dir, FS_READ | FS_WRITE | FS_LOOKUP | FS_CREATE | FS_REMOVE,
+                     "anon-io", "/boot/fstest.snx"), PROCESS_EXITED);
     require(Close(dir) == S_OK, "parent closes directory grant");
-    Log(uaccess ? "UACCESS FILE PARENT PASS\n" : "ANON PARENT PASS\n");
+    Log("ANON PARENT PASS\n");
     return 0;
   }
   if (streq(Arguments(), "reboot")) {
@@ -527,6 +489,8 @@ int main(void) {
   require(Close(attenuated) == 0, "release attenuated grant");
   result(child_run(dir, FS_READ | FS_WRITE | FS_LOOKUP | FS_CREATE, "fault", "/boot/fstest.snx"), PROCESS_FAULTED);
   require(OpenAt(dir, "unpublished", FS_READ, 0) == S_NOTFOUND, "fault does not publish private data");
+  result(child_run(dir, FS_READ | FS_WRITE | FS_LOOKUP | FS_ENUM | FS_CREATE | FS_REMOVE,
+                   "uaccess-io", "/boot/fstest.snx"), PROCESS_EXITED);
   require(RemoveAt(dir, "child", 0) == 0 && RemoveAt(dir, "range", 0) == 0 &&
           Close(dir) == 0 && RemoveAt(home, "contracts-files", 1) == 0,
           "child exit and fault release all file and directory pins");

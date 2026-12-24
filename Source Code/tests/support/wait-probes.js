@@ -3,7 +3,7 @@ const {RunSession} = require('../../tools/run-channel');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function probe(api, app, args, marker, options = {}) {
     const offset = api.guestLog().length;
-    const output = await api.command('run ' + (options.strict ? '-s ' : '') + '/boot/' + app + '.snx ' + args);
+    const output = await api.command('run /boot/' + app + '.snx ' + args);
     const pid = Number(output.match(/Started user process (\d+)/)?.[1]);
     assert(pid, 'probe launch failed: ' + output);
     if (options.observe) await options.observe(api, () => api.guestLog().slice(offset));

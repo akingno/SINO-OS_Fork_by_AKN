@@ -20,7 +20,7 @@ async function run(api) {
         assert(guestLog().includes(`PROCESS start clitest.snx pid=0x${pid} reclaim=0x00000190\n`));
         assert.deepEqual(await resources(), baseline);
     });
-    await check('strict policy denies every ambient entry and downgrade', async () => {
+    await check('strict policy denies every ambient entry', async () => {
         await command('cp /boot/poltest.snx /home/user/poltest.snx');
         const offset = guestLog().length;
         const faults = await value('process_faults');

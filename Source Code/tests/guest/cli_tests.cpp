@@ -1,21 +1,11 @@
 #include "process_create.h"
-/* Fixed wire tests for Stage C, buildable before the implementation. */
+/* Structured startup, argv and standard streams over fixed wire numbers. */
 #include "sdk.h"
-#define RUN_START 0x134u
 #define CLI_INFO 0x135u
 #define STREAM_READ 0x136u
 #define STREAM_WRITE 0x137u
-#define RUN_RESULT 0x138u
-#define RUN_READ 0x139u
-#define RUN_LIMITS 0x13au
-typedef struct {u32 size,version,flags,path,argc,argv_bytes,argv,offsets,input_bytes,input,timeout_ticks,reserved;} Spec;
-using Cli = CliInfo;
-typedef struct {ProcessCompletion completion;u32 input_bytes,out_bytes,err_bytes,incomplete;} Result;
-static Cli cli;
-static Result result;
+static CliInfo cli;
 static u8 data[4097],copy_data[4097];
-static u32 offsets[16],limits[10];
-static char args[1024];
 static void require(int ok,const char *why){if(!ok){Log("CLI SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}}
 static int transfer(u32 call,int handle,const void *buffer,u32 bytes){return api(call,handle,(u32)buffer,bytes);}
 int main(void){
@@ -23,14 +13,12 @@ int main(void){
     require(api(CLI_INFO,(u32)&cli,sizeof(cli),0)==0 && cli.size==sizeof(cli) &&
             cli.version==CLI_INFO_VERSION && cli.argc<=16 && !cli.reserved,"structured startup");
     require(cli.in>2 && cli.out>2 && cli.err>2 && cli.in!=cli.out,"opaque standard handles");
-    require(api(RUN_START,0,0,0)==S_INVALID && api(SYS_SPAWN,0,0,0)==S_INVALID &&
-            Read("/home/user/contracts-persist.bin",data,1)==S_DENIED,"no ambient authority");
+    require(Read("/home/user/contracts-persist.bin",data,1)==S_DENIED,"no ambient authority");
     const char *mode=cli.argc ? cli.bytes+cli.offsets[0] : "echo";
     CliInfo info;char *argv[17];
     require(CliArguments(&info,argv,17)==(int)cli.argc && !argv[cli.argc] &&
             info.in==cli.in && info.out==cli.out,"SDK argv and handles");
     if(streq(mode,"spin")){for(;;)__asm__ volatile("nop");}
-    if(streq(mode,"wait-echo"))Yield(20);
     if(streq(mode,"exit"))return -17;
     if(streq(mode,"args")){
       transfer(STREAM_WRITE,cli.out,&cli.argc,4);

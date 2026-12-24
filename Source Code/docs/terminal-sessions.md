@@ -175,7 +175,8 @@ affected Shell waiter. With `extra=0`, both operations retain immediate status.
 
 `regression.ps1 -Suite terminal` runs strict tasks against two independent
 sessions. It checks raw and canonical input, echo, resize, foreground transfer,
-backpressure, handle rights, EOF, hangup and recovery after fault or cancel.
+backpressure, handle rights, bad user pointers, EOF, hangup and recovery after
+fault or cancel.
 
 `tests/host/test-terminal-waits.js <ShellBridge build directory>` checks blocking
 raw, canonical and EOF reads, event-or-byte waits and blocking output on a

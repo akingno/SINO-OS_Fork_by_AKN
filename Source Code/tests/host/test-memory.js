@@ -204,7 +204,7 @@ async function imageContracts(source) {
             const memory = await geometry(qmp, directory, guestLog(), baseline);
             assert(memory.endPFN > 0x70000 && memory.endPFN <= memoryMiB * 256, '2 GiB physical page range');
             assert.match(await command('mem'), new RegExp(`^Mapped usable range: ${memory.endPFN * 4} KiB$`, 'm'));
-            await probe('run -s /boot/poltest.snx paging-a', /PAGING STRICT A PASS/);
+            await probe('run -s /boot/poltest.snx paging-a', /PAGING STRICT PASS/);
             const allocated = Number(guestLog().match(/PAGE first high allocation=(0x[0-9a-f]+)/i)?.[1]);
             assert(allocated >= memory.directEnd && allocated < memory.endPFN * 4096, 'first high page is in the 2 GiB VM');
             report.memoryGeometry = memory;
@@ -606,12 +606,8 @@ async function reclaimContracts(source) {
         await check('memory.reclaim.process-group-lifetime', ['managed and interactive group inheritance, deferred peer cleanup and PID generation isolation'], async () => {
             async function startGroup(mode, expectedScore) {
                 const offset = guestLog().length;
-                const parent = await launch(mode, 'RECLAIM GROUP PARENT ', false);
-                await until(() => {
-                    const log = guestLog().slice(offset);
-                    return log.includes(`RECLAIM GROUP PARENT 0\n`) &&
-                        log.includes(`RECLAIM GROUP MEMBER 0\n`);
-                });
+                const parent = await launch(mode, 'RECLAIM GROUP PARENT\n', false);
+                await until(() => guestLog().slice(offset).includes('RECLAIM GROUP MEMBER\n'));
                 const log = guestLog().slice(offset);
                 const launches = [...log.matchAll(/PROCESS start reclaim\.snx pid=(0x[\da-f]+) reclaim=(0x[\da-f]+)/gi)];
                 assert.equal(launches.length, 3, 'parent, completed child and live child');
@@ -627,7 +623,7 @@ async function reclaimContracts(source) {
                 const session = new RunSession(channel);
                 await session.hello();
                 const standaloneOffset = guestLog().length;
-                const standalone = await session.run('/boot/reclaim.snx', ['group-id']);
+                const standalone = await session.run('/boot/reclaim.snx', ['group-exit']);
                 assert.equal(standalone.reason, 1);
                 assert.equal(standalone.code, 0);
                 const standaloneGroup = guestLog().slice(standaloneOffset).match(/PROCESS group pid=(0x[\da-f]+) id=(0x[\da-f]+)/i);

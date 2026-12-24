@@ -2,7 +2,7 @@
 
 日常按 [模块选测指南](../tests/TESTING.md) 选择命令；本文是完整目录，无需每次通读。临时开发项独立登记在 [development/INDEX.md](../tests/development/INDEX.md)，不计入下面稳定回归。
 
-统一入口登记 **24 个功能组、258 个固定用例 ID**：`core` 23 组/249 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
+统一入口登记 **24 个功能组、254 个固定用例 ID**：`core` 23 组/245 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
 
 ## 统一入口：命令与接口
 
@@ -11,20 +11,20 @@
 | 选择 | 用例数 | 范围 |
 | --- | ---: | --- |
 | `process` | 8 | 进程、故障隔离、抢占、资源与冷启动 |
-| `policy` | 2 | 严格策略、权限与降级拒绝 |
+| `policy` | 2 | 严格策略、权限与全部退役编号 |
 | `completion` | 5 | 完成记录与观察者生命周期 |
-| `cli` | 1 | 有限 CLI 参数、输入输出与回收 |
+| `cli` | 1 | 结构化启动参数、显式管道与完成记录 |
 | `managed-cli` | 12 | SCS2 管理协议、取消、配额和故障 |
-| `files` | 2 | 文件对象、授权、版本提交与冷启动 |
+| `files` | 2 | 文件对象、授权、坏指针、版本提交与冷启动 |
 | `persistence` | 4 | 独立文本/二进制持久化 |
 | `pipes` | 1 | 管道基础与并发传输 |
-| `terminal` | 1 | 文本会话后端 |
+| `terminal` | 1 | 文本会话后端与坏指针 |
 | `interactive` | 1 | 交互启动代理 |
 | `network` | 1 | Ring 3 回环网络 |
-| `pipe-waits` | 10 | 管道阻塞与回收 |
-| `completion-waits` | 8 | 完成记录阻塞等待 |
+| `pipe-waits` | 9 | 管道阻塞与回收 |
+| `completion-waits` | 6 | 完成记录阻塞等待 |
 | `terminal-waits` | 11 | 字节读取、事件或字节就绪、输出背压及等待撤销 |
-| `shell-waits` | 5 | Shell/SDK 等待、前台交接、零时长与分段 sleep |
+| `shell-waits` | 4 | Shell/SDK 等待、前台交接、零时长与分段 sleep |
 | `infrastructure`（手动全量） | 47 | 存储、日志、语言资源和 6 个宿主模型 |
 | `rtc-driver` | 1 | RTC 解码、采样和缓存 |
 | `shell-transport`（手动全量） | 25 | Shell 通道和帧恢复 |
@@ -39,7 +39,7 @@
 
 ## 独立系统专项（QEMU）
 
-进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一258项。
+进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一254项。
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
@@ -70,7 +70,7 @@
 
 上述入口均支持 `--list`（内存入口为 `test-memory.js images --list`）。内存用例按实际探针/配置契约执行计数，详细断言列在报告 conditions 中。默认配置为 4096 MiB、单核，并用 QMP 核对。定向注入覆盖映像、页表和匿名页的分配失败与回滚。
 
-`test-pipe-waits.js`、`test-completion-waits.js`、`test-terminal-waits.js` 和 `test-shell-waits.js` 使用统一注册表，分别为 10、8、11、5 项，参数均为 `<ShellBridge 目录>`。它们与同名 `-Suite` 选择共用完全相同的用例，不额外计数；支持 `--list`。报告为 `Build Output/dev/runs/regression-check-*/regression-report.json`。
+`test-pipe-waits.js`、`test-completion-waits.js`、`test-terminal-waits.js` 和 `test-shell-waits.js` 使用统一注册表，分别为 9、6、11、4 项，参数均为 `<ShellBridge 目录>`。它们与同名 `-Suite` 选择共用完全相同的用例，不额外计数；支持 `--list`。报告为 `Build Output/dev/runs/regression-check-*/regression-report.json`。
 
 ## 测试框架检查
 
@@ -115,7 +115,7 @@
 | `event_probe.cpp/.h`、`pid_probe.cpp/.h`、`scheduler_probe.cpp/.h`、`thread_probe.cpp/.h` | 链接到 probe 的组件，由相应宿主专项调用；不是独立 SNX |
 | `handle_fixture.h` | Event、管道、终端探针共用的句柄容量夹具 |
 
-`tests/support/*-cases.json` 持有固定 ID；`regression-suites.js` / `regression-catalog.js` 只组合统一回归，`case-recorder.js` 统一记录执行。`guest-context.js`、`wait-probes.js`、`regression-vm.js`、`iso-boot.js` 提供观察与 VM 支持。Shell 场景在 `shell-command-cases.js` / `shell-transport-cases.js`；构建、通道、QMP 和卷检查共用工具在 tools/。
+`tests/support/*-cases.json` 持有固定 ID；`regression-suites.js` / `regression-catalog.js` 只组合统一回归，`case-recorder.js` 统一记录执行。`guest-context.js`、`wait-probes.js`、`regression-vm.js`、`iso-boot.js` 提供观察与 VM 支持，`specialty.js` 是独立专项共用的启动入口。Shell 场景在 `shell-command-cases.js` / `shell-transport-cases.js`；构建、通道、QMP 和卷检查共用工具在 tools/。
 
 ## 目录职责与重复覆盖边界
 
@@ -138,9 +138,9 @@
 
 独立 `test-task-liveness.js <ShellBridge目录>`：5项，支持 --list；用户门禁/磁盘锁交错、公平性、实际运行周期和慢设备回收。保持统一入口的固定ID数量不变。
 
-工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 258 项注册表。选择组合见 TESTING.md。
+工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 254 项注册表。选择组合见 TESTING.md。
 
-稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一258个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
+稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一254个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
 
 调度稳定独立专项：test-scheduling.js 2项（调度字段/前缀兼容/累计降级、长唤醒取样；--latency仅后者1项），test-scheduling-console.js 1项（私有负载下PS/2到VGA延迟）；test-task-queues扩展至6项。统一注册表固定ID数量不变，分步组合见TESTING.md。
 

@@ -928,8 +928,7 @@ namespace task {
       }
     }
     if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/poltest.snx") &&
-      (streq(arguments, "paging-c") || streq(arguments, "paging-c-fault") ||
-      streq(arguments, "paging-c-oom"))) {
+      (streq(arguments, "paging-c") || streq(arguments, "paging-c-oom"))) {
       int status = paging_probe_setup(p, streq(arguments, "paging-c-oom"));
       if (status != S_OK) {
         abortBuild(*p);

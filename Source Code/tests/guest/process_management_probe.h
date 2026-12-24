@@ -166,8 +166,7 @@ static int run(const char* mode) {
   } else if (streq(mode, "/p16-observer")) {
     int victim = child("/p16-spin"); u32 pid = pidOf(victim);
     int observer = api(SYS_DUP, victim, PROCESS_WAIT, 0);
-    require(observer > 0 && api(SYS_DUP, victim, 2, 0) == S_BADHANDLE &&
-      api(SYS_PROCESS_CANCEL, observer, 0, 0) == S_INVALID, "completion has no cancellation authority");
+    require(observer > 0 && api(SYS_DUP, victim, 2, 0) == S_BADHANDLE, "completion has no cancellation authority");
     Close(victim); require(ManageProcess(pid) == S_OK, "parent authority independent of handle");
     require(done(observer).reason == PROCESS_CANCELED, "observer still waits");
   } else if (streq(mode, "/p16-session") || streq(mode, "/p16-orphan")) {
@@ -243,7 +242,7 @@ static int run(const char* mode) {
     require(!done(root).code, "large input delivered"); Close(control);
   } else if (streq(mode, "/p16-foreground")) {
     int control = TerminalCreate(80, 25), target = session(control, "/p16-spin");
-    require(target > 0 && api(SYS_DUP, target, 2, 0) == S_BADHANDLE && TerminalCall(3, control, 0, 0, target, 0) == S_INVALID, "creation binds session; observer cannot grant foreground");
+    TerminalInfo info; require(TerminalGetInfo(control, &info) == S_OK && info.foreground == pidOf(target), "creation binds the foreground job");
     Close(control); require(done(target).reason == PROCESS_CANCELED, "attached session hangs up");
   } else { require(false, "unknown test mode"); }
   Log("PROCESS MANAGEMENT PASS "); Log(mode); Log("\n"); return 0;

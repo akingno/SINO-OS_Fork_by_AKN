@@ -194,7 +194,6 @@ int main(void) {
     require(StreamWrite(cli.in, "x", 1) == S_DENIED &&
                 StreamRead(cli.out, &start, 1) == S_DENIED,
             "role rights");
-    require(api(SYS_SPAWN, 0, 0, 0) == S_INVALID, "strict spawn denied");
     require(api(SYS_DUP, t, 0, 0) == S_BADHANDLE,
             "zero rights duplicate rejected");
     int reduced = api(SYS_DUP, cli.out, 8, 0);
