@@ -14,6 +14,10 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+只读 ext2 后端（`src32/fs/ext2/`）：临时 `node 'Source Code/tests/development/ext2/host.js' <read/reject>`，读取 16 项、拒绝与回滚 9 项，先 `--list`；真实 Linux 镜像覆盖三种块大小、revision 0/1、大文件、目录和回滚。新增编译单元构建普通/ShellBridge 两种镜像；初始化变化加普通 boot 1，夹具共存变化加 isolation 4。此入口不验证正式 syscall，10.1 B/C 再接入。
+
+ext2 开机挂载：`node 'Source Code/tests/development/ext2/vm.js' <mount/slot3/bad/ambiguous/uuid> <ShellBridge目录>`，每组 1 项；uuid 使用设置 SINO_EXT2_UUID 的独立构建，先以 `--list` 替换目录；普通镜像 `test-boot.js <普通目录> --ext2 <夹具.img.gz>` 1 项（`--list --ext2`）。真实卷输入和私有副本均核对完整哈希；普通 Shell 仍走 legacy。共享 specialty 的可选私有卷接入变化追加 vm-config 4，沿用共享参数/QMP 身份检查。
+
 新 VFS 睡眠并发（node/io/path/mount/observation）：`node 'Source Code/tests/host/test-vfs.js' concurrency`，12 项，先 `--list`。组合 reference 6、path 4、range 6、prepare 3、cleanup 3、dirabi 3、sdk 5、client 3，共 45 项；覆盖唯一加载、直接锁交接/取消、重复发布/确认、保存期间读取、独立目录并行遍历、非独占创建竞争、删除后旧目录引用、沿途目录移动重查、无关路径不失效、挂载交错及混合/共享/私有 Stage 固定种子交错。prepare 的 before-effects 同时验证真实请求层并发创建。种子固定、总操作数有界，失败保留报告及日志，不表示每把锁都已被独立验证。生产两种镜像检查栈预算；非睡眠卸载影响夹具时加 isolation 4、普通 boot 1，共 50 项，不追加 legacy 套件。
 
 内核 init、IRQ 磁盘等待、睡眠锁、旧快照卷锁及 ShellBridge 命令线程：`node 'Source Code/tests/host/test-disk-waits.js' <本轮 ShellBridge 目录> <同源码普通目录>`，4 项，先 `--list`。可用 `--case=<名称>` 精确选择，预览与运行使用同一选择。并发快照含计算竞争；设备等待用例含超过 1 秒的完成延迟、保存途中终止无伪 I/O 错误、等待者取消、保存期间句柄读取/枚举、修改阻塞、暂存关闭后新对象保持独立及输出失效；另覆盖故障隔离、无盘及命令缓冲归属。锁交接由普通启动的真实内核双等待者自检验证。

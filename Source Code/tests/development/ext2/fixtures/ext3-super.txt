@@ -1,0 +1,51 @@
+dumpe2fs 1.47.2 (1-Jan-2025)
+Filesystem volume name:   <none>
+Last mounted on:          <not available>
+Filesystem UUID:          74148e99-02ec-49ee-a6f4-f03f4fc23741
+Filesystem magic number:  0xEF53
+Filesystem revision #:    1 (dynamic)
+Filesystem features:      has_journal ext_attr resize_inode dir_index filetype sparse_super large_file
+Filesystem flags:         signed_directory_hash 
+Default mount options:    user_xattr acl
+Filesystem state:         clean
+Errors behavior:          Continue
+Filesystem OS type:       Linux
+Inode count:              4096
+Block count:              16384
+Reserved block count:     819
+Overhead clusters:        2183
+Free blocks:              14182
+Free inodes:              4085
+First block:              1
+Block size:               1024
+Fragment size:            1024
+Reserved GDT blocks:      63
+Blocks per group:         8192
+Fragments per group:      8192
+Inodes per group:         2048
+Inode blocks per group:   512
+Filesystem created:       Thu Dec 24 15:18:44 2026
+Last mount time:          n/a
+Last write time:          Thu Dec 24 15:18:44 2026
+Mount count:              0
+Maximum mount count:      -1
+Last checked:             Thu Dec 24 15:18:44 2026
+Check interval:           0 (<none>)
+Reserved blocks uid:      0 (user root)
+Reserved blocks gid:      0 (group root)
+First inode:              11
+Inode size:               256
+Required extra isize:     32
+Desired extra isize:      32
+Journal inode:            8
+Default directory hash:   half_md4
+Directory Hash Seed:      1b411b88-de43-4e08-a848-c3d5e0252edb
+Journal backup:           inode blocks
+Journal features:         (none)
+Total journal size:       1024k
+Total journal blocks:     1024
+Max transaction length:   1024
+Fast commit length:       0
+Journal sequence:         0x00000001
+Journal start:            0
+

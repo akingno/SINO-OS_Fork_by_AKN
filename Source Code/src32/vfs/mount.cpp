@@ -1,5 +1,9 @@
 #include "internal.h"
 #include "../mm/kmalloc.h"
+extern "C" {
+volatile u32 vfs_live_nodes = 0, vfs_open_states = 0;
+volatile u64 vfs_mount_references = 0;
+}
 
 namespace vfs {
 namespace detail { Registry registry{}; Mutex topology{}; }
@@ -23,6 +27,7 @@ Status register_backend(const BackendOps& ops, void* context, bool readonly, Mou
   mount->root_key = key; mount->ops = &ops; mount->context = context;
   mount->readonly = readonly; mount->slot = slot;
   mount->refs.value = 2; // Registry plus returned reference.
+  vfs_mount_references += 2;
   registry.slots[slot] = mount; Access::set(out, mount);
   return Status::Ok;
 }
@@ -33,6 +38,7 @@ Status unregister_backend(MountRef& ref) {
   if (!mount) { return Status::BadHandle; }
   if (mount->attached || mount->refs.value != 2 || mount->nodes) { return Status::Busy; }
   registry.slots[mount->slot] = nullptr;
+  vfs_mount_references -= 2;
   Access::set(ref, static_cast<Mount*>(nullptr)); kfree(mount);
   return Status::Ok;
 }
@@ -40,14 +46,14 @@ Status retain(const MountRef& source, MountRef& out) {
   if (out.valid()) { return Status::Invalid; }
   Mount* mount = Access::get(source);
   if (!mount) { return Status::BadHandle; }
-  Status status = mount->refs.retain();
+  Status status = retain_mount(*mount);
   if (status == Status::Ok) { Access::set(out, mount); }
   return status;
 }
 void release(MountRef& ref) {
   Mount* mount = Access::get(ref);
   if (!mount) { return; }
-  Access::set(ref, static_cast<Mount*>(nullptr)); --mount->refs.value;
+  Access::set(ref, static_cast<Mount*>(nullptr)); drop_mount(*mount);
 }
 u64 mount_identity(const MountRef& ref) {
   Mount* mount = Access::get(ref); return mount ? mount->id : 0;
@@ -75,7 +81,7 @@ Status path_for(Mount& mount, u64 key, PathRef& out) {
   if (out.mount.valid() || out.node.valid()) { return Status::Invalid; }
   Status status = acquire(mount, key, out.node);
   if (status != Status::Ok) { return status; }
-  status = mount.refs.retain();
+  status = retain_mount(mount);
   if (status != Status::Ok) { release(out.node); return status; }
   Access::set(out.mount, &mount); return Status::Ok;
 }

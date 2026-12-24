@@ -33,7 +33,12 @@ enum class FilesystemKind : u32 { Unknown = 0, Ext2 = 1 };
 struct ProbeInfo { FilesystemKind kind = FilesystemKind::Unknown; bool has_uuid = false; Uuid uuid{}; u64 format_bytes = 0; };
 // inspect is called with a readonly view even when the final mount is writable.
 // NotFound means not this filesystem. Matching by UUID may skip a media error.
-struct Probe { void* context; Status (*inspect)(void*, const Volume&, ProbeInfo&); };
+struct Probe {
+  void* context;
+  Status (*inspect)(void*, const Volume&, ProbeInfo&);
+  // Optional boot diagnostic, including failures where Selected is not published.
+  void (*skipped)(void*, u32 slot, Status) = nullptr;
+};
 constexpr u32 InventorySlots = 4;
 struct Inventory { void* context; Status (*get)(void*, u32 slot, Device&); u32 count; };
 Inventory ata_inventory();

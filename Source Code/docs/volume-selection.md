@@ -41,9 +41,11 @@ Policy由启动/挂载调用者提供，包含UniqueValidFilesystem或MatchUuid�
 | `probe` 返回 `Io`、`Corrupt`、`NotSupported`，或报告的格式信息不合法 | 返回错误 | 跳过该候选 |
 | 其余错误（如探测时 `NoMemory`） | 返回错误 | 返回错误 |
 
-没有匹配时，优先报告被跳过的 `Corrupt` 或 `Io`，其次报告 `NotSupported`。其余情况下，仅有区间被占用且没有候选进入 `probe` 时返回 `Busy`，否则返回 `NotFound`。成功时 `Selected.skipped` 按设备槽位记录略过的布局或探测错误，`skip_reason` 记录该槽首个此类原因；后续 `Corrupt` 或 `Io` 优先于较早的 `NotSupported`。一个设备上某个候选被略过时，同一设备已验证布局中的其他分区仍可匹配。
+没有匹配时，优先报告被跳过的 `Corrupt` 或 `Io`，其次报告 `NotSupported`。其余情况下，仅有区间被占用且没有候选进入 `probe` 时返回 `Busy`，否则返回 `NotFound`。成功时 `Selected.skipped` 按设备槽位记录略过的区间占用、布局或探测错误，`skip_reason` 记录该槽首个此类原因；后续 `Corrupt` 或 `Io` 优先于较早的 `NotSupported`。Busy 的记录优先级最低，不能覆盖 NotSupported、Corrupt 或 Io。一个设备上某个候选被略过时，同一设备已验证布局中的其他分区仍可匹配。
 
-选择先枚举和验证全部设备/候选，再取得唯一结果的claim；失败不发布候选claim，不修改Selected。缺少probe回调时返回NotSupported，当前不会向普通镜像注入一个假的ext2后端。只读标记、UUID与格式大小的宿主脚本报告只验证接口，不代表真实ext2兼容性。
+可选的 Probe.skipped 回调即时报告槽位与跳过原因，因此选卷失败、不发布 Selected 时也保留启动诊断；同一槽可报告多次，最终 skip_reason 仍按上述优先级归并。回调仅供诊断，不改变选择结果。
+
+选择先枚举和验证全部设备/候选，再取得唯一结果的claim；失败不发布候选claim，不修改Selected。缺少probe回调时返回NotSupported，普通镜像已接入真实只读 ext2 后端。只读标记、UUID与格式大小的宿主脚本报告只验证接口，不代表真实ext2兼容性。
 
 ## 区间归属
 

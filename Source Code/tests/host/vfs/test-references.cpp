@@ -199,6 +199,7 @@ static void failure() {
   ok(unregister_backend(extra));
   for (auto& ref : mounts) { if (ref.valid()) { ok(unregister_backend(ref)); } }
   assert(allocations == 0);
+  assert(!vfs_live_nodes && !vfs_open_states && !vfs_mount_references);
 }
 static void exhaustion() {
   Sequence small; u64 value = 77;

@@ -32,7 +32,19 @@ async function runVM({directory, build, name, definition, seeds}) {
         const api = createGuest(selected);
         await definition.run(api);
     });
-    const code = await shell.run(folder, {execute, seedDisk:seed?.path});
+    // A specialty may prepare private input volumes; the common launcher still
+    // owns cloning, attachment validation and teardown. Inputs remain immutable.
+    const extraVolumes = definition.volumes ? await definition.volumes(folder) : [];
+    const originalHashes = extraVolumes.map(item => hash(item.file));
+    const code = await shell.run(folder, {execute, seedDisk:seed?.path,
+        volumeProfile:extraVolumes.length ? 'isolated' : 'legacy', extraVolumes});
+    for (let i = 0; i < extraVolumes.length; ++i) {
+        assert.equal(hash(extraVolumes[i].file), originalHashes[i], 'specialty input unchanged');
+        if (extraVolumes[i].verifyUnchanged) {
+            assert.equal(hash(path.join(folder, `volume-${extraVolumes[i].ideIndex}.img`)), originalHashes[i],
+                'readonly backend preserved entire private volume');
+        }
+    }
     const reportFile = path.join(folder, 'shell-report.json');
     const result = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
     assert.equal(result.vmStopped, true, name + ': test VM did not stop');

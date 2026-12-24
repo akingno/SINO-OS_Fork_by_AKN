@@ -23,6 +23,7 @@ struct OpenFileAccess {
     void* storage = kzalloc(sizeof(OpenFile));
     if (!storage) { return Status::NoMemory; }
     auto* file = new (storage, OpenStorage{}) OpenFile{};
+    ++vfs_open_states;
     file->kind_ = kind; file->phase_ = OpenPhase::Reserved; file->maximum_ = maximum;
     file->cleanup_ = cleanup; file->notice_ = notice; file->error_ = Status::Ok;
     cleanup = {}; out = file; return Status::Ok;
@@ -124,7 +125,7 @@ struct OpenFileAccess {
       f.release_phase_ = 4;
     }
     if (!budget.take(mm::MaintenanceWork::Unmap)) { return false; }
-    error = f.error_; owned = nullptr; kfree(&f); return true;
+    error = f.error_; owned = nullptr; kfree(&f); --vfs_open_states; return true;
   }
 };
 }

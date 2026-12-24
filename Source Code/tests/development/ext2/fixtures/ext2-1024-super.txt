@@ -1,0 +1,42 @@
+dumpe2fs 1.47.2 (1-Jan-2025)
+Filesystem volume name:   <none>
+Last mounted on:          <not available>
+Filesystem UUID:          12345678-1234-5678-9abc-123456789abc
+Filesystem magic number:  0xEF53
+Filesystem revision #:    1 (dynamic)
+Filesystem features:      ext_attr resize_inode dir_index filetype sparse_super large_file
+Filesystem flags:         signed_directory_hash 
+Default mount options:    user_xattr acl
+Filesystem state:         clean
+Errors behavior:          Continue
+Filesystem OS type:       Linux
+Inode count:              8448
+Block count:              33792
+Reserved block count:     1689
+Overhead clusters:        4251
+Free blocks:              28867
+Free inodes:              7572
+First block:              1
+Block size:               1024
+Fragment size:            1024
+Reserved GDT blocks:      256
+Blocks per group:         1024
+Fragments per group:      1024
+Inodes per group:         256
+Inode blocks per group:   64
+Filesystem created:       Thu Dec 24 15:18:20 2026
+Last mount time:          n/a
+Last write time:          Thu Dec 24 15:18:25 2026
+Mount count:              1
+Maximum mount count:      -1
+Last checked:             Thu Dec 24 15:18:21 2026
+Check interval:           0 (<none>)
+Reserved blocks uid:      0 (user root)
+Reserved blocks gid:      0 (group root)
+First inode:              11
+Inode size:               256
+Required extra isize:     32
+Desired extra isize:      32
+Default directory hash:   half_md4
+Directory Hash Seed:      1aa0e01f-1202-42eb-ab5c-949faeb697f1
+

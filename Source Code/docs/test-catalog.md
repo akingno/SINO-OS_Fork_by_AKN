@@ -126,7 +126,7 @@
 | tests/host/suites/ | 按进程、文件、IPC、内存维护等模块组织的业务实现，业务套件不相互调用 |
 | tests/guest/ | Ring 3 探针、组件和夹具 |
 | tests/support/ | ID 清单、选择/计划/记录器、VM 与观察工具 |
-| tests/development/ | 仅当前开发专项，显式登记和收尾；目前无独立活动入口。受控夹具的启用和删除条件见 [INDEX](../tests/development/INDEX.md) |
+| tests/development/ | ext2 A 宿主 read 16 / reject 9 项；VM mount/slot3/bad/ambiguous 各 1 项，独立 UUID 构建另 1 项。临时入口与受控夹具的启用和收尾条件见 [INDEX](../tests/development/INDEX.md)；不加入默认稳定回归 |
 
 同一个阻塞等待从独立入口与统一入口运行，执行的是同一份用例，不是两套覆盖。宿主模型验证算法边界，真实 VM 验证 ABI、权限、调度与资源回收，不能按同名功能互删。Shell 通道中的 echo/pwd/解析错误用于协议、状态与恢复序列；Shell 命令测试用于命令语义，保留两者。
 

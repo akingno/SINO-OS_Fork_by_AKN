@@ -25,6 +25,7 @@
 #include "net.h"
 #include "keyboard.h"
 #include "fs/boot_fat12.h"
+#include "fs/ext2/mount.h"
 #include "panic.h"
 #include "console.h"
 #include "terminal.h"
@@ -406,6 +407,7 @@ static void init_thread() {
   pr_debug("TASK kernel init and mutex self-check passed\n");
   disk_init();
   storage_init();
+  fs::ext2::initialize();
 #ifdef SELFTEST
   shell_tests();
 #endif

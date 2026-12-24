@@ -87,6 +87,7 @@ function record(directory) {
         iso:path.join(directory,'SINO.iso'),isoSha256:sha(iso),bootImageSha256:sha(image),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
+        ext2Uuid:(process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
         createdAt:new Date().toISOString()
     };
     const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/schedload.snx'));

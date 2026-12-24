@@ -14,7 +14,7 @@ function checkIdentity(build, when) {
     assert.equal(sources().sha256, build.sourceSha256, 'source identity ' + when);
     assert.equal(hash(build.iso), build.isoSha256, 'ISO identity ' + when);
 }
-async function execute({name, cases, run}, directory) {
+async function execute({name, cases, run, volumes}, directory) {
     const build = readJSON(path.join(directory, 'build.json'));
     const folder = name + '-' + crypto.randomBytes(4).toString('hex');
     const file = path.join(directory, name + '-report.json');
@@ -31,7 +31,7 @@ async function execute({name, cases, run}, directory) {
         fs.rmSync(binary);
         build.symbolsSha256 = hash(symbols);
         await runVM({directory, build, name:folder,
-            definition:{run, cases, checks:cases.length}, seeds:new Map()});
+            definition:{run, cases, checks:cases.length, volumes}, seeds:new Map()});
         checkIdentity(build, 'after ' + name);
         report.result = 'PASS';
     } catch (error) {

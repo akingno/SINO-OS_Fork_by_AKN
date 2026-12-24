@@ -123,6 +123,7 @@ static void overlap() {
   OK(claims.acquire(all_legacy, token)); partition(1, 0, 2048, 16000);
   Probes probes; probes.valid(1, 2048, 1); vol::Policy policy;
   vol::Selected selected; OK(vol::select(vol::ata_inventory(), probes.probe(), policy, claims, selected));
+  assert(selected.skipped == 1 && selected.skip_reason[0] == Status::Busy);
   assert(probes.calls == 1 && selected.view.device_identity() == 2); OK(claims.release(selected.claim)); OK(claims.release(token)); no_writes();
 }
 static void no_format() {
@@ -221,6 +222,14 @@ static void selection_diagnostics() {
   OK(claims.release(selected.claim)); selected = {}; by_uuid.expected = uuid(2);
   EXPECT(vol::select(vol::ata_inventory(), ranked.probe(), by_uuid, claims, selected), Status::Io);
   assert(!selected.view.valid() && !selected.claim && !selected.skipped); no_writes();
+  // Busy on either side of a stronger error must not hide that diagnostic.
+  for(Status reason:{Status::NotSupported,Status::Corrupt,Status::Io}) {
+    reset();disk(0);disk(3);partition(0,0,2048,4000);partition(0,1,6048,4000);partition(0,2,10048,4000);partition(3,0,2048,12000);
+    u64 first=0,last=0;OK(claims.acquire(view(0,2048,4000,VolumePurpose::Fixture,false),first));OK(claims.acquire(view(0,10048,4000,VolumePurpose::Fixture,false),last));
+    Probes mixed;mixed.valid(3,2048,1);mixed.replies.push_back({1,6048,reason,{}});by_uuid.expected=uuid(1);selected={};
+    OK(vol::select(vol::ata_inventory(),mixed.probe(),by_uuid,claims,selected));assert(selected.skipped==1&&selected.skip_reason[0]==reason);
+    OK(claims.release(selected.claim));OK(claims.release(first));OK(claims.release(last));
+  }
 }
 static void identity() {
   reset(); disk(1); Probes probes; probes.valid(1, 0, 0, 4096, false);

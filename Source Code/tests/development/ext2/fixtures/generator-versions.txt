@@ -1,0 +1,5 @@
+6.18.40.1-microsoft-standard-WSL2
+mke2fs 1.47.2 (1-Jan-2025)
+	Using EXT2FS Library version 1.47.2
+debugfs 1.47.2 (1-Jan-2025)
+	Using EXT2FS Library version 1.47.2

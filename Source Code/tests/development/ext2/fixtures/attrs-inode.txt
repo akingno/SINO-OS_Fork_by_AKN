@@ -1,0 +1,34 @@
+debugfs 1.47.2 (1-Jan-2025)
+Inode: 12   Type: regular    Mode:  0644   Flags: 0x0
+Generation: 1587770709    Version: 0x00000003
+User:     0   Group:     0   Size: 15
+File ACL: 138
+Links: 1   Blockcount: 16
+Fragment:  Address: 0    Number: 0    Size: 0
+ctime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
+atime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
+mtime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
+Extended attributes:
+  user.sino (14) = "ext2-attribute"
+  system.posix_acl_access (28) = 01 00 00 00 01 00 06 00 02 00 04 00 39 30 00 00 04 00 04 00 10 00 04 00 20 00 04 00 
+BLOCKS:
+(0):512
+TOTAL: 1
+
+debugfs 1.47.2 (1-Jan-2025)
+Inode: 13   Type: regular    Mode:  0644   Flags: 0x0
+Generation: 1915922809    Version: 0x00000003
+User:     0   Group:     0   Size: 15
+File ACL: 138
+Links: 1   Blockcount: 16
+Fragment:  Address: 0    Number: 0    Size: 0
+ctime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
+atime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
+mtime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
+Extended attributes:
+  user.sino (14) = "ext2-attribute"
+  system.posix_acl_access (28) = 01 00 00 00 01 00 06 00 02 00 04 00 39 30 00 00 04 00 04 00 10 00 04 00 20 00 04 00 
+BLOCKS:
+(0):513
+TOTAL: 1
+

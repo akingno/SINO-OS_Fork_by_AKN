@@ -43,6 +43,7 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 - **宿主**：Windows，GCC/GNU Binutils（能生成 i386 目标），Node.js，Python（构建时 locale 校验），源码包含 NASM 3.02
 - **环境变量**：`SINO_TOOLCHAIN`（GCC bin 目录）、`SINO_QEMU_DIR`（QEMU 目录）、`SINO_PYTHON`（Python 路径）
 - **客户机**：32 位 x86，4096 MiB RAM、单核，标准 VGA 文字模式，PS/2，BIOS/MBR，ATA IDE
+- **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。日常宿主/VM 测试使用仓库压缩样本，不需要 WSL；命令与二进制清单格式见 [ext2 专项](../tests/development/ext2/README.md)。
 
 构建检查内核不超过保留扇区推导的容量（当前 380 KiB，见 [boot-image.md](boot-image.md)）、BSS 在保留页表之前、用户文件不超过 64 KiB、内置 SNX v2 的内存映像不超过 16 MiB。
 

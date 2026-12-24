@@ -52,7 +52,14 @@ function indirectBound(node) {
         return Math.max(...['::ata_read(', '::ata_write(', '::ata_flush('].map(method => depth(find(method)).bytes));
     }
     if (file.includes('/vfs/request.cpp:')) return 512; // synchronous codec, handle and copy adapters
-    if (file.includes('/vfs/') && file.includes('.cpp:')) return 1024; // in-kernel backend operations
+    if (file.includes('/vfs/') && file.includes('.cpp:')) {
+        // Keep the pre-ext2 adapter bound, but follow every real ext2 callback
+        // through block I/O, IRQ waits and allocation. A 1 KiB mock-backend
+        // allowance alone no longer covers this production backend.
+        const ext2 = [...graph.nodes.values()].filter(item => item.name.includes('fs::ext2::') &&
+            /::(?:root_cb|load_cb|forget_cb|stat_cb|lookup_cb|iterate_cb|read_cb|parent_cb|probe_cb|skip_cb)\(|fs::ext2::inspect\(/.test(item.name));
+        return Math.max(1024, ...ext2.map(item => depth(item.id).bytes));
+    }
     if (name.includes('range_step(')) return 256; // scheduler VMA reclaim index hooks
     throw Error('Unbudgeted indirect call from ' + name + ' at ' + source);
 }

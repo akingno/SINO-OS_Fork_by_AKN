@@ -1,6 +1,12 @@
 #ifndef SINO_VFS_INTERNAL_H
 #define SINO_VFS_INTERNAL_H
 #include "backend.h"
+// Read-only host observation, not a user ABI. Includes loading/reserved nodes
+// and reserved/closing open states until their physical release.
+extern "C" {
+extern volatile u32 vfs_live_nodes, vfs_open_states;
+extern volatile u64 vfs_mount_references;
+}
 
 namespace vfs {
 Status directory_move_status(const PathRef& source, const PathRef& target_parent);
@@ -40,6 +46,10 @@ struct Mount {
   bool readonly, attached;
   PathRef covered;
 };
+inline Status retain_mount(Mount& mount) {
+  Status s = mount.refs.retain(); if (s == Status::Ok) { ++vfs_mount_references; } return s;
+}
+inline void drop_mount(Mount& mount) { --mount.refs.value; --vfs_mount_references; }
 struct Node {
   Mount* mount;
   Node* previous;

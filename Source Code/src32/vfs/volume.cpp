@@ -1,5 +1,6 @@
 #include "volume.h"
 
+extern "C" { volatile u32 vfs_volume_claims = 0; }
 namespace vfs::volume {
 namespace {
 Claims active_claims;
@@ -88,6 +89,7 @@ Status Claims::acquire(const Volume& view, u64& token) {
   for (auto& claim : claims_) {
     if (!claim.token) {
       token = next_; next_ = next_ == ~0ull ? 0 : next_ + 1;
+      ++vfs_volume_claims;
       claim = {token, view.device_identity(), view.start_sector(), view.sector_count(), view.purpose(), !view.readonly()};
       return Status::Ok;
     }
@@ -97,7 +99,7 @@ Status Claims::acquire(const Volume& view, u64& token) {
 Status Claims::release(u64& token) {
   if (!token) { return Status::Ok; }
   for (auto& claim : claims_) {
-    if (claim.token == token) { claim = {}; token = 0; return Status::Ok; }
+    if (claim.token == token) { claim = {}; token = 0; --vfs_volume_claims; return Status::Ok; }
   }
   return Status::NotFound;
 }
@@ -116,9 +118,10 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
   bool blocked = false, examined = false;
   u64 device_ids[InventorySlots]{};
   auto skip = [&](u32 slot, Status reason) {
+    if (probe.skipped) { probe.skipped(probe.context, slot, reason); }
     chosen.skipped |= 1u << slot;
     Status& recorded = chosen.skip_reason[slot];
-    if (recorded == Status::Ok || recorded == Status::NotSupported) { recorded = reason; }
+    if (recorded == Status::Ok || recorded == Status::Busy || (recorded == Status::NotSupported && reason != Status::Busy)) { recorded = reason; }
   };
   for (u32 slot = 0; slot < inventory.count; ++slot) {
     Device device; Status status = inventory.get(inventory.context, slot, device);
@@ -136,7 +139,7 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
       status = Volume::create(device, partition.start, partition.sectors, policy.readonly, VolumePurpose::Filesystem, view);
       if (status != Status::Ok) { return status; }
       status = claims.check(view);
-      if (status == Status::Busy) { blocked = true; continue; }
+      if (status == Status::Busy) { blocked = true; skip(slot, status); continue; }
       if (status != Status::Ok) { return status; }
       if (layout.kind == LayoutKind::Raw && !policy.allow_raw) { skip(slot, Status::NotSupported); continue; }
       examined = true;

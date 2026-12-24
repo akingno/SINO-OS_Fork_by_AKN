@@ -287,4 +287,5 @@ int main() {
   logical_close(); assert(!allocations); std::puts("PASS vfs.cleanup.logical-close");
   budgeted_release(); assert(!allocations); std::puts("PASS vfs.cleanup.budget");
   failure(); assert(!allocations); std::puts("PASS vfs.cleanup.failure");
+  assert(!vfs_live_nodes && !vfs_open_states && !vfs_mount_references);
 }

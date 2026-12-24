@@ -90,6 +90,14 @@ void cleanup_failed(void*, Status error) {
 }
 void initialize() {
   stats.size = sizeof(stats); stats.version = 1; last_tick = ~0u;
+  PathRef existing;
+  Status root_status = namespace_root(existing);
+  release(existing);
+  // A failed load of an existing root is not an empty namespace. In
+  // particular, OOM/I/O failure must not reach a second attach_root assertion.
+  if (root_status != Status::NotFound) {
+    pr_debug("VFS fixture skipped: root present or unavailable\n"); return;
+  }
   Header control{}; bool enabled = false;
   for (u32 index = 0; index < 2; ++index) {
     u32 slot = index ? 3 : 1;

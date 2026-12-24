@@ -36,10 +36,11 @@ Status acquire(Mount& mount, u64 key, NodeRef& out) {
     if (status == Status::Ok) Access::set(out, found);
     return status;
   }
-  Status status = mount.refs.retain();
+  Status status = retain_mount(mount);
   if (status != Status::Ok) { return status; }
   auto* node = static_cast<Node*>(kzalloc(sizeof(Node)));
-  if (!node) { --mount.refs.value; return Status::NoMemory; }
+  if (!node) { drop_mount(mount); return Status::NoMemory; }
+  ++vfs_live_nodes;
   node->mount = &mount; node->key = key; node->loading = true;
   node->next = mount.nodes;
   if (node->next) node->next->previous = node;
@@ -60,7 +61,7 @@ Status acquire(Mount& mount, u64 key, NodeRef& out) {
   if (status != Status::Ok) {
     if (node->previous) node->previous->next = node->next; else mount.nodes = node->next;
     if (node->next) node->next->previous = node->previous;
-    kfree(node); --mount.refs.value; mount.loaded.notifyAll(); return status;
+    kfree(node); --vfs_live_nodes; drop_mount(mount); mount.loaded.notifyAll(); return status;
   }
   node->kind = data.kind; node->refs.value = 1; node->loading = false;
   Access::set(out, node); mount.loaded.notifyAll(); return Status::Ok;
@@ -83,7 +84,7 @@ void release(NodeRef& ref) {
   if (node->previous) { node->previous->next = node->next; } else { mount->nodes = node->next; }
   if (node->next) { node->next->previous = node->previous; }
   mount->ops->forget(mount->context, node->key);
-  kfree(node); --mount->refs.value;
+  kfree(node); --vfs_live_nodes; drop_mount(*mount);
 }
 Status retain(const PathRef& source, PathRef& out) {
   if (out.mount.valid() || out.node.valid()) { return Status::Invalid; }
@@ -189,10 +190,11 @@ Status reserve_node(const NodeRef& parent, NodeKind kind, NodeReservation& out) 
   if (mount.readonly) { return Status::ReadOnly; }
   const u32 tokens = kind == NodeKind::Directory ? 2 : 1;
   if (!registry.instances.available(1) || !mount.changes.available(tokens)) { return Status::Limit; }
-  Status status = mount.refs.retain();
+  Status status = retain_mount(mount);
   if (status != Status::Ok) { return status; }
   auto* node = static_cast<Node*>(kzalloc(sizeof(Node)));
-  if (!node) { --mount.refs.value; return Status::NoMemory; }
+  if (!node) { drop_mount(mount); return Status::NoMemory; }
+  ++vfs_live_nodes;
   registry.instances.take(1, node->instance); mount.changes.take(tokens, node->change);
   node->directory_change = tokens == 2 ? node->change + 1 : 0;
   node->mount = &mount; node->kind = kind;
@@ -202,7 +204,7 @@ void release(NodeReservation& reservation) {
   Node* node = Access::reserved(reservation);
   if (!node) { return; }
   Access::reserved(reservation) = nullptr;
-  --node->mount->refs.value; kfree(node);
+  drop_mount(*node->mount); kfree(node); --vfs_live_nodes;
 }
 namespace detail {
 Status adopt_node(NodeReservation& reservation, const CreatedNode& created, NodeRef& out) {
