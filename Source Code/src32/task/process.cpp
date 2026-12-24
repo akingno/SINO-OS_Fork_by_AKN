@@ -1101,25 +1101,16 @@ namespace task {
       sizeof(RunLimits), 1,         RUN_COUNT, RUN_ARGC,   RUN_ARGS,
       RUN_BYTES,         RUN_BYTES, RUN_BYTES, RUN_IO_MAX, RUN_TIMEOUT_MAX};
   }
-  int runStart(Handle* owner, const RunSpec* spec) {
-    return runStartDirectory(owner, spec, 0, 0);
-  }
-  int runStartDirectory(Handle* owner, const RunSpec* spec, u32 directory, u32 rights) {
-    return runStartBound(owner, spec, directory, rights, 0);
-  }
-  // 绑定管道的运行仍占 RUN_COUNT 配额，并分配有限输入和捕获缓冲。
-  int runStartBound(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
-    const u32* streams) {
+  // Captured runs retain RUN_COUNT quota and bounded input/output buffers.
+  int runStart(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
+    u32 boot, u32 bootRights) {
     if (spec->size != sizeof(RunSpec) || spec->version != 1 || spec->flags ||
       spec->reserved || spec->argc > RUN_ARGC || spec->argv_bytes > RUN_ARGS ||
       spec->input_bytes > RUN_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
       (!spec->argc && spec->argv_bytes)) {
       return S_INVALID;
     }
-    if ((!directory && rights) || (directory && !rights)) {
-      return S_INVALID;
-    }
-    if (streams && streams[0] && spec->input_bytes) {
+    if ((!directory && rights) || (directory && !rights) || (!boot != !bootRights)) {
       return S_INVALID;
     }
     if (run_count >= RUN_COUNT) {
@@ -1173,14 +1164,10 @@ namespace task {
       run->pending_directory = (u32)object + 1;
       run->directory_rights = rights;
     }
-    if (streams) {
-      for (int i = 0; i < 3; i++) {
-        if (streams[i]) {
-          int object = pipe_acquire(owner, streams[i], i != 0);
-          if (object < 0) { run_free(run); return object; }
-          run->pending_pipe[i] = (u32)object + 1;
-        }
-      }
+    if (boot) {
+      int object = filesys_acquire_directory(owner, boot, bootRights);
+      if (object < 0) { run_free(run); return object; }
+      run->pending_boot = (u32)object + 1; run->boot_rights = bootRights;
     }
     return tracked_launch(owner, run->path, "", run);
   }
@@ -2025,7 +2012,7 @@ namespace task {
           if (bytes < c) {
             // TODO(管道)：每路输出只留 RUN_BYTES（4096 字节），写满就结束程序，太小。
             // 做 Shell 管道（a | b）时一并改：输出走管道，满了让程序等读的一方取走，不再结束它。
-            // 要先把运行记录和捕获拆开，见 runStartBound() 前的说明。
+            // 要先把运行记录和捕获拆开，见 runStart() 前的说明。
             run->incomplete = 1;
             current->retire(PROCESS_OUTPUT_LIMIT, 0);
             leave();

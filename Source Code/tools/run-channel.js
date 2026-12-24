@@ -36,8 +36,17 @@ class RunSession {
         let offset=0;parts.forEach((part,i)=>{head.writeUInt32LE(offset,144+i*4);offset+=part.length;});
         return Buffer.concat([head,bytes,input]);
     }
-    async start(program,args=[],input=Buffer.alloc(0),timeoutTicks=500) {
-        const reply=await this.rpc(2,RunSession.encodeStart(program,args,input,timeoutTicks));
+    async start(program,args=[],input=Buffer.alloc(0),timeoutTicks=500,rootRights=0) {
+        assert(Number.isInteger(rootRights) && rootRights>=0 && rootRights<=255);
+        let body=RunSession.encodeStart(program,args,input,timeoutTicks);
+        if(rootRights)body=Buffer.concat([words(rootRights),body]);
+        assert(body.length<=7376,'SCS2 payload capacity includes root rights');
+        let reply;const deadline=Date.now()+10000;
+        do {
+            reply=await this.rpc(rootRights?8:2,body);
+            if(!rootRights || reply.status!==-6)break;
+            assert(Date.now()<deadline,'root directory preparation timed out');await sleep(25);
+        }while(true);
         if(reply.status!==0){const e=Error('Run launch failed: '+reply.status);e.guestStatus=reply.status;throw e;}
         assert.equal(reply.body.length,4);const token=reply.body.readUInt32LE();assert(token>0);
         this.tokens.add(token);return token;
@@ -60,8 +69,8 @@ class RunSession {
     async cancel(token) {const r=await this.rpc(4,words(token));assert.equal(r.status,0);}
     async release(token) {const r=await this.rpc(5,words(token));assert.equal(r.status,0);this.tokens.delete(token);}
     async heartbeat() {const r=await this.rpc(6);assert.equal(r.status,0);}
-    async run(program,args=[],input=Buffer.alloc(0),{timeoutTicks=500,hostTimeoutMs=timeoutTicks*10+10000}={}) {
-        const token=await this.start(program,args,input,timeoutTicks),deadline=Date.now()+hostTimeoutMs;
+    async run(program,args=[],input=Buffer.alloc(0),{timeoutTicks=500,hostTimeoutMs=timeoutTicks*10+10000,rootRights=0}={}) {
+        const token=await this.start(program,args,input,timeoutTicks,rootRights),deadline=Date.now()+hostTimeoutMs;
         let succeeded=false;
         try {
             let result;

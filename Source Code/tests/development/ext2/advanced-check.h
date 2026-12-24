@@ -19,7 +19,11 @@ static void advanced(const std::string& dir,Media& a,Media& b,Media& c) {
   }
   if(enabled("read-counts")) {
     for(Media* m:{&a,&b,&c}) {
-      ext::Filesystem f;OK(ext::open(view(*m),f));MountRef mount;OK(register_backend(ext::operations(),&f,true,mount));NodeRef root,file,gaps;OK(vfs::root(mount,root));OK(vfs::lookup(root,{"continuous",10},file));
+      m->hits.clear();ext::Filesystem f;OK(ext::open(view(*m),f));
+      const u32 gdt=(f.first+1)*(f.block_size/512);
+      const u32 sectors=((f.group_count*32+f.block_size-1)/f.block_size)*(f.block_size/512);
+      for(u32 sector=0;sector<sectors;++sector){assert(m->hits[gdt+sector]==1);}
+      MountRef mount;OK(register_backend(ext::operations(),&f,true,mount));NodeRef root,file,gaps;OK(vfs::root(mount,root));OK(vfs::lookup(root,{"continuous",10},file));
       auto key=lookup(f,"continuous");u32 indirect=le(inode_bytes(*m,f,key)+88);assert(indirect);u64 inode_offset=(u64)f.groups[(key-1)/f.inodes_per_group].table*f.block_size+((key-1)%f.inodes_per_group)*f.inode_size;
       m->hits.clear();m->reads=0;u8 data[65536];auto r=vfs::read_at(file,12ull*f.block_size,data,sizeof(data));OK(r.status);assert(r.bytes==sizeof(data));
       for(u32 sector=0;sector<f.block_size/512;++sector)assert(m->hits[indirect*(f.block_size/512)+sector]==1);

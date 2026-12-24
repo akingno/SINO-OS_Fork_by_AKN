@@ -38,7 +38,8 @@ Status probe_cb(void*, const block::Volume& view, volume::ProbeInfo& info) {
 Status mount(const volume::Inventory& inventory, const volume::Policy& policy, volume::Claims& claims, Mounted& out, const PathRef* covered) {
   if (out.mount.valid() || out.selected.claim || out.filesystem.groups || !policy.readonly) { return Status::Invalid; }
   volume::Selected selected;
-  Status s = phase(volume::select(inventory, {nullptr, probe_cb, skip_cb}, policy, claims, selected), "select");
+  Status s = volume::select(inventory, {nullptr, probe_cb, skip_cb}, policy, claims, selected);
+  if (s != Status::NotFound && s != Status::Busy) { phase(s, "select"); }
   if (s != Status::Ok) { return s; }
   s = phase(open(selected.view, out.filesystem), "parse");
   if (s == Status::Ok) { s = phase(register_backend(operations(), &out.filesystem, true, out.mount), "register"); }

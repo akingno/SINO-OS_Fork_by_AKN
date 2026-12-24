@@ -51,7 +51,19 @@ function indirectBound(node) {
     if (file.includes('/fs/block_device.cpp:')) {
         return Math.max(...['::ata_read(', '::ata_write(', '::ata_flush('].map(method => depth(find(method)).bytes));
     }
-    if (file.includes('/vfs/request.cpp:')) return 512; // synchronous codec, handle and copy adapters
+    // Production OpenFile payloads currently install no notice/cleanup callbacks.
+    // Keep a small fixed callback allowance, separate from sleeping BackendOps.
+    if (file.includes('/vfs/open_file.cpp:')) return 128;
+    if (file.includes('/vfs/request.cpp:')) {
+        const adapters = [...graph.nodes.values()].filter(item => item.name.includes('filesys_adapter::') &&
+            /::(?:prepare|copy_path|decode|encode|acquire|drop|reserve|cancel|publish)\(/.test(item.name));
+        return Math.max(512, ...adapters.map(item => depth(item.id).bytes));
+    }
+    // Last-node release only invokes forget, whose contract forbids I/O/sleep.
+    if (name === 'void vfs::release(NodeRef&)') {
+        const forget = [...graph.nodes.values()].filter(item => item.name.includes('fs::ext2::') && item.name.includes('::forget_cb('));
+        return Math.max(256, ...forget.map(item => depth(item.id).bytes));
+    }
     if (file.includes('/vfs/') && file.includes('.cpp:')) {
         // Keep the pre-ext2 adapter bound, but follow every real ext2 callback
         // through block I/O, IRQ waits and allocation. A 1 KiB mock-backend
@@ -127,6 +139,7 @@ const contexts = [
 contexts.push(['kernel init thread', 'void init_thread()', 32]);
 if ([...graph.nodes.values()].some(node => node.name.includes('void command_thread()'))) {
     contexts.push(['ShellBridge command thread', 'void command_thread()', 32]);
+    contexts.push(['ShellBridge root worker', 'void run_bridge_root_thread()', 32]);
 }
 const nested = irq.bytes + graph.nodes.get(find('void irq_dispatch(')).bytes + 64;
 for (const [label, root, entry] of contexts) {

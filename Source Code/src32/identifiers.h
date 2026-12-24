@@ -67,6 +67,12 @@ template<u32 Count, u32 Limit> struct Cookies {
     return best;
   }
   u32 issue(u32 slot) { return slot < Count ? counters[slot].issue() : 0; }
+  // Only cancel an unpublished reservation; another table may have issued since.
+  bool retract(u32 slot, u32 cookie) {
+    if (slot >= Count || !cookie || counters[slot].value != cookie) { return false; }
+    --counters[slot].value;
+    return true;
+  }
 };
 
 struct Stats {

@@ -57,6 +57,10 @@ int main() {
   {
     ids::Cookies<24, 0x7fffffu> cookies{};
     check(cookies.choose(0) == -1);
+    check(!cookies.retract(24, 1) && !cookies.retract(0, 0));
+    check(cookies.issue(0) == 1 && cookies.issue(0) == 2);
+    check(!cookies.retract(0, 1) && cookies.counters[0].value == 2);
+    check(cookies.retract(0, 2) && cookies.issue(0) == 2);
     for (auto& c : cookies.counters) { c.value = 0x7fffffu; }
     cookies.counters[23].value--;
     check(cookies.choose(1) == -1 && cookies.choose(1u << 23) == 23);

@@ -13,5 +13,5 @@ struct Mounted {
 Status mount(const volume::Inventory&, const volume::Policy&, volume::Claims&, Mounted&, const PathRef* covered = nullptr);
 void initialize();
 }
-extern "C" { extern volatile i32 ext2_boot_status; extern volatile u32 vfs_volume_claims; }
+extern "C" { extern volatile i32 ext2_boot_status; }
 #endif

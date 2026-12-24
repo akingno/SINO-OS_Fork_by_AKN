@@ -70,7 +70,7 @@ async function boot(executable, directory, buildId, ext2) {
                     assert.match(log, /EXT2 readonly device=0x[0-9a-f]{16} start=0x[0-9a-f]{16} sectors=0x[0-9a-f]{16} block=0x00001000 uuid=12345678-1234-5678-9abc-123456789abc/i);
                 } else {
                     assert.match(log, /EXT2 not found: no available filesystem/);
-                    assert.match(log, /EXT2 failure phase=select status=0xFFFFFFFB/);
+                    assert.doesNotMatch(log, /EXT2 failure/);
                 }
                 assert.match(log, /EXT2 skipped slot=0x00000000 reason=0xFFFFFFFB/);
                 assert.doesNotMatch(log, /MEM watermark|MEM reclaim/, 'ordinary startup stays above LOW');
@@ -101,7 +101,7 @@ async function main(args) {
     assert.equal(hash(iso), build.isoSha256, 'ISO does not match the build record');
     assert.equal(hash(bootPayload(iso)), build.bootImageSha256, 'ISO boot payload does not match the build record');
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'boot-manifest.json'), 'utf8'));
-    const probeNames = ['TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','NETTEST','BROKERQA','HEAPTEST','MEMV2','RECLAIM'].map(n => n + '.SNX');
+    const probeNames = ['EXT2QA','TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','NETTEST','BROKERQA','HEAPTEST','MEMV2','RECLAIM'].map(n => n + '.SNX');
     for (const probe of probeNames) {
         assert(!manifest.files.some(file => file.name === probe), `${probe} belongs to ShellBridge, not the normal image`);
     }

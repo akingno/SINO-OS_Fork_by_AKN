@@ -282,11 +282,8 @@ int workspaceFrontend(u32 a0);
 void completionRelease(int a0);
 void streamRelease(int a0);
 void pipeWake(const Object* a0);
-int runStart(Handle * a0, const RunSpec * a1);
-int runStartDirectory(Handle * a0, const RunSpec * a1, u32 a2, u32 a3);
-int runStartBound(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
-                  const u32* streams);
 int runResult(Handle * a0, u32 a1, RunResult * a2);
+int runStart(Handle*, const RunSpec*, u32, u32, u32, u32);
 int runRead(Handle * a0, u32 a1, u32 a2, u32 a3, void * a4, u32 a5);
 int cancelOwned(Handle * a0, u32 a1);
 Handle* interactiveHandles(u32 a0);

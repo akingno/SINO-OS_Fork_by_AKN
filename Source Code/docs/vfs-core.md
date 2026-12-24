@@ -1,6 +1,6 @@
 # VFS 引用、路径与文件操作
 
-公共内核接口在 `src32/vfs/vfs.h`，后端操作表和注册接口在 `backend.h`；挂载表、活节点链表、引用计数与序列属于 `internal.h`。公共引用隐藏实现指针，不暴露legacy Node、RAM页数组或磁盘私有结构。正式filesys与普通Shell使用legacy文件接口，见 [file-objects.md](file-objects.md)；独立VFS由宿主契约专项和受控ShellBridge夹具调用。
+公共内核接口在 `src32/vfs/vfs.h`，后端操作表和注册接口在 `backend.h`；挂载表、活节点链表、引用计数与序列属于 `internal.h`。公共引用隐藏实现指针，不暴露legacy Node、RAM页数组或磁盘私有结构。普通Shell继续使用legacy文件接口，见 [file-objects.md](file-objects.md)；10.1 B 的 filesys 分流已把新根下的 OpenFile 句柄接入正式 v2 syscall，另有宿主契约专项和受控ShellBridge夹具。
 
 磁盘后端使用独立 `src32/fs/block_device.h/cpp` 的设备/卷视图，原始设备身份、u64物理边界、LBA28收窄、对齐/只读、部分传输及flush契约见 [block-device.md](block-device.md)。`vfs/volume.h/cpp`负责运行时MBR/裸卷发现、只读probe接口、唯一候选/UUID选择及区间归属，见 [volume-selection.md](volume-selection.md)。卷视图不建立文件节点或隐含格式身份，格式校验由后端probe负责。
 
@@ -90,7 +90,7 @@ CAP_HOME 只在受信任代码取得已配置工作区根时使用，后续已�
 
 可信启动由内核配置的SystemSource持有系统目录和预先解析的控制台程序节点/版本。专用解析从该目录开始，拒绝其他挂载和错误节点，普通AuthorityContext不产生SystemSource。初始化不接受用户提供的挂载、目录对象或可信标志；相同路径、UID或可执行mode不替代可信来源。
 
-filesys_acquire_directory在校验原句柄和旧节点后复用纯directory_rights/delegation_rights判定，RunSpec与交互启动沿该调用链检查。独立VFS的授权、请求准备和执行接口不改变legacy节点存储或syscall分派。
+filesys_acquire_directory按归属校验旧节点或新 OpenFile，再复用纯directory_rights/delegation_rights判定；ProcessCreate 与内部 RunSpec、交互启动沿该调用链检查。新请求进入统一执行器，旧请求保留 legacy 行为，具体分流见 ext2-readonly.md。
 
 接口在 `authority.h`，实现只依赖公共 FS_* 常量和新核心。bind_directory_authority 只供内核用已解析位置创建对象；authority_context 的 current_handle_rights 必须来自已经验证 cookie/类型/代数的真实 Handle，不能由用户伪造。视图本身不拥有引用、不另记句柄身份；新请求必须校验实际句柄；在途请求所需视图由 Object 引用保活，不能在复用对象存储后继续使用旧借用。对象/句柄保活继续由现有 Object 层负责。
 
@@ -140,7 +140,7 @@ Stage 的 commit 在发布前返回 Again，确认发布版本时调用同一个
 
 参考 [Linux 用户内存访问 API](https://docs.kernel.org/core-api/mm-api.html#user-space-memory-access) 的先检查/复制用户输入、再使用内核副本，以及不可缺页复制前必须确保映射的边界。Linux 的用户复制可失败、可睡眠，并不承诺设备读或修改可以回滚。请求执行器在访问后端之前准备用户区并取得输入快照。真实适配器在原调用栈恢复用户页 OOM；准备阶段的 NoMemory 直接返回，execution_started 区分是否已经进入执行；不再提供 RetryPoint 或自动重放协议。设备错误可能已经改变文件内容，不能靠再次调用掩盖。
 
-`request.h/cpp` 提供唯一内部 `execute_request`，不是新 syscall 或 v2 线格式。输入头先复制到有界内核副本，再由 codec 解成内部 RequestSpec；路径完整复制，数据区和结果头检查范围/重叠并全部准备后，才校验真实句柄 cookie/类型/代数/当前权利。PreparedRequest 只活在本次调用，返回前归还在途引用、取消未发布预留并释放路径及传输缓冲。每次非空 I/O 在执行前申请最多 64 KiB 的内核缓冲：Write 立即复制输入，Read/DirectoryRead 向内核缓冲写入已确认前缀。后端返回后重新准备用户输出再复制，不保存跨睡眠可直接解引用的用户映射。对象适配器的 acquire/drop 必须保活整个打开状态；这是后续 10.1 实际接入的要求，当前核心未接正式 syscall。
+`request.h/cpp` 提供唯一内部 `execute_request`，不是新 syscall 或 v2 线格式。输入头先复制到有界内核副本，再由 codec 解成内部 RequestSpec；路径完整复制，数据区和结果头检查范围/重叠并全部准备后，才校验真实句柄 cookie/类型/代数/当前权利。PreparedRequest 只活在本次调用，返回前归还在途引用、取消未发布预留并释放路径及传输缓冲。每次非空 I/O 在执行前申请最多 64 KiB 的内核缓冲：Write 立即复制输入，Read/DirectoryRead 向内核缓冲写入已确认前缀。后端返回后重新准备用户输出再复制，不保存跨睡眠可直接解引用的用户映射。对象适配器的 acquire/drop 必须保活整个打开状态；10.1 B 已由 filesys_adapter 通过现有 Object 表实现，C 再补用户页 OOM 和取消故障注入。
 
 | 请求 | 统一执行器准备 | 准备后执行 |
 | --- | --- | --- |

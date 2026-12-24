@@ -14,6 +14,7 @@
 Object objects[OBJECTS];
 extern "C" { ids::Stats identifier_stats; }
 static ids::Cookies<HANDLES, 0x7fffffu> cookies;
+static constexpr u32 ReservedHandle = 0x80000000u;
 namespace {
 struct ReleaseJob { bool active; u32 cursor, next; ObjectCleanup* owner; };
 ReleaseJob jobs[OBJECTS];
@@ -79,7 +80,7 @@ int object_new(ObjType type, int value) {
   return S_LIMIT;
 }
 int handle_open(Handle* table, int index, u32 rights) {
-  if (index < 0 || index >= OBJECTS || !objects[index].refs) { return S_BADHANDLE; }
+  if (index < 0 || index >= OBJECTS || !objects[index].refs || (rights & ReservedHandle)) { return S_BADHANDLE; }
   u32 freeMask = 0;
   for (u32 i = 0; i < HANDLES; i++) {
     if (!table[i].generation) { freeMask |= 1u << i; }
@@ -91,14 +92,30 @@ int handle_open(Handle* table, int index, u32 rights) {
   identifier_stats.handles++;
   return (int)((cookie << 8) | (u32)(slot + 1));
 }
+int handle_reserve(Handle* table, int index, u32 rights) {
+  int h = handle_open(table, index, rights);
+  if (h >= 0) { table[(h & 255) - 1].rights |= ReservedHandle; }
+  return h;
+}
+void handle_publish(Handle* table, u32 h) {
+  u32 slot = (h & 255) - 1;
+  if (slot >= HANDLES || !table[slot].generation || table[slot].cookie != (h >> 8) ||
+      !(table[slot].rights & ReservedHandle)) { panic("Handle reservation", h, 0); }
+  table[slot].rights &= ~ReservedHandle;
+}
+void handle_cancel(Handle* table, u32 h) {
+  handle_publish(table, h);
+  if (cookies.retract((h & 255) - 1, h >> 8)) { --identifier_stats.handles; }
+  handle_close(table, h);
+}
 Object* handle_get(Handle* table, u32 h, ObjType type, u32 rights) {
   u32 slot = (h & 255) - 1;
   if (slot >= HANDLES)
     return 0;
   Handle* r = &table[slot];
-  if (!r->generation || r->cookie != (h >> 8) || r->object >= OBJECTS ||
+  if ((r->rights & ReservedHandle) || !r->generation || r->cookie != (h >> 8) || r->object >= OBJECTS ||
       (r->rights & rights) != rights)
-    return 0;
+    { return 0; }
   Object* o = &objects[r->object];
   return o->refs && o->generation == r->generation && o->type == type ? o : 0;
 }
@@ -127,8 +144,8 @@ int handle_close(Handle* table, u32 h) {
   if (slot >= HANDLES)
     return S_BADHANDLE;
   Handle* r = &table[slot];
-  if (!r->generation || r->cookie != (h >> 8))
-    return S_BADHANDLE;
+  if ((r->rights & ReservedHandle) || !r->generation || r->cookie != (h >> 8))
+    { return S_BADHANDLE; }
   Object* o = &objects[r->object];
   if (o->generation != r->generation || !o->refs)
     return S_BADHANDLE;
@@ -139,9 +156,9 @@ int handle_close(Handle* table, u32 h) {
 }
 int handle_duplicate(Handle* t, u32 h, u32 rights) {
   u32 slot = (h & 255) - 1;
-  if (slot >= HANDLES || !t[slot].generation || t[slot].cookie != (h >> 8) ||
+  if (slot >= HANDLES || (t[slot].rights & ReservedHandle) || !t[slot].generation || t[slot].cookie != (h >> 8) ||
       !rights || (rights & ~t[slot].rights))
-    return S_BADHANDLE;
+    { return S_BADHANDLE; }
   Object* o = &objects[t[slot].object];
   if (!o->refs || o->generation != t[slot].generation)
     return S_BADHANDLE;
@@ -218,6 +235,22 @@ void object_tests(void) {
   handles_close(t);
   if (objects[b].refs)
     panic("Object reference release", 0, 0);
+  int pendingObject = object_new(ObjType::EVENT, 0);
+  int pending = handle_reserve(t, pendingObject, 1);
+  if (pending < 0 || handle_get(t, pending, ObjType::EVENT, 0) ||
+      handle_duplicate(t, pending, 1) != S_BADHANDLE || handle_close(t, pending) != S_BADHANDLE)
+    { panic("Unpublished handle visibility", pending, 0); }
+  handle_publish(t, pending);
+  if (!handle_get(t, pending, ObjType::EVENT, 1)) { panic("Published handle visibility", pending, 0); }
+  handle_close(t, pending);
+  pendingObject = object_new(ObjType::EVENT, 0); pending = handle_reserve(t, pendingObject, 1);
+  if (pending < 0) { panic("Handle reservation retry", pending, 0); }
+  handle_cancel(t, pending);
+  if (objects[pendingObject].refs) { panic("Cancelled handle reference", pending, 0); }
+  pendingObject = object_new(ObjType::EVENT, 0);
+  int retry = handle_reserve(t, pendingObject, 1);
+  if (retry != pending) { panic("Cancelled handle cookie", retry, pending); }
+  handle_cancel(t, retry);
   pr_debug("OBJECT handles rights/stale/release PASS\n");
 #ifdef SINO_SHELL_BRIDGE
   identifierBoundaryTests();

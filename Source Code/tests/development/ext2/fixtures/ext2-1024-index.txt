@@ -1,15 +1,15 @@
 debugfs 1.47.2 (1-Jan-2025)
-Inode: 6657   Type: directory    Mode:  0755   Flags: 0x1000
-Generation: 611760274    Version: 0x00000000
+Inode: 3585   Type: directory    Mode:  0755   Flags: 0x1000
+Generation: 3814171844    Version: 0x00000000
 User:     0   Group:     0   Size: 47104
 File ACL: 0
 Links: 2   Blockcount: 94
 Fragment:  Address: 0    Number: 0    Size: 0
-ctime: 0x6b2d7e0d -- Thu Dec 24 15:18:21 2026
-atime: 0x6b2d7e0c -- Thu Dec 24 15:18:20 2026
-mtime: 0x6b2d7e0d -- Thu Dec 24 15:18:21 2026
+ctime: 0x6b2d9bcc -- Thu Dec 24 17:25:16 2026
+atime: 0x6b2d9bcb -- Thu Dec 24 17:25:15 2026
+mtime: 0x6b2d9bcc -- Thu Dec 24 17:25:16 2026
 Size of extra inode fields: 0
 BLOCKS:
-(0-11):27201-27212, (IND):27213, (12-45):27214-27247
+(0-11):14849-14860, (IND):14861, (12-45):14862-14895
 TOTAL: 47
 

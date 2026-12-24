@@ -61,4 +61,5 @@ constexpr u32 LegacySlot = 0, LegacyMinSectors = 8 + 2 * 8192;
 // blank header, and no ext-family magic. Removed with storage.cpp in 10.2.
 Status legacy_snapshot(Claims&, Volume& out, u64& empty_claim);
 }
+extern "C" { extern volatile u32 vfs_volume_claims; }
 #endif

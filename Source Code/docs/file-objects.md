@@ -6,7 +6,11 @@ grant authority. `S_CHANGED=-11` reports a conflicting file or directory revisio
 
 The object and ABI layer is implemented in `src32/filesys.cpp/h`. It uses
 `src32/vfs/legacy.cpp/h` for RAM nodes, path lookup and boot-file reads, and
-`src32/storage.cpp/h` for user-directory snapshot persistence.
+`src32/storage.cpp/h` for user-directory snapshot persistence. These remain the
+ordinary Shell/workspace implementation. Since 10.1 B, objects created beneath
+the new mounted root use OpenFile and the v2 request executor through the same
+syscalls; see [ext2-readonly.md](ext2-readonly.md). The layouts below describe
+legacy handles unless explicitly marked v2.
 
 Directory acquisition reuses the FS_* mask/delegation checks in
 `src32/vfs/authority.cpp`; its legacy node fields and syscall behavior remain

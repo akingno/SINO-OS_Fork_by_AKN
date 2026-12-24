@@ -24,6 +24,7 @@ const apps = [
  ['clitest', 'tests/guest/cli_tests.cpp', 0],
  ['comptest', 'tests/guest/completion_tests.cpp', 0],
  ['poltest', 'tests/guest/policy_tests.cpp', 0],
+ ['ext2qa', 'tests/development/ext2/ext2qa.cpp', 0],
  ['probe', 'tests/guest/probe.cpp', 0],
  ['fault', 'tests/guest/probe.cpp', 1],
  ['iofault', 'tests/guest/probe.cpp', 2],

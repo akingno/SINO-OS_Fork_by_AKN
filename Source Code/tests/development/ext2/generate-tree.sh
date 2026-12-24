@@ -20,7 +20,7 @@ tree() {
   printf -v target '%060d' 0; ln -s "$target" "$root/link60"
   printf -v target '%0900d' 0; ln -s "$target" "$root/link900"
   for i in $(seq 0 799); do printf -v name 'entry-%04d-abcdefghijklmnopqrstuvwxyz' "$i"; touch "$root/indexed/$name"; done
-  perl -e 'print pack("C*", map {($_*37+11)%256} 0..399999)' > "$root/continuous"
+  perl -e 'print substr(join("", map {pack("V",$_)."Z"x508} 0..781),0,400000)' > "$root/continuous"
 }
 gap_directory() {
   local name

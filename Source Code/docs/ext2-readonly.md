@@ -1,6 +1,6 @@
-# 只读 ext2 后端（10.1 A）
+# 只读 ext2 后端（10.1 A/B）
 
-实现位于 `src32/fs/ext2/`，通过现有 BackendOps、DirectorySink、有界 Volume 与卷选择器接入。普通和 ShellBridge 均在 init 线程中于 `storage_init` 之后、测试夹具之前执行开机挂载；失败记录 Status，继续启动旧系统。Shell、程序加载和文件系统调用仍未切换到新根（10.1 B/C、10.2 另行实施）。
+实现位于 `src32/fs/ext2/`，通过现有 BackendOps、DirectorySink、有界 Volume 与卷选择器接入。普通和 ShellBridge 均在 init 线程中于 `storage_init` 之后、测试夹具之前执行开机挂载；失败记录 Status，继续启动旧系统。普通 Shell、程序加载仍使用 legacy；10.1 B 已接入新目录句柄上的正式 v2 syscall，C 的故障注入及 10.2 普通工作区切换另行实施。
 
 默认唯一合法候选、允许裸卷、只读；设置构建环境变量 `SINO_EXT2_UUID` 可按 UUID 选择，接受带连字符或连续 32 位十六进制。UUID 必须非零，构建先规范为小写。变量必须在整个构建开始前设置，默认验收不要设置。支持 MBR 主分区；LBA28 的 128 GiB 边界由现有块设备层统一执行。
 
@@ -25,3 +25,17 @@ lookup 和 iterate 使用同一目录块扫描器。迭代在读块前扣除完�
 `ext2_boot_status`、`vfs_volume_claims`、`ext2_temporary_buffers`、`ext2_inode_pins` 为宿主只读观察符号，不是用户 ABI。另有 `vfs_live_nodes`（含加载中/预留节点）、`vfs_open_states`（含预留/关闭中状态）、u64 `vfs_mount_references`（挂载总引用数）。计数在实际申请/保活与物理释放处更新，不引入遍历或 I/O。占用计数在 Claims 登记/释放时更新。仅旧数据盘时为 1，挂上 ext2 后为 2，坏卷/歧义失败后回到 1；成功时挂载引用=2，失败时为 0，节点/打开状态/临时缓冲/inode pin 均为 0；根由挂载表保活，不常驻额外 NodeRef。
 
 验收入口与真实镜像来源见 [ext2 开发验收](../tests/development/ext2/README.md)。
+
+## 10.1 B：正式文件 syscall
+
+filesys.cpp 按创建时的归属分流，同一 DIRECTORY/FILE/STAGING Object 类型保留。过渡标记只在旧 FileObject 的首字段；新 payload 为 OpenFile。新句柄拒绝 v1，旧句柄在准备输出前拒绝 v2，双向跨归属 RenameAt 返回 CrossDevice。RenameSpec 只取一次快照，后续选路与执行共用；睡眠后仍重新校验实际句柄身份。新根的对象不被当作可信 /boot，程序加载继续走旧授权。
+
+新分支经 file_request → execute_request → VFS → ext2。真实 RequestAdapter 用 uaccess 准备整段缓冲、逐页复制路径；每次返回映射后立即复制，后端返回再准备输出。acquire/drop 持有现有 Object 引用，不建立平行引用池。用户页 OOM 沿原调用栈恢复，执行开始后的内核申请失败不重放；专门故障注入留在 C。
+
+结果对象先 allocate_open_file + object_new + handle_reserve；句柄内部 rights 最高位只表示尚未发布，get/duplicate/close 均拒绝，不能由用户指定。后端成功后 publish_open_file + handle_publish 不分配、不睡眠。失败 handle_cancel 归还同一 Object；逻辑关闭、维护预算分步释放继续由 object_cleanup_step 执行。保留状态不是新的用户权利或 ABI。
+
+filesys_root_directory 是可信内核绝对路径入口。SCS2 op8 在 ShellBridge 中把新根交给严格进程，使用统一的 process_run_start → filesys_acquire_directory → SYS_START_DIRECTORY。读取会话只交付 READ|LOOKUP|ENUM|DELEGATE；只读修改拒绝验收显式使用第二个权限上限为 FS_WORKSPACE_RIGHTS 的目录对象，不授予 EXECUTE。旧 /boot 执行目录独立按现有 pending_boot 机制显式交付，用于子进程委派；原 SCS2 START 不取得此授权。真实根目录读取在可睡眠的内核工作线程中完成；会话替换/过期时，未交付结果由该工作线程自己的临时句柄表释放。正常镜像没有此工作线程或 ext2qa 程序。
+
+目录 commit 先检查 FS_COMMIT；无权返回 BadHandle 且结果头不变。有权在只读卷返回 ReadOnly、published=1、durable=0，设备命令数不变。子进程只能收缩目录权利，路径逃出子目录返回 Denied；缺少句柄权利仍为 BadHandle。测试入口、清单摘要、实际权利组合见开发验收 README。
+
+根目录工作线程只在 START_ROOT 首次需要对应授权时创建，任务完成即退出；创建失败原样返回错误，不占用开机线程基线。未发布句柄取消仅退回仍为该槽最新值的 cookie，已发布身份不回收。

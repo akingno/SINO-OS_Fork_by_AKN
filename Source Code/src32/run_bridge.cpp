@@ -3,11 +3,48 @@
 #include "work.h"
 #ifdef SINO_SHELL_BRIDGE
 #include "task/task.h"
+#include "task/kernel_wait.h"
 #include "klog.h"
+#include "filesys.h"
 #include "lib/kstring.h"
 static Handle owner[HANDLES];
 static u32 nonce[2], last_id, lease;
 static int active;
+static constexpr u32 ReadRootRights = FS_READ | FS_LOOKUP | FS_ENUM | FS_DELEGATE;
+static bool root_pending;
+static u32 root_nonce[2], root_mode, roots[2], boot_directory;
+static int root_status[2] = {S_AGAIN, S_AGAIN};
+// SCS2 framing stays on the main loop. Only this kernel worker reads the root.
+// A private handle table pins an in-flight result across session expiry/replacement.
+static void run_bridge_root_thread() {
+    const u32 saved[2] = {root_nonce[0], root_nonce[1]}, mode = root_mode;
+    const u32 rights = mode ? FS_WORKSPACE_RIGHTS : ReadRootRights;
+    Handle temporary[HANDLES]{};
+    int handle = filesys_root_directory(temporary, "/", rights);
+    if (active && nonce[0] == saved[0] && nonce[1] == saved[1]) {
+      int result = handle;
+      if (handle >= 0) {
+        Object* object = handle_get(temporary, handle, ObjType::DIRECTORY, 0);
+        result = handle_open(owner, (int)(object - objects), rights);
+        if (result >= 0) { ++object->refs; roots[mode] = (u32)result; }
+      }
+      root_status[mode] = result < 0 ? result : S_OK;
+    }
+    handles_close(temporary); root_pending = false;
+}
+static int root_directory(u32 rights) {
+  if (!rights || (rights & ~FS_WORKSPACE_RIGHTS)) { return S_INVALID; }
+  u32 mode = (rights & ~ReadRootRights) ? 1u : 0u;
+  if (roots[mode]) { return (int)roots[mode]; }
+  if (root_status[mode] != S_AGAIN) { return root_status[mode]; }
+  if (!root_pending) {
+    root_nonce[0] = nonce[0]; root_nonce[1] = nonce[1]; root_mode = mode;
+    root_pending = true;
+    int result = task::startKernel(run_bridge_root_thread);
+    if (result < 0) { root_pending = false; return result; }
+  }
+  return S_AGAIN;
+}
 bool runbridge::hasWork(u32 now) {
   return active && (i32)(now - lease) >= 0;
 }
@@ -15,9 +52,12 @@ static void close_session(void) {
   for (u32 i = 0; i < HANDLES; i++) if (owner[i].generation)
     process_cancel_owned(owner, (owner[i].cookie << 8) | (i + 1));
   handles_close(owner);
+  boot_directory = 0; roots[0] = roots[1] = 0; root_status[0] = root_status[1] = S_AGAIN;
   active = 0;
 }
-void run_bridge_init(void) { memset(owner, 0, sizeof(owner)); active = 0; }
+void run_bridge_init(void) {
+  memset(owner, 0, sizeof(owner)); active = 0;
+}
 void run_bridge_abort(void) { close_session(); }
 void run_bridge_tick(void) {
   if (active && (i32)(ticks - lease) >= 0) {
@@ -47,7 +87,13 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
   }
   if (!id || id <= last_id) return 8;
   last_id = id;
-  if (op == 2) {
+  if (op == 2 || op == 8) {
+    u32 rights = 0;
+    if (op == 8) {
+      if (length < 212) { return 8; }
+      rights = *(const u32*)body; body += 4; length -= 4;
+      if (!rights || (rights & ~FS_WORKSPACE_RIGHTS)) { return 8; }
+    }
     if (length < 208) return 8;
     const u32* header = (const u32*)body;
     u32 argc = header[1], argv_bytes = header[2], input_bytes = header[3];
@@ -62,7 +108,19 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
     RunSpec spec = {sizeof(RunSpec), 1, 0, (u32)path, argc, argv_bytes,
         (u32)(body + 208), (u32)offsets, input_bytes,
         (u32)(body + 208 + argv_bytes), header[0], 0};
-    int handle = process_run_start(owner, &spec);
+    int handle;
+    if (op == 8) {
+      lease = ticks + RUN_BRIDGE_LEASE;
+      int directory = root_directory(rights);
+      if (directory < 0) { *status = directory; return 8; }
+      if (!boot_directory) {
+        int boot = filesys_boot_execute(owner);
+        if (boot < 0) { *status = boot; return 8; }
+        boot_directory = (u32)boot;
+      }
+      handle = process_run_start(owner, &spec, (u32)directory, rights, boot_directory,
+          FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE);
+    } else { handle = process_run_start(owner, &spec, 0, 0, 0, 0); }
     *status = handle < 0 ? handle : 0;
     if (handle < 0) return 8;
     *(u32*)(out + 8) = (u32)handle; lease = ticks + RUN_BRIDGE_LEASE; return 12;

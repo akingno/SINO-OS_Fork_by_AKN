@@ -406,6 +406,15 @@ int main(void) {
   require(StartDirectory() == S_NOTFOUND, "no ambient startup directory");
   int home = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
   require(home > 0 && GrantDirectory("/boot", FS_WORKSPACE_RIGHTS) == S_DENIED, "write grant restricted to home");
+  // Legacy workspace must reject v2 before touching any output buffer.
+  CommitInfoV2 wideCommit{sizeof(wideCommit), 2}; wideCommit.change = 0x1122334455667788ull;
+  const CommitInfoV2 untouched = wideCommit;
+  require(api(SYS_DIRECTORY_COMMIT, home, (u32)&wideCommit, sizeof(wideCommit)) == S_NOTSUPPORTED &&
+          same((const u8*)&wideCommit, (const u8*)&untouched, sizeof(wideCommit)), "legacy workspace rejects v2 commit unchanged");
+  require(api(SYS_DIRECTORY_COMMIT, home, USER_BASE, sizeof(wideCommit)) == S_NOTSUPPORTED &&
+          api(SYS_FILE_STAT, home, USER_BASE, sizeof(FileStatV2)) == S_NOTSUPPORTED &&
+          api(SYS_DIR_READ, home, USER_BASE, sizeof(DirPageV2)) == S_NOTSUPPORTED,
+          "legacy v2 rejection precedes output preparation");
   int dir = OpenAt(home, "contracts-files", FS_WORKSPACE_RIGHTS, OPEN_CREATE | OPEN_EXCLUSIVE | OPEN_DIRECTORY);
   require(dir > 0, "create exclusive directory");
   require(OpenAt(home, "contracts-files", FS_READ, OPEN_CREATE | OPEN_EXCLUSIVE | OPEN_DIRECTORY) == S_EXISTS,

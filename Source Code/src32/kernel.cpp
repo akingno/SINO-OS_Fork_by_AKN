@@ -384,8 +384,9 @@ void kernel_tests(void) {
   paging_protect_selftest();
 }
 static sync::Mutex handoffTest{};
-static u32 handoffOrder;
+static u32 handoffOrder, handoffWaiting;
 static void mutex_waiter() {
+  ++handoffWaiting;
   sync::Lock lock(handoffTest);
   if (!lock) { panic("Mutex waiter cancelled", 0, 0); }
   ++handoffOrder;
@@ -396,7 +397,8 @@ static void init_thread() {
   if (task::startKernel(mutex_waiter) < 0 || task::startKernel(mutex_waiter) < 0) {
     panic("Mutex waiter allocation", 0, 0);
   }
-  task::WaitQueue pause{}; pause.wait(pause.epoch(), ticks + 2);
+  task::WaitQueue pause{};
+  while (handoffWaiting != 2) { pause.wait(pause.epoch(), ticks + 1); }
   handoffTest.unlock();
   handoffTest.lock();
   if (handoffOrder != 2) { panic("Mutex barged ahead of waiters", handoffOrder, 0); }

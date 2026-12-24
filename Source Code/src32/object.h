@@ -21,6 +21,10 @@ extern Object objects[OBJECTS];
 int object_new(ObjType, int);
 void object_unref(int);
 int handle_open(Handle *, int, u32);
+// Kernel-only reservation: invisible to get/duplicate/close until publication.
+int handle_reserve(Handle*, int, u32);
+void handle_publish(Handle*, u32);
+void handle_cancel(Handle*, u32);
 Object *handle_get(Handle *, u32, ObjType, u32);
 int handle_duplicate(Handle *, u32, u32);
 int handle_close(Handle *, u32);

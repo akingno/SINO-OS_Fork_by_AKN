@@ -1,18 +1,23 @@
-/* Stage D: explicit directory authority and private, version-checked saves.
-   RAM reads do not sleep. Mutations serialize with the sleeping snapshot writer. */
+/* Directory objects route to legacy RAM/snapshots or the mounted VFS executor.
+   Legacy RAM reads do not sleep; ext2 requests may wait for block I/O. */
 #include "filesys.h"
 #include "task/task.h"
 #include "mm/uaccess.h"
 #include "vfs/legacy.h"
 #include "vfs/legacy_lock.h"
 #include "vfs/authority.h"
+#include "vfs/abi.h"
+#include "vfs/open_file.h"
+#include "panic.h"
 #include "storage.h"
 #include "lib/kstring.h"
 #include "mm/kmalloc.h"
 #include "mm/page.h"
 #include "mm/maintenance.h"
 
+static constexpr u32 LegacyFileTag = 0x4c454741u;
 typedef struct {
+  u32 legacy_tag;
   int node, parent;
   u32 generation, parent_generation, expected_generation, expected_revision;
   u32 size, published, revision, durable, commit_generation;
@@ -20,28 +25,41 @@ typedef struct {
   u8* pages[VFS_PAGES];
 } FileObject;
 
+// OpenFile begins with BindingKind (0..2); the transitional tag lives only here.
+static bool legacy_value(int pointer) {
+  u32 tag; memcpy(&tag, (const void*)pointer, sizeof(tag)); return tag == LegacyFileTag;
+}
+static Object* file_object(Handle* owner, u32 h) {
+  const ObjType types[] = {ObjType::DIRECTORY, ObjType::FILE, ObjType::STAGING};
+  for (auto type : types) {
+    Object* object = handle_get(owner, h, type, 0); if (object) { return object; }
+  }
+  return nullptr;
+}
 static FileObject* value(Object* o) { return (FileObject*)o->value; }
 static int live(int n, u32 generation) {
   return n >= 0 && n < VFS_NODES && nodes[n].used && vfs_generation[n] == generation;
 }
-int filesys_is_boot_directory(Object* object) {
-  FileObject* dir = value(object);
-  return live(dir->node, dir->generation) && dir->node == vfs_lookup("/boot");
-}
+
 static FileObject* get(Handle* owner, u32 h, ObjType type, u32 rights) {
   Object* o = handle_get(owner, h, type, rights);
-  if (!o) return 0;
+  if (!o || !legacy_value(o->value)) { return 0; }
   FileObject* f = value(o);
   if (f->node >= 0 && !live(f->node, f->generation)) return 0;
   if (type == ObjType::STAGING && !live(f->parent, f->parent_generation)) return 0;
   return f;
 }
 void filesys_close(int pointer) {
+  if (!legacy_value(pointer)) { vfs::close_open_file((vfs::OpenFile*)pointer); return; }
   FileObject* f = (FileObject*)pointer;
   if (f->node >= 0 && live(f->node, f->generation)) { object_cleanup_charge(mm::MaintenanceWork::Reference); vfs_refs[f->node]--; }
   if (f->parent >= 0 && live(f->parent, f->parent_generation)) { object_cleanup_charge(mm::MaintenanceWork::Reference); vfs_refs[f->parent]--; }
 }
 bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budget) {
+  if (!legacy_value(pointer)) {
+    auto* file = (vfs::OpenFile*)pointer; vfs::Status error;
+    return vfs::release_open_file_step(file, cursor, budget, error);
+  }
   FileObject* f = (FileObject*)pointer;
   while (cursor < VFS_PAGES) {
     if (!budget.available(2)) { return false; }
@@ -56,6 +74,7 @@ bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budge
 static int reserve(Handle* owner, ObjType type, u32 rights, FileObject** out) {
   auto* f = static_cast<FileObject*>(kzalloc(sizeof(FileObject)));
   if (!f) return S_NOMEM;
+  f->legacy_tag = LegacyFileTag;
   f->node = f->parent = -1;
   int object = object_new(type, (int)f);
   if (object < 0) { kfree(f); return object; }
@@ -70,7 +89,15 @@ static void bind(FileObject* f, int n) {
 int filesys_acquire_directory(Handle* owner, u32 h, u32 rights) {
   vfs::Status status = vfs::directory_rights(rights);
   if (status != vfs::Status::Ok) { return (int)status; }
-  if (!get(owner, h, ObjType::DIRECTORY, 0)) { return S_BADHANDLE; }
+  Object* directory = handle_get(owner, h, ObjType::DIRECTORY, 0);
+  if (!directory) { return S_BADHANDLE; }
+  if (legacy_value(directory->value)) {
+    if (!get(owner, h, ObjType::DIRECTORY, 0)) { return S_BADHANDLE; }
+  } else {
+    vfs::RequestBinding binding;
+    status = vfs::open_file_binding(*(vfs::OpenFile*)directory->value, owner[(h & 255)-1].rights, directory, binding);
+    if (status != vfs::Status::Ok) { return (int)status; }
+  }
   // get validated this exact slot/cookie/type/lifetime; kernel work is serial.
   status = vfs::delegation_rights(owner[(h & 255) - 1].rights, rights);
   if (status != vfs::Status::Ok) { return (int)status; }
@@ -155,9 +182,6 @@ int filesys_boot_execute(Handle* owner) {
   int h = reserve(owner, ObjType::DIRECTORY, FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE, &f);
   if (h >= 0) { bind(f, node); }
   return h;
-}
-int filesys_boot_reader(Handle* owner) {
-  return grant(owner, 0, "/boot", FS_READ | FS_LOOKUP);
 }
 static int open_at(Handle* owner, u32 h, const char* path, const OpenRequest* r) {
   if (!r->rights || (r->rights & ~FS_RIGHTS) || (r->flags & ~15u) ||
@@ -327,8 +351,8 @@ static int finish(Handle* owner, u32 h, int commit, CommitInfo* out) {
 int filesys_workspace(Handle* owner) {
   return grant(owner,CAP_HOME,"/home/user",FS_WORKSPACE_RIGHTS);
 }
-int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
-                 u32* user_pd) {
+static int legacy_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
+                 u32* user_pd, const RenameSpec* rename_snapshot) {
   char path[VFS_PATH];
   switch (call) {
     case SYS_DIRECTORY_COMMIT: {
@@ -424,8 +448,7 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
       return remove_at(owner, a, path, c);
     case SYS_RENAME_AT: {
       if (b != sizeof(RenameSpec) || c) return S_INVALID;
-      RenameSpec spec;
-      UACCESS_TRY(copy_from_user(user_pd, &spec, a, sizeof(spec)));
+      RenameSpec spec = *rename_snapshot;
       char dest[VFS_PATH];
       UACCESS_TRY(copy_string_from_user(user_pd, path, spec.source_path, sizeof(path)));
       UACCESS_TRY(copy_string_from_user(user_pd, dest, spec.target_path, sizeof(dest)));
@@ -452,4 +475,130 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
     }
     default: return S_INVALID;
   }
+}
+
+// The production request adapter borrows the caller's active address space.
+// Its only lifetime pins are references in the existing Object table.
+namespace filesys_adapter {
+using vfs::Status;
+struct Context { Handle* owner; u32* pd; const RenameSpec* rename; };
+Status prepare(void* opaque, vfs::UserRegion region, vfs::UserAccess access, void*& out) {
+  auto& c = *static_cast<Context*>(opaque);
+  int result = uaccess_prepare(c.pd, region.address, region.bytes,
+      access == vfs::UserAccess::Read ? UserAccess::READ : UserAccess::WRITE);
+  if (!result) { out = (void*)region.address; }
+  return (Status)result;
+}
+Status copy_path(void* opaque, u32 address, char* out, u32 capacity, u32& length) {
+  auto& c = *static_cast<Context*>(opaque); length = 0;
+  while (length < capacity) {
+    u32 span = 4096 - (address & 4095);
+    if (span > capacity - length) { span = capacity - length; }
+    int status = uaccess_prepare(c.pd, address, span, UserAccess::READ);
+    if (status) { return (Status)status; }
+    for (u32 i = 0; i < span; ++i) {
+      char ch = ((const char*)address)[i]; out[length++] = ch;
+      if (!ch) { --length; return Status::Ok; }
+    }
+    if (address > ~0u - span) { return Status::Invalid; }
+    address += span;
+  }
+  return Status::NameTooLong;
+}
+Status decode(void* opaque, const vfs::RequestInput& input, const void* header, vfs::RequestSpec& out) {
+  auto& c = *static_cast<Context*>(opaque);
+  return vfs::decode_file_request(input, c.rename ? c.rename : header, out);
+}
+void encode(void*, vfs::RequestKind kind, const vfs::RequestOutcome& result, void* out, u32 bytes) {
+  vfs::encode_file_result(kind, result, out, bytes);
+}
+Status acquire(void* opaque, u32 handle, vfs::RequestBinding& out) {
+  auto& c = *static_cast<Context*>(opaque);
+  Object* object = file_object(c.owner, handle);
+  if (!object) { return Status::BadHandle; }
+  if (legacy_value(object->value)) { return Status::CrossDevice; }
+  Status status = vfs::open_file_binding(*(vfs::OpenFile*)object->value,
+      c.owner[(handle & 255)-1].rights, object, out);
+  if (status == Status::Ok) { ++object->refs; }
+  return status;
+}
+void drop(void*, vfs::RequestBinding& binding) {
+  object_unref((Object*)binding.lease - objects); binding = {};
+}
+void discard(vfs::OpenFile*& file) {
+  vfs::close_open_file(file);
+  mm::MaintenanceStats stats{}; mm::MaintenanceBudget budget{}; budget.begin(stats); budget.turn();
+  u32 cursor = 0; Status error;
+  // Only an empty, never published payload can reach this fixed-size unwind.
+  if (!vfs::release_open_file_step(file, cursor, budget, error)) { panic("Empty open cleanup", cursor, 0); }
+}
+Status reserve(void* opaque, vfs::BindingKind kind, u32 rights, vfs::ReservedOpen& out) {
+  auto& c = *static_cast<Context*>(opaque);
+  vfs::OpenFile* file = nullptr; vfs::OpenCleanup cleanup;
+  Status status = vfs::allocate_open_file(kind, rights, cleanup, {}, file);
+  if (status != Status::Ok) { return status; }
+  ObjType type = kind == vfs::BindingKind::Directory ? ObjType::DIRECTORY :
+      kind == vfs::BindingKind::File ? ObjType::FILE : ObjType::STAGING;
+  int object = object_new(type, (int)file);
+  if (object < 0) { discard(file); return (Status)object; }
+  int handle = handle_reserve(c.owner, object, rights);
+  if (handle < 0) { object_unref(object); return (Status)handle; }
+  status = vfs::open_file_reservation(*file, (u32)handle, out);
+  if (status != Status::Ok) { handle_cancel(c.owner, (u32)handle); }
+  return status;
+}
+void cancel(void* opaque, vfs::ReservedOpen& out) {
+  handle_cancel(static_cast<Context*>(opaque)->owner, out.handle); out = {};
+}
+void publish(void* opaque, vfs::ReservedOpen& out) {
+  if (!vfs::publish_open_file(*(vfs::OpenFile*)out.token)) { panic("Publish open", out.handle, 0); }
+  handle_publish(static_cast<Context*>(opaque)->owner, out.handle); out = {};
+}
+}
+int filesys_root_directory(Handle* owner, const char* path, u32 rights) {
+  using namespace vfs;
+  Status status = directory_rights(rights);
+  if (status != Status::Ok) { return (int)status; }
+  PathRef location;
+  status = resolve(ResolveMode::KernelAbsolute, nullptr, {path, strlen(path)}, location);
+  if (status != Status::Ok) { return (int)status; }
+  filesys_adapter::Context context{owner, nullptr, nullptr}; ReservedOpen reserved;
+  status = filesys_adapter::reserve(&context, BindingKind::Directory, rights, reserved);
+  if (status == Status::Ok) { status = adopt_directory_authority(location, rights, *reserved.directory); }
+  release(location);
+  if (status != Status::Ok) {
+    if (reserved.token) { filesys_adapter::cancel(&context, reserved); }
+    return (int)status;
+  }
+  u32 handle = reserved.handle; filesys_adapter::publish(&context, reserved); return (int)handle;
+}
+int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
+  if (call == SYS_DIR_GRANT) { return legacy_call(owner, caps, call, a, b, c, user_pd, nullptr); }
+  RenameSpec rename{}; const RenameSpec* snapshot = nullptr;
+  u32 handle = a;
+  if (call == SYS_RENAME_AT) {
+    if (b != sizeof(rename) || c) { return S_INVALID; }
+    UACCESS_TRY(copy_from_user(user_pd, &rename, a, sizeof(rename)));
+    snapshot = &rename; handle = rename.source_dir;
+    Object* source = handle_get(owner, handle, ObjType::DIRECTORY, 0);
+    Object* target = handle_get(owner, rename.target_dir, ObjType::DIRECTORY, 0);
+    if (!source || !target) { return S_BADHANDLE; }
+    if (legacy_value(source->value) != legacy_value(target->value)) { return S_CROSSDEV; }
+  }
+  Object* object = file_object(owner, handle);
+  if (!object) { return S_BADHANDLE; }
+  vfs::RequestInput input{}; vfs::RequestLayout layout;
+  vfs::Status status = vfs::file_request(call, a, b, c, input, layout);
+  if (legacy_value(object->value)) {
+    // In particular, never prepare/write a legacy CommitInfo into a v2 header.
+    if (status == vfs::Status::Ok && layout == vfs::RequestLayout::V2) { return S_NOTSUPPORTED; }
+    return legacy_call(owner, caps, call, a, b, c, user_pd, snapshot);
+  }
+  if (status != vfs::Status::Ok) { return (int)status; }
+  if (layout == vfs::RequestLayout::Legacy) { return S_NOTSUPPORTED; }
+  filesys_adapter::Context context{owner, user_pd, snapshot};
+  const vfs::RequestAdapter adapter{&context, filesys_adapter::prepare, filesys_adapter::copy_path,
+    filesys_adapter::decode, filesys_adapter::encode, filesys_adapter::acquire, filesys_adapter::drop,
+    filesys_adapter::reserve, filesys_adapter::cancel, filesys_adapter::publish};
+  return vfs::file_result(input.kind, vfs::execute_request(input, adapter));
 }

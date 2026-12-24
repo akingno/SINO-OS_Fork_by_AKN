@@ -7,12 +7,12 @@ extern "C" {
 /* Policy is checked before dispatch. The caller's address space stays active. */
 int filesys_call(Handle*, u32, u32, u32, u32, u32, u32* user_pd);
 int filesys_acquire_directory(Handle*, u32, u32);
-int filesys_is_boot_directory(Object*);
-int filesys_boot_reader(Handle*);
 int filesys_boot_execute(Handle*);
 int filesys_executable(Handle*, u32 directory, const char* relative, char* absolute);
 void filesys_close(int);
 int filesys_workspace(Handle*);
+/* Trusted kernel entry; path is absolute in the mounted new namespace. */
+int filesys_root_directory(Handle*, const char* path, u32 rights);
 #ifdef __cplusplus
 }
 namespace mm { struct MaintenanceBudget; }

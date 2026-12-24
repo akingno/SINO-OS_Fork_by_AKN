@@ -36,10 +36,12 @@ done
 # Keep the existing reviewed samples; refresh only Linux manifests.
 for name in attrs stride512; do
   file="$work/$name.img"; gzip -dc "$dest/$name.img.gz" > "$file"
+  : > "$dest/$name-fsck.txt"
   manifest "$name" ext4
 done
 for name in ext3 ext4; do
   file="$work/$name.img"; truncate -s 16M "$file"; mke2fs -q -F -t "$name" "$file"
+  : > "$dest/$name-fsck.txt"
   manifest "$name" "$name"
   gzip -n -c "$file" > "$dest/$name.img.gz"
 done
@@ -52,6 +54,7 @@ find "$work/mnt" -mindepth 1 -maxdepth 1 -type d ! -name "$last" -exec rmdir {} 
 printf 'SINO at the far end\n' > "$work/mnt/$last/tail"
 unmount_image
 debugfs -R "stat /$last/tail" "$file" > "$dest/large-tail.txt" 2>&1
+ : > "$dest/large-fsck.txt"
 manifest large
 perl "$scripts/pack-segments.pl" "$file" | gzip -n > "$dest/large.segments.gz"
 (cd "$dest" && sha256sum *.gz *-tree.nul *-hashes.nul > SHA256SUMS)
