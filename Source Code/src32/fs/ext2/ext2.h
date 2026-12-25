@@ -5,8 +5,12 @@
 
 namespace fs::ext2 {
 using namespace vfs;
-// Immutable after open; the caller owns the context for the registered mount.
+namespace write { struct Runtime; }
+// The caller owns the context for the registered mount. Geometry is immutable;
+// write state and negotiated large-file feature fields use the volume lock.
 struct Group { u32 bitmap, inode_bitmap, table, reserved_end; };
+struct Filesystem;
+bool backup_group(const Filesystem&, u32);
 struct Filesystem {
   block::Volume volume;
   Group* groups = nullptr;
@@ -16,6 +20,7 @@ struct Filesystem {
   u32 compat = 0, incompat = 0, ro_compat = 0, revision = 0, creator = 0;
   u16 state = 0;
   volume::Uuid uuid{};
+  write::Runtime* writer = nullptr;
   Filesystem() = default;
   Filesystem(const Filesystem&) = delete;
   Filesystem& operator=(const Filesystem&) = delete;

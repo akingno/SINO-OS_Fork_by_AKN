@@ -1,3 +1,5 @@
+#include "../../../src32/rtc.h"
+extern "C" int rtc_read(RtcDateTime* p) { *p={2026,12,25,12,0,0}; return 0; }
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>

@@ -1,4 +1,5 @@
 #include "request-support.h"
+#include "request-reclaim-support.h"
 #include "../../../src32/vfs/open_file.h"
 
 struct Counters;
@@ -72,7 +73,7 @@ struct Harness {
   OpenCleanup next_cleanup;
   u32 notices = 0, leases = 0;
   bool fail_reservation = false;
-  RequestAdapter adapter{this, prepare, copy_path, decode, nullptr, acquire, drop, reserve, cancel, publish};
+  RequestAdapter adapter{this, prepare, copy_path, decode, nullptr, acquire, drop, reserve, cancel, publish, reserve_request_reclaim, finish_request_reclaim};
   Harness() {
     script.add(1, "work", NodeKind::Directory); script.add(2, "file", NodeKind::Regular, "abc");
     OK(register_backend(ops, &script, false, mount)); OK(attach_root(mount));

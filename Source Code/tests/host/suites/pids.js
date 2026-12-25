@@ -33,7 +33,7 @@ async function run(api) {
         assert.equal(await value('process_faults'), faults);
     }
     report.threadBootstrap = await stats();
-    assert.equal(report.threadBootstrap.kernelThreads, 4, 'init, two mutex self-test workers and persistent command worker share TID publication');
+    assert.equal(report.threadBootstrap.kernelThreads, 5, 'init, two mutex self-test workers, reclaim worker and persistent command worker share TID publication');
     assert.equal(report.threadBootstrap.userThreads, 0, 'bootstrap has not published a user thread');
     for (const item of cases) {
         await check(item.name, async () => {

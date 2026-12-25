@@ -82,6 +82,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 开机文字 Shell | user/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
 | 构建、引导 | build32.ps1、build-image32.js、src32/loader.asm、src32/kernel.cpp:kmain | `tests/host/test-boot.js <普通 BuildOnly 目录>`；1 项 |
 | FAT12 启动卷 | src32/fs/boot_fat12.cpp:fs_init / fs_read / fs_read_at、src32/boot-ramdisk.h | 普通镜像无窗口启动；ShellBridge 验证 `/boot` 读取 |
+| ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
 | 物理页分配、启动页表 | src32/mm/page.cpp:page_init / kpage_alloc_contiguous、page_internal.h:BuddyZone、src32/mm/paging.cpp:paging_bootstrap / init_kernel_page_tables | 普通镜像无窗口启动，核对启动日志 |
 | 内核 slab 缓存 | src32/mm/slab.h、src32/mm/slab.cpp、src32/mm/page.h:PageFrame | 普通启动与 process 核对启动自检；页归属变更加 images、anonymous，详见 TESTING.md |
 | 内核通用堆 | src32/mm/kmalloc.h、src32/mm/kmalloc.cpp、src32/mm/page.cpp:heap_page_alloc / heap_page_free | 普通启动与 process 核对大小类、清零、多页精确兜底、释放及页归属，基线见 TESTING.md |
@@ -106,7 +107,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 进程组 | src32/task/process.cpp:createProcess / terminal::prepareCreate / reclaimLowest | `regression.ps1 -Suite 'process,cli,shell-waits'` 13 项、`reclaim` 9 项、普通启动 1 项；契约 docs/os-interface.md |
 | 可丢弃匿名内存 | src32/task/process.cpp:anon_purgeable / anon_lock / purgeOneRegion；src32/task/scheduler.cpp:step | `test-memory.js purgeable <ShellBridge 构建目录>` 5 项、anonymous 7、reclaim 9、process 8、shell-waits 4、普通启动 1；契约 docs/os-interface.md |
 | 地址空间所有权与增强空洞搜索 | mm/address_space.h/.cpp、mm/vma.cpp、task/process.cpp、mm/uaccess.cpp | anonymous 7、e2 6、普通启动 1；同一所有者贯通加载/触页/恢复/回收，追加规则见 TESTING.md |
-| 统一分批清理与地址空间门禁 | task/process.cpp:serviceCleanup / serviceTransactions、object.cpp、task/wait.cpp | `test-cleanup.js <ShellBridge 目录>` 3 项（--list）；完成发布、门禁和退出接管，追加规则见 TESTING.md |
+| 统一分批清理与地址空间门禁 | task/process.cpp:serviceCleanup / serviceTransactions、object.cpp、task/wait.cpp | `test-cleanup.js <ShellBridge 目录>` 4 项（--list）；完成发布、门禁和退出接管，追加规则见 TESTING.md |
 | 完成记录 | src32/task/process.cpp:serviceCleanup / SYS_PROCESS_CREATE / SYS_PROCESS_RESULT | `regression.ps1 -Suite completion`；契约 docs/os-interface.md |
 | 进程完成阻塞等待 | src32/task/process.cpp:serviceCleanup / user_completion_result / waitCondition；tests/guest/completion_tests.cpp | `tests/host/test-completion-waits.js <ShellBridge 构建目录>`（6 项）；契约 docs/os-interface.md |
 | 有限 CLI | src32/task/process.cpp:process_run_start、run_bridge.cpp、shell_bridge.cpp | `regression.ps1 -Suite cli` / `managed-cli`；run.ps1；契约 docs/bounded-cli.md |
@@ -125,6 +126,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 行编辑与文本模型 | user/gsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
 | 保存与恢复 | src32/vfs/legacy.cpp → src32/storage.cpp → fs/block_device.cpp → disk.cpp；来源见vfs/volume.cpp | files / persistence |
 | 只读 ext2 与开机挂载 | src32/fs/ext2/ext2.cpp、mount.cpp；契约 docs/ext2-readonly.md | 稳定 tests/host/test-ext2.js read 16 / reject 9；临时 vm.js mount/slot3/bad/unsupported/rollback/ambiguous 各1，UUID配置另1；先 --list，具体组合见 TESTING.md；B 已接正式 v2 syscall；ring3.js 4096/1024/2048/rev0 为8/2/2/1项，C 的 faults.js memory/cleanup 各2、io.js 2；VM 探针留到 10.2 C，镜像与生成脚本位于 tests/fixtures/ext2/ |
+| 可写 ext2 后端（10.2 A） | src32/fs/ext2/write*.cpp、ext2.cpp、mount.cpp；契约 docs/ext2-write-order.md | 稳定 `test-ext2.js write` 20 项、`write-faults` 8 项、`write-order` 14 项，先 --list；含正式显式可写挂载、分配/文件/目录/属性/发布/回收、逐写故障及 WSL Debian fsck/往返。默认开机仍只读；不替代 B/C 的 Shell/PIO 集成。选测见 TESTING.md |
 | 有界块设备与卷视图 | src32/fs/block_device.h/cpp、disk_limits.h；契约 docs/block-device.md | `node 'Source Code/tests/host/test-vfs.js' block`，3 项，先加 --list；新增单元做 BuildOnly；实际初始化/旧卷筛选/提交变化才按 TESTING 追加启动/persistence；不代表真实ext2或实体PIO时序验收 |
 | 运行时卷发现、身份选择及旧准入 | src32/vfs/volume.h/cpp、storage.cpp:identify、tools/vm-volumes.js；契约 docs/volume-selection.md | 同一稳定VFS入口 `selection` 4项，先加 --list；旧来源/适配变化加persistence4，VM映射/身份变化加vm-config4；新卷不自动初始化，脚本probe不代表真实ext2格式校验 |
 | 私有新旧卷隔离及受控夹具 | src32/vfs/test_fixture.*、tests/host/test-volume-isolation.js；契约 docs/volume-isolation.md | `node 'Source Code/tests/host/test-volume-isolation.js' --build-dir '<本轮ShellBridge目录>'`，先 --list 预览4项；内含旧保存/冷恢复、完整卷哈希和共享预算清理，不调用persistence套件；普通镜像另boot1，维护预算调用变化加maintenance4；fixture仅ShellBridge且需固定保护卷标记，删除条件见tests/development/INDEX.md |
@@ -135,6 +137,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 新 VFS 目录授权与可信来源 | src32/vfs/authority.h/cpp、filesys_acquire_directory 的纯权利判定 | `node 'Source Code/tests/host/test-vfs.js' authority`，3 项，先 --list；现有授权接入变化加 files/policy 4，交互委派变化加 interactive 1；对象生命周期变化另按 TESTING 追加 |
 | 新 VFS 请求准备与执行 | src32/vfs/request.h/cpp、PreparedRequest、RequestAdapter | `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 --list；新增单元做 BuildOnly；真实 Object/syscall/uaccess 接入才按 TESTING 追加；不把宿主故障注入当作页表 OOM 验收 |
 | 新 VFS 打开状态与两段释放 | src32/vfs/open_file.h/cpp、close_open_file / release_open_file_step | `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 --list；新增单元做 BuildOnly；只有实际原 Object/filesys/完成发布变化才追加系统清理/进程，按 TESTING 选测 |
+| 新 VFS 回收 fence、Object 等待与工作线程 | src32/vfs/reclaim.h/cpp、OpenFile、object.cpp | `test-vfs.js reclaim` 5 项；引用迁移组合 47 项，工作线程/开机组合 38 项，见 TESTING.md。真实 Object 等待由 process 开机自检覆盖；该 5 项为通用回收基础；实际 ext2 磁盘回收由 test-ext2.js write/write-faults 覆盖 |
 | 新 VFS 目录 v2 | src32/vfs/directory.h/cpp、BackendOps.iterate、user/directory_v2.h、DirPageV2/DirEntryV2 | `node 'Source Code/tests/host/test-vfs.js' dirabi`，3 项，先 --list，含 i386 布局/SDK 编译；后端、请求、打开适配变化分别按 TESTING 加 reference/prepare/cleanup；不验证真实 ext2 |
 | 新 VFS 文件 v2 与 SDK | src32/vfs/abi.h/cpp、BackendStat/CommitResult、user/file_v2.h、sdk.h | `node 'Source Code/tests/host/test-vfs.js' sdk`，5 项，先 --list，含真实 SDK 的 i386 编译；元数据/范围/准备/路径变化按 TESTING 加 reference/range/prepare/path；不代替真实syscall/uaccess/磁盘集成 |
 | 新 VFS 用户态路径/目录/补全助手 | user/fs_client.h；契约 docs/fs-client.md | `node 'Source Code/tests/host/test-vfs.js' client`，3 项，先 --list；SDK/共享夹具变化加 sdk 5，目录格式变化加 dirabi 3；原始路径不先归一，完整匹配前缀及预算显式；普通Shell使用现行文件入口 |

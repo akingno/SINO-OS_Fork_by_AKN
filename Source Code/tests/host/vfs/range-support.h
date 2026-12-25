@@ -49,6 +49,8 @@ struct Script {
   std::vector<Entry> entries;
   u32 loads = 0, stats = 0, reads = 0, writes = 0, creates = 0, removes = 0, renames = 0, lookups = 0, parents = 0, iterations = 0;
   u32 truncates = 0, stages = 0, publications = 0, commits = 0, queued = 0, cleaned = 0;
+  WriteIntent last_intent = WriteIntent::Positioned;
+  bool append_only = false, publish_pre_effects = false;
   u64 last_offset = 0, observed_key = 0, max_size = ~0ull;
   u32 last_bytes = 0, short_read = ~0u, short_write = ~0u;
   Status read_error = Status::Ok, write_error = Status::Ok, truncate_error = Status::Ok;
@@ -103,7 +105,7 @@ struct Script {
   static Status load(void* p, u64 value, BackendStat& out) {
     auto& s = *static_cast<Script*>(p); ++s.loads; ++s.inode(value).pins; return stat(p, value, out);
   }
-  static void forget(void* p, u64 value) {
+  static void forget(void* p, u64 value, ReclaimSink&) {
     auto& s = *static_cast<Script*>(p); auto& n = s.inode(value); assert(n.pins); --n.pins;
     if (!n.pins && !n.attrs.links) {
       assert(n.cleanup_reserved && !n.pending); n.pending = true; ++s.queued;
@@ -126,8 +128,10 @@ struct Script {
     }
     return {s.read_error, s.overread ? bytes + 1 : count};
   }
-  static WriteResult write(void* p, u64 value, u64 offset, const void* buffer, u32 bytes) {
-    auto& s = *static_cast<Script*>(p); ++s.writes; s.last_offset = offset; s.last_bytes = bytes;
+  static WriteResult write(void* p, u64 value, u64 offset, const void* buffer, u32 bytes, WriteIntent intent, [[maybe_unused]] BackendCallContext& call) {
+    auto& s = *static_cast<Script*>(p); s.last_intent = intent;
+    if (s.append_only && intent != WriteIntent::Append) { return {Status::Denied, 0, false}; }
+    ++s.writes; s.last_offset = offset; s.last_bytes = bytes;
     auto& n = s.inode(value);
     if (offset > s.max_size || bytes > s.max_size - offset) { return {Status::FileTooLarge, 0, false}; }
     if (s.metadata_only) { ++n.attrs.modify_time; return {Status::Io, 0, true}; }
@@ -137,21 +141,21 @@ struct Script {
     if (count && offset + count > n.attrs.size) { n.attrs.size = offset + count; }
     return {s.write_error, s.overwrite ? bytes + 1 : count, count != 0};
   }
-  static MutationResult truncate(void* p, u64 value, u64 length) {
+  static MutationResult truncate(void* p, u64 value, u64 length, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.truncates;
     if (length > s.max_size) { return {Status::FileTooLarge, false}; }
     if (s.truncate_error != Status::Ok && !s.truncate_after) { return {s.truncate_error, false}; }
     auto& n = s.inode(value); n.attrs.size = length; n.data.erase(n.data.lower_bound(length), n.data.end());
     return {s.truncate_error, true};
   }
-  static MutationResult create(void* p, u64 parent, Name name, NodeKind kind, CreatedNode& out) {
+  static MutationResult create(void* p, u64 parent, Name name, NodeKind kind, CreatedNode& out, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.creates;
     if (s.entry(parent, name)) { return {Status::Exists, false}; }
     u64 value = s.add(parent, std::string(name.bytes, name.length), kind);
     if (s.create_after != Status::Ok) { return {s.create_after, true}; }
     ++s.inode(value).pins; out = {value, s.inode(value).attrs}; return {Status::Ok, true};
   }
-  static MutationResult remove(void* p, u64 parent, Name name, NodeKind kind) {
+  static MutationResult remove(void* p, u64 parent, Name name, NodeKind kind, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.removes;
     auto* e = s.entry(parent, name); if (!e) { return {Status::NotFound, false}; }
     if (kind == NodeKind::Directory) {
@@ -161,14 +165,14 @@ struct Script {
     }
     --s.inode(e->key).attrs.links; e->used = false; return {Status::Ok, true};
   }
-  static MutationResult rename(void* p, u64 from, Name old, u64 to, Name name) {
+  static MutationResult rename(void* p, u64 from, Name old, u64 to, Name name, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.renames;
     auto* e = s.entry(from, old); if (!e) { return {Status::NotFound, false}; }
     if (s.entry(to, name)) { return {Status::Exists, false}; }
     s.inode(e->key).parent = to; e->parent = to; e->name.assign(name.bytes, name.length);
     return {s.rename_after, true};
   }
-  static Status stage(void* p, u64 directory, u64 observed, const BackendStat& attrs, CreatedNode& out) {
+  static Status stage(void* p, u64 directory, u64 observed, const BackendStat& attrs, CreatedNode& out, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.stages; s.observed_key = observed;
     if (s.stage_error != Status::Ok) { return s.stage_error; }
     if (observed && s.inode(observed).extended) { return Status::NotSupported; }
@@ -177,16 +181,16 @@ struct Script {
     if (s.deny_after_stage) { fail_allocation = 0; }
     return Status::Ok;
   }
-  static MutationResult publish(void* p, u64 directory, Name name, u64 value) {
+  static PublishResult publish(void* p, u64 directory, Name name, u64 value, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.publications;
-    if (s.publish_before != Status::Ok) { return {s.publish_before, false}; }
+    if (s.publish_before != Status::Ok) { return {s.publish_before, PublishBinding::NotPublished, s.publish_pre_effects}; }
     assert(s.inode(value).attrs.links == 0 && s.inode(value).pins);
     auto* e = s.entry(directory, name);
     if (e) { --s.inode(e->key).attrs.links; e->key = value; }
     else { s.entries.push_back({directory, value, std::string(name.bytes, name.length)}); }
     ++s.inode(value).attrs.links;
     if (s.deny_after_publish) { fail_allocation = 0; }
-    return {s.publish_after, true};
+    return {s.publish_after, PublishBinding::Published, true};
   }
   static CommitResult commit(void* p) {
     auto& s = *static_cast<Script*>(p); ++s.commits;

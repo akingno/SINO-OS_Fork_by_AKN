@@ -11,6 +11,7 @@ int reader(void*) {
   return TerminalReadBlocking(TerminalCurrent(), (void*)output, 1, timeout);
 }
 int child(const char* mode, int directory = 0) {
+  if (streq(mode, "cleanup-wait-child")) { hold(); }
   if (streq(mode, "cleanup-dense")) {
     volatile u8* dense = reserve(4096);
     for (u32 i = 0; i < 4096; ++i) { dense[i * PageBytes] = (u8)i; }
@@ -87,6 +88,18 @@ int parent(const char* mode) {
   Log("CLEANUP PARENT PASS\n"); return 0;
 }
 int main(const char* mode) {
+  if (streq(mode, "cleanup-wait-parent")) {
+    int handle = start("cleanup-wait-child");
+    require(handle > 0, "start disk cleanup child");
+    for (const auto& item : test_children) {
+      if (item.handle == handle) { logNumber("CLEANUP WAIT CHILD ", item.pid); }
+    }
+    ProcessCompletion result;
+    require(WaitProcess(handle, &result, 5000) == S_OK && result.reason == PROCESS_KILLED,
+            "completion after disk resource handoff");
+    require(Close(handle) == S_OK, "close disk completion");
+    Log("CLEANUP WAIT PUBLISHED\n"); return 0;
+  }
   if (streq(mode, "cleanup-dense-parent") || streq(mode, "cleanup-gate-parent") || streq(mode, "cleanup-timeout-parent")) { return parent(mode); }
   return child(mode, StartDirectory());
 }

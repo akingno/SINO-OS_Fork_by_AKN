@@ -27,9 +27,10 @@ entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
 for(const name of ['conhost','writer','tview','gsh','gcmd'])entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
 if(bridge)for(const name of ['ext2qa','termtest','pipetest','fstest','clitest','comptest','poltest','probe','fault','iofault','spin','udfault','nettest','brokerqa','heaptest','memv2','reclaim'])entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
 const directory=Buffer.alloc(layout.BOOT_ROOT_ENTRIES*32);directory.write('SINO       ',0,'ascii');directory[11]=8;
-let next=2;const manifest=[];
+let next=2;const manifest=[],systemEntries=[{path:'/home/user',directory:true}];
 for(let i=0;i<entries.length;i++){
     let [name,data]=entries[i];if(name.endsWith('.TXT'))data=Buffer.from(data.toString().replace(/\r?\n/g,'\r\n'),'utf8');
+    systemEntries.push({path:'/boot/'+name.toLowerCase(),data,mode:name.endsWith('.SNX')?0o755:0o644});
     const count=Math.ceil(data.length/clusterBytes),clusters=Array.from({length:count},(_,j)=>next+j*(i===0?2:1));next=clusters.at(-1)+1;
     const e=(i+1)*32,[base,ext]=name.split('.');directory.write(base.padEnd(8)+ext.padEnd(3),e,'ascii');directory[e+11]=32;
     directory.writeUInt16LE(clusters[0]||0,e+26);directory.writeUInt32LE(data.length,e+28);directory.writeUInt16LE(((2026-1980)<<9)|(10<<5)|18,e+24);
@@ -40,3 +41,13 @@ fat.copy(image,reserved*512);fat.copy(image,(reserved+layout.BOOT_FAT_SECTORS)*5
 const filename=variant==='test'?'sino32-test.img':'sino.img';fs.writeFileSync(path.join(root,filename),image);
 fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
 console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, FAT12 + full RAM disk`);
+// B0 produces reviewable sidecars. Boot payload remains FAT12 until B/C.
+const {generate}=require('./tools/ext2-image');
+for(const [name,capacityBytes,files] of [
+    [`system-${variant}.ext2`,layout.BOOT_SYSTEM_SECTORS*512,systemEntries],
+    ['empty-data.ext2',16*1024*1024,[{path:'/user',directory:true}]]]) {
+    const target=path.join(build,name),temporary=target+'.new-'+crypto.randomBytes(8).toString('hex');
+    try { generate({output:temporary,capacityBytes,entries:files});fs.renameSync(temporary,target); }
+    finally { if(fs.existsSync(temporary))fs.unlinkSync(temporary); }
+    console.log(`Built ext2 sidecar ${name}: ${capacityBytes} bytes`);
+}

@@ -42,6 +42,7 @@ struct Mount {
   Node* nodes;
   WaitQueue loaded;
   Mutex commit_mutex;
+  ReleaseFence background_reclaim;
   u32 slot;
   bool readonly, attached;
   PathRef covered;
@@ -154,6 +155,9 @@ public:
   NodeLocks(const NodeLocks&) = delete;
 };
 Status acquire(Mount&, u64 key, NodeRef&);
+inline void forget(Mount& mount, u64 key) {
+  ReclaimSink sink(mount.background_reclaim); mount.ops->forget(mount.context, key, sink);
+}
 Status valid_name(Name);
 bool valid_kind(NodeKind);
 Status inspect_path(const PathRef&, bool require_attached = true);
@@ -164,6 +168,6 @@ Mount* covering_mount(const PathRef&);
 Status follow_mounts(PathRef&);
 Status parent_path(const PathRef&, PathRef&);
 Status visible_path(const PathRef&);
-Status adopt_node(NodeReservation&, const CreatedNode&, NodeRef&);
+Status adopt_node(NodeReservation&, const CreatedNode&, NodeRef&, ReclaimSink* sink = nullptr);
 }
 #endif

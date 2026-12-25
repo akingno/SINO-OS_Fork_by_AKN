@@ -65,6 +65,10 @@ void release(Observation& observation) {
   release(Access::target(observation)); release(Access::parent(observation));
   Access::change(observation) = 0;
 }
+void release(Observation& observation, ReclaimSink& sink) {
+  release(Access::target(observation), sink); release(Access::parent(observation), sink);
+  Access::change(observation) = 0;
+}
 }
 
 namespace vfs {

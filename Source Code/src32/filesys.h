@@ -16,6 +16,7 @@ int filesys_root_directory(Handle*, const char* path, u32 rights);
 #ifdef __cplusplus
 }
 namespace mm { struct MaintenanceBudget; }
-bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budget);
+namespace vfs { class ReleaseFence; }
+bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budget, vfs::ReleaseFence** waiting = nullptr);
 #endif
 #endif

@@ -2,6 +2,7 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
 const {execFileSync} = require('node:child_process');
 const {tool} = require('../../tools/host-tools');
 const groups = {
+    reclaim: ['ownership', 'completion-race', 'failure-budget', 'volume-domain', 'last-reference'],
     concurrency: ['load-unique', 'load-recovery', 'publication', 'volume-commit', 'topology', 'cancellation', 'independent-read', 'parallel-path', 'open-create', 'deleted-directory', 'mixed-seeded', 'stage-seeded'],
     reference: ['aliases', 'lifetime', 'failure', 'exhaustion', 'observation', 'guard-change'],
     path: ['components', 'mounts', 'names', 'failure'],
@@ -31,7 +32,8 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
     try {
         const sourceName = {reference:'references', path:'paths', range:'ranges'}[group] || group;
         const blockGroup = ['block', 'selection'].includes(group);
-        const units = blockGroup ? [] : ['mount', 'node', 'path', 'observation', 'io'];
+        const units = blockGroup ? [] : ['mount', 'node', 'path', 'observation', 'io', 'reclaim'];
+        if (group === 'reclaim') { units.push('authority','request','directory','open_file'); }
         if (group === 'concurrency') { units.push('directory'); }
         if (group === 'selection') { units.push('volume'); }
         if (['authority', 'prepare', 'cleanup', 'dirabi', 'sdk', 'client'].includes(group)) { units.push('authority'); }

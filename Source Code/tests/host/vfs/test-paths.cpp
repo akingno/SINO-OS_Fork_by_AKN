@@ -71,7 +71,7 @@ struct Script {
     if (s.fail_load == value) { return s.load_error; }
     ++s.inode(value).pins; return stat(p, value, out);
   }
-  static void forget(void* p, u64 value) {
+  static void forget(void* p, u64 value, ReclaimSink&) {
     auto& node = static_cast<Script*>(p)->inode(value); assert(node.pins); --node.pins;
   }
   static Status lookup(void* p, u64 directory, Name name, u64& out) {

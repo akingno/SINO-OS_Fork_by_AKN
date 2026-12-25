@@ -1,6 +1,7 @@
 #ifndef SINO_VFS_BACKEND_H
 #define SINO_VFS_BACKEND_H
 #include "vfs.h"
+#include "reclaim.h"
 
 // Backend implementers only. Loaders and the object/ABI layer use vfs.h.
 // Except forget, callbacks may sleep in IF=1 thread context. They must not
@@ -47,6 +48,9 @@ public:
 struct MutationResult { Status status; bool changed; };
 // changed also covers effects before an error with zero delivered bytes (for
 // example a partially completed metadata update). It is not inferred from EOF.
+enum class WriteIntent : u32 { Positioned, Append };
+enum class PublishBinding : u32 { NotPublished, Published };
+struct PublishResult { Status status; PublishBinding binding; bool effects; };
 struct WriteResult { Status status; u32 bytes; bool changed; };
 struct CommitResult { Status status; u64 sequence; };
 // Success transfers one backend pin, equivalent to load(), without another
@@ -61,7 +65,7 @@ struct BackendOps {
   Status (*load)(void*, u64 key, BackendStat&);
   // Paired with load. MUST NOT allocate, block, or access a device. If disk
   // cleanup is needed, load/mutation must already supply an intrusive task.
-  void (*forget)(void*, u64 key);
+  void (*forget)(void*, u64 key, ReclaimSink&);
   Status (*stat)(void*, u64 key, BackendStat&);
   // lookup returns a borrowed key; VFS acquires/shares the live node.
   Status (*lookup)(void*, u64 parent, Name, u64& key);
@@ -74,19 +78,19 @@ struct BackendOps {
   // Provisional backend shapes, not a wire ABI. All names have resolved parents.
   // Caller reserves output objects and change tickets before any side effect.
   // create is exclusive; rename never overwrites. remove's kind is explicit.
-  MutationResult (*create)(void*, u64 parent, Name, NodeKind, CreatedNode&);
-  MutationResult (*remove)(void*, u64 parent, Name, NodeKind);
-  MutationResult (*rename)(void*, u64 source_parent, Name, u64 target_parent, Name);
-  WriteResult (*write_at)(void*, u64 key, u64 offset, const void*, u32 bytes);
-  MutationResult (*truncate)(void*, u64 key, u64 length);
+  MutationResult (*create)(void*, u64 parent, Name, NodeKind, CreatedNode&, BackendCallContext&);
+  MutationResult (*remove)(void*, u64 parent, Name, NodeKind, BackendCallContext&);
+  MutationResult (*rename)(void*, u64 source_parent, Name, u64 target_parent, Name, BackendCallContext&);
+  WriteResult (*write_at)(void*, u64 key, u64 offset, const void*, u32 bytes, WriteIntent, BackendCallContext&);
+  MutationResult (*truncate)(void*, u64 key, u64 length, BackendCallContext&);
   // observed_key=0 means absent. Check unsupported extended metadata through
   // this key before creating an empty unlinked inode with the supplied attrs.
-  Status (*stage)(void*, u64 parent, u64 observed_key, const BackendStat& attrs, CreatedNode&);
+  Status (*stage)(void*, u64 parent, u64 observed_key, const BackendStat& attrs, CreatedNode&, BackendCallContext&);
   // VFS rechecks the observation immediately before this synchronous call.
   // Replace the name with the staged inode; retain old inodes for links/readers.
-  // changed=true means the staged inode IS now bound to the name, even if a
-  // subsequent I/O error is reported. It never means an indeterminate binding.
-  MutationResult (*publish)(void*, u64 parent, Name, u64 private_key);
+  // effects invalidates observations independently of the binding. Published
+  // is fixed before the first binding write, even when that write fails.
+  PublishResult (*publish)(void*, u64 parent, Name, u64 private_key, BackendCallContext&);
   // Commit makes all preceding mutations on this volume durable and returns
   // a nonzero confirmation sequence. A device write failure must prevent later
   // successful confirmation for this mount.

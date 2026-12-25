@@ -55,10 +55,11 @@ void filesys_close(int pointer) {
   if (f->node >= 0 && live(f->node, f->generation)) { object_cleanup_charge(mm::MaintenanceWork::Reference); vfs_refs[f->node]--; }
   if (f->parent >= 0 && live(f->parent, f->parent_generation)) { object_cleanup_charge(mm::MaintenanceWork::Reference); vfs_refs[f->parent]--; }
 }
-bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budget) {
+bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budget, vfs::ReleaseFence** waiting) {
+  if (waiting) { *waiting = nullptr; }
   if (!legacy_value(pointer)) {
     auto* file = (vfs::OpenFile*)pointer; vfs::Status error;
-    return vfs::release_open_file_step(file, cursor, budget, error);
+    return vfs::release_open_file_step(file, cursor, budget, error, waiting);
   }
   FileObject* f = (FileObject*)pointer;
   while (cursor < VFS_PAGES) {
@@ -554,6 +555,10 @@ void publish(void* opaque, vfs::ReservedOpen& out) {
   if (!vfs::publish_open_file(*(vfs::OpenFile*)out.token)) { panic("Publish open", out.handle, 0); }
   handle_publish(static_cast<Context*>(opaque)->owner, out.handle); out = {};
 }
+Status reserve_reclaim(void*, vfs::ReleaseFence*& out) {
+  return object_reserve_reclaim(task::objectCleanupOwner(), out);
+}
+void finish_reclaim(void*, vfs::ReleaseFence* fence) { object_finish_reclaim(fence); }
 }
 int filesys_root_directory(Handle* owner, const char* path, u32 rights) {
   using namespace vfs;
@@ -599,6 +604,7 @@ int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* us
   filesys_adapter::Context context{owner, user_pd, snapshot};
   const vfs::RequestAdapter adapter{&context, filesys_adapter::prepare, filesys_adapter::copy_path,
     filesys_adapter::decode, filesys_adapter::encode, filesys_adapter::acquire, filesys_adapter::drop,
-    filesys_adapter::reserve, filesys_adapter::cancel, filesys_adapter::publish};
+    filesys_adapter::reserve, filesys_adapter::cancel, filesys_adapter::publish,
+    filesys_adapter::reserve_reclaim, filesys_adapter::finish_reclaim};
   return vfs::file_result(input.kind, vfs::execute_request(input, adapter));
 }

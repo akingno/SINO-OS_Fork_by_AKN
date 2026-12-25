@@ -25,6 +25,42 @@ async function run(api) {
         return (await memory(((pte&0xfffff000)>>>0)+(va%4096),1))[0];
     }
     for(const item of cases) await check(item.name,async()=>{
+        if(item.name==='disk-wait') {
+            const outer=await resources(),offset=guestLog().length;
+            const pid=await start('cleanup-wait-parent',false);
+            let victim;
+            try {
+                await until(()=>/CLEANUP WAIT CHILD (\d+)/.test(log(offset)),'child identity');
+                const child=Number(log(offset).match(/CLEANUP WAIT CHILD (\d+)/)[1]);
+                assert.equal(await command('mmtest-cleanup-wait '+child),'');
+                await until(()=>log(offset).includes('CLEANUP DISK WAIT'),'worker waits for disk');
+                await command('kill '+child);
+                const idle=async()=>(await memory(symbols.task_schedule_stats+7*4,4)).readUInt32LE();
+                const before=await idle();
+                await until(async()=>await idle()>before+3,'parked cleanup permits HLT');
+                const rounds=(await stats()).cleanupRounds,at=await value('ticks');
+                await until(async()=>((await value('ticks')-at)>>>0)>=12,'bounded idle observation');
+                assert.equal((await stats()).cleanupRounds,rounds,'waiting process is absent from runnable cleanup');
+                assert(!log(offset).includes('CLEANUP WAIT PUBLISHED'),'no premature completion');
+                victim=await start('hold-large');
+                await until(()=>log(offset).includes('RECLAIM HOLD READY'),'memory victim resident');
+                const free=await value('free_pages');
+                await command('mmtest-watermark '+(free+1)+' '+(free+2));
+                await until(()=>new RegExp('MEM reclaim pid=(?:0x)?0*'+victim.toString(16)+'\\b','i').test(log(offset)),
+                    'memory victim selected while disk cleanup is parked');
+                await command('mmtest-watermark reset');
+                assert(!log(offset).includes('CLEANUP WAIT PUBLISHED'),'disk fence still gates completion');
+                await command('mmtest-cleanup-wait 0');
+                await until(()=>log(offset).includes('CLEANUP WAIT PUBLISHED'),'completion after disk reclaim');
+                assert(log(offset).indexOf('CLEANUP DISK DONE')<log(offset).indexOf('CLEANUP WAIT PUBLISHED'));
+                await gone(pid);
+            } finally {
+                await command('mmtest-watermark reset'); await command('mmtest-cleanup-wait 0');
+                if(victim) { await command('kill '+victim,[0,1]); }
+                await command('kill '+pid,[0,1]);
+            }
+            await settled(outer); return;
+        }
         const outer=await resources(), spinOut=await command('run -s /boot/spin.snx');
         const spin=Number(spinOut.match(/^Started user process (\d+)\n$/)?.[1]);assert(spin,spinOut);
         const baseline=await resources(),before=await stats(),switches=await value('process_switches');

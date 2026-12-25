@@ -33,6 +33,7 @@ struct NodeStat {
 // Byte count is separate from errors and is always bounded by the u32 request.
 struct IoResult { Status status; u32 bytes; };
 struct BackendOps;
+struct BackendCallContext;
 namespace detail { struct Mount; struct Node; struct Access; }
 
 // Explicit ownership: never copy a reference. retain(src, empty_dst) can fail;
@@ -141,14 +142,14 @@ public:
 Status reserve_node(const NodeRef& parent, NodeKind, NodeReservation&);
 void release(NodeReservation&);
 IoResult read_at(const NodeRef&, u64 offset, void*, u32 bytes);
-IoResult write_at(const NodeRef&, u64 offset, const void*, u32 bytes);
-IoResult append(const NodeRef&, const void*, u32 bytes);
+IoResult write_at(const NodeRef&, u64 offset, const void*, u32 bytes, BackendCallContext* call = nullptr);
+IoResult append(const NodeRef&, const void*, u32 bytes, BackendCallContext* call = nullptr);
 // The object/handle layer must reserve its open result before create/truncate.
 // create also requires a same-mount NodeReservation and an empty NodeRef.
-Status create(const ParentPath&, NodeKind, NodeReservation&, NodeRef&, bool exclusive = true, bool* created = nullptr);
-Status truncate(const NodeRef& opened_file, u64 length);
-Status remove(const ParentPath&, NodeKind expected_kind);
-Status rename(const ParentPath& source, const ParentPath& destination);
+Status create(const ParentPath&, NodeKind, NodeReservation&, NodeRef&, bool exclusive = true, bool* created = nullptr, BackendCallContext* call = nullptr);
+Status truncate(const NodeRef& opened_file, u64 length, BackendCallContext* call = nullptr);
+Status remove(const ParentPath&, NodeKind expected_kind, BackendCallContext* call = nullptr);
+Status rename(const ParentPath& source, const ParentPath& destination, BackendCallContext* call = nullptr);
 
 class Stage {
   mutable detail::Mutex mutex_{};
@@ -161,11 +162,11 @@ class Stage {
 };
 struct StageInfo { FileIdentity identity; u64 published_change; bool published, durable; u64 commit_sequence; };
 Status stage(const ParentPath&, Expectation, const NodeRef* observed_file,
-             u64 expected_change, Stage&);
+             u64 expected_change, Stage&, BackendCallContext* call = nullptr);
 IoResult read_at(const Stage&, u64 offset, void*, u32 bytes);
-IoResult write_at(Stage&, u64 offset, const void*, u32 bytes);
-IoResult append(Stage&, const void*, u32 bytes);
-Status publish(Stage&);
+IoResult write_at(Stage&, u64 offset, const void*, u32 bytes, BackendCallContext* call = nullptr);
+IoResult append(Stage&, const void*, u32 bytes, BackendCallContext* call = nullptr);
+Status publish(Stage&, BackendCallContext* call = nullptr);
 Status commit(Stage&);
 Status commit(const NodeRef& directory, u64& sequence);
 Status stage_info(const Stage&, StageInfo&);

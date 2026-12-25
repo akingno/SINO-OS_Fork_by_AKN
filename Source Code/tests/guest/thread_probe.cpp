@@ -255,7 +255,7 @@ void globalQuota() {
         total += processSnapshot[i].threads;
         if (processSnapshot[i].pid == children[count]) { childThreads = processSnapshot[i].threads; }
       }
-      if (childThreads == 64 || total >= 1023) { break; }
+      if (childThreads == 64 || total >= 1022) { break; }
       require((u32)api(SYS_TICKS, 0, 0, 0) - begin < 500, "global quota child fills slots");
       Yield(1);
     }

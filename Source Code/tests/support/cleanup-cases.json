@@ -1,5 +1,6 @@
 [
   {"id":"memory.cleanup.resources-before-completion","name":"completion"},
   {"id":"memory.cleanup.gated-notification-and-original-timeout","name":"gate"},
-  {"id":"memory.cleanup.cancel-prepare-and-adopt-commit","name":"cancel"}
+  {"id":"memory.cleanup.cancel-prepare-and-adopt-commit","name":"cancel"},
+  {"id":"memory.cleanup.disk-wait-idle-reclaim-completion","name":"disk-wait"}
 ]

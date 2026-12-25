@@ -1,6 +1,7 @@
 #ifndef SINO_TEST_VFS_SDK_SUPPORT_H
 #define SINO_TEST_VFS_SDK_SUPPORT_H
 #include "range-support.h"
+#include "request-reclaim-support.h"
 #include "../../../src32/vfs/abi.h"
 #include "../../../src32/vfs/open_file.h"
 #include "../../../user/file_v2.h"
@@ -22,7 +23,7 @@ struct Harness {
   RequestOutcome last;
   RequestLayout layout = RequestLayout::Shared;
   bool corrupt_directory = false;
-  RequestAdapter adapter{this, prepare, copy_path, decode, encode, acquire, drop, reserve, cancel, publish};
+  RequestAdapter adapter{this, prepare, copy_path, decode, encode, acquire, drop, reserve, cancel, publish, reserve_request_reclaim, finish_request_reclaim};
   sdk::Client<Harness> client{*this};
   Harness() {
     OpenCleanup cleanup;

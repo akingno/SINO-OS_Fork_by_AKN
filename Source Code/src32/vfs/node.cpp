@@ -26,14 +26,14 @@ Status acquire(Mount& mount, u64 key, NodeRef& out) {
     if (cancelled()) { return Status::Closed; }
     const u32 epoch = mount.loaded.epoch();
     Node* found = nullptr;
-    for (Node* n = mount.nodes; n; n = n->next) if (n->key == key) { found = n; break; }
-    if (!found) break;
+    for (Node* n = mount.nodes; n; n = n->next) { if (n->key == key) { found = n; break; } }
+    if (!found) { break; }
     if (found->loading) {
-      if (!mount.loaded.wait(epoch)) return Status::Closed;
+      if (!mount.loaded.wait(epoch)) { return Status::Closed; }
       continue; // Never retain a pointer to the loading record across sleep.
     }
     Status status = found->refs.retain();
-    if (status == Status::Ok) Access::set(out, found);
+    if (status == Status::Ok) { Access::set(out, found); }
     return status;
   }
   Status status = retain_mount(mount);
@@ -43,7 +43,7 @@ Status acquire(Mount& mount, u64 key, NodeRef& out) {
   ++vfs_live_nodes;
   node->mount = &mount; node->key = key; node->loading = true;
   node->next = mount.nodes;
-  if (node->next) node->next->previous = node;
+  if (node->next) { node->next->previous = node; }
   mount.nodes = node; // Publish the loading placeholder before the callback.
   BackendStat data{};
   status = mount.ops->load(mount.context, key, data);
@@ -56,11 +56,11 @@ Status acquire(Mount& mount, u64 key, NodeRef& out) {
       registry.instances.take(1, node->instance);
       mount.changes.take(tokens, node->change);
       node->directory_change = tokens == 2 ? node->change + 1 : 0;
-    } else { mount.ops->forget(mount.context, key); }
+    } else { forget(mount, key); }
   }
   if (status != Status::Ok) {
-    if (node->previous) node->previous->next = node->next; else mount.nodes = node->next;
-    if (node->next) node->next->previous = node->previous;
+    if (node->previous) { node->previous->next = node->next; } else { mount.nodes = node->next; }
+    if (node->next) { node->next->previous = node->previous; }
     kfree(node); --vfs_live_nodes; drop_mount(mount); mount.loaded.notifyAll(); return status;
   }
   node->kind = data.kind; node->refs.value = 1; node->loading = false;
@@ -75,7 +75,7 @@ Status retain(const NodeRef& source, NodeRef& out) {
   if (status == Status::Ok) { Access::set(out, node); }
   return status;
 }
-void release(NodeRef& ref) {
+void release(NodeRef& ref, ReclaimSink& sink) {
   Node* node = Access::get(ref);
   if (!node) { return; }
   Access::set(ref, static_cast<Node*>(nullptr));
@@ -83,8 +83,12 @@ void release(NodeRef& ref) {
   Mount* mount = node->mount;
   if (node->previous) { node->previous->next = node->next; } else { mount->nodes = node->next; }
   if (node->next) { node->next->previous = node->previous; }
-  mount->ops->forget(mount->context, node->key);
+  mount->ops->forget(mount->context, node->key, sink);
   kfree(node); --vfs_live_nodes; drop_mount(*mount);
+}
+void release(NodeRef& ref) {
+  Node* node = Access::get(ref); if (!node) { return; }
+  ReclaimSink sink(node->mount->background_reclaim); release(ref, sink);
 }
 Status retain(const PathRef& source, PathRef& out) {
   if (out.mount.valid() || out.node.valid()) { return Status::Invalid; }
@@ -98,6 +102,7 @@ Status retain(const PathRef& source, PathRef& out) {
   return status;
 }
 void release(PathRef& ref) { release(ref.node); release(ref.mount); }
+void release(PathRef& ref, ReclaimSink& sink) { release(ref.node, sink); release(ref.mount); }
 Status detail::lookup_locked(const NodeRef& parent, Name name, NodeRef& out) {
   if (out.valid()) { return Status::Invalid; }
   Node* node = Access::get(parent);
@@ -207,7 +212,7 @@ void release(NodeReservation& reservation) {
   drop_mount(*node->mount); kfree(node); --vfs_live_nodes;
 }
 namespace detail {
-Status adopt_node(NodeReservation& reservation, const CreatedNode& created, NodeRef& out) {
+Status adopt_node(NodeReservation& reservation, const CreatedNode& created, NodeRef& out, ReclaimSink* sink) {
   Node* node = Access::reserved(reservation);
   if (!node || out.valid()) { return Status::Invalid; }
   Mount& mount = *node->mount;
@@ -216,7 +221,7 @@ Status adopt_node(NodeReservation& reservation, const CreatedNode& created, Node
     if (live->key == created.key) { valid = false; break; }
   }
   if (!valid) {
-    if (created.key) { mount.ops->forget(mount.context, created.key); }
+    if (created.key) { if (sink) { mount.ops->forget(mount.context, created.key, *sink); } else { forget(mount, created.key); } }
     return Status::Corrupt;
   }
   node->key = created.key; node->refs.value = 1; node->next = mount.nodes;
@@ -230,24 +235,24 @@ Status adopt_node(NodeReservation& reservation, const CreatedNode& created, Node
 namespace vfs {
 Status lookup(const NodeRef& ref, Name name, NodeRef& out) {
   auto* node = detail::Access::get(ref);
-  if (!node) return Status::BadHandle;
+  if (!node) { return Status::BadHandle; }
   detail::Lock lock(node->mutex); if (!lock) { return Status::Closed; }
   return detail::lookup_locked(ref, name, out);
 }
 Status stat(const NodeRef& ref, NodeStat& out) {
   auto* node = detail::Access::get(ref);
-  if (!node) return Status::BadHandle;
+  if (!node) { return Status::BadHandle; }
   detail::Lock lock(node->mutex); if (!lock) { return Status::Closed; }
   return detail::stat_locked(ref, out);
 }
 Status prepare_change(const NodeRef& ref, ChangeKind kind, ChangeTicket& ticket) {
   auto* node = detail::Access::get(ref);
-  if (!node) return Status::BadHandle;
-  if (detail::Access::node(ticket).valid()) return Status::Invalid;
-  if (!node->mutex.lock()) return Status::Closed;
+  if (!node) { return Status::BadHandle; }
+  if (detail::Access::node(ticket).valid()) { return Status::Invalid; }
+  if (!node->mutex.lock()) { return Status::Closed; }
   Status status = detail::prepare_change_locked(ref, kind, ticket);
-  if (status == Status::Ok) detail::Access::owns_lock(ticket) = true;
-  else node->mutex.unlock();
+  if (status == Status::Ok) { detail::Access::owns_lock(ticket) = true; }
+  else { node->mutex.unlock(); }
   return status;
 }
 }

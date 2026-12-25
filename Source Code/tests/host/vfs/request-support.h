@@ -56,7 +56,7 @@ struct Script {
   static Status load(void* p, u64 key, BackendStat& out) {
     auto& s = *static_cast<Script*>(p); ++s.node(key).pins; return stat(p, key, out);
   }
-  static void forget(void* p, u64 key) { auto& n = static_cast<Script*>(p)->node(key); assert(n.pins); --n.pins; }
+  static void forget(void* p, u64 key, ReclaimSink&) { auto& n = static_cast<Script*>(p)->node(key); assert(n.pins); --n.pins; }
   static Status lookup(void* p, u64 parent, Name name, u64& key) {
     auto& s = *static_cast<Script*>(p); s.touch(); auto* e = s.entry(parent, name);
     if (!e) { return Status::NotFound; } key = e->key; return Status::Ok;
@@ -67,22 +67,23 @@ struct Script {
     std::memcpy(output, s.node(key).data.data() + (u32)offset, bytes);
     return {s.error_read ? Status::Io : Status::Ok, bytes};
   }
-  static WriteResult write(void* p, u64 key, u64 offset, const void* input, u32 bytes) {
+  static WriteResult write(void* p, u64 key, u64 offset, const void* input, u32 bytes, WriteIntent intent, [[maybe_unused]] BackendCallContext& call) {
+    assert(intent == WriteIntent::Positioned || intent == WriteIntent::Append);
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.writes;
     if (s.write_error != Status::Ok) { return {s.write_error, 0, false}; }
     auto& n = s.node(key); n.data.resize((u32)offset + bytes); std::memcpy(&n.data[(u32)offset], input, bytes);
     n.stat.size = n.data.size(); s.effect(); return {Status::Ok, bytes, true};
   }
-  static MutationResult create(void* p, u64 parent, Name name, NodeKind kind, CreatedNode& out) {
+  static MutationResult create(void* p, u64 parent, Name name, NodeKind kind, CreatedNode& out, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.creates;
     u64 key = s.add(parent, std::string(name.bytes, name.length), kind); auto& n = s.node(key);
     ++n.pins; out = {key, n.stat}; s.effect(); return {Status::Ok, true};
   }
-  static MutationResult truncate(void* p, u64 key, u64 length) {
+  static MutationResult truncate(void* p, u64 key, u64 length, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.truncates;
     auto& n = s.node(key); n.data.resize((u32)length); n.stat.size = length; s.effect(); return {Status::Ok, true};
   }
-  static MutationResult remove(void* p, u64 parent, Name name, NodeKind) {
+  static MutationResult remove(void* p, u64 parent, Name name, NodeKind, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.removes;
     for (u32 i = 0; i < s.entries.size(); ++i) {
       if (s.entries[i].parent == parent && s.entries[i].name == std::string(name.bytes, name.length)) {
@@ -91,23 +92,23 @@ struct Script {
     }
     assert(false); return {Status::Corrupt, false};
   }
-  static MutationResult rename(void* p, u64 from, Name old, u64 to, Name name) {
+  static MutationResult rename(void* p, u64 from, Name old, u64 to, Name name, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.renames;
     auto* e = s.entry(from, old); assert(e && !s.entry(to, name));
     s.node(e->key).parent = to; e->parent = to; e->name.assign(name.bytes, name.length); s.effect(); return {Status::Ok, true};
   }
-  static Status stage(void* p, u64 parent, u64, const BackendStat& attrs, CreatedNode& out) {
+  static Status stage(void* p, u64 parent, u64, const BackendStat& attrs, CreatedNode& out, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.stages;
     if (s.stage_error != Status::Ok) { return s.stage_error; }
     u64 key = s.add(parent, "", NodeKind::Regular); auto& n = s.node(key);
     n.stat = attrs; ++n.pins; out = {key, n.stat}; s.effect(); return Status::Ok;
   }
-  static MutationResult publish(void* p, u64 parent, Name name, u64 key) {
+  static PublishResult publish(void* p, u64 parent, Name name, u64 key, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.publications;
     auto* old = s.entry(parent, name);
     if (old) { --s.node(old->key).stat.links; old->key = key; }
     else { s.entries.push_back({parent, key, std::string(name.bytes, name.length)}); }
-    ++s.node(key).stat.links; s.effect(); return {s.error_publish ? Status::Io : Status::Ok, true};
+    ++s.node(key).stat.links; s.effect(); return {s.error_publish ? Status::Io : Status::Ok, PublishBinding::Published, true};
   }
   static CommitResult commit(void* p) {
     auto& s = *static_cast<Script*>(p); s.touch(); ++s.commits;

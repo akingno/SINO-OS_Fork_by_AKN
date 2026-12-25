@@ -11,6 +11,7 @@
 #include "../mm/range.h"
 #include "../object.h"
 #include "../vfs/legacy.h"
+#include "../vfs/reclaim.h"
 #include "../storage.h"
 #include "../net.h"
 #include "../rtc.h"
@@ -26,6 +27,7 @@
 #include "../sync/irq.h"
 
 namespace task {
+  ObjectCleanup* objectCleanupOwner() { return inThread() ? &current->cleanup.objects : nullptr; }
   typedef struct {
     CliInfo cli;
     bool capture, newGroup;
@@ -186,6 +188,7 @@ namespace task {
     p.cleanup.pages.address = p.space.layout.begin;
     p.cleanup.lowBefore = mm::page_pool_low().free; p.cleanup.highBefore = mm::page_pool_high().free;
     p.cleanup.freeBefore = free_pages;
+    p.cleanup.objects.releasedLow = p.cleanup.objects.releasedHigh = 0;
     memory_maintenance_stats.releasedLow += p.space.transaction.releasedLow;
     memory_maintenance_stats.releasedHigh += p.space.transaction.releasedHigh;
     p.space.transaction.releasedLow = p.space.transaction.releasedHigh = 0; transactionIndex(p, false);
@@ -276,6 +279,11 @@ namespace task {
     object_unref((int)record - 1);
   }
   static bool reclaimEligible(const Process& process);
+  static void resumeObjectCleanup(void* context) {
+    auto& p = *static_cast<Process*>(context);
+    if (p.life != ProcessLife::Cleaning) { panic("Object cleanup wake lifetime", p.pid, 0); }
+    queueReap(p);
+  }
   static bool cleanupBatch(Process& p, mm::MaintenanceBudget& budget) {
     using Work = mm::MaintenanceWork;
     auto& c = p.cleanup;
@@ -381,7 +389,13 @@ namespace task {
     const bool done = cleanupBatch(*p, budget);
     auto& c = p->cleanup;
     c.releasedLow += mm::page_pool_low().free - low; c.releasedHigh += mm::page_pool_high().free - high;
-    if (!done) { queueReap(*p); return; }
+    if (!done) {
+      sync::IrqGuard guard;
+      if (c.objects.pending && (c.phase == CleanupPhase::Objects || c.phase == CleanupPhase::Final)) {
+        c.objects.resume = resumeObjectCleanup; c.objects.waiter = p;
+      } else { queueReap(*p); }
+      return;
+    }
     const u32 lowFreed = c.releasedLow + c.objects.releasedLow, highFreed = c.releasedHigh + c.objects.releasedHigh;
     memory_maintenance_stats.releasedLow += lowFreed; memory_maintenance_stats.releasedHigh += highFreed;
     if (c.reclaimLog || p->reclaimPeer) {
@@ -1179,6 +1193,12 @@ namespace task {
     return tracked_launch(owner, run->path, "", run);
   }
 #ifdef SINO_SHELL_BRIDGE
+  bool testCleanupHold(u32 pid) {
+    if (!pid) { return vfs::reclaim_test_hold(nullptr) == vfs::Status::Ok; }
+    Process* p = findProcess(pid);
+    if (!p || p->life != ProcessLife::Live || !streq(p->name, "reclaim.snx")) { return false; }
+    return vfs::reclaim_test_hold(&p->cleanup.objects) == vfs::Status::Ok;
+  }
   bool testProtectReclaimHarness(u32 pid) {
     Process* p = findProcess(pid);
     if (!p || p->life != ProcessLife::Live || p->policy != PROCESS_COMPAT ||

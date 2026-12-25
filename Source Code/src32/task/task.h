@@ -40,12 +40,14 @@ void process_tick(Frame*);
 }
 namespace mm { struct AddressSpace; }
 namespace task {
+ObjectCleanup* objectCleanupOwner();
 void threadStorageSelfTest();
 void endSession(u32 identity);
 int cancelGroup(u32 session, u32 group);
 #ifdef SINO_SHELL_BRIDGE
 bool testProtectReclaimHarness(u32 pid);
 bool testTransactionHold(u32 kind, u32 phase);
+bool testCleanupHold(u32 pid);
 #endif
 void handleClosed(Handle* table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.

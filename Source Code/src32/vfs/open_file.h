@@ -1,6 +1,7 @@
 #ifndef SINO_VFS_OPEN_FILE_H
 #define SINO_VFS_OPEN_FILE_H
 #include "request.h"
+#include "reclaim.h"
 #include "../mm/maintenance.h"
 
 namespace vfs {
@@ -41,6 +42,7 @@ class OpenFile {
   DirectoryAuthority directory_;
   Stage stage_;
   OpenCleanup cleanup_;
+  ReleaseFence release_fence_;
   CloseNotice notice_;
   Status error_;
   u32 release_phase_, reference_cursor_;
@@ -62,6 +64,6 @@ void close_open_file(OpenFile*);
 // Same close/step boundary as filesys_close / filesys_release_step. No private
 // scheduler. Clears the owning pointer on completion; null is an idempotent no-op.
 // error is copied before disposal and remains available after completion.
-bool release_open_file_step(OpenFile*& owned, u32& cursor, mm::MaintenanceBudget&, Status& error);
+bool release_open_file_step(OpenFile*& owned, u32& cursor, mm::MaintenanceBudget&, Status& error, ReleaseFence** waiting = nullptr);
 }
 #endif

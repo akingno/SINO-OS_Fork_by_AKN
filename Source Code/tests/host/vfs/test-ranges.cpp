@@ -34,6 +34,12 @@ static void large_offset() {
   OK(truncate(file, 0x200000001ull)); assert(metadata(file).size == 0x200000001ull);
   IO(append(file, "!", 1), Status::Ok, 1); assert(s.last_offset == 0x200000001ull);
   assert(metadata(file).size == 0x200000002ull && s.inode(value).data.size() == 7);
+  assert(s.last_intent == WriteIntent::Append); s.append_only = true;
+  const auto old_change = metadata(file).change;
+  IO(write_at(file, metadata(file).size, "x", 1), Status::Denied, 0);
+  assert(s.last_intent == WriteIntent::Positioned && metadata(file).change == old_change);
+  IO(write_at(file, 0, "x", 1), Status::Denied, 0);
+  IO(append(file, "x", 1), Status::Ok, 1); assert(s.last_intent == WriteIntent::Append);
   release(file);
 }
 static void bounds() {
@@ -246,6 +252,11 @@ static void publish_open_target() {
   release(replacement); const u32 before = s.publications;
   fail_allocation = 0; EXPECT(publish(save), Status::NoMemory); fail_allocation = -1;
   assert(s.publications == before && !info(save).published); EXPECT(publish(save), Status::Changed);
+  release(save); release(path);
+  target("/effect-before-binding", path); OK(vfs::stage(path, Expectation::Absent, nullptr, 0, save));
+  const auto parent_before = metadata(f.root.node); s.publish_before = Status::Io; s.publish_pre_effects = true;
+  EXPECT(publish(save), Status::Io); assert(!info(save).published && !info(save).durable);
+  assert_directory_changed(f.root.node, parent_before);
   release(save); release(path);
 }
 int main() {

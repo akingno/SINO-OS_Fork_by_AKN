@@ -27,7 +27,7 @@ void loading(bool failure, bool cancellation) {
   release(a.out); release(c.out); assert(!Access::get(b.mount)->nodes && b.script.pins()==0);
   host_sync::reset();
 }
-MutationResult sleeping_publish(void* p,u64 dir,Name n,u64 key) { host_sync::yield(); return Script::publish(p,dir,n,key); }
+PublishResult sleeping_publish(void* p,u64 dir,Name n,u64 key, [[maybe_unused]] BackendCallContext& call) { host_sync::yield(); return Script::publish(p,dir,n,key, call); }
 CommitResult sleeping_commit(void* p) {
   ++active; if (active>maximum) maximum=active;
   host_sync::yield(); auto r=Script::commit(p); --active; return r;
@@ -62,7 +62,7 @@ void volume_commit() {
   EXPECT(x.status,Status::Io); EXPECT(y.status,Status::Io); assert(!x.sequence && !y.sequence && maximum==1);
   host_sync::reset(); release(a); release(b);
 }
-MutationResult sleeping_rename(void* p,u64 a,Name x,u64 b,Name y) { host_sync::yield(); return Script::rename(p,a,x,b,y); }
+MutationResult sleeping_rename(void* p,u64 a,Name x,u64 b,Name y, [[maybe_unused]] BackendCallContext& call) { host_sync::yield(); return Script::rename(p,a,x,b,y, call); }
 struct Rename { ParentPath* source; ParentPath* destination; Status status=Status::Invalid; };
 void rename_call(void* p) { auto& r=*static_cast<Rename*>(p); r.status=rename(*r.source,*r.destination); }
 struct Resolve { Status status=Status::Invalid; PathRef path; };
@@ -80,7 +80,7 @@ void topology_test() {
   Status status=rename(source,destination); assert(status==Status::Invalid || status==Status::Busy);
   assert(f.backend.script.renames==1); release(source); release(destination);
 }
-WriteResult sleeping_write(void* p,u64 key,u64 offset,const void* data,u32 bytes) { host_sync::yield(); return Script::write(p,key,offset,data,bytes); }
+WriteResult sleeping_write(void* p,u64 key,u64 offset,const void* data,u32 bytes,WriteIntent intent, [[maybe_unused]] BackendCallContext& call) { host_sync::yield(); return Script::write(p,key,offset,data,bytes,intent, call); }
 struct Write { NodeRef* node; IoResult result{Status::Invalid,0}; };
 void write_call(void* p) { auto& r=*static_cast<Write*>(p); r.result=append_mode ? append(*r.node,"123",3) : write_at(*r.node,0,"123",3); }
 void cancel_second(void*) { host_sync::cancel(1); }
@@ -197,9 +197,9 @@ void ancestry_revalidate() {
   EXPECT(rename(from,to),Status::Limit); assert(node->ancestry_version==~0ull && !registry.namespace_writers);
   node->ancestry_version=previous; release(moved); release(from); release(to);
 }
-MutationResult delayed_directory_move(void* p,u64 a,Name x,u64 b,Name y) {
+MutationResult delayed_directory_move(void* p,u64 a,Name x,u64 b,Name y, [[maybe_unused]] BackendCallContext& call) {
   while(!read_done) host_sync::yield();
-  return Script::rename(p,a,x,b,y);
+  return Script::rename(p,a,x,b,y, call);
 }
 void unrelated_path_during_move(void*) {
   PathRef out; OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/right/file",11},out));
@@ -270,15 +270,15 @@ struct ReadGuard {
   }
   ~ReadGuard() { --read_keys[key]; --readers; }
 };
-WriteResult guarded_write(void* p,u64 k,u64 o,const void* b,u32 n) { MutationGuard guard(k); return Script::write(p,k,o,b,n); }
-MutationResult guarded_rename(void* p,u64 a,Name x,u64 b,Name y) {
-  auto* e=static_cast<Script*>(p)->entry(a,x); MutationGuard guard(a,b,e?e->key:0); return Script::rename(p,a,x,b,y);
+WriteResult guarded_write(void* p,u64 k,u64 o,const void* b,u32 n,WriteIntent intent, [[maybe_unused]] BackendCallContext& call) { MutationGuard guard(k); return Script::write(p,k,o,b,n,intent, call); }
+MutationResult guarded_rename(void* p,u64 a,Name x,u64 b,Name y, [[maybe_unused]] BackendCallContext& call) {
+  auto* e=static_cast<Script*>(p)->entry(a,x); MutationGuard guard(a,b,e?e->key:0); return Script::rename(p,a,x,b,y, call);
 }
-MutationResult guarded_publish(void* p,u64 a,Name n,u64 k) { MutationGuard guard(a,k); return Script::publish(p,a,n,k); }
-MutationResult guarded_truncate(void* p,u64 k,u64 n) { MutationGuard guard(k); return Script::truncate(p,k,n); }
-MutationResult guarded_create(void* p,u64 a,Name n,NodeKind k,CreatedNode& out) { MutationGuard guard(a); return Script::create(p,a,n,k,out); }
-MutationResult guarded_remove(void* p,u64 a,Name n,NodeKind k) {
-  auto* e=static_cast<Script*>(p)->entry(a,n); MutationGuard guard(a,e?e->key:0); return Script::remove(p,a,n,k);
+PublishResult guarded_publish(void* p,u64 a,Name n,u64 k, [[maybe_unused]] BackendCallContext& call) { MutationGuard guard(a,k); return Script::publish(p,a,n,k, call); }
+MutationResult guarded_truncate(void* p,u64 k,u64 n, [[maybe_unused]] BackendCallContext& call) { MutationGuard guard(k); return Script::truncate(p,k,n, call); }
+MutationResult guarded_create(void* p,u64 a,Name n,NodeKind k,CreatedNode& out, [[maybe_unused]] BackendCallContext& call) { MutationGuard guard(a); return Script::create(p,a,n,k,out, call); }
+MutationResult guarded_remove(void* p,u64 a,Name n,NodeKind k, [[maybe_unused]] BackendCallContext& call) {
+  auto* e=static_cast<Script*>(p)->entry(a,n); MutationGuard guard(a,e?e->key:0); return Script::remove(p,a,n,k, call);
 }
 CommitResult guarded_commit(void* p) { MutationGuard guard; return Script::commit(p); }
 IoResult guarded_read(void* p,u64 k,u64 o,void* b,u32 n) { ReadGuard guard(k); return Script::read(p,k,o,b,n); }

@@ -42,7 +42,7 @@ struct Script {
   static Status load(void* p, u64 key, BackendStat& out) {
     auto& s = *static_cast<Script*>(p); ++s.loads; ++s.pins; return stat(p, key, out);
   }
-  static void forget(void* p, u64 key) { auto& s = *static_cast<Script*>(p); assert(key == 1 && s.pins); --s.pins; }
+  static void forget(void* p, u64 key, ReclaimSink&) { auto& s = *static_cast<Script*>(p); assert(key == 1 && s.pins); --s.pins; }
   static Status iterate(void* p, u64 key, u64 cookie, DirectorySink& sink) {
     auto& s = *static_cast<Script*>(p); assert(key == 1); ++s.calls;
     if (s.again) { --s.again; return Status::Again; }

@@ -57,7 +57,7 @@ Status backend_load(void*, u64 key, BackendStat& out) {
   if (key != 1 && key != FileKey) { return Status::NotFound; }
   ++stats.pins; out = attributes(key); return Status::Ok;
 }
-void backend_forget(void*, u64) { require(stats.pins != 0); --stats.pins; }
+void backend_forget(void*, u64, ReclaimSink&) { require(stats.pins != 0); --stats.pins; }
 Status backend_stat(void*, u64 key, BackendStat& out) { out = attributes(key); return Status::Ok; }
 Status backend_lookup(void*, u64 parent, Name name, u64& key) {
   if (parent != 1) { return Status::NotDirectory; }

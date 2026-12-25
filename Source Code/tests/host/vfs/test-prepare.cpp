@@ -1,4 +1,5 @@
 #include "request-support.h"
+#include "request-reclaim-support.h"
 #include "synchronization.h"
 // This codec is deliberately not the future ABI. Only normalized requests and
 // a small output stamp are used; every business operation runs production code.
@@ -25,7 +26,7 @@ struct Fixture {
   std::vector<u8> memory = std::vector<u8>(16384, 0xa5);
   RequestInput input{RequestKind::Read, 258, {Header, sizeof(RequestSpec)}, {}};
   RequestSpec spec;
-  RequestAdapter adapter{this, prepare, copy_path, decode, encode, acquire, drop, reserve, cancel, publish};
+  RequestAdapter adapter{this, prepare, copy_path, decode, encode, acquire, drop, reserve, cancel, publish, reserve_request_reclaim, finish_request_reclaim};
   u32 next_handle = 257, prep_calls = 0, fail_segment = 0, acquire_calls = 0, reserve_calls = 0;
   u32 active_leases = 0, active_reservations = 0, output_calls = 0, baseline_calls = 0;
   bool concurrent = false;
@@ -369,8 +370,39 @@ static void request_create_race() {
     host_sync::reset();
   }
 }
+static ReclaimJob* orphan_job;
+static ReleaseFence* transferred;
+static u32 orphan_disposed;
+static WriteResult orphan_write(void*, u64, u64, const void*, u32, WriteIntent, BackendCallContext& call) {
+  assert(call.mount && mount_identity(*call.mount) == mount_identity(orphan_job->mount));
+  OK(call.reclaim.submit(*orphan_job)); return {Status::Io, 0, true};
+}
+static ReclaimProgress orphan_step(void*, ReclaimJob&, mm::MaintenanceBudget& budget) {
+  assert(budget.take(mm::MaintenanceWork::Validate)); return {ReclaimDisposition::Done, Status::Ok};
+}
+static void orphan_failed(void*, ReclaimJob&, Status) { assert(false); }
+static void orphan_dispose(ReclaimJob&) { ++orphan_disposed; }
+static void transfer_request(void*, ReleaseFence* fence) { fence->seal(); transferred = fence; }
+static void request_orphan() {
+  Fixture f; configure(f, Scenario::Write);
+  ReclaimJob job; orphan_job = &job; orphan_disposed = 0; transferred = nullptr;
+  const ReclaimOps ops{orphan_step, orphan_failed, orphan_dispose};
+  OK(prepare_reclaim(f.mount, ops, nullptr, f.file, job));
+  f.ops.write_at = orphan_write; f.adapter.finish_reclaim = transfer_request;
+  EXPECT(f.run().status, Status::Io);
+  assert(transferred && transferred->inspect().pending == 1 && !f.active_leases && !orphan_disposed);
+  assert(take_reclaim() == &job);
+  mm::MaintenanceStats stats{}; mm::MaintenanceBudget budget{}; budget.begin(stats); budget.turn();
+  run_reclaim_batch(job.mount, job, budget);
+  assert(orphan_disposed == 1 && !transferred->inspect().pending);
+  finish_request_reclaim(nullptr, transferred); transferred = nullptr;
+  // Failure to reserve the completion record precedes every backend effect.
+  f.adapter.reserve_reclaim = [](void*, ReleaseFence*&) { return Status::NoMemory; };
+  const u32 calls = f.script.calls; EXPECT(f.run().status, Status::NoMemory);
+  assert(f.script.calls == calls && !f.active_leases);
+}
 int main() {
-  before_effects(); request_create_race(); assert(!allocations); std::puts("PASS vfs.prepare.before-effects");
+  before_effects(); request_create_race(); request_orphan(); assert(!allocations); std::puts("PASS vfs.prepare.before-effects");
   revalidate(); assert(!allocations); std::puts("PASS vfs.prepare.revalidate");
   output_contract(); assert(!allocations); std::puts("PASS vfs.prepare.output-contract");
 }

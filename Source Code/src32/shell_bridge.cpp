@@ -906,6 +906,13 @@ static int clock_output(Sink* out, int date) {
     if(argc!=3 || !parse_number(argv[1],&kind) || !parse_number(argv[2],&phase) || !task::testTransactionHold(kind,phase)) { return error(out,cmd,"expected kind 0..2 and phase 0..3"); }
     return 0;
   }
+  if (streq(cmd, "mmtest-cleanup-wait")) {
+    u32 pid;
+    if (argc != 2 || !parse_number(argv[1], &pid) || !task::testCleanupHold(pid)) {
+      return error(out, cmd, "expected live reclaim probe PID, or 0 to release");
+    }
+    return 0;
+  }
   if (streq(cmd, "mmtest-reclaim-harness")) {
     u32 pid;
     if (argc != 2 || !parse_number(argv[1], &pid) || !task::testProtectReclaimHarness(pid)) { return error(out, cmd, "expected live sessionless brokerqa harness PID"); }

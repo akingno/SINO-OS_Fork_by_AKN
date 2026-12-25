@@ -46,30 +46,39 @@ function find(fragment) {
 function indirectBound(node) {
     const {name, source} = node;
     const file = source.replaceAll('\\', '/');
+    if (name.includes('completeOwner(')) return depth(find('resumeObjectCleanup(')).bytes;
     if (name.includes('ip_output(')) return depth(find('int loop_tx(')).bytes;
     if (name === 'void net_poll()') return 0; // loopback never installs a poll callback
     if (file.includes('/fs/block_device.cpp:')) {
-        return Math.max(...['::ata_read(', '::ata_write(', '::ata_flush('].map(method => depth(find(method)).bytes));
+        return Math.max(...['::ata_read(', '::ata_write(', '::ata_flush(', 'MemoryDevice::read_sector('].map(method => depth(find(method)).bytes));
     }
     // Production OpenFile payloads currently install no notice/cleanup callbacks.
     // Keep a small fixed callback allowance, separate from sleeping BackendOps.
     if (file.includes('/vfs/open_file.cpp:')) return 128;
     if (file.includes('/vfs/request.cpp:')) {
         const adapters = [...graph.nodes.values()].filter(item => item.name.includes('filesys_adapter::') &&
-            /::(?:prepare|copy_path|decode|encode|acquire|drop|reserve|cancel|publish)\(/.test(item.name));
+            /::(?:prepare|copy_path|decode|encode|acquire|drop|reserve|cancel|publish|reserve_reclaim|finish_reclaim)\(/.test(item.name));
         return Math.max(512, ...adapters.map(item => depth(item.id).bytes));
     }
     // Last-node release only invokes forget, whose contract forbids I/O/sleep.
-    if (name === 'void vfs::release(NodeRef&)') {
-        const forget = [...graph.nodes.values()].filter(item => item.name.includes('fs::ext2::') && item.name.includes('::forget_cb('));
+    if (name.startsWith('void vfs::release(NodeRef&') || name === 'void vfs::detail::forget(Mount&, u64)') {
+        const forget = [...graph.nodes.values()].filter(item =>
+            (item.name.includes('fs::ext2::') && item.name.includes('::forget_cb(')) || item.name.includes('::reclaim_test_forget('));
         return Math.max(256, ...forget.map(item => depth(item.id).bytes));
+    }
+    if (file.includes('/vfs/reclaim.cpp:')) {
+        // Core worker step/failure/disposal and the Object fence wake callback.
+        const callbacks = [...graph.nodes.values()].filter(item =>
+            /::reclaim_test_(?:step|failed|dispose|hold_step|hold_dispose)\(/.test(item.name) || /::wake(?:Release|Completion)\(/.test(item.name) ||
+            (item.name.includes('fs::ext2::write::') && /::(?:step|failed_job|dispose|volume_commit)\(/.test(item.name)));
+        return Math.max(512, ...callbacks.map(item => depth(item.id).bytes));
     }
     if (file.includes('/vfs/') && file.includes('.cpp:')) {
         // Keep the pre-ext2 adapter bound, but follow every real ext2 callback
         // through block I/O, IRQ waits and allocation. A 1 KiB mock-backend
         // allowance alone no longer covers this production backend.
         const ext2 = [...graph.nodes.values()].filter(item => item.name.includes('fs::ext2::') &&
-            /::(?:root_cb|load_cb|forget_cb|stat_cb|lookup_cb|iterate_cb|read_cb|parent_cb|probe_cb|skip_cb)\(|fs::ext2::inspect\(/.test(item.name));
+            /::(?:root_cb|load_cb|forget_cb|stat_cb|lookup_cb|iterate_cb|read_cb|parent_cb|probe_cb|skip_cb)\(|fs::ext2::inspect\(|fs::ext2::write::(?:create|remove|rename|data|truncate|stage|publish|volume_commit)\(/.test(item.name));
         return Math.max(1024, ...ext2.map(item => depth(item.id).bytes));
     }
     if (name.includes('range_step(')) return 256; // scheduler VMA reclaim index hooks
@@ -137,6 +146,7 @@ const contexts = [
     ['VFS executor', 'vfs::execute_request(', 0]
 ];
 contexts.push(['kernel init thread', 'void init_thread()', 32]);
+contexts.push(['VFS reclaim worker', 'void vfs::{anonymous}::reclaim_thread()', 32]);
 if ([...graph.nodes.values()].some(node => node.name.includes('void command_thread()'))) {
     contexts.push(['ShellBridge command thread', 'void command_thread()', 32]);
     contexts.push(['ShellBridge root worker', 'void run_bridge_root_thread()', 32]);

@@ -14,13 +14,19 @@
 
 ## 模块 → 默认命令 → 追加条件
 
+ext2 镜像生成与内存块设备（10.2 B0）：`node 'Source Code/tests/host/test-ext2.js' image` 8 项，先 --list。先用普通或 ShellBridge BuildOnly 生成当前 build32 副产物；镜像专项验证完整源文件、只读内存设备、确定性、容量失败、非法输入、跨块组大文件和 Debian e2fsck -fn。新增内核单元构建两种镜像并审计内存设备回调栈；构建镜像脚本变化加普通 boot 1。不更改或验证 B/C 的根目录/加载器切换；不追加写后端全套。
+
+ext2 可写后端（10.2 A）：稳定 `node 'Source Code/tests/host/test-ext2.js' write` 20 项、`write-faults` 8 项、`write-order` 14 项，均先加 `--list`。write 合并状态基础，覆盖正式显式可写挂载、分配/三级映射、文件/目录/发布、flags/HTree/属性、OOM/ENOSPC、回收与 WSL Debian 双向往返；write-faults 遍历 create/mkdir/remove/rename/truncate/stage/reclaim/commit 的实际写/flush 失败边界。仅使用本轮私有镜像，Linux e2fsck -fn 正常基线不允许修复掩盖错误；中断场景单列 -fn/-p/修复后 -fn。Linux 不可用记失败。修改读解析器加 read/reject；回收核心改动加 reclaim；新增单元构建两种镜像并审计实际回调栈。后端宿主覆盖不冒充正式 Shell/PIO 集成，调用者切换仍按阶段计划验收。
+
 只读 ext2 后端（`src32/fs/ext2/`）：稳定 `node 'Source Code/tests/host/test-ext2.js' <read/reject>`，读取 16 项、拒绝与回滚 9 项，先 `--list`；真实 Linux 镜像覆盖三种块大小、revision 0/1、大文件、目录和回滚。新增编译单元构建普通/ShellBridge 两种镜像；初始化变化加普通 boot 1，夹具共存变化加 isolation 4。此宿主入口不验证正式 syscall；真实接入见下方 Ring 3 专项，C 故障验收见下方专项。
 
 ext2 开机挂载：`node 'Source Code/tests/development/ext2/vm.js' <mount/slot3/bad/unsupported/rollback/ambiguous/uuid> <ShellBridge目录>`，每组 1 项；uuid 使用设置 SINO_EXT2_UUID 的独立构建，先以 `--list` 替换目录；普通镜像 `test-boot.js <普通目录> --ext2 <夹具.img.gz>` 1 项（`--list --ext2`）。真实卷输入和私有副本均核对完整哈希；普通 Shell 仍走 legacy。共享 specialty 的可选私有卷接入变化追加 vm-config 4，沿用共享参数/QMP 身份检查。
 
-ext2 Ring 3 只读接入（filesys 的真实 RequestAdapter、OpenFile 与 run_bridge 起始目录）：临时 `node 'Source Code/tests/development/ext2/ring3.js' <ext2-4096/ext2-1024/ext2-2048/rev0> <ShellBridge目录>`；分别 8/2/2/1 项，以 `--list` 替换目录预览，共 13 项。使用 Debian NUL 清单及 SHA256，正式 syscall 校验宽偏移、两种目录缓冲、句柄分流、委派与资源释放；只读目录 commit 另核对设备命令数不变。对象/分流变化选 files/policy/process/interactive 13 + cleanup 3；协议变化选 cli/managed-cli 13；捕获启动的目录/boot 委派变化追加 process/policy/interactive 11；内核线程或句柄分配变化追加 test-pids 8、test-thread-waits 8；编号规则变化追加 test-identifiers 6 与 event-waits 8。普通镜像 boot 1。按实施步骤选择，不将所有组合默认叠加；C 的故障覆盖使用下述独立分组。
+ext2 Ring 3 只读接入（filesys 的真实 RequestAdapter、OpenFile 与 run_bridge 起始目录）：临时 `node 'Source Code/tests/development/ext2/ring3.js' <ext2-4096/ext2-1024/ext2-2048/rev0> <ShellBridge目录>`；分别 8/2/2/1 项，以 `--list` 替换目录预览，共 13 项。使用 Debian NUL 清单及 SHA256，正式 syscall 校验宽偏移、两种目录缓冲、句柄分流、委派与资源释放；只读目录 commit 另核对设备命令数不变。对象/分流变化选 files/policy/process/interactive 13 + cleanup 4；协议变化选 cli/managed-cli 13；捕获启动的目录/boot 委派变化追加 process/policy/interactive 11；内核线程或句柄分配变化追加 test-pids 8、test-thread-waits 8；编号规则变化追加 test-identifiers 6 与 event-waits 8。普通镜像 boot 1。按实施步骤选择，不将所有组合默认叠加；C 的故障覆盖使用下述独立分组。
 
 ext2 C 故障/回收：临时 `node 'Source Code/tests/development/ext2/faults.js' <memory/cleanup> <ShellBridge目录>` 各 2 项；`node 'Source Code/tests/development/ext2/io.js' <ShellBridge目录>` 2 项；均以 `--list` 替换目录预览。memory 覆盖匿名页与页表单次失败及同名非可信程序拒绝注入；cleanup 观察完整线程身份、设备/节点锁/深路径等待及退出/取消后的资源；io 使用私有卷 blkdebug，验证文件/目录前缀和随后 S_IO。坏卷/不支持格式选 vm.js bad/unsupported/rollback 各 1。注入门控改变加 policy 2 和普通 boot 1；vm-volumes 的故障配置/QMP 身份改变加 selection 4、vm-config 4、test-volume-isolation 4；不修改生产等待实现时不追加全部 waits。生成脚本和长期镜像位于 `tests/fixtures/ext2/`，VM 探针在 10.2 C 迁移覆盖后删除。
+
+新 VFS 回收 fence 基础（vfs/reclaim、OpenFile 引用归还）：`node 'Source Code/tests/host/test-vfs.js' reclaim` 5 项，先 --list；任务所有权、完成早于等待登记、首错移交/真实预算、同卷提交互斥、最后 NodeRef 释放后才等待。forget 签名/引用释放变化加 reference 6、path 4、range 6、prepare 3、cleanup 3、dirabi 3、sdk 5、concurrency 12，共 47；仅新增任务核心不重复整个组合。新增单元构建两种镜像；实际 Object 等待队列/完成发布接入后选系统 cleanup/process。工作线程/开机接入选 reclaim 5、process 8、shell-waits 4、cleanup 4、普通 boot 1、test-pids 8、test-thread-waits 8，共 38；process 的开机契约含 ShellBridge 合成后端自检，使用真实 Object/工作线程核对 Waiting 不在 runnable 队列、槽位保留、跨睡眠批次和失败移交后完成。它不访问真实 ext2 磁盘，不能充当 Linux 写入互操作证据。
 
 新 VFS 睡眠并发（node/io/path/mount/observation）：`node 'Source Code/tests/host/test-vfs.js' concurrency`，12 项，先 `--list`。组合 reference 6、path 4、range 6、prepare 3、cleanup 3、dirabi 3、sdk 5、client 3，共 45 项；覆盖唯一加载、直接锁交接/取消、重复发布/确认、保存期间读取、独立目录并行遍历、非独占创建竞争、删除后旧目录引用、沿途目录移动重查、无关路径不失效、挂载交错及混合/共享/私有 Stage 固定种子交错。prepare 的 before-effects 同时验证真实请求层并发创建。种子固定、总操作数有界，失败保留报告及日志，不表示每把锁都已被独立验证。生产两种镜像检查栈预算；非睡眠卸载影响夹具时加 isolation 4、普通 boot 1，共 50 项，不追加 legacy 套件。
 
@@ -41,7 +47,7 @@ ext2 C 故障/回收：临时 `node 'Source Code/tests/development/ext2/faults.j
 
 新 VFS 目录 v2 ABI/编码/解码/有界续读（`vfs/directory.h/cpp`、api.h、user/directory_v2.h）选 `node 'Source Code/tests/host/test-vfs.js' dirabi`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。含生产声明/SDK 的 i386 编译断言，不验证真实 ext2。BackendOps/引用契约变化加 reference 6，请求分派/输出准备接入变化加 prepare 3，打开内容/适配夹具变化加 cleanup 3；不改旧 syscall/用户调用者时不追加 legacy files/policy。新增内核单元做 BuildOnly；实际初始化变化才加普通启动。
 
-新 VFS 打开内容、逻辑关闭与预算释放（`src32/vfs/open_file.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。实际修改原 filesys/Object 的通知/清理/完成发布时才追加 files/policy 4、cleanup 系统专项 3 和 process 8；本内部接口不触发这些追加。结果预留/借用适配变化加 prepare 3，既有授权逻辑变化加 authority 3。新增内核单元做 BuildOnly，实际启动初始化变化才加普通启动。
+新 VFS 打开内容、逻辑关闭与预算释放（`src32/vfs/open_file.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。实际修改原 filesys/Object 的通知/清理/完成发布时才追加 files/policy 4、cleanup 系统专项 4 和 process 8；本内部接口不触发这些追加。结果预留/借用适配变化加 prepare 3，既有授权逻辑变化加 authority 3。新增内核单元做 BuildOnly，实际启动初始化变化才加普通启动。
 
 新 VFS 请求准备/执行、输入快照及输出重新准备（`src32/vfs/request.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。覆盖全部内部请求类别及其准备故障点，不声称验证真实页表 OOM。新增内核单元做 BuildOnly；纯执行器不追加 legacy files/persistence。只有实际改动原 Object、syscall 或 uaccess 接入时，按对应模块追加；授权转交的新辅助接口由本专项覆盖，已有委派/可信来源逻辑变化再加 authority 3 项。
 
@@ -53,7 +59,7 @@ ext2 C 故障/回收：临时 `node 'Source Code/tests/development/ext2/faults.j
 
 新 VFS 目录授权、FS_* 委派与可信来源（`src32/vfs/authority.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' authority`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。现有 handle/object 授权接入变化加 `files,policy` 共 4 项；交互委派变化再加 interactive 1 项。沿用统一入口先 -List，不因新头文件全跑旧模块。新增内核单元用本轮系统专项的构建验证；无系统专项时做 BuildOnly。对象生命周期/完成发布实际变化才追加 cleanup/process，不因借用视图新增而追加。
 
-统一分批清理与访问门禁（`serviceCleanup / serviceTransactions`）选 `node 'Source Code/tests/host/test-cleanup.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖密集/稀疏 PTE 与嵌套对象先于完成发布、门禁内通知/原绝对期限、丢弃准备取消及提交中退出。其他地址空间持续派发，QMP 只读核对门禁内输出字节。范围事务（`mm/range.cpp`）另选 `test-ranges.js` 2 项，覆盖真实改权中的门禁通知/原期限、准备失败回滚，以及 PTE/VMA 替换中退出接管；修改范围 syscall 时按表追加 mprotect/e1/e2。
+统一分批清理与访问门禁（`serviceCleanup / serviceTransactions`）选 `node 'Source Code/tests/host/test-cleanup.js' '<ShellBridge 构建目录>'`，4 项，先 `--list`。覆盖密集/稀疏 PTE 与嵌套对象先于完成发布、门禁内通知/原绝对期限、丢弃准备取消及提交中退出。其他地址空间持续派发，QMP 只读核对门禁内输出字节。范围事务（`mm/range.cpp`）另选 `test-ranges.js` 2 项，覆盖真实改权中的门禁通知/原期限、准备失败回滚，以及 PTE/VMA 替换中退出接管；修改范围 syscall 时按表追加 mprotect/e1/e2。
 
 地址空间所有权与空洞搜索（`AddressSpace / vma_find_gap`）变更选 anonymous 7、e2 6 及普通启动 1。anonymous 覆盖首选区耗尽后的正常回退、触页/uaccess、改权/解除、丢弃重建和全部 worker 栈槽重建；e2 验证空洞复用。映像布局变化再加 images 7，SDK 堆边界变化加 heap 7。
 
@@ -182,11 +188,13 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 
 | 机制 | 选择与数量 |
 | --- | --- |
-| 普通范围在线程内执行/计费 | ranges2、cleanup3、anonymous7、e1/e2各6、liveness5、kernel-sleep3、memory-waits13、boot1、memory-performance2，共48；16MiB解除≤10tick，父进程检查CPU增长/降级 |
-| 退出清理配额/完成发布 | process8、management9、completion-waits6、cleanup3、maintenance4、purgeable5、reclaim9、boot1、`test-memory-performance.js --cleanup`2，共47；64MiB与计算竞争≤1秒，1GiB退出期间管道往返至少保留同机基线三分之一吞吐 |
+| 普通范围在线程内执行/计费 | ranges2、cleanup4、anonymous7、e1/e2各6、liveness5、kernel-sleep3、memory-waits13、boot1、memory-performance2，共49；16MiB解除≤10tick，父进程检查CPU增长/降级 |
+| 退出清理配额/完成发布 | process8、management9、completion-waits6、cleanup4、maintenance4、purgeable5、reclaim9、boot1、`test-memory-performance.js --cleanup`2，共48；64MiB与计算竞争≤1秒，1GiB退出期间管道往返至少保留同机基线三分之一吞吐 |
 | 控制台输入/监督/输出及作业模式 | console9、`test-console.js --audit`5、scheduling-console1、jobs5、terminal1、terminal-waits11、interactive1、shell-waits4、process8、boot1，共46；私有夹具核对六次重启、满行/拒绝键、输出及交接取消 |
 | 内存请求者选择/OOM完成原因 | reclaim9、pools5、memory-waits13、stack-memory4、completion5、shell-waits4、boot1、console --oom1及--oom-large-shell1，共43；普通镜像1012MiB私有VM，大Shell驻留750MiB |
-| 测试会话绑定及退役前台接口 | terminal1、terminal-waits11、create4、memory-waits13、ranges2、cleanup3、kernel-sleep3、anonymous7、boot1，共45；全部通过CreateProcess绑定，前台撤销由真实交互请求触发，编号3只检查S_INVALID |
+| 测试会话绑定及退役前台接口 | terminal1、terminal-waits11、create4、memory-waits13、ranges2、cleanup4、kernel-sleep3、anonymous7、boot1，共46；全部通过CreateProcess绑定，前台撤销由真实交互请求触发，编号3只检查S_INVALID |
 | 宿主边界、存储/日志适配 | uaccess选test-mm-boundaries.js10；storage选test-src32-refactor.js --group storage-core15和storage-admission8；日志/语言选diagnostics16。按实际变化选组，各组先--list；三组与边界合计49，不自动运行未分组入口 |
 
-调度执行机制变化还需按受影响契约考虑management9、jobs5、ranges2、cleanup3；先按实际实施步骤划分，不将不相关全量组合拆开规避上限。managed-cli断连后切换观察窗口32tick覆盖两个最大时间片，不恢复100ms假设。控制台负载夹具仅按hash构建，不打包正式盘；显式`--baseline`只用于历史对照，不能作为当前源码验收。
+调度执行机制变化还需按受影响契约考虑management9、jobs5、ranges2、cleanup4；先按实际实施步骤划分，不将不相关全量组合拆开规避上限。managed-cli断连后切换观察窗口32tick覆盖两个最大时间片，不恢复100ms假设。控制台负载夹具仅按hash构建，不打包正式盘；显式`--baseline`只用于历史对照，不能作为当前源码验收。
+
+A 审计修正：write 20 包含尾字节、发布状态/已写前缀、分资源 ENOSPC、逐操作 OOM、后台自动 clean 和性能上限；write-faults 8 包含逐读、逐写及 flush 失败；write-order 14 枚举生产扇区轨迹的逐写前缀和刷新窗口全部保留子集，经精确状态去重后在 Debian 检查及只读挂载。三组加 reclaim 5 共 47，按改动拆步，不追加无关套件。源身份变化后不得强行复用旧镜像。系统 cleanup 第 4 项覆盖真实进程等待磁盘时的 HLT、Critical 受害者选择与完成发布；Object 等待修改组合为 cleanup 4、completion-waits 6、reclaim 9、pools 5、kernel-sleep 3、maintenance 4、jobs 5、process 8、boot 1，共 45。

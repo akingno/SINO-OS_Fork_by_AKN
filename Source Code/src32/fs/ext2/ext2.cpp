@@ -1,8 +1,13 @@
 #include "ext2.h"
+#include "write.h"
 #include "../../mm/kmalloc.h"
 
 extern "C" { volatile u32 ext2_temporary_buffers = 0, ext2_inode_pins = 0; }
 namespace fs::ext2 {
+bool power(u32 n, u32 base) { while (n > 1 && n % base == 0) { n /= base; } return n == 1; }
+bool backup_group(const Filesystem& f, u32 g) {
+  return !(f.ro_compat & 1) || g == 0 || g == 1 || power(g, 3) || power(g, 5) || power(g, 7);
+}
 namespace {
 u16 le16(const u8* p) { return (u16)(p[0] | (u16)p[1] << 8); }
 u32 le32(const u8* p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
@@ -23,10 +28,6 @@ struct Buffer {
   Buffer& operator=(const Buffer&) = delete;
 };
 u32 block_shift(const Filesystem& f) { return f.block_size == 1024 ? 10 : f.block_size == 2048 ? 11 : 12; }
-bool power(u32 n, u32 base) { while (n > 1 && n % base == 0) { n /= base; } return n == 1; }
-bool backup(const Filesystem& f, u32 g) {
-  return !(f.ro_compat & 1) || g == 0 || g == 1 || power(g, 3) || power(g, 5) || power(g, 7);
-}
 Status super(const block::Volume& v, Filesystem& f, u32& reserved) {
   if (v.capacity_bytes() < 2048) { return Status::NotFound; }
   Buffer buffer(1024); if (!buffer.data) { return Status::NoMemory; }
@@ -70,13 +71,11 @@ bool data_block(const Filesystem& f, u32 block) {
 struct Inode { BackendStat stat{}; u32 pointers[15]{}; };
 Status inode(Filesystem& f, u64 key, Inode& out) {
   if ((key != 2 && key < f.first_inode) || key > f.inodes) { return Status::Corrupt; }
-  u32 index = (u32)key - 1;
-  const Group& g = f.groups[index / f.inodes_per_group];
   u8 b[128];
-  Status s = exact(f.volume, (u64)g.table * f.block_size + (u64)(index % f.inodes_per_group) * f.inode_size, b, sizeof(b));
+  Status s = write::copy_inode(f, key, b, sizeof(b));
   if (s != Status::Ok) { return s; }
   u32 mode = le16(b), type = mode & 0xf000, flags = le32(b + 32);
-  if (!le16(b + 26) || le32(b + 20)) { return Status::Corrupt; }
+  if ((!le16(b + 26) && !write::held_unlinked(f, key)) || le32(b + 20)) { return Status::Corrupt; }
   // These flags change block interpretation (compression, extents, inline data).
   if (flags & (0x200u | 0x800u | 0x80000u | 0x10000000u)) { return Status::NotSupported; }
   auto& a = out.stat;
@@ -139,15 +138,19 @@ struct Reader {
     result = block; return Status::Ok;
   }
 };
-Status root_cb(void*, u64& key) { key = 2; return Status::Ok; }
+Status root_cb(void* c, u64& key) { key = 2; return write::guard(*static_cast<Filesystem*>(c)); }
 Status stat_cb(void* context, u64 key, BackendStat& out) {
   Inode in; Status s = inode(*static_cast<Filesystem*>(context), key, in);
   if (s == Status::Ok) { out = in.stat; } return s;
 }
 Status load_cb(void* context, u64 key, BackendStat& out) {
-  Status s = stat_cb(context, key, out); if (s == Status::Ok) { ++ext2_inode_pins; } return s;
+  Status s = stat_cb(context, key, out);
+  if (s == Status::Ok) { s = write::pin(*static_cast<Filesystem*>(context), key); }
+  if (s == Status::Ok) { ++ext2_inode_pins; } return s;
 }
-void forget_cb(void*, u64) { --ext2_inode_pins; }
+void forget_cb(void* c, u64 key, ReclaimSink& sink) {
+  auto& f = *static_cast<Filesystem*>(c); if (f.writer) { write::unpin(f, key, sink); } --ext2_inode_pins;
+}
 IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
   auto& f = *static_cast<Filesystem*>(context);
   if (bytes > IoMax || (bytes && !buffer)) { return {Status::Invalid, 0}; }
@@ -226,7 +229,7 @@ Status parent_cb(void* c, u64 key, u64& out) {
 }
 }
 Status open(const block::Volume& v, Filesystem& f) {
-  if (f.groups || !v.valid() || !v.readonly()) { return Status::Invalid; }
+  if (f.groups || !v.valid()) { return Status::Invalid; }
   u32 reserved = 0; Status s = super(v, f, reserved); if (s != Status::Ok) { return s; }
   u32 descriptors = (u32)(((u64)f.group_count * 32 + f.block_size - 1) >> block_shift(f));
   u32 table_blocks = (f.inodes_per_group * f.inode_size) >> block_shift(f);
@@ -249,7 +252,7 @@ Status open(const block::Volume& v, Filesystem& f) {
     const u8* b = descriptors_buffer.data + within;
     Group& g = f.groups[i]; u64 start = f.first + (u64)i * f.per_group;
     u64 end = start + f.per_group; if (end > f.blocks) { end = f.blocks; }
-    u64 reserved_end = start + (backup(f, i) ? 1ull + descriptors + reserved : 0);
+    u64 reserved_end = start + (backup_group(f, i) ? 1ull + descriptors + reserved : 0);
     g.bitmap = le32(b); g.inode_bitmap = le32(b + 4); g.table = le32(b + 8);
     if (reserved_end > end || g.bitmap < reserved_end || g.bitmap >= end ||
         g.inode_bitmap < reserved_end || g.inode_bitmap >= end || g.bitmap == g.inode_bitmap ||
@@ -264,9 +267,10 @@ Status open(const block::Volume& v, Filesystem& f) {
     if (s == Status::Ok && root.stat.kind != NodeKind::Directory) { s = Status::Corrupt; }
     u64 parent = 0; if (s == Status::Ok) { s = parent_cb(&f, 2, parent); }
   }
+  if (s == Status::Ok && !v.readonly()) { s = write::start(f); }
   if (s != Status::Ok) { close(f); } return s;
 }
-void close(Filesystem& f) { kfree(f.groups); f.groups = nullptr; }
+void close(Filesystem& f) { write::stop(f); kfree(f.groups); f.groups = nullptr; }
 Status inspect(void*, const block::Volume& v, volume::ProbeInfo& info) {
   Filesystem f; u32 reserved = 0; Status s = super(v, f, reserved); if (s != Status::Ok) { return s; }
   info = {volume::FilesystemKind::Ext2, f.revision != 0 && volume::valid_uuid(f.uuid), f.uuid, (u64)f.blocks * f.block_size};
@@ -274,7 +278,7 @@ Status inspect(void*, const block::Volume& v, volume::ProbeInfo& info) {
 }
 const BackendOps& operations() {
   static const BackendOps ops = {root_cb, load_cb, forget_cb, stat_cb, lookup_cb, iterate_cb, read_cb,
-    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, parent_cb};
+    write::create, write::remove, write::rename, write::data, write::truncate, write::stage, write::publish, write::volume_commit, parent_cb};
   return ops;
 }
 }

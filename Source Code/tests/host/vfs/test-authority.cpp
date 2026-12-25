@@ -64,7 +64,7 @@ struct Script {
   static Status load(void* p, u64 value, BackendStat& out) {
     auto& s = *static_cast<Script*>(p); ++s.inode(value).pins; return stat(p, value, out);
   }
-  static void forget(void* p, u64 value) { auto& n = static_cast<Script*>(p)->inode(value); assert(n.pins); --n.pins; }
+  static void forget(void* p, u64 value, ReclaimSink&) { auto& n = static_cast<Script*>(p)->inode(value); assert(n.pins); --n.pins; }
   static Status lookup(void* p, u64 parent, Name name, u64& out) {
     auto& s = *static_cast<Script*>(p); ++s.calls; auto* e = s.entry(parent, name);
     if (!e) { return Status::NotFound; }
@@ -77,19 +77,20 @@ struct Script {
     auto& s = *static_cast<Script*>(p); ++s.reads; ++s.calls; const auto& n = s.inode(value);
     assert(offset + bytes <= n.data.size()); std::memcpy(data, n.data.data() + (u32)offset, bytes); return {Status::Ok, bytes};
   }
-  static WriteResult write(void* p, u64 value, u64 offset, const void* data, u32 bytes) {
+  static WriteResult write(void* p, u64 value, u64 offset, const void* data, u32 bytes, WriteIntent intent, [[maybe_unused]] BackendCallContext& call) {
+    assert(intent == WriteIntent::Positioned || intent == WriteIntent::Append);
     auto& s = *static_cast<Script*>(p); ++s.writes; ++s.calls; auto& n = s.inode(value);
     if (offset + bytes > 1024) { return {Status::FileTooLarge, 0, false}; }
     if (offset + bytes > n.data.size()) { n.data.resize((u32)offset + bytes, 0); }
     std::memcpy(&n.data[(u32)offset], data, bytes); n.attrs.size = n.data.size(); return {Status::Ok, bytes, true};
   }
-  static MutationResult create(void* p, u64 parent, Name name, NodeKind kind, CreatedNode& out) {
+  static MutationResult create(void* p, u64 parent, Name name, NodeKind kind, CreatedNode& out, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.creates; ++s.calls;
     u64 value = s.add(parent, std::string(name.bytes, name.length), kind);
     auto& n = s.inode(value); n.attrs.uid = n.attrs.gid = 0; n.attrs.mode = kind == NodeKind::Regular ? 0644 : 0755;
     ++n.pins; out = {value, n.attrs}; return {Status::Ok, true};
   }
-  static MutationResult rename(void* p, u64 from, Name old, u64 to, Name name) {
+  static MutationResult rename(void* p, u64 from, Name old, u64 to, Name name, [[maybe_unused]] BackendCallContext& call) {
     auto& s = *static_cast<Script*>(p); ++s.renames; ++s.calls;
     auto* e = s.entry(from, old); assert(e && !s.entry(to, name));
     s.inode(e->key).parent = to; e->parent = to; e->name.assign(name.bytes, name.length); return {Status::Ok, true};

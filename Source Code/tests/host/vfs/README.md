@@ -1,9 +1,10 @@
 # VFS 宿主专项
 
-直接编译正式VFS、块设备/卷选择、SDK及用户助手中本组所需单元，替换宿主分配器、脚本后端、用户内存/Object适配器和协作同步适配器；不复刻核心行为，不验证真实页表OOM、ext2格式或硬件掉电恢复。十二组55项显式选测，独立私有VM隔离另有4项，不加入统一core。
+直接编译正式VFS、块设备/卷选择、SDK及用户助手中本组所需单元，替换宿主分配器、脚本后端、用户内存/Object适配器和协作同步适配器；不复刻核心行为，不验证真实页表OOM、ext2格式或硬件掉电恢复。十三组60项显式选测，独立私有VM隔离另有4项，不加入统一core。
 
 | 选择 | 数量 | 固定 ID 与覆盖 |
 | --- | ---: | --- |
+| reclaim | 5 | `vfs.reclaim.*`：预留任务归属、完成/登记竞争、错误移交与预算、同卷互斥、OpenFile 最后引用和 fence 等待；test-reclaim.cpp。实际 Object 队列与工作线程由 process 的开机契约断言另验。 |
 | concurrency | 12 | `vfs.concurrency.*`：同 key 加载唯一、加载失败后接续、重复发布/确认、跨目录卷提交、拓扑交错、锁等待取消及加载者退出；新增保存期间读、独立路径、非排他创建、已删除目录、固定种子混合操作和共享 Stage；同节点 append 和部分 I/O 也在组内验证。`test-concurrency.cpp` |
 | reference | 6 | `vfs.reference.*`：别名、寿命、失败、耗尽、观察交接、冲突；test-references.cpp |
 | path | 4 | `vfs.path.*`：分量、挂载、原始字节名称、失败/循环/深度；test-paths.cpp |

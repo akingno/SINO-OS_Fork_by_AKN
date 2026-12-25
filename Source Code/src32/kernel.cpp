@@ -19,6 +19,7 @@
 #include "vfs/legacy_lock.h"
 #include "task/kernel_wait.h"
 #include "vfs/legacy.h"
+#include "vfs/reclaim.h"
 #ifdef SINO_SHELL_BRIDGE
 #include "vfs/test_fixture.h"
 #endif
@@ -409,6 +410,10 @@ static void init_thread() {
   pr_debug("TASK kernel init and mutex self-check passed\n");
   disk_init();
   storage_init();
+  if (vfs::start_reclaim_worker() != vfs::Status::Ok) { panic("VFS reclaim worker allocation", 0, 0); }
+#ifdef SINO_SHELL_BRIDGE
+  vfs::reclaim_selftest();
+#endif
   fs::ext2::initialize();
 #ifdef SELFTEST
   shell_tests();

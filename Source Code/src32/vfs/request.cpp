@@ -24,8 +24,8 @@ bool inout_header(RequestKind kind) {
 bool path_operation(RequestKind k) {
   return k == RequestKind::Open || k == RequestKind::Remove || k == RequestKind::Rename || k == RequestKind::Stage;
 }
-struct HeldPath { PathRef value; ~HeldPath() { release(value); } };
-struct HeldParent { ParentPath value; ~HeldParent() { release(value); } };
+struct HeldPath { BackendCallContext* call; PathRef value; ~HeldPath() { if (call) { release(value, call->reclaim); } else { release(value); } } };
+struct HeldParent { BackendCallContext* call; ParentPath value; ~HeldParent() { if (call) { release(value.parent, call->reclaim); } else { release(value); } } };
 struct HeldReservation { NodeReservation value; ~HeldReservation() { release(value); } };
 void take_node(NodeRef& source, NodeRef& out) { Access::set(out, Access::get(source)); Access::set<detail::Node>(source, nullptr); }
 
@@ -44,6 +44,8 @@ class PreparedRequest {
   ReservedOpen reserved;
   bool report_publication = false;
   RequestOutcome result;
+  ReleaseFence* fence = nullptr;
+  BackendCallContext* call = nullptr;
 
   Status validate() {
     RequestKind k = input.kind;
@@ -181,7 +183,7 @@ class PreparedRequest {
     if (status != Status::Ok) { return status; }
     status = reserve(dir ? BindingKind::Directory : BindingKind::File, spec.rights);
     if (status != Status::Ok) { return status; }
-    HeldPath location;
+    HeldPath location{call};
     status = authority_resolve(context, path(), spec.rights, location.value);
     if (status == Status::Ok) {
       if (has(spec.flags, RequestFlag::Exclusive)) { return Status::Exists; }
@@ -189,9 +191,9 @@ class PreparedRequest {
       if (dir && kind != NodeKind::Directory) { return Status::NotDirectory; }
       if (!dir && kind == NodeKind::Directory) { return Status::IsDirectory; }
       if (!dir && kind != NodeKind::Regular) { return Status::NotSupported; }
-      if (has(spec.flags, RequestFlag::Truncate)) { status = truncate(location.value.node, 0); }
+      if (has(spec.flags, RequestFlag::Truncate)) { status = truncate(location.value.node, 0, call); }
     } else if (status == Status::NotFound && has(spec.flags, RequestFlag::Create)) {
-      HeldParent target;
+      HeldParent target{call};
       status = authority_parent(context, path(), Operation::Create, target.value);
       // The mount reference is needed by a directory result; take it before
       // create even though a regular file only needs the new NodeRef.
@@ -203,9 +205,9 @@ class PreparedRequest {
       if (status == Status::Ok) {
         bool created = false;
         status = create(target.value, dir ? NodeKind::Directory : NodeKind::Regular, node.value,
-                        location.value.node, has(spec.flags, RequestFlag::Exclusive), &created);
+                        location.value.node, has(spec.flags, RequestFlag::Exclusive), &created, call);
         if (status == Status::Ok && !created && has(spec.flags, RequestFlag::Truncate)) {
-          status = truncate(location.value.node, 0);
+          status = truncate(location.value.node, 0, call);
         }
       }
     }
@@ -222,14 +224,14 @@ class PreparedRequest {
       Status status = file_authority(binding.rights, op);
       if (status != Status::Ok) { return status; }
       transfer = op == Operation::ReadAt ? read_at(*binding.file, spec.offset, data, spec.data.bytes) :
-          has(spec.flags, RequestFlag::Append) ? append(*binding.file, data, spec.data.bytes) :
-          write_at(*binding.file, spec.offset, data, spec.data.bytes);
+          has(spec.flags, RequestFlag::Append) ? append(*binding.file, data, spec.data.bytes, call) :
+          write_at(*binding.file, spec.offset, data, spec.data.bytes, call);
     } else if (binding.kind == BindingKind::Stage) {
       u32 needed = op == Operation::ReadAt ? FS_READ : FS_WRITE;
       if (!(binding.rights & needed) || (binding.rights & ~(FS_READ | FS_WRITE | FS_COMMIT))) { return Status::BadHandle; }
       transfer = op == Operation::ReadAt ? read_at(*binding.staging, spec.offset, data, spec.data.bytes) :
-          has(spec.flags, RequestFlag::Append) ? append(*binding.staging, data, spec.data.bytes) :
-          write_at(*binding.staging, spec.offset, data, spec.data.bytes);
+          has(spec.flags, RequestFlag::Append) ? append(*binding.staging, data, spec.data.bytes, call) :
+          write_at(*binding.staging, spec.offset, data, spec.data.bytes, call);
     }
     result.bytes = transfer.bytes; return transfer.status;
   }
@@ -247,7 +249,7 @@ class PreparedRequest {
       status = stage_info(*primary->staging, result.publication);
       if (status != Status::Ok) { return status; }
       report_publication = true;
-      status = kind == RequestKind::Publish ? publish(*primary->staging) : commit(*primary->staging);
+      status = kind == RequestKind::Publish ? publish(*primary->staging, call) : commit(*primary->staging);
       stage_info(*primary->staging, result.publication); return status;
     }
     if (kind == RequestKind::Stat && primary->kind != BindingKind::Directory) {
@@ -293,19 +295,19 @@ class PreparedRequest {
       }
       status = reserve(BindingKind::Stage, FS_READ | FS_WRITE | (context.rights() & FS_COMMIT));
       if (status != Status::Ok) { return status; }
-      HeldParent target;
+      HeldParent target{call};
       status = authority_parent(context, path(), Operation::Stage, target.value);
       if (status == Status::Ok) {
         status = stage(target.value, has(spec.flags, RequestFlag::Absent) ? Expectation::Absent : Expectation::Present,
-            observed ? observed->file : nullptr, spec.expected_change, *reserved.staging);
+            observed ? observed->file : nullptr, spec.expected_change, *reserved.staging, call);
       }
       if (status == Status::Ok) { stage_info(*reserved.staging, result.publication); publish_open(); }
       return status;
     }
     if (kind == RequestKind::Remove) {
-      HeldParent target;
+      HeldParent target{call};
       status = authority_parent(context, path(), Operation::Remove, target.value);
-      return status == Status::Ok ? remove(target.value, has(spec.flags, RequestFlag::Directory) ? NodeKind::Directory : NodeKind::Regular) : status;
+      return status == Status::Ok ? remove(target.value, has(spec.flags, RequestFlag::Directory) ? NodeKind::Directory : NodeKind::Regular, call) : status;
     }
     if (kind == RequestKind::Rename) {
       RequestBinding* destination = nullptr;
@@ -313,10 +315,10 @@ class PreparedRequest {
       AuthorityContext other;
       if (status == Status::Ok) { status = directory(*destination, other); }
       if (status == Status::Ok) { status = authorize_rename(context, other); }
-      HeldParent source, target;
+      HeldParent source{call}, target{call};
       if (status == Status::Ok) { status = authority_parent(context, path(), Operation::Remove, source.value); }
       if (status == Status::Ok) { status = authority_parent(other, path(1), Operation::Create, target.value); }
-      return status == Status::Ok ? rename(source.value, target.value) : status;
+      return status == Status::Ok ? rename(source.value, target.value, call) : status;
     }
     return Status::Invalid;
   }
@@ -328,13 +330,23 @@ public:
       RequestBinding& binding = bindings[--acquired];
       if (binding.lease) { adapter.drop(adapter.context, binding); }
     }
+    if (fence) { adapter.finish_reclaim(adapter.context, fence); }
     kfree(transfer_buffer); kfree(paths);
   }
   RequestOutcome run() {
     result.status = prepare();
     if (result.status != Status::Ok) { return result; }
-    result.execution_started = true;
-    result.status = execute();
+    const bool modifying = input.kind == RequestKind::Write || input.kind == RequestKind::Remove ||
+        input.kind == RequestKind::Rename || input.kind == RequestKind::Stage || input.kind == RequestKind::Publish ||
+        (input.kind == RequestKind::Open && (has(spec.flags, RequestFlag::Create) || has(spec.flags, RequestFlag::Truncate)));
+    if (modifying) {
+      if (!adapter.reserve_reclaim || !adapter.finish_reclaim) { result.status = Status::NotSupported; return result; }
+      result.status = adapter.reserve_reclaim(adapter.context, fence);
+      if (result.status != Status::Ok) { return result; }
+      if (!fence) { result.status = Status::Corrupt; return result; }
+      ReclaimSink sink(*fence); BackendCallContext context{sink}; call = &context;
+      result.execution_started = true; result.status = execute(); call = nullptr;
+    } else { result.execution_started = true; result.status = execute(); }
     // Copy only the confirmed prefix. A failed output preparation cannot
     // replay an operation which has already reached its backend.
     const u32 bytes = input.kind == RequestKind::DirectoryRead ? result.directory.used :

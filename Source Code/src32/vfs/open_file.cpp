@@ -62,6 +62,7 @@ struct OpenFileAccess {
     if (visible && notice.notify) { notice.notify(notice.context); }
   }
   static bool references(OpenFile& f, mm::MaintenanceBudget& budget) {
+    ReclaimSink sink(f.release_fence_);
     while (f.reference_cursor_ < 6) {
       if (!budget.available(2)) { return false; }
       budget.take(mm::MaintenanceWork::Validate);
@@ -79,13 +80,14 @@ struct OpenFileAccess {
           case 5: ref = &Access::data(f.stage_); break;
           default: break;
         }
-        if (ref && ref->valid()) { budget.take(mm::MaintenanceWork::Reference); release(*ref); }
+        if (ref && ref->valid()) { budget.take(mm::MaintenanceWork::Reference); release(*ref, sink); }
       }
       ++f.reference_cursor_;
     }
     return true;
   }
-  static bool step(OpenFile*& owned, u32& cursor, mm::MaintenanceBudget& budget, Status& error) {
+  static bool step(OpenFile*& owned, u32& cursor, mm::MaintenanceBudget& budget, Status& error, ReleaseFence** waiting) {
+    if (waiting) { *waiting = nullptr; }
     if (!owned) { return true; }
     OpenFile& f = *owned; close(&f); error = f.error_;
     // Phase 0: bulk resources. Each invocation either consumes the shared
@@ -122,7 +124,13 @@ struct OpenFileAccess {
     }
     if (f.release_phase_ == 3) {
       if (!references(f, budget)) { return false; }
-      f.release_phase_ = 4;
+      f.release_fence_.seal(); f.release_phase_ = 4;
+    }
+    if (f.release_phase_ == 4) {
+      const FenceState state = f.release_fence_.inspect();
+      if (state.pending) { if (waiting) { *waiting = &f.release_fence_; } return false; }
+      if (f.error_ == Status::Ok) { f.error_ = state.error; }
+      f.release_phase_ = 5;
     }
     if (!budget.take(mm::MaintenanceWork::Unmap)) { return false; }
     error = f.error_; owned = nullptr; kfree(&f); --vfs_open_states; return true;
@@ -140,7 +148,7 @@ Status open_file_binding(OpenFile& file, u32 held, void* lease, RequestBinding& 
   return detail::OpenFileAccess::binding(file, held, lease, out);
 }
 void close_open_file(OpenFile* file) { detail::OpenFileAccess::close(file); }
-bool release_open_file_step(OpenFile*& file, u32& cursor, mm::MaintenanceBudget& budget, Status& error) {
-  return detail::OpenFileAccess::step(file, cursor, budget, error);
+bool release_open_file_step(OpenFile*& file, u32& cursor, mm::MaintenanceBudget& budget, Status& error, ReleaseFence** waiting) {
+  return detail::OpenFileAccess::step(file, cursor, budget, error, waiting);
 }
 }

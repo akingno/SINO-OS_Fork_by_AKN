@@ -212,3 +212,17 @@ release_open_file_step 直接接收原清理 job 的 u32 cursor 和共享 Mainte
 用户态工作区路径、目录扫描、补全和原子行替换共用 `user/fs_client.h`，见 [文件客户端契约](fs-client.md)。
 
 引用/路径/范围、authority/prepare/cleanup、dirabi/sdk/client及block/selection统一使用稳定 [VFS宿主专项](../tests/host/vfs/README.md)，11组43项直接编译正式实现。另有 [私有VM隔离](volume-isolation.md)4项，使用仅ShellBridge编译的固定后端/失败脚本，验证真实卷读取、旧提交/冷恢复与预算释放；普通镜像无该夹具。脚本失败不代表真实页表OOM或ext2格式检查。按 [模块选测指南](../tests/TESTING.md)选择，不自动执行全部组。
+
+## 10.2 A 内部写入与回收接口
+
+BackendOps.write_at 显式接收 WriteIntent::Positioned/Append；append 在原卷锁/节点锁内取得 EOF 后传 Append，普通 WriteAt 到 EOF 仍为 Positioned。PublishResult 的 binding 与 effects 独立：只有 Published 使 Stage.published 成立，effects 即使出现在 NotPublished 错误中也推进变更票据。Published 的故障返回不回退为未发布，用户 v2 结构不变。
+
+ReleaseFence 嵌入预留所有者，ReclaimSink 显式交给 forget；默认内核引用使用挂载级接收器。ReclaimJob 在副作用前取得 MountRef，提交后由队列持有，不能通过待释放的 NodeRef 保活。run_reclaim_batch 在现有 commit_mutex 下执行有预算批次，More 出锁后重排，失败先转交预留 repair 存储再归还 fence；不自动重试设备写。take_reclaim 从 runnable 队列摘除任务，设备等待不构成 runnable 工作。
+
+OpenFile 先释放无磁盘附件，再带自身 fence 归还引用，封闭接收器后等待；等待不修改 cursor 或虚构预算消耗。Object 的 Waiting 移出 runnable 清理链，活动槽位和所属 pending 保持到最终释放；generation 复核与等待登记在短临界区内完成，完成早于登记时重新入队。任务不能访问已销毁的 OpenFile。
+
+开机启动一个 IF=1 回收工作线程，无任务时等待队列通知；任务由同一 commit_mutex 串行化，每批共用一份 MaintenanceBudget，批末释放卷锁；设备等待允许其他线程派发，不附加固定 tick 暂停。运行中的设备等待从 runnable 队列摘除，不向主循环报告忙工作。ShellBridge 的合成后端开机自检通过真实 Object 清理和睡眠批次验证成功/错误移交；普通镜像没有该测试后端。
+
+修改请求在执行前通过 RequestAdapter.reserve_reclaim 预留独立完成条目；BackendCallContext 显式传入同一个 ReclaimSink，并由核心提供本次挂载的借用引用，后端预留任务时取得自己的 MountRef。局部路径/节点、失败的 create/stage 结果和发布后观察引用也沿这个接收器释放。请求结束，finish_reclaim 封闭并交接条目：空条目固定大小释放，非空条目交给现有 Object 清理服务；没有额外用户句柄或对象池。普通文件最后关闭也显式归属发起线程的 ObjectCleanup，不依赖跨睡眠全局 owner；调度退出清理的显式 owner 保持优先。进程的 pending 只在任务完成/失败移交后递减一次。实际 ext2 的最后引用与截断回收已接入这些接口；任务的块树游标、属性块和 inode 保留记录均先于副作用预留。生产任务的 commit_after 在批次出锁后重新取得同一卷锁完成提交，再归还 fence；首错隔离/资源移交始终在卷锁内完成。合成自检不替代真实镜像的磁盘回收与 Linux 检查，具体覆盖见 ext2-write-order.md。
+
+ObjectCleanup 在 Objects/Final 只剩 pending 时登记进程唤醒并离开 reap 队列；最后一次 pending 归零清除登记再入队，不影响 HLT 或其他进程的内存回收选择。开始退出清理时清零运行中累计的释放页统计，保持 pending 及其资源归属。

@@ -1026,9 +1026,14 @@ async function poolContracts(source) {
                 assert(victim.low >= 1 + 2 && victim.high >= 2, 'directory and low data return to low, stack frames return to high');
                 assert.equal(victim.low + victim.high, victim.after - victim.before);
                 assert.deepEqual([shared.pid, shared.pages, shared.low, shared.high], [cache, 2, 0, 2]);
-                assert(isolated.pass < victim.pass, 'low discard precedes low process reclaim');
-                assert.equal(new Set([isolated.pass, shared.pass, victim.pass]).size, 3,
-                    'one direct pressure release per pass; high work may interleave');
+                // These logs describe completion, not selection. Multiple maintenance
+                // lanes can complete work in one pass; high-only work may interleave.
+                const completionLines = reclaimLog().split('\n');
+                const discardIndex = completionLines.findIndex(line => purges(line).some(item =>
+                    item.pid === isolated.pid && item.base === isolated.base));
+                const reclaimIndex = completionLines.findIndex(line => victims(line).some(item => item.pid === victim.pid));
+                assert(discardIndex >= 0 && reclaimIndex > discardIndex,
+                    'low discard completes before low process reclaim, including within one pass');
                 assert.deepEqual(await processes(), new Map([[large, 16], [cache, 1]]));
                 assert.doesNotMatch(reclaimLog(), /MEM watermark from=/i);
                 const [afterLow, afterHigh] = await pools();

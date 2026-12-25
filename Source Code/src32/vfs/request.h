@@ -3,6 +3,7 @@
 #include "authority.h"
 
 namespace vfs {
+class ReleaseFence;
 // Internal decoded operations, not syscall numbers or a wire layout.
 enum class RequestKind : u32 { Open, Read, Write, Stat, DirectoryRead, Remove, Rename, Stage, Publish, Commit, DirectoryCommit };
 enum class RequestFlag : u32 { Create = 1, Exclusive = 2, Truncate = 4, Directory = 8, Append = 16, Absent = 32 };
@@ -72,6 +73,10 @@ struct RequestAdapter {
   Status (*reserve)(void*, BindingKind, u32 rights, ReservedOpen&);
   void (*cancel)(void*, ReservedOpen&);
   void (*publish)(void*, ReservedOpen&);
+  // Reserve an independent completion entry before effects. finish seals and
+  // transfers it to the caller's cleanup owner; neither callback may sleep.
+  Status (*reserve_reclaim)(void*, ReleaseFence*&) = nullptr;
+  void (*finish_reclaim)(void*, ReleaseFence*) = nullptr;
 };
 // Every return destroys the per-call PreparedRequest. Preparation failures
 // precede execution; post-execution output failures never authorize replay.

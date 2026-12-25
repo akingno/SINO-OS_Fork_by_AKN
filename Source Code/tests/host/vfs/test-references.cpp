@@ -63,7 +63,7 @@ struct Script {
     if (status == Status::Ok) { ++s.pins[index(value)]; }
     return status;
   }
-  static void forget(void* p, u64 value) {
+  static void forget(void* p, u64 value, ReclaimSink&) {
     auto& s = *static_cast<Script*>(p); ++s.forgets;
     assert(s.pins[index(value)]); --s.pins[index(value)];
   }

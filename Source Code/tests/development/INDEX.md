@@ -18,3 +18,7 @@
 - `test-memory-performance.js`2项及--cleanup2已提升稳定独立覆盖；不加入默认业务回归。每次按模块指南选择。
 
 只读 ext2 宿主覆盖已提升为 `tests/host/test-ext2.js` read 16 / reject 9；生成脚本、Linux 镜像和证据由 `tests/fixtures/ext2/` 长期持有。
+
+可写 ext2 的状态基础、文件/目录/属性/回收和 Linux 往返已合并提升为 `tests/host/test-ext2.js` write 20 / write-faults 8 / write-order 14；临时 ext2-write 目录与活动登记已清理，不加入默认回归。
+
+镜像生成与只读内存设备已提升为稳定 `test-ext2.js image`，8 项，见 host/ext2/image/README.md；无临时活动登记。

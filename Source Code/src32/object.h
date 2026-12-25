@@ -33,7 +33,15 @@ void object_tests(void);
 #ifdef __cplusplus
 }
 namespace mm { struct MaintenanceBudget; enum class MaintenanceWork : u32; }
-struct ObjectCleanup { u32 pending, releasedLow, releasedHigh; };
+struct ObjectCleanup {
+  u32 pending, releasedLow, releasedHigh;
+  // One parked process owns this record until its last object completes.
+  void (*resume)(void*);
+  void* waiter;
+};
+namespace vfs { class ReleaseFence; enum class Status : i32; }
+vfs::Status object_reserve_reclaim(ObjectCleanup*, vfs::ReleaseFence*&);
+void object_finish_reclaim(vfs::ReleaseFence*);
 class ObjectReleaseScope {
   ObjectCleanup* previousOwner;
   mm::MaintenanceBudget* previousBudget;

@@ -178,3 +178,13 @@ Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构
 - 无硬件在环、外部网卡/互操作测试
 - 无安全认证或全面的畸形映像模糊测试
 - 快照存储有有界目录/文件数，无断电硬件模拟器
+
+### 可写 ext2 的 Linux 验收环境
+
+B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image` 8 项（先 --list），构建副产物的生成只需 Windows/Node；此专项还需要现有 GCC、WSL Debian root、e2fsprogs 和 drvfs 挂载权限。`tests/host/ext2/image/test.js` 仅挂载本轮私有输出目录，执行 `e2fsck -fn`，返回非零即失败，不修复、不挂载镜像、不修改用户数据盘。本轮保存检查脚本、Linux 版本、各镜像 fsck 日志及 SHA256。生成格式和容量边界见 [ext2-images.md](ext2-images.md)。
+
+稳定 `node 'Source Code/tests/host/test-ext2.js' write`（20 项）、`write-faults`（8 项）与 `write-order`（14 项）需要本机 WSL Debian、root 运行权限、e2fsprogs（mke2fs/e2fsck/debugfs）、util-linux、acl/attr、Perl 基础解释器和 coreutils（含 sha256sum）。先对同一组加 `--list`。不自动安装软件或修改 WSL 配置；缺少环境即失败，不降为 SINO 自读自写。
+
+`tests/host/ext2/write/linux.js` 为已保存的验收脚本：仅用 mktemp 在 /root 创建私有工作目录，临时 drvfs 挂载本轮 Windows 输出文件夹，loop 只接脚本复制的普通镜像。正常往返用 ext2 驱动，默认 ACL/内嵌属性样本用 ext4 驱动及现有 128/512 字节 inode 样本；生产解析器再次验证特性集。保留生成脚本、getfacl/getfattr 和 fsck 记录。结束时卸载并清理 Linux 临时副本，Windows 本轮结果保留；不操作用户磁盘、Debian 系统分区或仓库原始样本。
+
+正常镜像使用 e2fsck -fn，任何错误失败，不靠修复通过。stage/发布后旧引用两种中断单列修复前 -fn、-p 退出码和修复后 -fn，核对无关已提交字节。逐写/flush 故障专项验证后端隔离与资源交接，正常基线也做 fsck；不宣称它的每个错误镜像均经 Linux 修复。
