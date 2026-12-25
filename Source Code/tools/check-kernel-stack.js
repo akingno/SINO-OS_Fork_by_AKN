@@ -103,10 +103,6 @@ function recursionLimit(name) {
 const memo = new Map();
 function depth(id, active = new Map()) {
     if (id === 'task_switch') return {bytes:20, chain:[id]}; // return address and four registers
-    // Only immutable /boot/hello.f32 reaches this thunk. hello.asm pushes a
-    // return address and uses INT80 write/exit; neither dispatches a user syscall.
-    if (id === 'run_native') return {bytes:20 + 4 + 64 + depth(find('void native_write(')).bytes, chain:['trusted hello.asm']};
-    if (id === 'native_exit') return {bytes:0, chain:[id]}; // restores the thunk's saved ESP
     // GCC emits complete/base constructor and destructor aliases for these classes.
     if (!graph.nodes.has(id)) id = id.replace(/([CD])1(?=E)/, '$12');
     const node = graph.nodes.get(id);

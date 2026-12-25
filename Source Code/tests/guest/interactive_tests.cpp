@@ -73,9 +73,7 @@ static int gsh_smoke(int scenario) {
     command = scenario == GSH_SLEEP_ZERO ? "sleep 0\n" : "sleep 11\n";
   }
   if (scenario == GSH_RECLAIM) { command = "sleep 11\n"; }
-#ifdef SINO_EXT2_CANDIDATE
   if(testing_sleep||scenario==GSH_RECLAIM){command=scenario==GSH_SLEEP_ZERO?"echo probe-wait-zero\n":"echo probe-wait-11\n";}
-#endif
   const u32 command_bytes = strlen(command);
   const char* marker = testing_sleep ? "" : scenario == GSH_REJECT_START ? "start failed " : "shell-ok\n";
   u32 marker_bytes = strlen(marker);
@@ -134,9 +132,7 @@ static int gsh_smoke(int scenario) {
         }
         const u32 started = StreamTicks();
         const char* testImage=nullptr;
-#ifdef SINO_EXT2_CANDIDATE
         if(testing_sleep||scenario==GSH_RECLAIM){testImage="brokerqa.snx";}
-#endif
         child = TestSessionStart(term, &request, scenario == GSH_REJECT_START ? dir : 0, 1,testImage);
         if (scenario == GSH_REJECT_START) {
           require(child == S_DENIED, "headless broker rejects unauthorized grant");
@@ -173,22 +169,18 @@ static int gsh_smoke(int scenario) {
   }
   return 0;
 }
-#ifdef SINO_EXT2_CANDIDATE
-#include "../development/ext2-startup/shell.h"
+#include "ext2_shell_probe.h"
 static const volatile u8 ext2LoaderPayload[70000]={0x52};
-#endif
 int main(void) {
-#ifdef SINO_EXT2_CANDIDATE
   if(streq(Arguments(),"ext2-interrupt")||streq(Arguments(),"ext2-recovered")){return ext2_interrupted(streq(Arguments(),"ext2-recovered"));}
   if(streq(Arguments(),"ext2-loader-change")){return ext2_loader_change();}
   if(streq(Arguments(),"ext2-cp-change")||streq(Arguments(),"ext2-commit-failure")){return ext2_shell(Arguments());}
   if(streq(Arguments(),"ext2-review")||streq(Arguments(),"ext2-cat-4096")||streq(Arguments(),"ext2-cat-4097")||streq(Arguments(),"ext2-cat-70000")){return ext2_shell(Arguments());}
   if(streq(Arguments(),"ext2-perf")||streq(Arguments(),"ext2-cold")||streq(Arguments(),"ext2-perf-cold")){return ext2_shell(Arguments());}
-  if(streq(Arguments(),"ext2-copyqa")){static u8 bytes[65536];int n=TestRead("/boot/ext2qa.snx",bytes,sizeof(bytes));require(n>0&&TestWrite("/home/user/ext2qa.snx",bytes,(u32)n)==0&&TestSync()==0,"untrusted copy fixture");Log("EXT2 COPYQA PASS\n");return 0;}
+  if(streq(Arguments(),"ext2-copyqa")){static u8 bytes[65536];int n=TestRead("/boot/fstest.snx",bytes,sizeof(bytes));require(n>0&&TestWrite("/home/user/fstest.snx",bytes,(u32)n)==0&&TestSync()==0,"untrusted copy fixture");Log("EXT2 COPYQA PASS\n");return 0;}
   if(streq(Arguments(),"ext2-fallback")||streq(Arguments(),"ext2-mounted")){return ext2_mount_check(streq(Arguments(),"ext2-fallback"));}
   if(streq(Arguments(),"ext2-wide")){return ext2_wide_io();}
   if(streq(Arguments(),"ext2-shell")){require(ext2LoaderPayload[0]==0x52&&ext2LoaderPayload[69999]==0,"streamed image beyond 64 KiB");return ext2_shell();}
-#endif
 
   StartInfo start;
   require(QueryStartInfo(&start) == 0, "startup policy");
@@ -213,13 +205,11 @@ int main(void) {
   if (start.policy == PROCESS_STRICT) {
     CliInfo cli;
     require(QueryCliInfo(&cli) == 0, "atomic cli before first instruction");
-#ifdef SINO_EXT2_CANDIDATE
     if(cli.argc==2&&streq(cli.bytes,"echo")&&(streq(cli.bytes+cli.offsets[1],"probe-wait-zero")||streq(cli.bytes+cli.offsets[1],"probe-wait-11"))){
       SystemInfo clock{};require(QuerySystemInfo(&clock)==S_OK&&clock.ticks_hz,"test worker clock");
       u32 duration=streq(cli.bytes+cli.offsets[1],"probe-wait-zero")?0:11*clock.ticks_hz,begin=StreamTicks();
       for(;;){u32 elapsed=StreamTicks()-begin;if(elapsed>=duration){break;}u32 remaining=duration-elapsed;Yield(remaining>1000?1000:remaining);}return 0;
     }
-#endif
     int t = TerminalCurrent();
     require(t > 0, "atomic attachment");
     require(StreamWrite(cli.in, "x", 1) == S_DENIED &&
@@ -299,6 +289,8 @@ int main(void) {
       s.offsets[2] = s.bytes;
       copy(s.argv + s.bytes, "你好");
       s.bytes += 7;
+      for(u32 retired=5;retired<=8;++retired){s.program=retired;require(InteractiveSubmit(t,&s)==S_INVALID,"retired tool route rejected");}
+      s.program=2;
       require(InteractiveSubmit(t, &s) == 0, "typed intent");
       require(InteractiveSubmit(t, &s) == S_BUSY, "single request quota");
       InteractiveResult result;

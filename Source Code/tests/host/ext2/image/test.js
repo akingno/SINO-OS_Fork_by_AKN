@@ -30,13 +30,12 @@ try {
   const catalog=iso.readUInt32LE(17*2048+71),sector=iso.readUInt32LE(catalog*2048+40);
   const boot=iso.subarray(sector*2048,sector*2048+layout.BOOT_SECTORS*512);
   assert.equal(hash(boot),manifest.sha256,'stale build manifest');
-  const dataSector=layout.BOOT_RESERVED_SECTORS+2*layout.BOOT_FAT_SECTORS+layout.BOOT_ROOT_ENTRIES/16;
   const entries=[{path:'/home/user',directory:true},...manifest.files.map(f=>{
-    const data=manifest.ext2Candidate?Buffer.from(f.payload,'base64'):Buffer.concat(f.clusters.map(c=>boot.subarray((dataSector+(c-2)*layout.BOOT_CLUSTER_SECTORS)*512,(dataSector+(c-1)*layout.BOOT_CLUSTER_SECTORS)*512))).subarray(0,f.bytes);
+    const data=Buffer.from(f.payload,'base64');
     assert.equal(data.length,f.bytes);if(f.sha256)assert.equal(hash(data),f.sha256);
     return {path:'/boot/'+f.name.toLowerCase(),mode:f.name.endsWith('.SNX')?0o755:0o644,data};
   })];
-  if(manifest.ext2Candidate)assert.equal(hash(boot.subarray(layout.BOOT_SYSTEM_START_SECTOR*512)),hash(saved.images['system.ext2']));
+  if(manifest.ext2System)assert.equal(hash(boot.subarray(layout.BOOT_SYSTEM_START_SECTOR*512)),hash(saved.images['system.ext2']));
   image('system',layout.BOOT_SYSTEM_SECTORS*512,entries);image('data',16*1024**2,[{path:'/user',directory:true},{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12288}]);
   assert.equal(hash(fs.readFileSync(path.join(dir,'system.img'))),hash(saved.images['system.ext2']));
   assert.equal(hash(fs.readFileSync(path.join(dir,'data.img'))),hash(saved.images['empty-data.ext2']));

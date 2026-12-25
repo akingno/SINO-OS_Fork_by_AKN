@@ -82,7 +82,7 @@ public static class SinoWindow {
             if ($process.HasExited) { throw 'QEMU exited before its display opened. See Data\startup.log.' }
             $window = [SinoWindow]::FindDisplay([uint32]$process.Id)
             $bootLog = Join-Path $dataRoot 'kernel.log'
-            $ready = (Test-Path -LiteralPath $bootLog) -and (Select-String -LiteralPath $bootLog -Pattern 'SINO desktop ready' -Quiet)
+            $ready = (Test-Path -LiteralPath $bootLog) -and (Select-String -LiteralPath $bootLog -Pattern 'CONSOLE SHELL ready' -Quiet)
             if ($ready -and $window -ne [IntPtr]::Zero -and [SinoWindow]::Reveal($window)) {
                 # Recheck after the display has settled at the desktop's mode.
                 Start-Sleep -Milliseconds 250
@@ -110,19 +110,20 @@ public static class SinoWindow {
         exit 0
     }
     New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
-    $dataDisk = Join-Path $dataRoot 'data.img'
+    $dataDisk = Join-Path $dataRoot 'data-ext2.img'
     if (-not (Test-Path -LiteralPath $dataDisk)) {
-        $stream = [IO.File]::Open($dataDisk,[IO.FileMode]::CreateNew)
-        try { $stream.SetLength(16777216) } finally { $stream.Dispose() }
+        $template = Join-Path $packageRoot 'empty-data.ext2'
+        if (-not (Test-Path -LiteralPath $template)) { throw 'Missing empty-data.ext2 template; existing data.img is preserved.' }
+        [IO.File]::Copy($template,$dataDisk,$false)
     }
-    if ((Get-Item -LiteralPath $dataDisk).Length -ne 16777216) { throw 'Legacy data disk must remain 16 MiB.' }
-    # e2fsck gate for an existing ext2 data disk; legacy creation/switch stays in C.
+    $dataBytes = (Get-Item -LiteralPath $dataDisk).Length
+    if ($dataBytes -le 0 -or $dataBytes % 512 -ne 0 -or $dataBytes -gt 137438953472) { throw 'Data image exceeds sector/LBA28 bounds.' }
     & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:SINO_WSL_DISTRO){$env:SINO_WSL_DISTRO}else{'Debian'})
     # Standalone release has no Node dependency. Record the same explicit mapping
     # as the development/shared VM helper; this is attachment evidence, not UUID.
     $isoPath = Join-Path $packageRoot 'SINO.iso'
     $volumeMap = @(
-        @{file=[IO.Path]::GetFullPath($dataDisk);ideIndex=0;readonly=$false;purpose='legacy';bytes=16777216;id='sino-volume-0'},
+        @{file=[IO.Path]::GetFullPath($dataDisk);ideIndex=0;readonly=$false;purpose='data';bytes=$dataBytes;id='sino-volume-0'},
         @{file=[IO.Path]::GetFullPath($isoPath);ideIndex=2;readonly=$true;purpose='boot';bytes=(Get-Item -LiteralPath $isoPath).Length;id='sino-volume-2'}
     )
     $volumeMap | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dataRoot 'volume-map.json') -Encoding UTF8

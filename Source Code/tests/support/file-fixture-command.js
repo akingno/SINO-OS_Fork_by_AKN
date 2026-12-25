@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),{RunSession}=require('../../tools/run-channel');
 // Explicit test-fixture transport. Production gsh is verified through sessions.
-module.exports=async function candidateCommand(channel,text){
+module.exports=async function fileFixtureCommand(channel,text){
  const tokens=[];let word='',quote='',active=false;
  for(let i=0;i<text.length;i++){let c=text[i];if(c==='\\'&&quote!=="'"){assert(i+1<text.length);word+=text[++i];active=true;}
  else if((c==='"'||c==="'")&&(!quote||quote===c)){quote=quote?'':c;active=true;}
@@ -14,6 +14,6 @@ module.exports=async function candidateCommand(channel,text){
  if(command==='echo'&&redir>0){assert.equal(tokens.length,redir+2);args=['echo'+tokens[redir],relative(tokens[redir+1]),...tokens.slice(1,redir)];}
  else if(['cp','mv','rm','rmdir','mkdir','touch','cat','ls','sync'].includes(command)){args=tokens.map((t,i)=>i===0||t.startsWith('-')?t:relative(t));if(command==='ls'&&args.length===1)args.push('home/user');}
  else return null;
- const session=new RunSession(channel);await session.hello();const r=await session.run('/boot/ext2qa.snx',['fixture',...args],Buffer.alloc(0),{rootRights:255,timeoutTicks:60000});
+ const session=new RunSession(channel);await session.hello();const r=await session.run('/boot/fstest.snx',['fixture',...args],Buffer.alloc(0),{timeoutTicks:60000});
  assert.equal(r.reason,1);return {status:r.code,overflow:false,output:r.stdout};
 };

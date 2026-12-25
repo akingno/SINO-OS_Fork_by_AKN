@@ -209,13 +209,8 @@ enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 #define TERM_EDIT_BLOCK 1u /* extra, for TERM_EDIT and TERM_EDIT_STATUS */
 enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22 };
 typedef struct { u32 size,version,bytes,cursor,action,serial; char text[1152]; } TerminalEditV2;
-#ifdef SINO_EXT2_CANDIDATE
 typedef TerminalEditV2 TerminalEdit;
 #define TERMINAL_LINE_BYTES 1024u
-#else
-typedef struct { u32 bytes,cursor,action,serial; char text[400]; } TerminalEdit;
-#define TERMINAL_LINE_BYTES 256u
-#endif
 typedef struct { u32 op, handle, buffer, bytes, value, extra; } TerminalRequest;
 typedef struct { u32 size, version, width, height, mode, foreground, closed, reserved; } TerminalInfo;
 typedef struct { u32 type, value, width, height; } TerminalEvent;
@@ -248,14 +243,12 @@ enum { OPEN_CREATE = 1, OPEN_EXCLUSIVE = 2, OPEN_TRUNCATE = 4,
        OPEN_DIRECTORY = 8 };
 enum { FILE_REGULAR = 1, FILE_DIRECTORY = 2, FILE_STAGING = 3 };
 typedef struct { u32 path, rights, flags; } OpenRequest;
-typedef struct { u32 offset, buffer, bytes; } FileIo;
-typedef struct {
-  u32 size, version, kind, length, generation, revision, readonly, reserved;
-} FileStat;
-typedef struct { char name[32]; u32 length, dir, revision; } DirEntry;
+
+
+
 /* version=0,cursor=0 begins enumeration. A changed version requires restart. */
-typedef struct { u32 version, cursor, buffer, capacity, count, done; } DirPage;
-// New-core directory ABI only; legacy DirPage/DirEntry remain unchanged.
+
+// Directory ABI.
 #define DIRECTORY_V2_VERSION 2u
 #define DIRECTORY_V2_NAME_MAX 255u
 #define DIRECTORY_V2_IO_MAX 65536u
@@ -283,13 +276,9 @@ static_assert(__builtin_offsetof(DirEntryV2, object_key) == 0 && __builtin_offse
 static_assert(((sizeof(DirEntryV2) + DIRECTORY_V2_NAME_MAX + 1 + 7) & ~7u) == 280, "directory v2 maximum record");
 typedef struct { u32 source_dir, source_path, target_dir, target_path; } RenameSpec;
 /* expected_revision=0 requires an absent target. Staging starts empty. */
-typedef struct { u32 path, expected_revision; } StageSpec;
-typedef struct {
-  u32 size, version, published, revision, durable, generation;
-  i32 status;
-  u32 reserved;
-} CommitInfo;
-// New-core file ABI. Existing v1 structures above are unchanged.
+
+
+// File ABI.
 #define FILE_V2_VERSION 2u
 #define FILE_V2_NAME_MAX 255u
 #define FILE_V2_PATH_BYTES 4096u
@@ -402,10 +391,7 @@ struct ProcessInfoV2 {
 static_assert(__builtin_offsetof(ProcessInfoV2, scheduling_class) == ProcessInfoV2Prefix, "preserve old process info prefix");
 struct ProcessList { u32 size, version, buffer, capacity, stride, count; };
 static_assert(sizeof(ProcessInfoV2) == 168, "process info v2 ABI");
-typedef struct {
-  char name[32];
-  u32 size, dir;
-} FileInfo;
+
 #define USER_BASE 0x40000000u
 #define SNX_ABI_VERSION 2u
 #define SNX_V2_IMAGE_BYTES 0x1000000u

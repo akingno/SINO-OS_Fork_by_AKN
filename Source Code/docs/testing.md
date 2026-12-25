@@ -1,3 +1,5 @@
+> 10.2 C 当前契约：生产仅 ext2/VFS v2；旧整文件 syscall、v1 SDK、RAM/SINODSK1/FAT12、reader/writer 路由、SCS2 op8 均已退役。实现、测试迁移及当前证据见 [C 核销记录](ext2-c-implementation.md)。下文提及旧实现的历史说明不再是可用接口。
+
 # 构建与测试
 
 日常 AI 选测先读 [模块与命令指南](../tests/TESTING.md)，只读相关条目；本文用于环境、构建和具体操作。开发中专项使用 [临时测试目录](../tests/development/README.md)，活动项登记在 INDEX 中。
@@ -31,21 +33,21 @@
 node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建编号>'
 ```
 
-检查该目录内 ISO 的哈希、El Torito 启动目录和内嵌启动镜像。随后从只读 CD 启动私有 VM，通过内核日志确认构建编号、FAT12 挂载、计时器中断和启动完成。检查普通镜像的 ShellBridge 隔离。每次执行使用新的空白数据盘，日志保存在构建目录下的 `boot-*`。此入口仅使用日志，无键鼠和截图操作。
+检查该目录内 ISO 的哈希、El Torito 启动目录和内嵌启动镜像。随后从只读 CD 启动私有 VM，通过内核日志确认构建编号、ext2 系统卷挂载、计时器中断和启动完成。检查普通镜像的 ShellBridge 隔离。每次执行使用从模板复制的私有 ext2 数据盘，日志保存在构建目录下的 `boot-*`。此入口仅使用日志，无键鼠和截图操作。
 
 ## 发行启动器
 
 `release/Start SINO.cmd`、`release/launch.ps1`、`release/check-data.ps1` 与 `SINO.iso` 放在同一目录。
-启动器从 ISO 启动，首次运行创建 16 MiB 的 `Data/data.img`。Shell 成功执行文件修改后自动提交，保存失败时可用 `sync` 重试。
+启动器从 ISO 启动，首次运行从 empty-data.ext2 复制 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
 
 ## 环境要求
 
 - **宿主**：Windows，GCC/GNU Binutils（能生成 i386 目标），Node.js，Python（构建时 locale 校验），源码包含 NASM 3.02
 - **环境变量**：`SINO_TOOLCHAIN`（GCC bin 目录）、`SINO_QEMU_DIR`（QEMU 目录）、`SINO_PYTHON`（Python 路径）
 - **客户机**：32 位 x86，4096 MiB RAM、单核，标准 VGA 文字模式，PS/2，BIOS/MBR，ATA IDE
-- **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。日常宿主/VM 测试使用仓库压缩样本，不需要 WSL；命令与二进制清单格式见 [ext2 专项](../tests/development/ext2/README.md)。
+- **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。日常宿主/VM 测试使用仓库压缩样本，不需要 WSL；命令与二进制清单格式见 [ext2 专项](../tests/host/ext2-system/README.md)。
 
-构建检查内核不超过保留扇区推导的容量（当前 380 KiB，见 [boot-image.md](boot-image.md)）、BSS 在保留页表之前、用户文件不超过 64 KiB、内置 SNX v2 的内存映像不超过 16 MiB。
+构建检查内核不超过保留扇区推导的容量（当前 380 KiB，见 [boot-image.md](boot-image.md)）、BSS 在保留页表之前、内置 SNX v2 的内存映像不超过 16 MiB。
 
 ## Shell 命令通道测试
 
@@ -58,7 +60,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 构建带命令通道的专用 ISO，在私有无窗口 VM 中运行自测。参数：
 
 - `-Command 'echo hello'`：执行单条命令
-- `-SelfTest -Suite commands -Full`：103 项命令与语法检查
+- `-SelfTest -Suite commands -Full`：3 项真实 Shell 命令集成检查
 - `-ExpectedExitCode 1`：断言预期失败
 - `-TimeoutSeconds 5`：单命令超时
 
@@ -72,7 +74,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\regression.ps1 -Suite core -Full
 ```
 
-`core` 由 23 个功能组、245 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
+`core` 由 23 个功能组、99 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
 
 独立验证持久化：
 
@@ -130,7 +132,7 @@ cleanup、maintenance、ranges、event-waits、thread-waits、memory-waits、pid
 .\regression.ps1 -Suite stress
 ```
 
-`-List` 只显示去重后的组、固定 ID 和用例数。默认总计最多 50 项、单组最多 20 项；超过时在构建前拒绝。用户显式手动全量运行可用 `-Full`，开发步骤自动验收仍遵守约定上限。`core`、47 项基础设施、25 项 Shell 通道和 103 项 Shell 命令都需要这个显式全量参数。普通单命令 `test.ps1 -Command ...` 不受整套自测影响；`test.ps1 -SelfTest` 同样先检查数量。
+`-List` 只显示去重后的组、固定 ID 和用例数。默认总计最多 50 项、单组最多 20 项；超过时在构建前拒绝。用户显式手动全量运行可用 `-Full`，开发步骤自动验收仍遵守约定上限。`core` 需要这个显式全量参数；基础设施 20 项、通道 6 项及命令集成 3 项可单独选测。普通单命令 `test.ps1 -Command ...` 不受整套自测影响；`test.ps1 -SelfTest` 同样先检查数量。
 
 `stress` 有 9 项，包括一次基线准备和八次恢复。默认场景为 4 GiB 单核。OOM 检查使用测试镜像中的定向失败注入。
 
@@ -158,7 +160,7 @@ node 'Source Code/verify-system.js'
 node 'Source Code/tests/host/test-src32-refactor.js'
 ```
 
-39 项独立检查（--group storage-core15、storage-admission8、diagnostics16；先--list预览），使用 `storage.cpp` 配合内存磁盘和受控 VFS 边界编译运行，测试 klog 字节/十六进制输出和 locale 查询/格式化（含 UTF-8 名称和容量错误），以及资源生成器的缺失/重复键拒绝。不修改运行时源码或日常磁盘。
+16 项独立 diagnostics 检查（先 --list），验证 klog 字节/十六进制输出、locale 查询/格式化及语言资源生成器。旧 storage-core/storage-admission 已随 RAM 快照实现退役。
 
 ## 内存与阻塞等待专项
 

@@ -1,7 +1,7 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
-const legacyBytes = 16 * 1024 * 1024, maxBytes = 0x10000000 * 512;
-function plan(iso, legacy, {profile = 'legacy', fixtures = []} = {}) {
-    assert(profile === 'legacy' || profile === 'isolated', 'Unknown volume profile');
+const defaultDataBytes = 16 * 1024 * 1024, maxBytes = 0x10000000 * 512;
+function plan(iso, data, {profile = 'standard', fixtures = []} = {}) {
+    assert(profile === 'standard' || profile === 'isolated', 'Unknown volume profile');
     assert(Array.isArray(fixtures) && fixtures.length <= 2, 'At most two fixture disks');
     assert(profile === 'isolated' || !fixtures.length, 'Fixtures require the explicit isolated profile');
     const files = new Set(), identities = new Set(), indexes = new Set();
@@ -14,11 +14,12 @@ function plan(iso, legacy, {profile = 'legacy', fixtures = []} = {}) {
         files.add(key); identities.add(identity); indexes.add(ideIndex);
         if (purpose !== 'boot') {
             assert(stat.size % 512n === 0n && stat.size <= BigInt(maxBytes), 'Image exceeds sector/LBA28 bounds');
-            if (purpose === 'legacy') { assert.equal(stat.size, BigInt(legacyBytes), 'Legacy image must remain 16 MiB'); }
+
         }
         return {file, ideIndex, readonly, purpose, bytes:Number(stat.size), id:`sino-volume-${ideIndex}`};
     }
-    const result = [record(legacy, 0, false, 'legacy'), record(iso, 2, true, 'boot')];
+    const result = [record(iso, 2, true, 'boot')];
+    if(data)result.push(record(data,0,false,'data'));
     for (const fixture of fixtures) {
         assert(fixture && [1, 3].includes(fixture.ideIndex) && typeof fixture.readonly === 'boolean', 'Fixture needs IDE 1/3 and explicit readonly policy');
         const entry = record(fixture.file, fixture.ideIndex, fixture.readonly, 'fixture');
@@ -60,4 +61,4 @@ function verify(blocks, volumes, directory) {
     }
     return volumes.map(volume => ({...volume, verified:true}));
 }
-module.exports = {legacyBytes, maxBytes, plan, args, verify};
+module.exports = {defaultDataBytes, maxBytes, plan, args, verify};

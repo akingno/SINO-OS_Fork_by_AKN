@@ -39,7 +39,7 @@ cleanup 直接使用 OpenFile 的 ReservedOpen/RequestBinding 驱动同一 execu
 
 文件客户端的默认选择是 client 3 项，SDK 传输/共享夹具变化加 sdk 5，目录格式变化加 dirabi 3；不因共享头就执行全部组。client 使用真实 Shell 分词器核对引用往返，目录扫描不逐项 stat，明确请求详细元数据时才 open/stat/close；末尾第141项改变共同前缀，重复 Tab 不增加堆分配，失败不发布半份补全、不污染编辑行或 cwd。助手契约见 [fs-client.md](../../../docs/fs-client.md)。
 
-block/selection无需ISO；旧卷来源变化另按模块指南加persistence4，VM映射/helper变化加vm-config4。真实多盘隔离使用 `node 'Source Code/tests/host/test-volume-isolation.js' --list` 和 `--build-dir '<本轮ShellBridge目录>'`，4个固定行为ID在5次私有VM启动中验证保存/冷恢复、完整卷哈希、3类拒绝和资源寿命，内含阶段在最终报告合并，不调用persistence业务套件。普通启动单独用普通BuildOnly目录跑boot1。固定夹具的启用限制和资源所有权见 [卷隔离契约](../../../docs/volume-isolation.md)。
+block/selection 无需 ISO。卷选择变化按 TESTING 追加 matrix 8，VM 映射变化加 vm-config 4；旧固定 test-volume-isolation 已退役，资源寿命由 ext2-system/faults.js cleanup 2 接管。普通启动用 boot 1。
 
 同步适配器 `synchronization.cpp` 在一个宿主线程上用 Windows Fiber 实现可控交错，与生产内核不可抢占、显式睡眠的边界一致；生产构建使用现有 Mutex/WaitQueue。测试调度有固定轮数死锁断言。新增并发组不代表真实 IRQ 或 uaccess 集成验收。
 

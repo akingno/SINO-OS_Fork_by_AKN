@@ -12,12 +12,6 @@ static const char* image(u32 program) {
   switch (program) {
     case IX_SHELL: return "gsh.snx";
     case IX_COMMAND: return "gcmd.snx";
-#ifdef SINO_EXT2_CANDIDATE
-    case IX_READTOOLS: case IX_BOOTTOOLS: case IX_WRITETOOLS: case IX_BOOTCOPY: return "gcmd.snx";
-#else
-    case IX_READTOOLS: case IX_BOOTTOOLS: return "tview.snx";
-    case IX_WRITETOOLS: case IX_BOOTCOPY: return "writer.snx";
-#endif
     default: return nullptr;
   }
 }
@@ -29,10 +23,8 @@ static int startProcess(u32 program, u32 id, int grant, u32 rights) {
   spec.image_directory = images; spec.path = (u32)path; spec.control = control; spec.request_id = id;
   spec.directory = grant; spec.directory_rights = rights;
   if (!id) { spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset; }
-  #ifdef SINO_EXT2_CANDIDATE
   if(program==IX_SHELL){spec.boot_directory=images;spec.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM;}
-#endif
-  if (program == IX_BOOTCOPY) { spec.boot_directory = images; spec.boot_rights = FS_READ | FS_LOOKUP; }
+  if (program == IX_COMMAND) { spec.boot_directory = images; spec.boot_rights = FS_READ | FS_LOOKUP | FS_ENUM; }
   return CreateProcess(&spec, &pid);
 }
 
@@ -55,7 +47,6 @@ static int start(void) {
   if (control < 0 || directory < 0) return 1;
   images = StartBootDirectory();
   if (images < 0) { return 1; }
-#ifdef SINO_EXT2_CANDIDATE
   int diskStatus=api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceStatus,0,0);
   if(diskStatus<0){
     const char* why=diskStatus==S_NOTFOUND?"Data disk missing":diskStatus==S_CORRUPT?"Data disk damaged or unclean":diskStatus==S_NOTSUPPORTED?"Data disk format unsupported":diskStatus==S_IO?"Data disk I/O failed":"Data disk unavailable";
@@ -63,7 +54,6 @@ static int start(void) {
     const char* note="; readonly fallback. Files were not erased.\nSee host disk-check report / kernel.log before recovery.\n";
     terminal_model_write(&model,(const u8*)note,strlen(note));
   }
-#endif
   shell = startProcess(IX_SHELL, 0, directory, FS_WORKSPACE_RIGHTS & ~FS_DELEGATE);
   return shell < 0;
 }
@@ -101,11 +91,8 @@ int main(void) {
         else if (status != S_AGAIN) { cleanup(); return 1; }
       }
       if (!shell_done && !child && InteractiveRequest(control, &intent) == S_OK) {
-        int boot = intent.program == IX_BOOTTOOLS;
         int grant = intent.rights ? directory : 0;
-        if (boot) grant = GrantDirectory("/boot", intent.rights | FS_DELEGATE);
         child = startProcess(intent.program, intent.id, grant > 0 ? grant : 0, intent.rights);
-        if (boot && grant > 0) Close(grant);
         if (child < 0) child = 0; /* The broker publishes the launch error. */
         pending = 0;
       }

@@ -5,7 +5,7 @@ const catalog = {
     infrastructure: {host:leaf('host-contracts', 'infrastructure')},
     'rtc-driver': {host:leaf('host-contracts', 'rtc')},
     'shell-transport': {shell:'transport'},
-    'shell-commands': {shell:'commands'},
+    'shell-commands': {volumes:folder=>require('../host/ext2-system/vm').volumes(folder),run:api=>require('../host/ext2-system/vm').run(api)},
     process: {run:leaf('process'), snapshot:snapshot('process')},
     'process-stress': {run:leaf('process-stress')},
     'process-reboot': {run:leaf('process-reboot'), seedFrom:'process'},

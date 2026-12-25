@@ -4,13 +4,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#ifdef SINO_EXT2_CANDIDATE
 #define SHELL_LINE 1024u
 #define SHELL_ARG_BYTES 3072u
-#else
-#define SHELL_LINE 256u
-#define SHELL_ARG_BYTES 1024u
-#endif
 typedef struct {
   u32 argc, used, offsets[16];
   char bytes[SHELL_ARG_BYTES];

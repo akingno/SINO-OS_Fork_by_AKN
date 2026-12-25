@@ -3,7 +3,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const shell = require('../../tools/shell-test');
-const {volume} = require('../../tools/test-volume');
 const {createGuest} = require('./guest-context');
 const {assertCaseIds} = require('./regression-plan');
 const hash = require('../../tools/hash-file');
@@ -37,7 +36,7 @@ async function runVM({directory, build, name, definition, seeds}) {
     const extraVolumes = definition.volumes ? await definition.volumes(folder) : [];
     const originalHashes = extraVolumes.map(item => hash(item.file));
     const code = await shell.run(folder, {execute, seedDisk:seed?.path, memoryMiB:definition.memoryMiB,
-        volumeProfile:extraVolumes.length ? 'isolated' : 'legacy', extraVolumes});
+        volumeProfile:extraVolumes.length ? 'isolated' : 'standard', extraVolumes});
     for (let i = 0; i < extraVolumes.length; ++i) {
         assert.equal(hash(extraVolumes[i].file), originalHashes[i], 'specialty input unchanged');
         if (extraVolumes[i].verifyUnchanged) {
@@ -65,7 +64,7 @@ async function runVM({directory, build, name, definition, seeds}) {
     assert(result.cases.every(item => item.result === 'PASS'));
     if (definition.snapshot) {
         const disk = path.join(folder, 'shell-data.img');
-        definition.snapshot(build.ext2Candidate?require('./ext2-snapshot')(disk):volume(disk).current.records);
+        definition.snapshot(require('./ext2-snapshot')(disk));
         seeds.set(name, {path:disk, sha256:hash(disk)});
     }
     return {checks:result.cases.length, caseIds:result.cases.map(item => item.id), report:reportFile,

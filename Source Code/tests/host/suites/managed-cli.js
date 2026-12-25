@@ -47,7 +47,7 @@ async function run(api) {
         const second=await session.start('/boot/clitest.snx',['spin'],Buffer.alloc(0),0);
         const extra=[];for(let i=0;i<6;i++)extra.push(await session.start('/boot/clitest.snx',['spin'],Buffer.alloc(0),0));
         await assert.rejects(session.start('/boot/clitest.snx',['exit']),e=>e.guestStatus===-8);
-        assert.equal(await session.poll(first),null);assert.equal(await command('echo responsive'),'responsive\n');
+        assert.equal(await session.poll(first),null);assert.match(await command('uptime'), /^up [0-9]+ seconds/);
         await session.cancel(first);let r;await until(async()=>!!(r=await session.poll(first)),'cancel result');assert.equal(r.reason,3);
         await assert.rejects(session.start('/boot/clitest.snx',['exit']), e=>e.guestStatus===-8, 'completed capture retains its slot until close');
         assert.equal(await session.poll(second),null);await session.release(first);
@@ -57,6 +57,7 @@ async function run(api) {
         await until(async()=>JSON.stringify(await resources())===JSON.stringify(baseline),'release reclaims runs');
     });
     await check('v2 malformed descriptors reject without retaining resources',async()=>{
+        assert.equal((await session.rpc(8,Buffer.alloc(212))).status,-1,'retired root selector');
         for(let i=0;i<5;i++){
             const b=RunSession.encodeStart('/boot/clitest.snx',['echo'],Buffer.alloc(0),500);
             if(i===0)b.writeUInt32LE(17,4);

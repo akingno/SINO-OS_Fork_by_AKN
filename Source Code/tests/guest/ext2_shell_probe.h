@@ -74,7 +74,6 @@ static int ext2_shell(const char* mode="ext2-shell") {
       }
       if(!child){InteractiveSpec request{};if(TestSessionRequest(control,&request)==S_OK){
         int grant=request.rights?directory:0;
-        if(request.program==IX_BOOTTOOLS){grant=GrantDirectory("/boot",request.rights|FS_DELEGATE);}
         child=TestSessionStart(control,&request,grant,1);require(child>0,"ext2 worker launch");
         if(grant>0&&grant!=directory){Close(grant);}
       }}
@@ -153,7 +152,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   require(OpenAtV2(directory,"cancelled.bin",FS_READ)==S_NOTFOUND,"canceled cp never publishes");
   command("echo keep > full-target\n",nullptr);
   int filler=OpenAtV2(directory,"fill-space",FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE);require(filler>0,"space fixture create");
-  for(u32 at=0;at<4u*1024*1024;at+=sizeof(shell_output)){require(FileWriteAtV2(filler,at,shell_output,sizeof(shell_output))==(int)sizeof(shell_output),"space fixture allocation");}Close(filler);
+  for(u32 at=0;at<4u*1024*1024;at+=FILE_V2_IO_MAX){require(FileWriteAtV2(filler,at,shell_output,FILE_V2_IO_MAX)==(int)FILE_V2_IO_MAX,"space fixture allocation");}Close(filler);
   command("cp large.bin full-target\n","file error",false,true);command("cat full-target\n","keep\n");
   command("rm fill-space\n",nullptr);command("rm full-target\n",nullptr);
   command("rm lab/moved\n",nullptr);

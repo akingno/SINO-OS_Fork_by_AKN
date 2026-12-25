@@ -1,67 +1,11 @@
 # Shell workspace
 
-The [text console](text-console.md) automatically opens a writable workspace.
-The Shell, tools and console host have caps=0.
+The trusted boot console host obtains `/home/user` and an independent immutable `/boot` execution grant. gsh and gcmd run with caps=0. The session pins its workspace authority; requests can only attenuate that authority. IX_SHELL=3 and IX_COMMAND=4 remain active; the former reader/writer/boot-tool values 5–8 return S_INVALID.
 
-## Trusted grant and broker
+The Shell holds a root handle and a cwd path, not a kernel global cwd. `/` in the workspace means `/home/user`; a raw path is resolved before changing cwd. `/boot` reads and copies use a separate read-only grant and cannot acquire write rights.
 
-SYS_WORKSPACE=0x14c takes zero arguments and returns a directory grant fixed to
-/home/user. It is denied to strict clients and ordinary compatibility programs.
-The kernel grants this operation only to the console host it starts from
-`/boot/conhost.snx`. The host passes `shell-write` as argv[0] and delegates
-home rights without DELEGATE. The session pins that root and
-its rights as the existing broker ceiling. Nonzero worker grants must still use
-the exact same pinned directory object. Write intents use catalog6, resolved to
-read-only /boot/writer.snx. Catalog4 accepts no directory rights; catalog5 and
-the legacy diagnostic workers accept read-only rights. Existing type, request
-identity, role, attenuation and foreground rules remain in force.
+`echo >` and cp use private staging inodes and replacement publication. `echo >>` appends to the existing inode. Successful mutation commands commit the data volume before reporting success. Failed publication preserves the old target; publication followed by failed commit reports unconfirmed durability. Cancellation releases the private inode through the normal fenced cleanup path.
 
-Shell read-only mode rejects write commands before submission. Writable Shell
-normalizes every source/destination path against its own logical cwd, then
-requests only command-specific rights. / still means the home grant root;
-there is no global-path fallback. The root itself is trusted to manipulate its
-explicit grant, not made incapable of writing by merely delegating work to tools.
+If data selection or writable admission fails, the system still starts with a read-only workspace and reports the cause. System-volume failure stops startup. There is no RAM filesystem or old snapshot fallback.
 
-## Commands
-
-| Command | Contract |
-| --- | --- |
-| `touch path` | Create an empty file if absent, preserve existing contents |
-| `mkdir path` | Create one directory; existing target fails; no implicit -p |
-| `rm path`, `rmdir path` | Remove exact file/empty directory; no recursive removal |
-| `write path text...` | Join text arguments with spaces and add LF; staged replacement |
-| `append path text...` | Version-checked staged replacement of old content plus joined text and LF |
-| `cp source target` | Binary range copy into a stage, then publish; existing directory target appends source basename |
-| `mv source target` | Rename; directory target appends basename; existing file target fails |
-| `sync` | Confirm a home snapshot through the granted directory |
-
-Ordinary operation failure returns1, syntax/argument errors2. Same-path cp/mv
-is rejected. cp replacement validates target version and Busy; source reads
-validate generation/revision/length. append is conflict-detecting replacement,
-not multiwriter atomic append. Files remain limited to64KiB; copies use512-byte
-buffers and private staging pages. Closing/exiting/canceling before publication
-discards the stage. Publication is RAM-visible and is not rolled back by a later
-process exit or cancellation. Busy reference protection is retained, including
-directories held by another Shell's cwd. Normal modifications print
-`updated` when publication is involved. The writable gsh commits its root directory after successful writer/boot-copy completion, before issuing the next prompt. Commit rights remain with the Shell rather than being added to every worker. Save failure prints an explicit error and sets command status to 1; sync remains available for retries. Low-level FilePublish and generic VFS writes retain RAM-only semantics.
-
-## Persistence
-
-SYS_DIRECTORY_COMMIT=0x14d uses EBX=directory, ECX=CommitInfo output,
-EDX=capacity>=32. The directory needs COMMIT and must be home or a tracked home
-descendant. It submits the existing global dual-bank home snapshot, not a
-per-directory isolated transaction. Other home changes may also be committed.
-The32-byte report uses published=0/revision=0 (no stage publication), durable=1
-and the snapshot generation on success. I/O failure gives durable=0 and S_IO;
-invalid handles, pointers and unauthorized directories leave output unchanged.
-Strict clients use `DirectoryCommit` with an explicit grant.
-
-`FEATURE_WORKSPACE=512` advertises the workspace grant and commit operations.
-
-Catalog7 runs `tview.snx` with a read-only `/boot` grant. For boot-to-home
-copies (catalog8), the writer receives its normal home target grant and
-a separate read-only boot grant. `StartBootDirectory()` uses selector 1 of
-`SYS_START_DIRECTORY`. Selector 0 returns the primary grant.
-
-Run `test-console.js <ordinary build> --persistence` for the three autosave
-checks. `regression.ps1 -Suite persistence` checks explicit commits.
+Developer and release launchers use `data-ext2.img` created from the packaged empty-data.ext2 template. The previous data.img remains untouched. Dirty images go through the documented offline host check before writable startup. No manual sync command or automatic in-kernel repair is supplied. See [startup](ext2-startup.md), [commands](shell-tools.md) and [implementation evidence](ext2-c-implementation.md).

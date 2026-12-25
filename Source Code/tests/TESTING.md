@@ -1,5 +1,12 @@
 # 按模块选择测试
 
+10.2 C 已将 ext2 设为唯一生产文件系统；不再设置候选宏。C 收尾实施中，报告按每步源码身份保存。正式 Shell 用 `regression.ps1 -Suite shell-commands`（3 项真实 gsh/gcmd），宿主控制通道为 shell-transport（6 项）；稳定注册表 24 组 / 108 项（core 99、stress 9）。
+
+C 选测：文件对象/旧入口删除用 files 2、persistence 4、policy 2；加载/RunSession 改动追加 process 8、managed-cli 12、interactive 1。宿主工具/注册表改动用 test-regression-plan.js 12、test-report-summary.js --group selections 4、test-vm-config.js 4、test-vfs.js selection 4。每步仍至多 50、专项至多 20，先预览。
+
+稳定真实 ext2 集成位于 tests/host/ext2-system：vm 3、linux 1、matrix 8（readonly 2）、faults memory/cleanup 各 2、io 2、review 6、commit-failure 1、recovery 2、host-check 7、lifecycle cold 2/performance 3、test 4、editor 3。每次显式传本轮目录，先 --list。1280 MiB performance 仅基线实现变化时运行，不自动重跑。原固定隔离夹具由 matrix 的选卷/全盘哈希与 faults cleanup 的资源寿命覆盖接管。
+
+
 这是 AI 日常选测入口。先匹配本次修改的模块及符号，只读对应行；完整目录见 [test-catalog.md](../docs/test-catalog.md)，环境和操作说明见 [testing.md](../docs/testing.md)。不为查找命令逐个阅读测试实现。
 
 ## 选择与执行规则
@@ -14,32 +21,26 @@
 
 ## 模块 → 默认命令 → 追加条件
 
-ext2 B 双卷启动准备（候选已接入 init，默认切换留 C）：`node 'Source Code/tests/development/ext2-startup/test.js' <本轮构建目录>` 4 项，先 --list；核对生产 namespace 组合、数据回退、创建/提交 user 及回滚。挂载引用/拓扑变化加 reference 6、path 4；新增单元构建两种内核。候选 `SINO_EXT2_CANDIDATE=1` 构建：`node "Source Code/tests/development/ext2-startup/vm.js" <本轮 ShellBridge 目录>` 3 项（先 --list），另 `linux.js <同一目录>` 1 项核对该次 VM 盘的 fsck 与全部复制字节；正常启动选 boot 1。不得把局部通过当作 B 全部完成。
+ext2 正式双卷启动：`node 'Source Code/tests/host/ext2-system/test.js' <本轮构建目录>` 4 项；真实 Shell 用 shell-commands 3 项，Linux 校验用 ext2-system/linux.js 1 项，接收同次独立 VM 或统一回归的 shell-commands 报告。普通启动用 boot 1。
 
 ext2 镜像生成与内存块设备（10.2 B0）：`node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list。先用普通或 ShellBridge BuildOnly 生成并保存本轮构建目录中的 ext2 镜像及哈希；镜像专项验证完整源文件、只读内存设备、确定性、容量失败、非法输入、跨块组大文件和 Debian e2fsck -fn。新增内核单元构建两种镜像并审计内存设备回调栈；构建镜像脚本变化加普通 boot 1。不更改或验证 B/C 的根目录/加载器切换；不追加写后端全套。
 
 ext2 可写后端（10.2 A）：稳定 `node 'Source Code/tests/host/test-ext2.js' write` 20 项、`write-faults` 8 项、`write-order` 14 项，均先加 `--list`。write 合并状态基础，覆盖正式显式可写挂载、分配/三级映射、文件/目录/发布、flags/HTree/属性、OOM/ENOSPC、回收与 WSL Debian 双向往返；write-faults 遍历 create/mkdir/remove/rename/truncate/stage/reclaim/commit 的实际写/flush 失败边界。仅使用本轮私有镜像，Linux e2fsck -fn 正常基线不允许修复掩盖错误；中断场景单列 -fn/-p/修复后 -fn。Linux 不可用记失败。修改读解析器加 read/reject；回收核心改动加 reclaim；新增单元构建两种镜像并审计实际回调栈。后端宿主覆盖不冒充正式 Shell/PIO 集成，调用者切换仍按阶段计划验收。
 
-只读 ext2 后端（`src32/fs/ext2/`）：稳定 `node 'Source Code/tests/host/test-ext2.js' <read/reject>`，读取 16 项、拒绝与回滚 9 项，先 `--list`；真实 Linux 镜像覆盖三种块大小、revision 0/1、大文件、目录和回滚。新增编译单元构建普通/ShellBridge 两种镜像；初始化变化加普通 boot 1，夹具共存变化加 isolation 4。此宿主入口不验证正式 syscall；真实接入见下方 Ring 3 专项，C 故障验收见下方专项。
+只读 ext2 后端（`src32/fs/ext2/`）：稳定 `node 'Source Code/tests/host/test-ext2.js' <read/reject>`，读取 16 项、拒绝与回滚 9 项，先 `--list`；真实 Linux 镜像覆盖三种块大小、revision 0/1、大文件、目录和回滚。新增编译单元构建普通/ShellBridge 两种镜像；初始化变化加普通 boot 1，卷选择变化加 matrix 8。此宿主入口不验证正式 syscall；真实接入见下方 Ring 3 专项，C 故障验收见下方专项。
 
-ext2 开机挂载：`node 'Source Code/tests/development/ext2/vm.js' <mount/slot3/bad/unsupported/rollback/ambiguous/uuid> <ShellBridge目录>`，每组 1 项；uuid 使用设置 SINO_EXT2_UUID 的独立构建，先以 `--list` 替换目录；普通镜像 `test-boot.js <普通目录> --ext2 <夹具.img.gz>` 1 项（`--list --ext2`）。真实卷输入和私有副本均核对完整哈希；普通 Shell 仍走 legacy。共享 specialty 的可选私有卷接入变化追加 vm-config 4，沿用共享参数/QMP 身份检查。
-
-ext2 Ring 3 只读接入（filesys 的真实 RequestAdapter、OpenFile 与 run_bridge 起始目录）：临时 `node 'Source Code/tests/development/ext2/ring3.js' <ext2-4096/ext2-1024/ext2-2048/rev0> <ShellBridge目录>`；分别 8/2/2/1 项，以 `--list` 替换目录预览，共 13 项。使用 Debian NUL 清单及 SHA256，正式 syscall 校验宽偏移、两种目录缓冲、句柄分流、委派与资源释放；只读目录 commit 另核对设备命令数不变。对象/分流变化选 files/policy/process/interactive 13 + cleanup 4；协议变化选 cli/managed-cli 13；捕获启动的目录/boot 委派变化追加 process/policy/interactive 11；内核线程或句柄分配变化追加 test-pids 8、test-thread-waits 8；编号规则变化追加 test-identifiers 6 与 event-waits 8。普通镜像 boot 1。按实施步骤选择，不将所有组合默认叠加；C 的故障覆盖使用下述独立分组。
-
-ext2 C 故障/回收：临时 `node 'Source Code/tests/development/ext2/faults.js' <memory/cleanup> <ShellBridge目录>` 各 2 项；`node 'Source Code/tests/development/ext2/io.js' <ShellBridge目录>` 2 项；均以 `--list` 替换目录预览。memory 覆盖匿名页与页表单次失败及同名非可信程序拒绝注入；cleanup 观察完整线程身份、设备/节点锁/深路径等待及退出/取消后的资源；io 使用私有卷 blkdebug，验证文件/目录前缀和随后 S_IO。坏卷/不支持格式选 vm.js bad/unsupported/rollback 各 1。注入门控改变加 policy 2 和普通 boot 1；vm-volumes 的故障配置/QMP 身份改变加 selection 4、vm-config 4、test-volume-isolation 4；不修改生产等待实现时不追加全部 waits。生成脚本和长期镜像位于 `tests/fixtures/ext2/`，VM 探针在 10.2 C 迁移覆盖后删除。
+ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式、歧义及槽位；faults.js memory/cleanup 各 2 项，io.js 2 项，先 --list。memory 验证真实匿名页/页表 OOM 与同名非可信程序拒绝注入；cleanup 验证设备/锁/深路径等待的退出接管；io 验证已确认前缀与后续 S_IO。普通启动追加 boot 1；权限变化追加 policy 2。原 ext2qa 与固定 test_fixture 已删除，探针仅编入 ShellBridge 的 fstest/brokerqa。
 
 新 VFS 回收 fence 基础（vfs/reclaim、OpenFile 引用归还）：`node 'Source Code/tests/host/test-vfs.js' reclaim` 5 项，先 --list；任务所有权、完成早于等待登记、首错移交/真实预算、同卷提交互斥、最后 NodeRef 释放后才等待。forget 签名/引用释放变化加 reference 6、path 4、range 6、prepare 3、cleanup 3、dirabi 3、sdk 5、concurrency 12，共 47；仅新增任务核心不重复整个组合。新增单元构建两种镜像；实际 Object 等待队列/完成发布接入后选系统 cleanup/process。工作线程/开机接入选 reclaim 5、process 8、shell-waits 4、cleanup 4、普通 boot 1、test-pids 8、test-thread-waits 8，共 38；process 的开机契约含 ShellBridge 合成后端自检，使用真实 Object/工作线程核对 Waiting 不在 runnable 队列、槽位保留、跨睡眠批次和失败移交后完成。它不访问真实 ext2 磁盘，不能充当 Linux 写入互操作证据。
 
-新 VFS 睡眠并发（node/io/path/mount/observation）：`node 'Source Code/tests/host/test-vfs.js' concurrency`，12 项，先 `--list`。组合 reference 6、path 4、range 6、prepare 3、cleanup 3、dirabi 3、sdk 5、client 3，共 45 项；覆盖唯一加载、直接锁交接/取消、重复发布/确认、保存期间读取、独立目录并行遍历、非独占创建竞争、删除后旧目录引用、沿途目录移动重查、无关路径不失效、挂载交错及混合/共享/私有 Stage 固定种子交错。prepare 的 before-effects 同时验证真实请求层并发创建。种子固定、总操作数有界，失败保留报告及日志，不表示每把锁都已被独立验证。生产两种镜像检查栈预算；非睡眠卸载影响夹具时加 isolation 4、普通 boot 1，共 50 项，不追加 legacy 套件。
+新 VFS 睡眠并发（node/io/path/mount/observation）：`node 'Source Code/tests/host/test-vfs.js' concurrency`，12 项，先 `--list`。组合 reference 6、path 4、range 6、prepare 3、cleanup 3、dirabi 3、sdk 5、client 3，共 45 项；覆盖唯一加载、直接锁交接/取消、重复发布/确认、保存期间读取、独立目录并行遍历、非独占创建竞争、删除后旧目录引用、沿途目录移动重查、无关路径不失效、挂载交错及混合/共享/私有 Stage 固定种子交错。prepare 的 before-effects 同时验证真实请求层并发创建。种子固定、总操作数有界，失败保留报告及日志，不表示每把锁都已被独立验证。生产两种镜像检查栈预算；卸载影响启动卷时加 matrix 8、普通 boot 1（按本步预算选测） 项，不追加 legacy 套件。
 
 内核 init、IRQ 磁盘等待、睡眠锁、旧快照卷锁及 ShellBridge 命令线程：`node 'Source Code/tests/host/test-disk-waits.js' <本轮 ShellBridge 目录> <同源码普通目录>`，4 项，先 `--list`。可用 `--case=<名称>` 精确选择，预览与运行使用同一选择。并发快照含计算竞争；设备等待用例含超过 1 秒的完成延迟、保存途中终止无伪 I/O 错误、等待者取消、保存期间句柄读取/枚举、修改阻塞、暂存关闭后新对象保持独立及输出失效；另覆盖故障隔离、无盘及命令缓冲归属。锁交接由普通启动的真实内核双等待者自检验证。
 调度唤醒优先队列变化：process/completion-waits/pipe-waits/terminal-waits/shell-waits 38、task-queues 6、boot 1、disk-waits 的 concurrent-snapshot 1，共 46。
 磁盘/锁/旧卷及用户缓冲重验变化：disk-waits 4、kernel-sleep 3、process 8、persistence 4、files 2、reclaim 9、isolation 4、shell-waits 4、anonymous 7、普通 boot 1，共 46；按本次实际影响选择，不与其他重叠组合叠加。
 
 
-私有新旧卷隔离（`vfs/test_fixture.*`、`tests/host/test-volume-isolation.js`）先 `node 'Source Code/tests/host/test-volume-isolation.js' --list` 预览4项，执行时显式传 `--build-dir '<本轮ShellBridge目录>'`。用共享VM/QMP/guest-context验证原接口保存/冷启动、新VFS读取、私有卷全镜像哈希、坏选择拒绝及共享预算清理/用户线程进展；不用旧execute增加文件命令，不将脚本后端称作ext2。测试夹具只编入ShellBridge并需保护卷固定标记启用。普通镜像另BuildOnly+boot1；共享维护预算调用路径实际变化加maintenance4。同一构建复用，未改旧存储逻辑时不重复persistence。block/selection分别按模块选择，不因隔离测试而追加宿主全部组。
-
-运行时卷发现/身份选择、区间归属及旧卷筛选（`vfs/volume.h/cpp`、storage.cpp的identify）选 `node 'Source Code/tests/host/test-vfs.js' selection`，4项，先加 `--list`；旧来源/范围适配变化加 `regression.ps1 -Suite persistence` 4项，VM映射/身份/helper变化加 `test-vm-config.js` 4项。真实MBR/裸卷界限和选择器使用同一C++，工具断言使用vm-volumes.js；脚本probe不代表真实ext2。新增单元的编译由同一persistence构建覆盖；不改块层则不追加block。只有实际改变普通启动新卷初始化/系统调用才追加对应启动/接口项；真实卷隔离使用独立isolation入口。
+运行时卷发现/身份选择、区间归属（`vfs/volume.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' selection`，4项，先加 `--list`；旧来源/范围适配变化加 `regression.ps1 -Suite persistence` 4项，VM映射/身份/helper变化加 `test-vm-config.js` 4项。真实MBR/裸卷界限和选择器使用同一C++，工具断言使用vm-volumes.js；脚本probe不代表真实ext2。新增单元的编译由同一persistence构建覆盖；不改块层则不追加block。只有实际改变普通启动新卷初始化/系统调用才追加对应启动/接口项；真实卷隔离使用 ext2-system/matrix 入口。
 
 有界块设备/卷视图（`fs/block_device.h/cpp`、`disk_limits.h`）选 `node 'Source Code/tests/host/test-vfs.js' block`，3 项，先加 `--list`；见 [专项说明](host/vfs/README.md)。编译实际卷实现与 ATA 适配，仅替换单扇区设备回调；覆盖 u64 几何/范围/溢出、LBA28 收窄、批次/对齐/只读及错误/部分确认。新增内核单元做 BuildOnly；只增加未初始化的卷接口、提取同值驱动常量时不追加启动/旧快照。实际修改启动初始化、旧卷筛选或保存/恢复时，再分别按启动/persistence 行追加，不用宿主脚本声称已验证真实 PIO 时序或 ext2。
 
@@ -74,7 +75,7 @@ ext2 C 故障/回收：临时 `node 'Source Code/tests/development/ext2/faults.j
 | 模块 / 修改范围 | 默认命令与参考数量 | 仅在这些改动时追加 |
 | --- | --- | --- |
 | 开机文字控制台、ASCII 键盘和 Shell 前端 | 普通 `dev.ps1 -BuildOnly` 后运行 `node 'Source Code/tests/host/test-console.js' <构建目录>`；9 项，`--list` 预览 | 自动保存变化加同入口 `--persistence`（3 项，支持 `--list --persistence`）及 files / persistence；键盘滚屏或行编辑显示变化加 `test-terminal-model.cpp` / `test-line-model.cpp` 宿主模型；设备授权改动追加 policy；会话等待变化加 shell-waits |
-| 引导、镜像、FAT12 启动卷 | `.\dev.ps1 -BuildOnly`，再 `node 'Source Code/tests/host/test-boot.js' '<本次普通构建目录>'`；1 项 | 涉及用户态启动/隔离时追加相应进程或内存专项 |
+| 引导、镜像、ext2 系统卷 | `.\dev.ps1 -BuildOnly`，再 `node 'Source Code/tests/host/test-boot.js' '<本次普通构建目录>'`；1 项 | 涉及用户态启动/隔离时追加相应进程或内存专项 |
 | 匿名映射与懒分配；`anon_map/unmap` | 下方内存命令的 `anonymous`；7 项 | 映像、高页或线程栈布局变化时追加 `images` |
 | 用户态 slab 分配器；`user/heap.h` | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 | 影响真实映射、回收或 SDK 可见行为时追加 `heap`，7 项 |
 | SDK 堆入口及堆锁；`user/runtime.cpp / user/sdk.h` | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览 | 运行时入口、初始化或共享同步机制变化加 process 8 项及普通启动 1 项；匿名边界夹具改动选 anonymous 7 项，宽映像堆探针改动选 images 7 项 |
@@ -108,7 +109,7 @@ ext2 C 故障/回收：临时 `node 'Source Code/tests/development/ext2/faults.j
 | 控制台阻塞与 Shell 编辑确认；`SYS_CONSOLE Wait / TERM_EDIT_BLOCK` | 普通控制台 9 项 | Shell 收帧或代理握手变化加 `shell-waits` 4 项，授权变化加 `policy` 2 项，共用终端队列变化加 `terminal-waits` 11 项 |
 | 公共等待机制；`waitCondition` | 按受影响对象选择 `completion-waits` / `pipe-waits` / `terminal-waits` | 确认影响所有对象时组合三项，共 26 项；涉及 Shell/SDK 等待再加 `shell-waits`，不得带入其他无关套件 |
 | 有限 CLI / 标准输入输出 | `.\regression.ps1 -Suite cli`；1 项 | SCS2 帧、租约、取消、捕获或宿主协议变化加 `managed-cli`；12 项 |
-| Shell / SDK 阻塞等待 | `.\regression.ps1 -Suite shell-waits`；4 项 | 影响具体管道或终端等待 API 时追加对应等待专项；纯命令语法另按其解析器/命令选择，不自动跑 103 项 |
+| Shell / SDK 阻塞等待 | `.\regression.ps1 -Suite shell-waits`；4 项 | 影响具体管道或终端等待 API 时追加对应等待专项；纯命令语法另按其解析器/命令选择，按 shell-commands 3 项选择 |
 | `sleep` 时限及取消 | `shell-waits` 4 项覆盖零时长、分段到期与阻塞观测 | 实际键盘取消或前台恢复变化选普通控制台 9 项 |
 | 交互启动代理 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
 | 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
@@ -201,10 +202,10 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 
 A 审计修正：write 20 包含尾字节、发布状态/已写前缀、分资源 ENOSPC、逐操作 OOM、后台自动 clean 和性能上限；write-faults 8 包含逐读、逐写及 flush 失败；write-order 14 枚举生产扇区轨迹的逐写前缀和刷新窗口全部保留子集，经精确状态去重后在 Debian 检查及只读挂载。三组加 reclaim 5 共 47，按改动拆步，不追加无关套件。源身份变化后不得强行复用旧镜像。系统 cleanup 第 4 项覆盖真实进程等待磁盘时的 HLT、Critical 受害者选择与完成发布；Object 等待修改组合为 cleanup 4、completion-waits 6、reclaim 9、pools 5、kernel-sleep 3、maintenance 4、jobs 5、process 8、boot 1，共 45。
 
-10.2 B 收尾选测：`tests/development/ext2-startup/matrix.js <候选构建>` 8 项；只读策略构建 `SINO_EXT2_READONLY=1` 用 `matrix.js readonly <构建>` 2 项，`lifecycle.js cold <候选构建>` 2 项，`lifecycle.js performance <候选构建>` 3 项；均先把构建目录替换为 --list。performance 为显式 1280 MiB 复制基线，最长 90 分钟，保存复制 tick、镜像、完整 SHA256、冷启动及 Debian fsck 证据。非全量回归。
+10.2 B 收尾选测：`tests/host/ext2-system/matrix.js <候选构建>` 8 项；只读策略构建 `SINO_EXT2_READONLY=1` 用 `matrix.js readonly <构建>` 2 项，`lifecycle.js cold <候选构建>` 2 项，`lifecycle.js performance <候选构建>` 3 项；均先把构建目录替换为 --list。performance 为显式 1280 MiB 复制基线，最长 90 分钟，保存复制 tick、镜像、完整 SHA256、冷启动及 Debian fsck 证据。非全量回归。
 
-10.2 B 复查命令：`ext2-startup/review.js <候选 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。普通候选控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
+10.2 B 复查命令：`ext2-system/review.js <候选 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。普通候选控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
 
-宿主 ext2 检查变更选 `tests/development/ext2-startup/host-check.js` 7 项，先 --list；Shell 提交错误提示选同目录 `commit-failure.js <候选构建>` 1 项。数据盘检查只在明确恢复入口运行，普通正常磁盘验收禁止自动修复。
+宿主 ext2 检查变更选 `tests/host/ext2-system/host-check.js` 7 项，先 --list；Shell 提交错误提示选同目录 `commit-failure.js <候选构建>` 1 项。数据盘检查只在明确恢复入口运行，普通正常磁盘验收禁止自动修复。
 
-宿主恢复与屏幕诊断追加 `ext2-startup/recovery.js <候选构建>` 2 项、`test-console.js <普通候选构建> --fallback` 1 项，均先 --list；只在停止后的私有原盘修复。
+宿主恢复与屏幕诊断追加 `ext2-system/recovery.js <候选构建>` 2 项、`test-console.js <普通候选构建> --fallback` 1 项，均先 --list；只在停止后的私有原盘修复。

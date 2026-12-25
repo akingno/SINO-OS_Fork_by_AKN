@@ -22,13 +22,8 @@ static int run(const char* mode) {
     const int boot = GrantDirectory("/boot", FS_LOOKUP | FS_READ | FS_ENUM);
     const int file = OpenAt(boot, "probe.snx", FS_READ, 0);
     require(boot > 0 && file > 0 && TestFileReadAt(file, 0, bytes, 32) == 32);
-#ifdef SINO_EXT2_CANDIDATE
     u8 entry[560];DirPageV2 page{sizeof(page),2};page.buffer=(u32)entry;page.capacity=sizeof(entry);
     require(DirectoryReadV2(boot,&page)==0&&page.count);
-#else
-    DirEntry entry[2]; DirPage page{}; page.buffer = (u32)entry; page.capacity = 2;
-    require(DirectoryRead(boot, &page) == 0 && page.count);
-#endif
     require(Close(file) == 0 && Close(boot) == 0);
     Log("DISK READ DONE\n"); return 0;
   }
@@ -53,9 +48,7 @@ static int run(const char* mode) {
     const u32 address = AnonMap(4096); require(AnonMapStatus(address) == 0);
     output = (void*)address; *(volatile u32*)output = 0;
     Log("DISK COMMIT READY\n");
-#ifdef SINO_EXT2_CANDIDATE
     Yield(50); // Host arms the delay after stage I/O, specifically for Commit.
-#endif
     const int tid = sino::thread::create(closer, nullptr); require(tid > 0);
     require(TestFileCommit(stageHandle, (TestCommitInfo*)output) == S_INVALID);
     ThreadResult result; require(sino::thread::join(tid, &result, 500) == 0);

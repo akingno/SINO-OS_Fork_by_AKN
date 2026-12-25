@@ -1,8 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {runSpecialty}=require('../../support/specialty');
 const {generate}=require('../../../tools/ext2-image');
 const cases=['root','files','shell'].map(name=>({id:'ext2.candidate.'+name,name}));
-runSpecialty({name:'ext2-candidate',cases,
+const definition={name:'ext2-candidate',cases,
   volumes(folder){
     const file=path.join(folder,'candidate-input.img');
     const bytes=Buffer.alloc(21*1024*1024+137);for(let i=0;i<bytes.length;++i)bytes[i]=(i*31+(i>>>16))&255;
@@ -13,7 +12,7 @@ runSpecialty({name:'ext2-candidate',cases,
     return [{file,ideIndex:1,readonly:false}];
   },
   async run(api){
-    assert.equal(api.build.ext2Candidate,true,'candidate build required');
+    assert.equal(api.build.ext2System,true,'candidate build required');
     await api.check('root',async()=>{
       assert.equal(await api.value('ext2_boot_status'),0);
       assert.match(api.guestLog(),/EXT2 system root ready/);
@@ -30,4 +29,6 @@ runSpecialty({name:'ext2-candidate',cases,
       await api.gone(pid);
     });
   }
-});
+};
+module.exports=definition;
+if(require.main===module)require('../../support/specialty').runSpecialty(definition);

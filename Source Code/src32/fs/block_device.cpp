@@ -5,7 +5,7 @@ namespace fs::block {
 Status Volume::create(const Device& device, u64 start, u64 sectors, bool readonly,
                       VolumePurpose purpose, Volume& out) {
   if (!device.identity || !device.sectors || !sectors ||
-      (purpose != VolumePurpose::Filesystem && purpose != VolumePurpose::LegacySnapshot && purpose != VolumePurpose::Fixture)) {
+      (purpose != VolumePurpose::Filesystem && purpose != VolumePurpose::Fixture)) {
     return Status::Invalid;
   }
   // The current single-sector PIO driver has no 4Kn/LBA48 support.

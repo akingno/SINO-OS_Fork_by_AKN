@@ -21,11 +21,7 @@ int main() {
     return StreamWriteAllFor(info.out,"OUTPUT DONE\n",12,500,&written)==S_OK?0:4;
   }
   if(StreamWriteAllFor(info.out,"INPUT READY\n",12,500,&written)!=S_OK) return 5;
-#ifdef SINO_EXT2_CANDIDATE
   char line[1024];
-#else
-  char line[256];
-#endif
   const int n=StreamReadBlocking(info.in,line,sizeof(line),0);
   if(n!=(int)sizeof(line) || line[sizeof(line)-1]!='\n') return 6;
   return StreamWriteAllFor(info.out,"LINE PASS\n",10,500,&written)==S_OK?0:7;

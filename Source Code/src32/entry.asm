@@ -106,24 +106,7 @@ _task_double_fault_entry:
     hlt
     jmp .stop
 
-global _run_native, _native_exit, _test_page_fault, _test_invalid_opcode
-_run_native:
-    push ebp
-    push ebx
-    push esi
-    push edi
-    mov [native_stack], esp
-    mov eax, [esp+20]
-    call eax
-native_return:
-    pop edi
-    pop esi
-    pop ebx
-    pop ebp
-    ret
-_native_exit:
-    mov esp, [native_stack]
-    jmp native_return
+global _test_page_fault, _test_invalid_opcode
 _test_page_fault:
     mov dword [_fault_resume], .resume
     mov dword [_fault_expected], 14
@@ -146,4 +129,3 @@ _isr_table:
 %endrep
 section .bss
 align 4
-native_stack resd 1

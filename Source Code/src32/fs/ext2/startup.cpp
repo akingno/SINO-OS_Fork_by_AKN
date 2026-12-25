@@ -1,12 +1,10 @@
 #include "startup.h"
-#ifdef SINO_EXT2_CANDIDATE
 #include "../memory_device.h"
 #include "../../boot-ramdisk.h"
 #include "../../vfs/authority.h"
 #include "../../lib/kstring.h"
 #include "../../panic.h"
 #include "../../klog.h"
-#endif
 namespace fs::ext2 {
 namespace {
 Status check_path(const char* text, u32 length, NodeKind kind) {
@@ -70,15 +68,14 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   if (s != Status::Ok) { Status rollback = release_data(claims,state.data); if (rollback != Status::Ok) { return rollback; } }
   return Status::Ok;
 }
-#ifdef SINO_EXT2_CANDIDATE
 namespace {
 Startup running;
 block::MemoryDevice boot_memory;
 SystemSource trusted;
 struct TrustedProgram { const char* path; NodeRef node; };
-TrustedProgram programs[] = {{"/boot/conhost.snx",{}},{"/boot/probe.snx",{}},{"/boot/memv2.snx",{}},{"/boot/fstest.snx",{}},{"/boot/ext2qa.snx",{}},{"/boot/reclaim.snx",{}},{"/boot/poltest.snx",{}}};
+TrustedProgram programs[] = {{"/boot/conhost.snx",{}},{"/boot/probe.snx",{}},{"/boot/memv2.snx",{}},{"/boot/fstest.snx",{}},{"/boot/reclaim.snx",{}},{"/boot/poltest.snx",{}}};
 }
-void initialize_candidate() {
+void initialize_startup() {
   block::Device device; block::Volume system;
   Status s = boot_memory.initialize(RAMDISK,RAMDISK_SIZE,0x53595354454dull,device);
   if (s == Status::Ok) { s = block::boot_system_volume(device,system); }
@@ -120,5 +117,4 @@ bool trusted_program(const NodeRef& file,const char* absolute) {
   }
   return false;
 }
-#endif
 }

@@ -8,20 +8,20 @@ jmp short boot
 nop
 db 'SINO    '
 dw 512
-db BOOT_CLUSTER_SECTORS
+db 0 ; no cluster filesystem
 dw BOOT_RESERVED_SECTORS                        ; 4 KiB loader + up to 380 KiB native kernel
-db 2
-dw BOOT_ROOT_ENTRIES
+db 0
+dw 0
 dw BOOT_SECTORS
 db 0xf0
-dw BOOT_FAT_SECTORS
+dw 0
 dw BOOT_TRACK_SECTORS
 dw 2
 dd 0, 0
 db 0, 0, 0x29
 dd 0x46445833
 db 'SINO       '
-db 'FAT12   '
+db 'SINOEXT2'
 boot:
     jmp 0:normalized
 normalized:

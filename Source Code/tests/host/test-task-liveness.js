@@ -15,9 +15,8 @@ async function runCases(api) {
  async function heldSave() {
   const offset=guestLog().length;
   await command('mmtest-hold 1 2');
-  if(!api.build.ext2Candidate)await command('disktest 0 2');
   const pid=await launch('probe','/audit-gate');
-  if(api.build.ext2Candidate){await until(()=>guestLog().slice(offset).includes('AUDIT SAVE READY'),'fixture written before arming disk delay');await command('disktest 0 50');}
+  if(api.build.ext2System){await until(()=>guestLog().slice(offset).includes('AUDIT SAVE READY'),'fixture written before arming disk delay');await command('disktest 0 50');}
   const marker='MEM test transaction held pid=0x'+pid.toString(16).toUpperCase().padStart(8,'0');
   await until(()=>guestLog().slice(offset).includes(marker),'exact saving process held at range gate');
   assert(guestLog().slice(offset).includes('ATA test delayed wait'),'save entered delayed device I/O');
@@ -60,8 +59,7 @@ async function runCases(api) {
     await command(`mmtest-watermark ${free+1} ${free+1}`);
     await gone(victim);
     const elapsed=Date.now()-begin; assert(elapsed>=500 && elapsed<2500,'bounded slow-device grace: '+elapsed);
-    if(api.build.ext2Candidate){assert((await api.processes()).some(p=>p.pid===writer),'second victim released while the slow writer still awaits device unwind');}
-    else assert(!guestLog().slice(offset).includes('STORAGE committed generation'),'second victim released before slow I/O');
+    if(api.build.ext2System){assert((await api.processes()).some(p=>p.pid===writer),'second victim released while the slow writer still awaits device unwind');}
    } finally {await command('mmtest-watermark reset');}
    await gone(writer); await command('sync');
   }

@@ -1,3 +1,5 @@
+> 10.2 C 当前契约：生产仅 ext2/VFS v2；旧整文件 syscall、v1 SDK、RAM/SINODSK1/FAT12、reader/writer 路由、SCS2 op8 均已退役。实现、测试迁移及当前证据见 [C 核销记录](ext2-c-implementation.md)。下文提及旧实现的历史说明不再是可用接口。
+
 # User Shell
 
 At boot, the [text console](text-console.md) starts strict `/boot/gsh.snx`
@@ -17,19 +19,16 @@ A path argument beginning with `/boot` selects the read-only boot volume
 instead. The read-only file commands, the `cp` source accept it; `cd`
 and all other path arguments reject it. `~` and `/home/user` name the grant root.
 
-`cd` normalizes `.`, repeated separators and `..`; traversal above the grant
-root is rejected. Absolute paths restart at the grant root. Normalized paths
-fit 127 bytes. A failed open preserves the old cwd; successful navigation opens
+`cd` resolves raw `.`, repeated separators and `..`; traversal above the grant
+root is rejected. Absolute paths restart at the grant root. Paths including NUL
+fit 4096 bytes. A failed open preserves the old cwd; successful navigation opens
 the new directory before closing the old reference. Existing VFS open-reference
 Busy rules apply while a directory is held.
 
 Catalog ID3 is the Shell root. ID4 is `/boot/gcmd.snx`, a small external tool
 selected by argv[0]. Both executable nodes must resolve to read-only boot files.
 The Shell submits typed broker requests and uses conhost to select executable grants.
-The ID4 text tools request zero directory rights and receive no directory
-handle. Catalog ID5 selects `/boot/tview.snx` for read-only commands with
-normalized cwd-relative arguments and explicit READ|LOOKUP (plus ENUM for ls).
-See [file-tools.md](file-tools.md) for text safety, paging and consistency.
+ID4 workers receive command-specific attenuated directory rights. The former reader/writer IDs 5–8 are retired. See [shell-tools.md](shell-tools.md) for the current command catalog.
 
 ## Commands and syntax
 
@@ -43,16 +42,10 @@ See [file-tools.md](file-tools.md) for text safety, paging and consistency.
 | `status` | Print retained signed code, completion reason and startup status |
 | `exit [0..255]` | Exit with explicit code or retained last code |
 | `echo [args...]` | External tool prints arguments separated by spaces |
-| `args [args...]` | External tool prints argc, argument byte lengths and values |
-| `exitcode signed-i32` | External tool returns the specified signed code |
-| `spin` | Diagnostic worker waits until canceled |
-| `fault` | Diagnostic worker triggers intentional #UD |
 | `ls [-a\|-l\|-la\|-al] [path]` | List cwd or another granted directory |
-| `stat path` | Print file/directory kind, byte length and revision |
 | `cat path` | Display a file as safe text, without pagination |
-| `view path` | Page safe text; Space continues, q quits |
 
-Lines contain at most 255 bytes, up to 16 arguments and a parser-local 1024-byte argv block (the process ABI already accepts3072).
+Lines contain at most 1023 bytes, up to 16 arguments and a 3072-byte argv block.
 Single/double quotes preserve spaces and empty arguments; adjacent quoted and
 unquoted fragments concatenate. Backslash escapes the next byte except inside
 single quotes. UTF-8 argument bytes are preserved. Unterminated quotes, trailing

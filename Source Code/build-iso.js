@@ -5,7 +5,7 @@ const layoutBoot=require('./tools/boot-layout');
 const input=path.resolve(process.argv[2]||path.join(__dirname,'sino.img'));
 const output=path.resolve(process.argv[3]||require('./tools/paths').iso);
 const boot=fs.readFileSync(input),block=2048;
-if(boot.length!==layoutBoot.BOOT_SECTORS*512||boot.readUInt16LE(510)!==0xaa55||boot.readUInt16LE(19)!==layoutBoot.BOOT_SECTORS||boot[13]!==layoutBoot.BOOT_CLUSTER_SECTORS||boot.readUInt16LE(24)!==layoutBoot.BOOT_TRACK_SECTORS)throw Error('Expected a bootable 2.88 MB SINO image');
+if(boot.length!==layoutBoot.BOOT_SECTORS*512||boot.readUInt16LE(510)!==0xaa55||boot.readUInt16LE(19)!==layoutBoot.BOOT_SECTORS||boot[13]!==0||boot.readUInt16LE(24)!==layoutBoot.BOOT_TRACK_SECTORS)throw Error('Expected a bootable 2.88 MB SINO image');
 const layout={lpath:19,mpath:20,root:21,bootdir:22,catalog:23,image:24,readme:24+Math.ceil(boot.length/block),sectors:48+Math.ceil(boot.length/block)};
 const iso=Buffer.alloc(layout.sectors*block);
 const both16=(b,o,n)=>{b.writeUInt16LE(n,o);b.writeUInt16BE(n,o+2);};

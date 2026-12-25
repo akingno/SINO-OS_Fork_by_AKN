@@ -1,4 +1,5 @@
 #include "../../../src32/api.h"
+#include "../../support/retired-file-wire.h"
 #include "../../../user/directory_v2.h"
 static_assert(sizeof(void*) == 4, "layout probe must compile for i386");
 static_assert(sizeof(DirPage) == 24 && sizeof(DirEntry) == 44, "legacy ABI unchanged");

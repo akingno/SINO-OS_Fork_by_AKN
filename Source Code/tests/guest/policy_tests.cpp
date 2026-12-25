@@ -140,11 +140,7 @@ static void query_tests(int strict) {
   require(api(QUERY_SYSTEM,(u32)buffer,64,0)==0,"system query available");
   require(buffer[0]==48 && buffer[1]==1 && (buffer[2]&7)==7 && buffer[3]==100 &&
           buffer[4]==64 && buffer[5]==64 && buffer[6]==24 && buffer[7]==256 &&
-#ifdef SINO_EXT2_CANDIDATE
           buffer[8]==0 && buffer[9]==SNX_V2_IMAGE_BYTES
-#else
-          buffer[8]==65536 && buffer[9]==SNX_V2_IMAGE_BYTES
-#endif
           && buffer[10]==16384 &&
           buffer[11]==0 && buffer[12]==0xccccccccu,"system wire layout and tail");
   for(u32 i=0;i<16;i++) buffer[i]=0xccccccccu;
@@ -170,7 +166,7 @@ static void query_tests(int strict) {
     SYS_CLIP_GET, SYS_CLIP_SET, SYS_WINDOW_POLICY, SYS_WINDOW_TITLE, SYS_OPEN_PATH,
     SYS_FILE_CLIP, SYS_DROP_ZONES, SYS_WINDOW_SIZE, SYS_SPAWN, SYS_SPAWN_TRACKED, SYS_KILL,
     SYS_PROCESSES, SYS_PROCESS_CANCEL, SYS_PROCESS_GROUP, SYS_RUN_START, SYS_RUN_RESULT,
-    SYS_RUN_READ, SYS_RUN_LIMITS};
+    SYS_RUN_READ, SYS_RUN_LIMITS, SYS_READ, SYS_WRITE, SYS_MKDIR, SYS_REMOVE, SYS_LIST, SYS_SYNC, SYS_MOVE};
   for (u32 call : retired) {
     require(api(call, USER_BASE, 0, 0) == S_INVALID, "retired syscall rejected under either policy");
   }
@@ -206,14 +202,13 @@ int main(void) {
   reclaimScore_tests(strict);
   if (!strict) {
     TestFileInfo items[1];
-    require(TestList("/home/user",items,1)>=0,"legacy file reads remain available");
+    require(TestList("/home/user",items,1)>=0,"explicit v2 directory grant works");
     Log("POLICY LEGACY PASS\n"); return 0;
   }
-  const u32 denied[]={SYS_READ,SYS_WRITE,
-    SYS_MKDIR,SYS_REMOVE,SYS_LIST,SYS_SYNC,
+  const u32 denied[]={
     SYS_SOCKET,SYS_BIND,SYS_LISTEN,SYS_CONNECT,SYS_ACCEPT,SYS_SEND,
     SYS_RECV,SYS_NET_READY,SYS_NET_INFO,SYS_PING,SYS_SENDTO,SYS_RECVFROM,
-    SYS_MOVE,SYS_CONSOLE};
+    SYS_CONSOLE};
   for(u32 i=0;i<sizeof(denied)/sizeof(denied[0]);i++)
     require(api(denied[i],0,0,0)==S_DENIED,"old entry is denied before effects");
   require(TestRead("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&

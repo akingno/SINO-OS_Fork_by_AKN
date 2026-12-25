@@ -17,12 +17,12 @@ Status request_layout(RequestKind kind, u32 bytes, RequestLayout& out) {
     case RequestKind::Open: legacy = sizeof(OpenRequest); break;
     case RequestKind::Rename: legacy = sizeof(RenameSpec); break;
     case RequestKind::Remove: break;
-    case RequestKind::Read: case RequestKind::Write: legacy = sizeof(FileIo); wide = sizeof(FileIoV2); break;
-    case RequestKind::Stat: legacy = sizeof(FileStat); wide = sizeof(FileStatV2); break;
-    case RequestKind::DirectoryRead: legacy = sizeof(DirPage); wide = sizeof(DirPageV2); break;
-    case RequestKind::Stage: legacy = sizeof(StageSpec); wide = sizeof(StageSpecV2); break;
+    case RequestKind::Read: case RequestKind::Write: legacy = 12u; wide = sizeof(FileIoV2); break;
+    case RequestKind::Stat: legacy = 32u; wide = sizeof(FileStatV2); break;
+    case RequestKind::DirectoryRead: legacy = 24u; wide = sizeof(DirPageV2); break;
+    case RequestKind::Stage: legacy = 8u; wide = sizeof(StageSpecV2); break;
     case RequestKind::Publish: case RequestKind::Commit: case RequestKind::DirectoryCommit:
-      legacy = sizeof(CommitInfo); wide = sizeof(CommitInfoV2); break;
+      legacy = 32u; wide = sizeof(CommitInfoV2); break;
     default: return Status::Invalid;
   }
   if (!wide && bytes == legacy) { out = RequestLayout::Shared; return Status::Ok; }

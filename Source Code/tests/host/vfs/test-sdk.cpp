@@ -1,4 +1,5 @@
 #include "sdk-support.h"
+#include "../../support/retired-file-wire.h"
 static void versions() {
   const struct { RequestKind kind; u32 old_size, new_size; } cases[] = {
     {RequestKind::Read, sizeof(FileIo), sizeof(FileIoV2)}, {RequestKind::Write, sizeof(FileIo), sizeof(FileIoV2)},

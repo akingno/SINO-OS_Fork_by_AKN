@@ -44,7 +44,7 @@ function createGuest(context) {
     }
     async function command(text, status = 0) {
         const id = ++requestId;
-        const fixture=build.ext2Candidate?await require('./candidate-command')(channel,text):null;
+        const fixture=await require('./file-fixture-command')(channel,text);
         const actual = fixture || await channel.request(id, text, job.timeoutMs);
         const output = actual.output.toString('utf8');
         const file = `command-${id}.out`;

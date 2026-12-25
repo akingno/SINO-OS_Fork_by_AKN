@@ -10,7 +10,7 @@ async function infrastructure({directory, command, readJSON}) {
         path.join(folder, 'output.txt'), {SINO_REFACTOR_REPORT_DIR:folder});
     const result = readJSON(path.join(folder, 'src32-refactor-report.json'));
     assert.equal(result.goalSatisfied, true);
-    assert(result.checks.length >= 41 && result.checks.every(c => c.result === 'PASS'));
+    assert(result.checks.length === 16 && result.checks.every(c => c.result === 'PASS'));
     const model = path.join(folder, 'terminal-model.exe');
     await command(host.tool('g++'), [path.join(hostRoot, 'test-terminal-model.cpp'),
         '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-missing-field-initializers', '-o', model],
@@ -23,15 +23,6 @@ async function infrastructure({directory, command, readJSON}) {
     const parserOutput=path.join(folder,'gsh-output.txt');
     await command(parser,[],parserOutput);
     assert.equal(fs.readFileSync(parserOutput,'utf8').trim(),'GSH PARSER PASS');
-    const fileText=path.join(folder,'file-text.exe');
-    await command(host.tool('g++'),[path.join(hostRoot,'test-file-text.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',fileText],path.join(folder,'file-text-build.txt'));
-    const fileTextOutput=path.join(folder,'file-text-output.txt');
-    await command(fileText,[],fileTextOutput);
-    assert.equal(fs.readFileSync(fileTextOutput,'utf8').trim(),'FILE TEXT PASS');
-    const scan=path.join(folder,'text-scan.exe');
-    await command(host.tool('g++'),[path.join(hostRoot,'test-text-scan.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',scan],path.join(folder,'text-scan-build.txt'));
-    const scanOutput=path.join(folder,'text-scan-output.txt');await command(scan,[],scanOutput);
-    assert.equal(fs.readFileSync(scanOutput,'utf8').trim(),'TEXT SCAN PASS');
     const editor=path.join(folder,'line-edit.exe');
     await command(host.tool('g++'),[path.join(hostRoot,'test-line-edit.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',editor],path.join(folder,'line-edit-build.txt'));
     const editOutput=path.join(folder,'line-edit-output.txt');await command(editor,[],editOutput);assert.equal(fs.readFileSync(editOutput,'utf8').trim(),'LINE EDIT PASS');
@@ -40,8 +31,8 @@ async function infrastructure({directory, command, readJSON}) {
       const output=path.join(folder,name+'-output.txt');await command(exe,[],output);assert.equal(fs.readFileSync(output,'utf8').trim(),marker);
     }
     const caseIds = result.checks.map(item => item.id).concat(['model.terminal', 'model.gsh-parser',
-        'model.file-text', 'model.text-scan', 'model.line-edit', 'model.line-model']);
-    return {checks:caseIds.length, caseIds, modelOutput, parserOutput, fileTextOutput, scanOutput,
+        'model.line-edit', 'model.line-model']);
+    return {checks:caseIds.length, caseIds, modelOutput, parserOutput,
         report:path.join(folder, 'src32-refactor-report.json')};
 }
 async function rtc({directory, command}) {

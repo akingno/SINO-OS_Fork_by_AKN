@@ -4,11 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#ifdef SINO_EXT2_CANDIDATE
 #define LINE_EDIT_BYTES 1024u
-#else
-#define LINE_EDIT_BYTES 256u
-#endif
 typedef struct {
   char text[LINE_EDIT_BYTES];
   u32 length, cursor;

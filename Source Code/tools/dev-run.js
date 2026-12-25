@@ -88,7 +88,7 @@ function record(directory) {
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
         ext2Uuid:(process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
-        ext2Candidate:process.env.SINO_EXT2_CANDIDATE==='1',
+        ext2System:true,
         ext2Readonly:process.env.SINO_EXT2_READONLY==='1',
         createdAt:new Date().toISOString()
     };
@@ -135,16 +135,12 @@ async function availablePort() {
 async function run(directory) {
     await check();
     const build = record(directory);
-    const dataFile=build.ext2Candidate?path.join(devRoot,'data-ext2.img'):path.join(devRoot,'data.img');
+    const dataFile=path.join(devRoot,'data-ext2.img');
     const exe = qemuPath();
     let firmware = path.join(path.dirname(exe),'share');
     if (fs.existsSync(path.join(firmware,'qemu','bios-256k.bin'))) firmware = path.join(firmware,'qemu');
-    if(build.ext2Candidate&&!fs.existsSync(dataFile))fs.copyFileSync(path.join(directory,'empty-data.ext2'),dataFile,fs.constants.COPYFILE_EXCL);
-    if (!fs.existsSync(dataFile)) {
-        const fd = fs.openSync(dataFile,'wx');
-        try {fs.ftruncateSync(fd,16*1024*1024);} finally {fs.closeSync(fd);}
-    }
-    if (!fs.statSync(dataFile).isFile() || fs.statSync(dataFile).size !== 16*1024*1024) throw Error('Unexpected development data disk.');
+    if(!fs.existsSync(dataFile))fs.copyFileSync(path.join(directory,'empty-data.ext2'),dataFile,fs.constants.COPYFILE_EXCL);
+    if (!fs.statSync(dataFile).isFile()) throw Error('Expected an ext2 data image.');
     // Non-clean ext2 requires an explicit host e2fsck -p gate before QEMU opens it.
     require('./check-data')(dataFile,path.join(directory,'disk-check'));
     const volumeMap = volumes.plan(build.iso, dataFile);

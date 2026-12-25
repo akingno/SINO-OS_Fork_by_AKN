@@ -11,10 +11,10 @@ struct Partition { u64 start, sectors; u32 index, type; };
 struct Layout { LayoutKind kind = LayoutKind::Raw; u32 count = 0; Partition partitions[4]{}; };
 Status discover(const Device&, bool allow_raw, Layout& out);
 
-// Sixteen VFS mounts and one transitional snapshot owner. No device I/O, hidden
+// Sixteen VFS mounts. No device I/O, hidden
 // ownership, allocation or reusable slot token; readonly aliases of one purpose
 // may overlap, but mixed purposes or any writable overlap are refused.
-constexpr u32 ClaimLimit = 17;
+constexpr u32 ClaimLimit = 16;
 class Claims {
   struct Claim { u64 token = 0, device = 0, start = 0, sectors = 0; VolumePurpose purpose{}; bool writable = false; };
   Claim claims_[ClaimLimit]{};
@@ -56,10 +56,6 @@ struct Selected {
 // until unmount; failure leaves out unchanged and publishes no candidate claims.
 Status select(const Inventory&, const Probe&, const Policy&, Claims&, Selected& empty_out);
 
-constexpr u32 LegacySlot = 0, LegacyMinSectors = 8 + 2 * 8192;
-// Transitional admission only: IDE0, legacy/raw layout, known or controlled
-// blank header, and no ext-family magic. Removed with storage.cpp in 10.2.
-Status legacy_snapshot(Claims&, Volume& out, u64& empty_claim);
 }
 extern "C" { extern volatile u32 vfs_volume_claims; }
 #endif

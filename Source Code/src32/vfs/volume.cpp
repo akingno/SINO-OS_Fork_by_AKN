@@ -166,32 +166,4 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
   Status status = claims.acquire(chosen.view, chosen.claim);
   if (status == Status::Ok) { out = chosen; } return status;
 }
-Status legacy_snapshot(Claims& claims, Volume& out, u64& token) {
-  if (token) { return Status::Invalid; }
-  Device device; Status status = fs::block::ata_device(LegacySlot, device);
-  if (status != Status::Ok) { return status; }
-  if (device.sectors < LegacyMinSectors) { return Status::NotFound; }
-  Layout layout; status = discover(device, true, layout);
-  if (status != Status::Ok) { return status; }
-  const auto& partition = layout.partitions[0];
-  if (layout.kind == LayoutKind::Mbr && (layout.count != 1 || partition.type != 0x7f || partition.start < 2048)) {
-    return Status::NotSupported;
-  }
-  if (partition.sectors < LegacyMinSectors) { return Status::NotFound; }
-  Volume view; status = Volume::create(device, partition.start, partition.sectors, false, VolumePurpose::LegacySnapshot, view);
-  if (status != Status::Ok) { return status; }
-  u64 claim = 0; status = claims.acquire(view, claim);
-  if (status != Status::Ok) { return status; }
-  u8 header[512], magic[2]{};
-  status = read(view, 0, header, sizeof(header));
-  if (status == Status::Ok) { status = read(view, 1024 + 56, magic, sizeof(magic)); }
-  if (status == Status::Ok && magic[0] == 0x53 && magic[1] == 0xef) { status = Status::NotSupported; }
-  if (status == Status::Ok) {
-    const char signature[] = "SINODSK1"; bool known = true, blank = zero(header, sizeof(header));
-    for (u32 i = 0; i < 8; ++i) { if (header[i] != (u8)signature[i]) { known = false; } }
-    if (!known && (!blank || (layout.kind == LayoutKind::Raw && device.sectors > 65536))) { status = Status::NotSupported; }
-  }
-  if (status != Status::Ok) { claims.release(claim); return status; }
-  out = view; token = claim; return Status::Ok;
-}
 }

@@ -1,3 +1,5 @@
+> 历史文档：10.2 C 已删除 tview/writer 及其专用工具。当前产品范围以 [shell-tools](shell-tools.md) 为准，本文不再描述可用命令。
+
 # Read-only Shell file tools
 
 The Shell dispatches `ls`, `stat`, `cat` and `view` to strict `/boot/tview.snx`

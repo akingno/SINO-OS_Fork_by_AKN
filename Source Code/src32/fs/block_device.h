@@ -24,7 +24,7 @@ struct Device {
   void* context = nullptr;
   DeviceOps ops{};
 };
-enum class VolumePurpose : u32 { Filesystem = 1, LegacySnapshot = 2, Fixture = 3 };
+enum class VolumePurpose : u32 { Filesystem = 1, Fixture = 3 };
 
 // Copyable, immutable geometry/policy view, not an inode or ownership claim.
 // Device callback context is borrowed and must outlive all copies and I/O.

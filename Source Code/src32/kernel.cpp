@@ -9,23 +9,18 @@
 #include "mm/vma.h"
 #include "mm/address_space.h"
 #include "mm/range.h"
-#include "storage.h"
 #include "disk.h"
 #include "task/task.h"
 #include "task/schedule.h"
 #include "work.h"
 #include "sync/irq.h"
 #include "sync/mutex.h"
-#include "vfs/legacy_lock.h"
 #include "task/kernel_wait.h"
-#include "vfs/legacy.h"
 #include "vfs/reclaim.h"
 #ifdef SINO_SHELL_BRIDGE
-#include "vfs/test_fixture.h"
 #endif
 #include "net.h"
 #include "keyboard.h"
-#include "fs/boot_fat12.h"
 #include "fs/ext2/mount.h"
 #include "fs/ext2/startup.h"
 #include "panic.h"
@@ -265,22 +260,7 @@ extern "C" void irq_dispatch(Frame* f) {
       return;
     }
 #if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
-    extern u32 native_base, native_size;
-    extern int native_running;
-    if (!native_running) {
-      f->eax = 0xffffffffu;
-      return;
-    }
-    if (f->eax == 0) {
-      f->eip = (u32)native_exit;
-      return;
-    }
-    if (f->eax == 1 && f->ebx >= native_base && f->edx <= native_size &&
-        f->ebx - native_base <= native_size - f->edx) {
-      native_write((const char*)f->ebx, f->edx);
-      f->eax = f->edx;
-      return;
-    }
+    f->eax = S_INVALID;
 #endif
     f->eax = 0xffffffffu;
     return;
@@ -394,7 +374,6 @@ static void mutex_waiter() {
   ++handoffOrder;
 }
 static void init_thread() {
-  legacy::threaded = true;
   handoffTest.lock();
   if (task::startKernel(mutex_waiter) < 0 || task::startKernel(mutex_waiter) < 0) {
     panic("Mutex waiter allocation", 0, 0);
@@ -410,23 +389,14 @@ static void init_thread() {
   { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }
   pr_debug("TASK kernel init and mutex self-check passed\n");
   disk_init();
-#ifndef SINO_EXT2_CANDIDATE
-  storage_init();
-#endif
   if (vfs::start_reclaim_worker() != vfs::Status::Ok) { panic("VFS reclaim worker allocation", 0, 0); }
 #ifdef SINO_SHELL_BRIDGE
   vfs::reclaim_selftest();
 #endif
-#ifdef SINO_EXT2_CANDIDATE
-  fs::ext2::initialize_candidate();
-#else
-  fs::ext2::initialize();
-#endif
+  fs::ext2::initialize_startup();
 #ifdef SELFTEST
-  shell_tests();
 #endif
 #ifdef SINO_SHELL_BRIDGE
-  vfs::fixture::initialize();
   terminal::consoleSelfTest();
   shell_bridge_init();
 #else
@@ -454,19 +424,11 @@ extern "C" void kmain(void) {
   init_kernel_page_tables();
   con_init();
   page_publish_extended();
-#ifndef SINO_EXT2_CANDIDATE
-  if (!fs_init())
-    panic("FAT12 mount failed", 0, 0);
-#endif
   process_init();
   net_init();
   kernel_tests();
   net_tests();
-#ifndef SINO_EXT2_CANDIDATE
-  vfs_init();
-#endif
 #if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
-  shell_command_init();
 #endif
   rtc_init();
   sti();

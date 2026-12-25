@@ -11,7 +11,7 @@
 | `Source Code/src32/task/` | 进程、线程、调度；task.h 为跨模块接口，internal.h 不向其他子系统暴露 |
 | `Source Code/src32/sync/` | 单核短临界区与同步边界；IrqGuard 保存/恢复原 IF |
 | `Source Code/src32/mm/` | 独立内存管理子系统（page.cpp、slab.cpp、kmalloc.cpp、paging.cpp、kmap.cpp、vma.cpp、address_space.cpp、range.cpp、uaccess.cpp） |
-| `Source Code/src32/vfs/` | 新 VFS 引用/挂载/路径/范围/发布、授权、请求执行器、打开内容与文件/目录 v2（vfs.h、backend.h、authority.h、request.h、open_file.h、directory.h、abi.h；契约 docs/vfs-core.md）；现有 RAM 节点与启动文件服务仍在 legacy.cpp/h |
+| `Source Code/src32/vfs/` | 新 VFS 引用/挂载/路径/范围/发布、授权、请求执行器、打开内容与文件/目录 v2（vfs.h、backend.h、authority.h、request.h、open_file.h、directory.h、abi.h；契约 docs/vfs-core.md）；唯一生产后端为 ext2 |
 | `Source Code/user/` | Ring 3 CLI 程序（gsh、gcmd、tview、writer 等） |
 | `Source Code/tools/` | 构建、发布与共享开发工具 |
 | `Source Code/tests/` | 稳定套件、Ring 3 探针、共享工具；TESTING.md 为 AI 选测入口 |
@@ -34,7 +34,7 @@
 - 通过后停止。仅因新的修改、失败或明确的未验证影响扩大或重跑；50/20 是上限，不是目标。测试器检查仅在测试框架变化时运行，纯文档/目录说明修改不启动系统回归。
 - `-Full` 仅供用户显式全量验收，AI 不以此绕过本步限制。压力和全量 core 不自动追加。同一轮共用构建与摘要；源码/测试身份变化后遵守重建检查，不强行复用旧镜像。
 
-稳定业务用例在 tests/host/suites/，不互相调用；固定 ID 在 tests/support/regression-cases.json，组合仅放在 regression-suites.js / regression-catalog.js。新增独立专项用 tests/support/specialty.js 启动，不复制启动代码。统一入口保留 24 个功能组 / 254 个固定 ID（core 23 组 / 245 项，stress 1 组 / 9 项）。新增或修改入口时同步更新模块指南；全部数量和其他专项见 [当前测试目录](Source Code/docs/test-catalog.md)。
+稳定业务用例在 tests/host/suites/，不互相调用；固定 ID 在 tests/support/regression-cases.json，组合仅放在 regression-suites.js / regression-catalog.js。新增独立专项用 tests/support/specialty.js 启动，不复制启动代码。统一入口保留 24 个功能组 / 108 个固定 ID（core 23 组 / 99 项，stress 1 组 / 9 项）。新增或修改入口时同步更新模块指南；全部数量和其他专项见 [当前测试目录](Source Code/docs/test-catalog.md)。
 
 常用测试选择（仓库根目录，PowerShell）：
 
@@ -57,7 +57,7 @@
 | 编译并验证 Ring 3 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -VerifyOnly` | 转入 process 无界面专项，8 项，使用私有盘 |
 | 执行客户机命令 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Command 'echo hello'` | 在私有无窗口 VM 中执行 |
 | Shell 通道自测 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full` | 验证文本、文件、管道、状态及协议 |
-| Shell 命令检查 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite commands -Full` | 103 项命令与语法检查 |
+| Shell 命令检查 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite commands -Full` | 3 项真实 Shell 检查 |
 | 全量基础回归 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\regression.ps1 -Suite core -Full` | 按功能组合的回归，仅按需全量运行 |
 | 查看回归结果 | `.\test-summary.ps1 -RunDirectory 'Build Output/dev/runs/<编号>'` | 不重跑，正常通过不展开；独立报告用 `-ReportFile` |
 | 运行独立 CLI | `.\run.ps1 -Program /boot/clitest.snx -Arguments echo` | 严格进程，独立 stdout/stderr |
@@ -67,7 +67,7 @@
 
 `node 'Source Code/verify-system.js'` 只运行 1 个宿主键盘逻辑检查，不需要 ISO；系统功能验收使用 regression.ps1。注册表变更运行 tests/host/test-regression-plan.js（12 项），报告选择变更运行 tests/host/test-report-summary.js --group selections（4 项）；路径相对 Source Code/。
 
-发行启动文件在 `Source Code/release/`：将 `SINO.iso`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1` 放在同一目录，从 ISO 启动，个人文件写入 `Data/data.img`。
+发行启动文件在 `Source Code/release/`：将 `SINO.iso`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1`、`empty-data.ext2` 放在同一目录，从 ISO 启动，个人文件写入 `Data/data.img`。
 
 Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutSeconds 5` 设置超时。报告在 `Build Output/dev/runs/shell-.../`。通道仅在 `-ShellBridge` 构建中启用。
 
@@ -81,7 +81,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | --- | --- | --- |
 | 开机文字 Shell | user/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
 | 构建、引导 | build32.ps1、build-image32.js、src32/loader.asm、src32/kernel.cpp:kmain | `tests/host/test-boot.js <普通 BuildOnly 目录>`；1 项 |
-| FAT12 启动卷 | src32/fs/boot_fat12.cpp:fs_init / fs_read / fs_read_at、src32/boot-ramdisk.h | 普通镜像无窗口启动；ShellBridge 验证 `/boot` 读取 |
+| ext2 系统卷 | src32/fs/ext2/startup.cpp、memory_device.cpp、boot-layout.h | 普通 boot 1；稳定 test-ext2.js image 8 |
 | ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
 | 物理页分配、启动页表 | src32/mm/page.cpp:page_init / kpage_alloc_contiguous、page_internal.h:BuddyZone、src32/mm/paging.cpp:paging_bootstrap / init_kernel_page_tables | 普通镜像无窗口启动，核对启动日志 |
 | 内核 slab 缓存 | src32/mm/slab.h、src32/mm/slab.cpp、src32/mm/page.h:PageFrame | 普通启动与 process 核对启动自检；页归属变更加 images、anonymous，详见 TESTING.md |
@@ -111,7 +111,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 完成记录 | src32/task/process.cpp:serviceCleanup / SYS_PROCESS_CREATE / SYS_PROCESS_RESULT | `regression.ps1 -Suite completion`；契约 docs/os-interface.md |
 | 进程完成阻塞等待 | src32/task/process.cpp:serviceCleanup / user_completion_result / waitCondition；tests/guest/completion_tests.cpp | `tests/host/test-completion-waits.js <ShellBridge 构建目录>`（6 项）；契约 docs/os-interface.md |
 | 有限 CLI | src32/task/process.cpp:process_run_start、run_bridge.cpp、shell_bridge.cpp | `regression.ps1 -Suite cli` / `managed-cli`；run.ps1；契约 docs/bounded-cli.md |
-| 目录授权与文件对象 | src32/filesys.cpp、vfs/legacy.cpp、task/process.cpp:ProcessCreateSpec；tests/guest/file_tests.cpp | `regression.ps1 -Suite files`；契约 docs/file-objects.md |
+| 目录授权与文件对象 | src32/filesys.cpp、vfs/open_file.cpp、task/process.cpp:ProcessCreateSpec；tests/guest/file_tests.cpp | `regression.ps1 -Suite files`；契约 docs/file-objects.md |
 | 管道与标准流 | src32/pipe.cpp/.h、object.cpp、task/process.cpp:ProcessCreateSpec；tests/guest/pipe_tests.cpp | `regression.ps1 -Suite pipes`；契约 docs/stream-pipes.md |
 | 管道阻塞读写 | src32/task/process.cpp:transfer_pipe / waitCondition、src32/pipe.cpp:pipe_release | `tests/host/test-pipe-waits.js <ShellBridge 构建目录>`（9 项）；契约 docs/stream-pipes.md |
 | 对象等待中的用户缓冲区 OOM | task/memory.cpp:recoverUserPage、task/process.cpp:waitCondition、task/wait.cpp:observeMemoryWait / handleClosed、object.cpp:handle_close | `tests/host/test-memory-waits.js <ShellBridge 目录>`（13 项，先 --list）；共用原 WaitKey/期限/join 占用和清理路径，选测组合见 TESTING.md |
@@ -120,16 +120,13 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 阻塞等待 SDK 与 Shell | user/stream.h、user/sdk.h、user/interactive.h、user/gsh.cpp:external | `tests/host/test-shell-waits.js <ShellBridge 构建目录>`（4 项，目录须含同次构建的 kernel-normal.exe）；契约 docs/os-interface.md |
 | 交互启动代理 | src32/interactive.h、task/process.cpp、terminal.cpp；tests/guest/interactive_tests.cpp | `regression.ps1 -Suite interactive`；契约 docs/interactive-runs.md |
 | Shell | user/gsh.cpp、gsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
-| 只读文件工具 | user/tview.cpp、file_text.h | tests/host/test-file-text.cpp 宿主模型；契约 docs/file-tools.md |
-| 常用命令与欢迎文本 | user/gsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（103 项，仅显式全量）；契约 docs/shell-tools.md |
-| 写工作区 | user/write_tool.cpp、gsh.cpp；task/process.cpp 可信来源 | 文件机制按 files 选测；契约 docs/workspace-shell.md |
+| 常用命令与欢迎文本 | user/gsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（3 项，真实 gsh/gcmd）；契约 docs/shell-tools.md |
 | 行编辑与文本模型 | user/gsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
-| 保存与恢复 | src32/vfs/legacy.cpp → src32/storage.cpp → fs/block_device.cpp → disk.cpp；来源见vfs/volume.cpp | files / persistence |
+| 文件持久化 | src32/filesys.cpp → vfs/io.cpp → fs/ext2/write* → block_device.cpp | files 2 / persistence 4，真实双卷和冷启动 |
 | 只读 ext2 与开机挂载 | src32/fs/ext2/ext2.cpp、mount.cpp；契约 docs/ext2-readonly.md | 稳定 tests/host/test-ext2.js read 16 / reject 9；临时 vm.js mount/slot3/bad/unsupported/rollback/ambiguous 各1，UUID配置另1；先 --list，具体组合见 TESTING.md；B 已接正式 v2 syscall；ring3.js 4096/1024/2048/rev0 为8/2/2/1项，C 的 faults.js memory/cleanup 各2、io.js 2；VM 探针留到 10.2 C，镜像与生成脚本位于 tests/fixtures/ext2/ |
 | 可写 ext2 后端（10.2 A） | src32/fs/ext2/write*.cpp、ext2.cpp、mount.cpp；契约 docs/ext2-write-order.md | 稳定 `test-ext2.js write` 20 项、`write-faults` 8 项、`write-order` 14 项，先 --list；含正式显式可写挂载、分配/文件/目录/属性/发布/回收、逐写故障及 WSL Debian fsck/往返。默认开机仍只读；不替代 B/C 的 Shell/PIO 集成。选测见 TESTING.md |
 | 有界块设备与卷视图 | src32/fs/block_device.h/cpp、disk_limits.h；契约 docs/block-device.md | `node 'Source Code/tests/host/test-vfs.js' block`，3 项，先加 --list；新增单元做 BuildOnly；实际初始化/旧卷筛选/提交变化才按 TESTING 追加启动/persistence；不代表真实ext2或实体PIO时序验收 |
 | 运行时卷发现、身份选择及旧准入 | src32/vfs/volume.h/cpp、storage.cpp:identify、tools/vm-volumes.js；契约 docs/volume-selection.md | 同一稳定VFS入口 `selection` 4项，先加 --list；旧来源/适配变化加persistence4，VM映射/身份变化加vm-config4；新卷不自动初始化，脚本probe不代表真实ext2格式校验 |
-| 私有新旧卷隔离及受控夹具 | src32/vfs/test_fixture.*、tests/host/test-volume-isolation.js；契约 docs/volume-isolation.md | `node 'Source Code/tests/host/test-volume-isolation.js' --build-dir '<本轮ShellBridge目录>'`，先 --list 预览4项；内含旧保存/冷恢复、完整卷哈希和共享预算清理，不调用persistence套件；普通镜像另boot1，维护预算调用变化加maintenance4；fixture仅ShellBridge且需固定保护卷标记，删除条件见tests/development/INDEX.md |
 | 新 VFS 睡眠并发 | src32/vfs/node.cpp、io.cpp、path.cpp、synchronization.h；契约 docs/vfs-core.md | `test-vfs.js concurrency` 12 项（先 --list）；与 reference/path/range/prepare/cleanup/dirabi/sdk/client 共 45 项。构建两种镜像核对栈预算；非睡眠卸载影响夹具时另 isolation 4、普通 boot 1，共 50；正式 syscall/uaccess 已由10.1 B接入，故障注入留到C |
 | 新 VFS 节点、挂载与观察 | src32/vfs/vfs.h、backend.h、mount.cpp、node.cpp、observation.cpp | `node 'Source Code/tests/host/test-vfs.js' reference`，6 项，先 --list；新增编译单元做 BuildOnly，仅接入启动时加普通启动；契约 docs/vfs-core.md |
 | 新 VFS 路径、固定挂载与目录修改检查 | src32/vfs/path.cpp、mount.cpp、BackendOps.parent | `node 'Source Code/tests/host/test-vfs.js' path`，4 项，先 --list；挂载/引用生命周期或后端操作表变化加 reference 6 项；构建及启动追加规则同上 |
@@ -159,17 +156,17 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - `SYS_ANON_MAP=0x14e` 通过 EAX 返回非零页对齐地址或 `0xffffffe0..0xffffffff` 中的错误编码。SDK `AnonMap` 返回 `u32`，用 `AnonMapStatus` 解码。返回约定变化按 TESTING.md 选测
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
-- 当前正式 legacy VFS 全局 128 节点，单文件 64 KiB（含磁盘 SNX）；独立新核心按需分配活节点，固定挂载表 16 项，名称最多 255 字节、路径缓冲 4096 字节（含 NUL），解析无全局 cwd，父链检查最多 2048 步；文件位置/长度 u64，64 KiB 只限单次 I/O，create/stage 先预留节点，publish 替换 inode。Stage 和目录提交共用整卷持久化回调，目录提交要求 `FS_COMMIT`。
+- 正式 VFS 为 ext2：活节点按需分配，16 个挂载，名称 255 字节、路径缓冲 4096（含 NUL）；长度/位置 u64，单次 I/O 64 KiB。Stage 替换 inode；目录提交要求 FS_COMMIT。旧 RAM 节点树、整文件 syscall、v1 结构/SDK 和 SINODSK1 快照已删除，旧编号拒绝。
 - 独立块设备卷视图按u64检查整个设备/卷/字节范围后才收窄为LBA28；首版512字节逻辑扇区、最大128 GiB可寻址容量，单次65536字节；读可不对齐，非对齐写入拒绝。只读不进入写/flush，部分错误保留已确认字节数，不自动重试或刷新。单扇区 PIO 按 READ/WRITE/FLUSH 阶段等待 IRQ，通道 Mutex 串行化；最多129次读或128次写，绝对期限与复位/停用见 docs/block-device.md。块 I/O 可睡眠，只允许 IF=1 的线程上下文。
-- vfs/volume从运行时设备/MBR主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持。唯一候选模式遇到布局损坏、读失败或已识别格式探测错误即报告；MatchUuid继续寻找目标并保留跳过诊断，多个匹配或重复设备身份拒绝。区间归属拒绝混合用途或可写重叠。旧storage已用有界视图，过渡只准入IDE0并先拒绝ext标记/非旧布局；新卷从不自动初始化。开发/发行默认16MiB旧盘IDE0、ISO IDE2；共享VM仅显式isolated配置接受其他大小的IDE1/3私有副本，并核对/记录映射。ProbeInfo不隐含格式身份，详见docs/volume-selection.md。
-- 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节。每页一次 `BackendOps.iterate`，由 `DirectorySink` 限制最多读取 64 KiB 目录数据；提交记录或跳过空槽的内部位置严格前进。页满、扫描额度不足或出错时先返回已验证的安全前缀。枚举无需逐项 stat/load，SDK 对 Again 最多自动重试两次。正式legacy调用者使用v1，独立核心只执行v2。
+- vfs/volume 从运行时设备/MBR 主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持。系统 ext2 只读根，数据卷挂 /home；数据失败回退只读工作区并显示原因。开发/发行用独立 data-ext2.img，已有 data.img 原样保留；不自动格式化未知盘。容量按扇区及 LBA28 检查，不限定 16 MiB。
+- 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节。每页一次 `BackendOps.iterate`，由 `DirectorySink` 限制最多读取 64 KiB 目录数据；提交记录或跳过空槽的内部位置严格前进。页满、扫描额度不足或出错时先返回已验证的安全前缀。枚举无需逐项 stat/load，SDK 对 Again 最多自动重试两次。所有正式调用者只执行 v2。
 - 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。读写先返回已确认字节数，零进展时才返回原错误；按返回值续传，追加仍使用 offset=0。allocated_bytes 来自后端，commit 成功必须给出非零后端序号。Stage 的重复确认和 Changed 保留历史结果，目录每次提交所在卷。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit/DirectoryCommit 的整个头先准备为可读写，错误报告遵守 v2 契约。
 - 用户文件助手采用根句柄+路径式 cwd；只拼接原始输入，成功 open 后才更新 cwd。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。普通Shell使用现行行/argv容量；助手契约见docs/fs-client.md。
 - 64 个用户进程，另有独立内核进程槽；全局 1024 个稳定线程槽，每进程 64 条记录（含首线程和 EXITED），24 句柄
 - 每线程内核栈 8 KiB 可用，槽底 4 KiB 保护页不分配物理页。两张栈页逐页分配，优先高端池，由调度上下文回收。低端回收同分排序只计来自低端池的栈页。构建检查 6 KiB 栈预算，验收按 TESTING.md 选测。
 - 原地睡眠及终止解栈专项 `test-kernel-sleep.js <ShellBridge 目录>` 3 项，先 `--list`。Terminating 允许内核解栈但禁止返回 Ring 3；最后一个内核调用栈退出后才进入 Cleaning。系统调用保存现场后开 IRQ，内核不可抢占。详见 TESTING.md。
 - task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 4 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 26 + shell-waits 4 + 普通启动 1 + test-task-queues.js 6（--list），合计 45。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
-- 底层 Write 更新内存、Sync 提交用户目录快照；可写 gsh 的写入/创建/改名/删除命令成功后自动提交，再返回提示符，无需手动 sync；`/boot` 只读
+- 所有修改命令在成功提示符前执行 DirectoryCommitV2；发布与持久化分别报告。没有手动 sync 命令；/boot 只读。非清洁盘由停止 VM 后的宿主 check-data.ps1 / Debian e2fsck 检查，失败阻止启动，不自动 -y。
 - 启动镜像 2.88 MB，布局入口 `src32/boot-layout.h`；769 个保留扇区，4 KiB loader 后内核最多 380 KiB，止于 loader 的 0x70000 bounce buffer；NASM 和镜像构造器共同核对加载边界，容量从共享布局推导
 - Feature 掩码 16777199（23 个已实现机制，退役BOUNDED_RUN并新增PROCESS_CREATE，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_SCORE=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.snx 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。
 - 回收优先级独立于 CPU 调度。可信启动 conhost 为 −800，兼容进程默认 200，独立严格进程默认 400，带交互 CliInfo 的进程按终端前后台在 0 与 200 间切换。兼容且至少有一项能力的进程可查询自身评分，并在 0–400 内调高。
@@ -210,3 +207,5 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 可信conhost固定系统类，其他用户进程四级反馈（2/4/8/16tick累计额度，400tick代数提升）；回收评分不参与CPU调度。ProcessInfoV2为168字节并保留152字节前缀。调度字段/延迟专项2项（--latency单选1），控制台负载专项1项，完整分步选择见tests/TESTING.md，契约见docs/task-subsystem.md。
 
 内存等待者参与受害者选择，选中申请者只失败其请求；有存活作业时Shell受保护，OOM完成detail=1（72字节不变）。普通范围在线程内分批合作让出；退出清理按前次实际派发时长配额，无就绪线程时放宽、上限5ms，批次至多256单位。conhost由内核init监督，短于1秒退出时退避1秒。新增控制台/性能/宿主分组选测与39项refactor见tests/TESTING.md。
+
+10.2 C 当前入口：tests/host/ext2-system（各组先 --list，数量见 TESTING.md）；ext2qa、固定隔离夹具与 development/ext2* 已删除。ShellBridge 不提供内核文件 Shell，宿主文件准备由 fstest 显式 v2 夹具承担。10.3 未开始。

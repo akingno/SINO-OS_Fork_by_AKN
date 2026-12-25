@@ -1,14 +1,11 @@
 #include "file_fixture.h"
+#include "../support/retired-file-wire.h"
 #include "process_create.h"
 /* File object, directory grant, anonymous memory and cold-boot byte checks. */
 #include "sdk.h"
 #include "thread_probe.h"
 static_assert(SYS_DIR_GRANT == 0x13b && SYS_FILE_COMMIT == 0x146, "file object wire IDs");
 static_assert(sizeof(ProcessCreateSpec) == 72, "creation ABI");
-#ifndef SINO_EXT2_CANDIDATE
-static_assert(sizeof(TestFileStat) == 32 && sizeof(TestCommitInfo) == 32, "file query ABI");
-static_assert(sizeof(DirPage) == 24 && sizeof(DirEntry) == 44, "directory ABI");
-#endif
 static u8 bytes[8192], output[8192];
 static int held[24];
 static u32 checks;
@@ -26,16 +23,9 @@ static int same(const u8* a, const u8* b, u32 size) {
   return 1;
 }
 static int entries(int dir) {
-#ifdef SINO_EXT2_CANDIDATE
   u8 buffer[560];DirPageV2 page{sizeof(page),2};page.buffer=(u32)buffer;page.capacity=sizeof(buffer);int count=0;
   do {require(DirectoryReadV2(dir,&page)==0,"paged v2 enumeration");count+=(int)page.count;}while(!page.done);
   return count;
-#else
-  DirEntry buffer[2]; DirPage page = {0, 0, (u32)buffer, 2, 0, 0}; int count = 0;
-  do { require(DirectoryRead(dir, &page) == 0, "paged enumeration"); count += (int)page.count; }
-  while (!page.done);
-  return count;
-#endif
 }
 static int child_run(int dir, u32 rights, const char* mode, const char* path) {
   const u32 offset = 0;
@@ -314,15 +304,8 @@ static int uaccess_io_test(void) {
   tail[0] = 0x7a;
   require(TestFileReadAt(file, 0, tail, 8) == S_INVALID && tail[0] == 0x7a,
           "bad nested read preserves destination even for a short file");
-#ifdef SINO_EXT2_CANDIDATE
   DirPageV2 page{sizeof(page),2};page.buffer=(u32)tail;page.capacity=280;page.count=0x1234;page.done=0x5678;
   require(DirectoryReadV2(dir,&page)==S_INVALID&&!page.cursor&&page.count==0x1234&&page.done==0x5678,"v2 invalid nested directory output");
-#else
-  DirPage page = {0, 0, (u32)tail, 1, 0x1234, 0x5678};
-  require(DirectoryRead(dir, &page) == S_INVALID && !page.cursor &&
-          page.count == 0x1234 && page.done == 0x5678,
-          "directory output failure leaves cursor and response intact");
-#endif
 
   PipePair pipe;
   require(PipeCreate(16, &pipe) == S_OK && StreamWrite(pipe.write, "pipe", 4) == 4 &&
@@ -365,7 +348,10 @@ static int anon_oom_test(int fault) {
   return 0;
 }
 
+extern int file_io_probe();
 int main(void) {
+  static CliInfo captured; char* captureArgs[17];
+  if(CliArguments(&captured,captureArgs,17)>0 && (streq(captureArgs[0],"fixture") || (captureArgs[0][0]=='c' && captureArgs[0][1]=='-'))) return file_io_probe();
   if (streq(Arguments(), "memory-save") || streq(Arguments(), "memory-read")) {
     static const u8 expected[] = {0, 0x7f, 0xff, '\n', 'G', 0, '3'};
     const char* path = "/home/user/memory-persist.bin";
@@ -415,7 +401,6 @@ int main(void) {
     Log("FILESYS REBOOT PASS\n"); return 0;
   }
   if (!streq(Arguments(), "suite")) return child();
-#ifdef SINO_EXT2_CANDIDATE
   int home=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(home>0,"home grant");
   int dir=OpenAtV2(home,"contracts-files",FS_WORKSPACE_RIGHTS,OPEN_CREATE|OPEN_EXCLUSIVE|OPEN_DIRECTORY);
   require(dir>0,"private suite directory");
@@ -450,128 +435,4 @@ int main(void) {
   for(u32 i=0;i<257;++i)bytes[i]=(u8)(i*19+7);
   require(TestWrite("/home/user/contracts-file-save.bin",bytes,257)==0&&TestSync()==0,"cold fixture commit");Close(home);
   Log("FILESYS SUITE PASS checks=");char text[16];number(checks,text);Log(text);Log("\n");return 0;
-#else
-  SystemInfo system;
-  require(QuerySystemInfo(&system) == 0 && (system.features & FEATURE_FILE_OBJECTS), "file feature");
-  require(StartDirectory() == S_NOTFOUND, "no ambient startup directory");
-  int home = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
-  require(home > 0 && GrantDirectory("/boot", FS_WORKSPACE_RIGHTS) == S_DENIED, "write grant restricted to home");
-  // Legacy workspace must reject v2 before touching any output buffer.
-  CommitInfoV2 wideCommit{sizeof(wideCommit), 2}; wideCommit.change = 0x1122334455667788ull;
-  const CommitInfoV2 untouched = wideCommit;
-  require(api(SYS_DIRECTORY_COMMIT, home, (u32)&wideCommit, sizeof(wideCommit)) == S_NOTSUPPORTED &&
-          same((const u8*)&wideCommit, (const u8*)&untouched, sizeof(wideCommit)), "legacy workspace rejects v2 commit unchanged");
-  require(api(SYS_DIRECTORY_COMMIT, home, USER_BASE, sizeof(wideCommit)) == S_NOTSUPPORTED &&
-          api(SYS_FILE_STAT, home, USER_BASE, sizeof(FileStatV2)) == S_NOTSUPPORTED &&
-          api(SYS_DIR_READ, home, USER_BASE, sizeof(DirPageV2)) == S_NOTSUPPORTED,
-          "legacy v2 rejection precedes output preparation");
-  int dir = OpenAt(home, "contracts-files", FS_WORKSPACE_RIGHTS, OPEN_CREATE | OPEN_EXCLUSIVE | OPEN_DIRECTORY);
-  require(dir > 0, "create exclusive directory");
-  require(OpenAt(home, "contracts-files", FS_READ, OPEN_CREATE | OPEN_EXCLUSIVE | OPEN_DIRECTORY) == S_EXISTS,
-          "exclusive create refuses existing directory");
-  require(OpenAt(dir, "/boot/readme.txt", FS_READ, 0) == S_INVALID &&
-          OpenAt(dir, "..", FS_LOOKUP, OPEN_DIRECTORY) == S_DENIED &&
-          OpenAt(dir, "a\\b", FS_READ, 0) == S_INVALID &&
-          OpenAt(dir, "A:readme.txt", FS_READ, 0) == S_INVALID, "relative path boundaries");
-  int file = OpenAt(dir, "range", FS_READ | FS_WRITE, OPEN_CREATE | OPEN_EXCLUSIVE);
-  require(file > 0, "file object");
-  for (u32 i = 0; i < sizeof(bytes); i++) bytes[i] = (u8)(i * 37 + 11);
-  require(TestFileWriteAt(file, 4090, bytes, 32) == 32 &&
-          TestFileReadAt(file, 4089, output, 34) == 33 && !output[0] &&
-          same(output + 1, bytes, 32), "cross-page range and zero-filled gap");
-  TestFileStat before, after;
-  require(TestFileGetStat(file, &before) == 0 && before.length == 4122 && before.revision,
-          "stat includes content revision");
-  require(TestFileWriteAt(file, 0, "first", 5) == 5 && TestFileGetStat(file, &after) == 0 &&
-          before.generation == after.generation && before.revision != after.revision,
-          "content revision differs from object generation");
-  require(TestFileWriteAt(file, 65535, "X", 1) == 1 && TestFileReadAt(file, 65535, output, 1) == 1 &&
-          output[0] == 'X' && TestFileReadAt(file, 65536, output, 0) == 0 &&
-          TestFileWriteAt(file, 65535, "XX", 2) == S_INVALID &&
-          TestFileWriteAt(file, 0xffffffffu, "X", 1) == S_INVALID, "64 KiB and overflow boundaries");
-  int readonly = api(SYS_DUP, (u32)file, FS_READ, 0);
-  require(readonly > 0 && TestFileWriteAt(readonly, 0, "x", 1) == S_BADHANDLE &&
-          RemoveAt(dir, "range", 0) == S_BUSY &&
-          RenameAt(dir, "range", dir, "renamed") == S_BUSY &&
-          TestRemove("/home/user/contracts-files/range", 0) < 0 &&
-          api(SYS_MOVE, (u32)"/home/user/contracts-files/range", (u32)"/home/user/contracts-files/renamed", 0) < 0,
-          "new and old paths respect live references");
-  DirEntry buffer[1]; DirPage page = {0, 0, (u32)buffer, 1, 0, 0};
-  require(DirectoryRead(dir, &page) == 0 && page.count == 1 && page.done, "enumeration completion");
-  int another = OpenAt(dir, "child", FS_READ | FS_WRITE, OPEN_CREATE | OPEN_EXCLUSIVE);
-  require(another > 0 && TestFileWriteAt(another, 0, "safe", 4) == 4 && Close(another) == 0,
-          "directory mutation");
-  u32 old_cursor = page.cursor;
-  require(DirectoryRead(dir, &page) == S_CHANGED && page.cursor == old_cursor,
-          "enumeration version rejects mixed snapshots");
-  int count = entries(dir), stage = TestFileStage(dir, "private", 0);
-  require(stage > 0 && TestFileWriteAt(stage, 0, "invisible", 9) == 9 && entries(dir) == count &&
-          TestSync() == 0 && OpenAt(dir, "private", FS_READ, 0) == S_NOTFOUND,
-          "private stage excluded from VFS and global sync");
-  require(Close(stage) == 0, "abort stage releases private pages");
-  require(TestFileGetStat(file, &before) == 0, "version for replacement");
-  stage = TestFileStage(dir, "range", before.revision);
-  TestCommitInfo commit;
-  require(stage > 0 && TestFileWriteAt(stage, 0, "replacement", 11) == 11 &&
-          TestFilePublish(stage, &commit) == S_BUSY && !commit.published,
-          "publication refuses opened target");
-  require(Close(file) == 0 && TestFilePublish(stage, &commit) == S_BUSY && Close(readonly) == 0,
-          "duplicate retains reference");
-  require(TestFilePublish(stage, &commit) == 0 && commit.published && !commit.durable &&
-          TestFileWriteAt(stage, 0, "x", 1) == S_BUSY &&
-          TestFileCommit(stage, &commit) == 0 && commit.durable && commit.generation,
-          "publish then confirm global snapshot");
-  require(Close(stage) == 0, "release published stage");
-  file = OpenAt(dir, "range", FS_READ | FS_WRITE, 0);
-  require(file > 0 && TestFileGetStat(file, &before) == 0 && before.length == 11 &&
-          TestFileReadAt(file, 0, output, 12) == 11 && same(output, (const u8*)"replacement", 11),
-          "complete replacement bytes");
-  stage = TestFileStage(dir, "range", before.revision);
-  require(stage > 0 && TestFileWriteAt(stage, 0, "stale", 5) == 5 &&
-          TestFileWriteAt(file, 0, "changed", 7) == 7 && Close(file) == 0 &&
-          TestFilePublish(stage, &commit) == S_CHANGED && !commit.published && Close(stage) == 0,
-          "revision conflict preserves current contents");
-  for (u32 i = 0; i < 24; i++) held[i] = -1;
-  u32 full = 0;
-  while (full < 24 && (held[full] = OpenAt(dir, "child", FS_READ, 0)) > 0) full++;
-  require(full < 24 && held[full] == S_LIMIT &&
-          OpenAt(dir, "no-leak", FS_WRITE, OPEN_CREATE | OPEN_EXCLUSIVE) == S_LIMIT,
-          "handle exhaustion precedes create side effect");
-  for (u32 i = 0; i < full; i++) require(Close(held[i]) == 0, "release exhausted handles");
-  require(OpenAt(dir, "no-leak", FS_READ, 0) == S_NOTFOUND, "failed create absent");
-  require(child_run(dir, FS_READ | FS_LOOKUP, "read", "/boot/not-here.snx") == S_NOTFOUND,
-          "failed child launch rolls back directory reference");
-  int attenuated = api(SYS_DUP, (u32)dir, FS_READ | FS_LOOKUP | FS_ENUM | FS_DELEGATE, 0);
-  require(attenuated > 0 && child_run(attenuated, FS_WRITE | FS_LOOKUP, "read", "/boot/fstest.snx") == S_BADHANDLE,
-          "launch cannot amplify grant rights");
-  result(child_run(attenuated, FS_READ | FS_LOOKUP | FS_ENUM, "read", "/boot/fstest.snx"), PROCESS_EXITED);
-  require(Close(attenuated) == 0, "release attenuated grant");
-  result(child_run(dir, FS_READ | FS_WRITE | FS_LOOKUP | FS_CREATE, "fault", "/boot/fstest.snx"), PROCESS_FAULTED);
-  require(OpenAt(dir, "unpublished", FS_READ, 0) == S_NOTFOUND, "fault does not publish private data");
-  result(child_run(dir, FS_READ | FS_WRITE | FS_LOOKUP | FS_ENUM | FS_CREATE | FS_REMOVE,
-                   "uaccess-io", "/boot/fstest.snx"), PROCESS_EXITED);
-  require(RemoveAt(dir, "child", 0) == 0 && RemoveAt(dir, "range", 0) == 0 &&
-          Close(dir) == 0 && RemoveAt(home, "contracts-files", 1) == 0,
-          "child exit and fault release all file and directory pins");
-  int boot = GrantDirectory("/boot", FS_READ | FS_LOOKUP);
-  file = OpenAt(boot, "README.TXT", FS_READ, 0);
-  int length = TestRead("/boot/readme.txt", bytes, sizeof(bytes));
-  require(boot > 0 && file > 0 && length > 48 &&
-          TestFileReadAt(file, 17, output, 31) == 31 && same(output, bytes + 17, 31),
-          "FAT range reads retain boot case-folding");
-  require(Close(file) == 0 && Close(boot) == 0, "release boot grant");
-  /* Save distinct new bytes; host snapshot inspection and a cold guest verify
-     them rather than accepting an unchanged preexisting fixture as evidence. */
-  require(OpenAt(home, "contracts-file-save.bin", FS_READ, 0) == S_NOTFOUND, "new cold-boot fixture absent");
-  stage = TestFileStage(home, "contracts-file-save.bin", 0);
-  for (u32 i = 0; i < 257; i++) bytes[i] = (u8)(i * 19 + 7);
-  require(stage > 0 && TestFileWriteAt(stage, 0, bytes, 257) == 257 &&
-          TestFilePublish(stage, &commit) == 0 && !commit.durable &&
-          TestFileCommit(stage, &commit) == 0 && commit.durable &&
-          TestFileCommit(stage, &commit) == 0 && commit.durable && Close(stage) == 0,
-          "versioned save and repeatable durable acknowledgement");
-  require(Close(home) == 0 && TestSync() == 0, "suite cleanup persisted");
-  Log("FILESYS SUITE PASS checks="); char count_text[16]; number(checks, count_text);
-  Log(count_text); Log("\n"); return 0;
-#endif
 }

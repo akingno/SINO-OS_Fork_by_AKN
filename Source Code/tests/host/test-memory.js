@@ -17,7 +17,7 @@ function bootFile(directory, name) {
     const manifest = readJSON(path.join(directory, 'boot-manifest.json'));
     const entry = manifest.files.find(file => file.name === name);
     assert(entry, 'missing boot file ' + name);
-    if(manifest.ext2Candidate){
+    if(manifest.ext2System){
         const data=Buffer.from(entry.payload,'base64');
         assert.equal(data.length,entry.bytes);
         assert.equal(require('node:crypto').createHash('sha256').update(data).digest('hex'),entry.sha256);
@@ -45,7 +45,7 @@ async function boot(source, label, memoryMiB, verify) {
         const {channel, report, guestLog} = context;
         let seq = 0;
         async function command(text, status = 0) {
-            const candidate=build.ext2Candidate?await require('../support/candidate-command')(channel,text):null;
+            const candidate=await require('../support/file-fixture-command')(channel,text);
             const reply = candidate || await channel.request(++seq, text, 5000);
             assert([].concat(status).includes(reply.status), text + ': ' + reply.output.toString());
             assert(!reply.overflow, text);
@@ -95,7 +95,7 @@ async function boot(source, label, memoryMiB, verify) {
             await until(async () => free(await command('mem')) === baseline - retained);
             assert.doesNotMatch(await command('ps'), new RegExp('^' + pid + '\\s', 'm'));
         }
-        await verify({candidate:!!build.ext2Candidate,channel, guestLog, command, until, free, baseline, check, probe, qmp:context.qmp, directory, report});
+        await verify({candidate:!!build.ext2System,channel, guestLog, command, until, free, baseline, check, probe, qmp:context.qmp, directory, report});
     }});
     if (code) throw Error('Failed gate: ' + directory);
 }

@@ -91,7 +91,7 @@ function scenarios(job) {
     return require('../tests/support/shell-transport-cases');
 }
 
-async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volumeProfile = 'legacy', extraVolumes = []} = {}) {
+async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volumeProfile = 'standard', extraVolumes = []} = {}) {
     const job = readJSON(path.join(directory, 'shell-job.json'));
     const build = readJSON(path.join(directory, 'build.json'));
     const report = {version:1, build, result:'FAIL', stage:'identity', cases:[],
@@ -107,17 +107,14 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         if (sources().sha256 !== build.sourceSha256 || hash(build.iso) !== build.isoSha256 ||
             path.resolve(build.iso) !== path.join(directory, 'SINO.iso')) throw Error('Build inputs or ISO identity changed.');
         if (seedDisk) {
-            if (!fs.statSync(seedDisk).isFile() || fs.statSync(seedDisk).size !== 16 * 1024 * 1024)
+            if (!fs.statSync(seedDisk).isFile() || fs.statSync(seedDisk).size % 512 !== 0 || fs.statSync(seedDisk).size > volumes.maxBytes)
                 throw Error('Unexpected private seed disk.');
             fs.copyFileSync(seedDisk, dataFile, fs.constants.COPYFILE_EXCL);
             report.seedDisk = {path:seedDisk, sha256:hash(seedDisk)};
-        } else if(build.ext2Candidate&&!extraVolumes.length&&!build.ext2Readonly&&!job.noCandidateData) {
+        } else if(build.ext2System&&!extraVolumes.length&&!build.ext2Readonly&&!job.noCandidateData) {
             const template=path.join(path.dirname(directory),'empty-data.ext2');
             if(hash(template)!==build.ext2Images['empty-data.ext2'].sha256)throw Error('Candidate template identity');
             fs.copyFileSync(template,dataFile,fs.constants.COPYFILE_EXCL);
-        } else {
-            const disk = fs.openSync(dataFile, 'wx');
-            try {fs.ftruncateSync(disk, 16 * 1024 * 1024);} finally {fs.closeSync(disk);}
         }
         report.privateDisk = dataFile;
         if (extraVolumes.length && volumeProfile !== 'isolated') { throw Error('Extra volumes require the isolated profile'); }
@@ -127,7 +124,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
             fs.copyFileSync(fixture.file, file, fs.constants.COPYFILE_EXCL);
             return {...fixture, file};
         });
-        const volumeMap = volumes.plan(build.iso, dataFile, {profile:volumeProfile, fixtures});
+        const volumeMap = volumes.plan(build.iso, fs.existsSync(dataFile)?dataFile:null, {profile:volumeProfile, fixtures});
         report.volumeMap = volumeMap;
         report.stage = 'boot';
         let accept;
@@ -181,7 +178,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         const blocks = attached.filter(b => b.inserted).map(b => ({
             file:path.resolve(directory,b.inserted.file), readonly:b.inserted.ro}));
         if (blocks.length !== volumeMap.length || !blocks.some(b => b.file === build.iso && b.readonly) ||
-            !blocks.some(b => b.file === dataFile && !b.readonly)) throw Error('Unexpected test disk attachments.');
+            (fs.existsSync(dataFile) && !blocks.some(b => b.file === dataFile && !b.readonly))) throw Error('Unexpected test disk attachments.');
         report.mounted = blocks;
         report.stage = 'commands';
         if (execute) await execute({directory, build, job, qmp, channel, report, guestLog});

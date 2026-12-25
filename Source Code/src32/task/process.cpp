@@ -1,4 +1,3 @@
-#include "../vfs/legacy_lock.h"
 #include "../klog.h"
 /* Preemption only at user boundaries. Kernel remains non-preemptible. */
 #include "internal.h"
@@ -10,9 +9,7 @@
 #include "../mm/vma.h"
 #include "../mm/range.h"
 #include "../object.h"
-#include "../vfs/legacy.h"
 #include "../vfs/reclaim.h"
-#include "../storage.h"
 #include "../net.h"
 #include "../rtc.h"
 #include "../filesys.h"
@@ -37,9 +34,7 @@ namespace task {
     u32 terminalRoles;
     u32 sessionId, manager, parent, pending_boot, boot_rights;
     char path[128];
-#ifdef SINO_EXT2_CANDIDATE
     vfs::NodeRef image;
-#endif
     u8 *buffer[3];
     u32 input_bytes, input_position, length[2], deadline, timed, incomplete;
     u32 pending_directory, directory_rights;
@@ -51,9 +46,7 @@ namespace task {
     if (!run) {
       return;
     }
-#ifdef SINO_EXT2_CANDIDATE
     vfs::release(run->image);
-#endif
     if (run->pending_boot) { object_unref((int)run->pending_boot - 1); }
     if (run->pending_directory) {
       object_unref((int)run->pending_directory - 1);
@@ -767,12 +760,8 @@ namespace task {
   // SNX 加载工作区仅归创建路径所有。依赖单核、内核不可抢占、装载不挂起且不递归
   // 进入来保证串行，禁止 IRQ/回调重入。读取、校验和全部映像复制完成前不能复用。
   // 若增加内核线程、异步 I/O 或可挂起加载，应先改成每次加载独占并负责回收的缓冲。
-#ifndef SINO_EXT2_CANDIDATE
-  static u8 image_scratch[MAX_FILE];
-#endif
   static int launch_policy(const char* path, u32 caps, const char* arguments,
     u32 policy, int completion, bool console, bool* adopted) {
-#ifdef SINO_EXT2_CANDIDATE
     RunData* sourceRun=completion>=0?completions[objects[completion].value].run:nullptr;
     ExecutableSource source;
     int sourceStatus=source.open(path,sourceRun?&sourceRun->image:nullptr);
@@ -783,31 +772,8 @@ namespace task {
     if(!native_header_valid(h,source.size())){return S_INVALID;}
     if(console&&!source.trusted("/boot/conhost.snx")){return S_DENIED;}
     [[maybe_unused]] const bool packaged = source.packaged();
-#else
-    int n = vfs_lookup(path);
-    if (n < 0) {
-      return S_NOTFOUND;
-    }
-    if (nodes[n].dir || nodes[n].size < sizeof(NativeHeader) ||
-      nodes[n].size > MAX_FILE) {
-      return S_INVALID;
-    }
-    u8* bytes = image_scratch;
-    if (vfs_read(n, bytes, MAX_FILE) < 0) {
-      return S_IO;
-    }
-    const NativeHeader* h = (const NativeHeader*)bytes;
-    if (!native_header_valid(h, nodes[n].size)) {
-      return S_INVALID;
-    }
-#endif
-#ifdef SINO_EXT2_CANDIDATE
 #define LOADED_BOOT(path) source.trusted(path)
 #define LOADED_PACKAGED packaged
-#else
-#define LOADED_BOOT(path) (n == vfs_lookup(path))
-#define LOADED_PACKAGED (nodes[n].readonly && nodes[n].boot >= 0)
-#endif
     if (strlen(arguments) > 255) { return S_LIMIT; }
     int reserved = processIds.reserve();
     if (reserved < 0) { identifier_stats.processLimits++; return S_LIMIT; }
@@ -875,14 +841,9 @@ namespace task {
         length = PAGE_SIZE;
       }
       if (length) {
-#ifdef SINO_EXT2_CANDIDATE
         int readStatus=source.read(offset,source.buffer,length);
         if(readStatus<0){abortBuild(*p);return readStatus;}
         void* mapped=kmap(page);memcpy(mapped,source.buffer,length);
-#else
-        void* mapped = kmap(page);
-        memcpy(mapped, bytes + offset, length);
-#endif
         kunmap(mapped);
       }
     }
@@ -898,17 +859,11 @@ namespace task {
       abortBuild(*p);
       return S_NOMEM;
     }
-    char executable[128];
-#ifdef SINO_EXT2_CANDIDATE
-    executable[0]=0; // retired fixed executable-path parameter field
-#else
-    vfs_path(n, executable);
-#endif
     status = register_mapping(p, USER_ARGUMENTS, PAGE_SIZE, VmaType::Params, false);
     if (status != S_OK) { abortBuild(*p); return status; }
     u8* params = (u8*)kmap(params_page);
     memcpy(params, arguments, strlen(arguments) + 1);
-    memcpy(params + 256, executable, strlen(executable) + 1);
+    memset(params + 256, 0, 128); // reserved parameter area
     kunmap(params);
     status = alloc_user_stack(p, USER_MAIN_STACK_TOP);
     if (status != S_OK) {
@@ -916,9 +871,9 @@ namespace task {
       return status;
     }
 #ifdef SINO_SHELL_BRIDGE
-    // Temporary 10.1 C gate: exact packaged readonly inode, strict launch and named mode.
+    // Stable file-output preparation tests: exact immutable system inode and strict policy.
     if (policy == PROCESS_STRICT && LOADED_PACKAGED &&
-        LOADED_BOOT("/boot/ext2qa.snx")) {
+        LOADED_BOOT("/boot/fstest.snx")) {
       const bool anon = streq(probe_mode, "c-read-anon") || streq(probe_mode, "c-dir-anon");
       const bool table = streq(probe_mode, "c-read-table") || streq(probe_mode, "c-dir-table");
       if (anon || table) { mmtest::arm(p->space.pd, anon ? mmtest::Stage::Anonymous : mmtest::Stage::Table, 0); }
@@ -1089,11 +1044,7 @@ namespace task {
     p->life = ProcessLife::Live;
     p->caps = caps & (CAP_HOME | CAP_NETWORK | CAP_MANAGE);
     u32 j = 0;
-#ifdef SINO_EXT2_CANDIDATE
     const char* imageName=path;for(const char* at=path;*at;++at){if(*at=='/'){imageName=at+1;}}
-#else
-    const char* imageName=nodes[n].name;
-#endif
     while (imageName[j] && j < 31) {
       p->name[j] = imageName[j];
       j++;
@@ -1200,8 +1151,8 @@ namespace task {
     while (path_size < sizeof(run->path) && path[path_size]) {
       path_size++;
     }
-    if (path_size == sizeof(run->path) || path[0] != '/' ||
-      vfs_canonical(path, run->path) < 0) { run_free(run); return S_INVALID; }
+    if (path_size == sizeof(run->path) || path[0] != '/') { run_free(run); return S_INVALID; }
+    memcpy(run->path, path, path_size + 1);
     run->cli.size = sizeof(CliInfo); run->cli.version = CLI_INFO_VERSION;
     run->cli.argc = spec->argc; run->cli.argv_bytes = spec->argv_bytes;
     if (spec->argc) {
@@ -1283,12 +1234,8 @@ namespace task {
       if (spec.argv_bytes) { memcpy(data->cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
     }
     if (!status) {
-#ifdef SINO_EXT2_CANDIDATE
       status=filesys_image_node(current->handles,spec.image_directory,relative,data->image);
       u32 n=0;while(relative[n]&&n<sizeof(data->path)-1){data->path[n]=relative[n];++n;}data->path[n]=0;
-#else
-      status = filesys_executable(current->handles, spec.image_directory, relative, data->path);
-#endif
     }
     if (!status && ((!spec.directory != !spec.directory_rights) || (!spec.boot_directory != !spec.boot_rights))) { status = S_INVALID; }
     if (!status && !validArguments(data->cli)) { status = S_INVALID; }
@@ -1407,30 +1354,6 @@ namespace task {
     if (!p) { return S_NOTFOUND; }
     p->retire(PROCESS_KILLED, 0);
     return S_OK; // First terminal event wins, including pending reaping.
-  }
-  static int homepath(u32 address, char* path, int writing) {
-    char raw[VFS_PATH];
-    u32* user_pd = current->space.pd;
-    UACCESS_TRY(copy_string_from_user(user_pd, raw, address, sizeof(raw)));
-    if (raw[0] != '/') {
-      return S_INVALID;
-    }
-    if (vfs_canonical(raw, path) < 0) {
-      return S_INVALID;
-    }
-    if (!writing) {
-      return 0;
-    }
-    if (!(current->caps & CAP_HOME)) {
-      return S_DENIED;
-    }
-    const char* home = "/home/user/";
-    for (u32 i = 0; home[i]; i++) {
-      if (path[i] != home[i]) {
-        return S_DENIED;
-      }
-    }
-    return 0;
   }
   void leave() {
     Thread* t = threads[currentThread];
@@ -1736,6 +1659,8 @@ namespace task {
   }
   static bool retiredCall(u32 call) {
     switch (call) {
+    case SYS_READ: case SYS_WRITE: case SYS_MKDIR: case SYS_REMOVE:
+    case SYS_LIST: case SYS_SYNC: case SYS_MOVE: return true;
     case SYS_SPAWN: case SYS_SPAWN_TRACKED: case SYS_KILL: case SYS_PROCESS_CANCEL: case SYS_PROCESSES: case SYS_PROCESS_GROUP:
     case SYS_RUN_START: case SYS_RUN_RESULT: case SYS_RUN_READ: case SYS_RUN_LIMITS:
     case 0x111: case 0x112:
@@ -1750,7 +1675,6 @@ namespace task {
   u32 dispatchSyscall(Frame* f) {
     u32 a = f->ebx, b = f->ecx, c = f->edx;
     u32* user_pd = current->space.pd;
-    char path[VFS_PATH];
     int n, r;
     Object* o;
     if (retiredCall(f->eax)) { return S_INVALID; }
@@ -1776,11 +1700,7 @@ namespace task {
         }
         if (a == (u32)ConsoleOp::WorkspaceStatus) {
           if(b || c){return S_INVALID;}
-#ifdef SINO_EXT2_CANDIDATE
           return fs::ext2::workspace_status();
-#else
-          return S_OK;
-#endif
         }
         if (a == (u32)ConsoleOp::ReadKey) {
           return b || c ? S_INVALID : key_read();
@@ -2002,16 +1922,12 @@ namespace task {
       ProcessCreateSpec spec;
       UACCESS_TRY(copy_from_user(user_pd, &spec, a, sizeof(spec)));
       if (spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
-#ifdef SINO_EXT2_CANDIDATE
       struct ImagePath {
         char* text = static_cast<char*>(kmalloc(4096));
         ~ImagePath() { kfree(text); }
       } imagePath;
       if (!imagePath.text) { return S_NOMEM; }
       UACCESS_TRY(copy_string_from_user(user_pd, imagePath.text, spec.path, 4096));
-#else
-      UACCESS_TRY(copy_string_from_user(user_pd, path, spec.path, sizeof(path)));
-#endif
       for (;;) {
         const u32 epoch = userAccessEpoch();
         UACCESS_TRY(uaccess_prepare(user_pd, c, sizeof(u32), UserAccess::WRITE));
@@ -2020,11 +1936,7 @@ namespace task {
         if (epoch == userAccessEpoch()) { break; }
       }
       u32 pid = 0;
-      #ifdef SINO_EXT2_CANDIDATE
       int result = createProcess(spec, imagePath.text, pid);
-#else
-      int result = createProcess(spec, path, pid);
-#endif
       if (result >= 0) { *reinterpret_cast<u32*>(c) = pid; }
       return result;
     }
@@ -2136,10 +2048,8 @@ namespace task {
           return S_INVALID;
         }
         SystemInfo info = {sizeof(SystemInfo), 1, SYSTEM_FEATURES, 100,
-          MaxProcesses, MaxThreads, HANDLES, OBJECTS, MAX_FILE, SNX_V2_IMAGE_BYTES, 16384, 0};
-#ifdef SINO_EXT2_CANDIDATE
+          MaxProcesses, MaxThreads, HANDLES, OBJECTS, 0, SNX_V2_IMAGE_BYTES, 16384, 0};
         info.max_file=0; // No global file-size ceiling; v2 I/O remains bounded.
-#endif
         return copy_to_user(user_pd, a, &info, sizeof(info));
       }
     case SYS_START_INFO: {
@@ -2268,23 +2178,6 @@ namespace task {
       return settings_language;
     case SYS_DUP:
       return handle_duplicate(current->handles, a, b);
-    case SYS_MOVE:
-      r = homepath(a, path, 1);
-      if (r) {
-        return r;
-      }
-      {
-        char dest[VFS_PATH];
-        r = homepath(b, dest, 1);
-        if (r) {
-          return r;
-        }
-        r = vfs_move(path, dest);
-        if (r < 0) {
-          return r == S_BUSY ? S_BUSY : S_IO;
-        }
-        return 0;
-      }
     case SYS_EXIT:
       current->retire(PROCESS_EXITED, (int)a);
       leave();
@@ -2318,107 +2211,6 @@ namespace task {
       return (int)c;
     case SYS_CLOSE:
       return handle_close(current->handles, a);
-    case SYS_READ:
-      r = homepath(a, path, 0);
-      if (r) {
-        return r;
-      }
-      n = vfs_lookup(path);
-      if (n < 0) {
-        return S_NOTFOUND;
-      }
-      if (c > MAX_FILE) {
-        return S_INVALID;
-      }
-      UACCESS_TRY(uaccess_prepare(user_pd, b, c, UserAccess::WRITE));
-      n = vfs_lookup(path);
-      if (n < 0) { return S_NOTFOUND; }
-      if (nodes[n].size > c) {
-        return S_LIMIT;
-      }
-      return vfs_read(n, (u8*)b, c) < 0 ? S_IO : (int)nodes[n].size;
-    case SYS_WRITE: {
-        r = homepath(a, path, 1);
-        if (r) {
-          return r;
-        }
-        if (c > MAX_FILE) {
-          return S_INVALID;
-        }
-        for (;;) {
-        UACCESS_TRY(uaccess_prepare(user_pd, b, c, UserAccess::READ));
-        legacy::VolumeScope volume; if (!volume) return S_CLOSED;
-        const int checked = uaccess_resident(user_pd, b, c, UserAccess::READ);
-        if (checked == S_AGAIN) continue;
-        if (checked) return checked;
-        n = vfs_lookup(path);
-        if (n >= 0 && nodes[n].dir) {
-          return S_INVALID;
-        }
-        int created = n < 0;
-        if (created) {
-          n = vfs_create(path, 0, 0);
-        }
-        if (n < 0) {
-          return S_IO;
-        }
-        if (vfs_write(n, (const u8*)b, c, 0) < 0) {
-          if (created) {
-            vfs_remove(path, 0);
-          }
-          return S_IO;
-        }
-        return 0;
-        }
-      }
-    case SYS_MKDIR:
-      r = homepath(a, path, 1);
-      if (r) {
-        return r;
-      }
-      return vfs_create(path, 1, 1) < 0 ? S_IO : 0;
-    case SYS_REMOVE:
-      r = homepath(a, path, 1);
-      if (r) {
-        return r;
-      }
-      r = vfs_remove(path, (int)b);
-      return r < 0 ? (r == S_BUSY ? S_BUSY : S_IO) : 0;
-    case SYS_LIST:
-      r = homepath(a, path, 0);
-      if (r) {
-        return r;
-      }
-      n = vfs_lookup(path);
-      if (n < 0 || !nodes[n].dir) {
-        return S_NOTFOUND;
-      }
-      if (c > VFS_NODES) {
-        return S_INVALID;
-      }
-      UACCESS_TRY(uaccess_prepare(user_pd, b, c * sizeof(FileInfo), UserAccess::WRITE));
-      n = vfs_lookup(path);
-      if (n < 0 || !nodes[n].dir) { return S_NOTFOUND; }
-      {
-        u32 count = 0;
-        FileInfo* out = (FileInfo*)b;
-        for (int i = 1; i < VFS_NODES && count < c; i++) {
-          if (nodes[i].used && nodes[i].parent == n) {
-            memcpy(out[count].name, nodes[i].name, 32);
-            out[count].size = nodes[i].size;
-            out[count++].dir = (u32)nodes[i].dir;
-          }
-        }
-        return (int)count;
-      }
-    case SYS_SYNC:
-      if (storage_sync()) {
-        return 0;
-      }
-      pr_debug("SYS_SYNC failed: ");
-      pr_debug(storage_error);
-      pr_debug("\n");
-      return S_IO;
     case SYS_THREAD_CREATE:
       return createThread(a, b, c);
     case SYS_THREAD_JOIN: {
@@ -2740,7 +2532,7 @@ namespace task {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
 // Read-only host inspection metadata; no new syscall, mutable hook or traversal.
-extern "C" const u32 ext2_probe_thread_layout[] = {
+extern "C" const u32 task_thread_inspection[] = {
   1, sizeof(task::Thread), (u32)task::threads, task::GlobalThreads,
   __builtin_offsetof(task::Thread, process), __builtin_offsetof(task::Process, pid),
   __builtin_offsetof(task::Thread, kernelWait), __builtin_offsetof(task::Thread, deviceWaiting),

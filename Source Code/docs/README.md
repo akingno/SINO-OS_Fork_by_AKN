@@ -46,3 +46,5 @@
 10.2 B 分步报告与测量记录见 [ext2-b-implementation.md](ext2-b-implementation.md)。
 
 10.2 B 宿主检查与调用者审计修正见 [ext2-b-review.md](ext2-b-review.md)。
+
+- [10.2 C 实施与核销](ext2-c-implementation.md)：唯一 ext2 路径、退役入口及分步证据。

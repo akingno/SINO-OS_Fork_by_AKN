@@ -28,17 +28,12 @@ void mouse_poll(void);
 extern int mouse_absolute;
 extern volatile u32 mouse_overflows;
 void ps2_byte(int, u8);
-void native_write(const char*, u32);
-void run_native(u32);
-void native_exit(void);
 void test_page_fault(void);
 void test_invalid_opcode(void);
-void shell_command_init(void);
 void shell_bridge_init(void);
 void shell_bridge_poll(void);
 void shell_bridge_irq(void);
 void kernel_tests(void);
-void shell_tests(void);
 #ifdef __cplusplus
 }
 #endif

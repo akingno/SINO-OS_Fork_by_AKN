@@ -54,7 +54,7 @@ async function run(api) {
         assert(count >= 70, 'incomplete headless assertions');
         item.guestAssertions = count;
         baseline = await resources();
-        assert.deepEqual(baseline, api.build.ext2Candidate?before:{...before, freePages:before.freePages - 1},
+        assert.deepEqual(baseline, before,
             'ext2 persistent bytes live on disk; legacy retains one RAM page');
         report.resourceBaseline = baseline;
     });
@@ -97,7 +97,7 @@ async function run(api) {
             await native('probe', '/contracts', 'CONTRACT PROBE PASS checks=');
             assert((await processes()).some(p => p.pid === pid));
             assert((await value('ticks')) !== ticks);
-            assert.equal(await command('echo responsive'), 'responsive\n');
+            assert.match(await command('uptime'), /^up [0-9]+ seconds/);
         } finally { await command('kill ' + pid); await gone(pid); }
         assert.deepEqual(await resources(), baseline);
     });

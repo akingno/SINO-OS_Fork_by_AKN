@@ -13,11 +13,6 @@ const args=process.argv.slice(2).filter(arg=>arg!=='--baseline');
 const groupAt=args.indexOf('--group');
 const group=groupAt<0 ? 'all' : args[groupAt+1];
 const groups={
- 'storage-core':['storage.no-disk','storage.blank-init','storage.clean-sync','storage.commit',
-  'storage.header-failure','storage.payload-failure','storage.payload-flush-failure','storage.commit-failure','storage.commit-flush-failure',
-  'storage.retry-clears-error','storage.retry-payload','storage.retry-flush','storage.retry-commit','storage.retry-commit-flush','storage.full-volume'],
- 'storage-admission':['storage.volume-read-safe','storage.volume-read-reason','storage.volume-create-write-safe','storage.volume-create-write-reason',
-  'storage.volume-create-flush-safe','storage.volume-create-flush-reason','storage.initial-snapshot-retryable','storage.initial-snapshot-no-success-log'],
  'diagnostics':['klog.explicit-length','klog.hex-compatibility','klog.no-prefix-or-newline',
   'locale.generator-roundtrip','locale.reject-missing','locale.reject-duplicate','locale.reject-parameters',
   'locale.complete-catalog','locale.language-fallback','locale.invalid-key','locale.vfs-node-limit','locale.vfs-node-limit-en',
@@ -37,7 +32,7 @@ const report = {baseline, runtimeModified: false, checks: [], sourceHashes: {}, 
   started: new Date().toISOString()};
 const generatorPath = 'tools/build-locale.py';
 report.testHashes[generatorPath] = sha256(path.join(root, generatorPath));
-for (const name of ['test-src32-refactor.js', 'test-src32-storage.cpp', 'test-locale.cpp', 'test-klog.cpp']) {
+for (const name of ['test-src32-refactor.js', 'test-locale.cpp', 'test-klog.cpp']) {
   report.testHashes[`tests/host/${name}`] = sha256(path.join(__dirname, name));
 }
 function hashSources(folder) {
@@ -56,29 +51,6 @@ function check(id, ok, detail) {
   console.log(`${result} ${id}`);
 }
 try {
- if(group==='all'||group.startsWith('storage-')) {
-  // Storage admission now uses the real bounded volume/ATA adapter. There are
-  // no BIOS handoff dereferences to substitute in the host translation unit.
-  let source = fs.readFileSync(path.join(root, 'src32/storage.cpp'), 'utf8');
-  const drive = /\*\(\s*volatile\s+u8\s*\*\s*\)\s*0x4f0c\b/g;
-  const signature = /\*\(\s*volatile\s+u32\s*\*\s*\)\s*0x4f10\b/g;
-  assert(!source.match(drive) && !source.match(signature), 'Storage must not rescan disks by BIOS identity');
-  source = source.replace(drive, 'storage_test_boot_drive')
-    .replace(signature, 'storage_test_boot_signature');
-  fs.writeFileSync(path.join(run, 'storage-under-test.inc'), source);
-  const exe = path.join(run, 'storage-contract.exe');
-  execFileSync(host.tool('g++'), [path.join(__dirname, 'test-src32-storage.cpp'),
-    '-I', run, '-I', path.join(root, 'src32'), '-std=c++17', '-O2',
-    '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', path.join(root, 'src32/locale.cpp'),
-    path.join(root, 'src32/fs/block_device.cpp'), path.join(root, 'src32/vfs/volume.cpp'), '-o', exe], {windowsHide: true, timeout: 30000});
-  const output = (group==='all' ? ['storage-core','storage-admission'] : [group]).map(selected=>execFileSync(exe, [selected], {encoding: 'utf8', windowsHide: true, timeout: 30000})).join('');
-  fs.writeFileSync(path.join(run, 'storage-contract.txt'), output);
-  for (const line of output.trim().split(/\r?\n/)) {
-    const match = line.match(/^CHECK\t([\w.-]+)\t([01])$/);
-    assert(match, `Unexpected host-test output: ${line}`);
-    check(match[1], match[2] === '1');
-  }
- }
  if(group==='all'||group==='diagnostics') {
 
   const klogExe=path.join(run,'klog-test.exe');

@@ -11,7 +11,6 @@ const {tool} = require('../../tools/host-tools');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const persistence = false;
 const baseline = process.argv.includes('--baseline');
-const {volume} = require(path.join(root, 'tools/test-volume'));
 const cases = ['scheduler.console-latency'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -26,28 +25,9 @@ async function main(arg) {
     assert.equal(sources().sha256,fixtureBuild.sourceSha256,'fixture source identity');
     const fixture=fs.readFileSync(path.join(fixtureDir,'schedload.snx'));
     assert.equal(createHash('sha256').update(fixture).digest('hex'),fixtureBuild.schedulerFixtureSha256,'fixture identity');
-    if(build.ext2Candidate){require('../support/boot-fixture')(iso,buildDir,directory,{'GCMD.SNX':fixture});}else{
-    const layout=require('../../tools/boot-layout');
-    const manifest=JSON.parse(fs.readFileSync(path.join(buildDir,'boot-manifest.json')));
-    const file=manifest.files.find(f=>f.name==='GCMD.SNX'); assert(file);
-    const bytes=layout.BOOT_CLUSTER_SECTORS*512;
-    assert(fixture.length<=file.clusters.length*bytes,'fixture fits existing file allocation');
-    const boot=iso.readUInt32LE(iso.readUInt32LE(17*2048+71)*2048+40)*2048;
-    const rootSector=layout.BOOT_RESERVED_SECTORS+2*layout.BOOT_FAT_SECTORS;
-    const dataSector=rootSector+layout.BOOT_ROOT_ENTRIES/16;
-    for(let i=0;i<file.clusters.length;++i) {
-      const offset=boot+(dataSector+(file.clusters[i]-2)*layout.BOOT_CLUSTER_SECTORS)*512;
-      iso.fill(0,offset,offset+bytes); if(i*bytes<fixture.length) fixture.copy(iso,offset,i*bytes,Math.min(fixture.length,(i+1)*bytes));
-    }
-    let found=false;
-    for(let i=0;i<layout.BOOT_ROOT_ENTRIES;++i) {
-      const offset=boot+rootSector*512+i*32;
-      if(iso.subarray(offset,offset+11).toString()==='GCMD    SNX') { iso.writeUInt32LE(fixture.length,offset+28); found=true; break; }
-    }
-    assert(found,'private fixture directory entry');
-    }
+    require('../support/boot-fixture')(iso,buildDir,directory,{'GCMD.SNX':fixture});
     fs.writeFileSync(path.join(directory,'SINO.iso'), iso);
-    if(build.ext2Candidate)fs.copyFileSync(path.join(buildDir,'empty-data.ext2'),path.join(directory,'data.img'));else{const disk = fs.openSync(path.join(directory,'data.img'),'wx'); fs.ftruncateSync(disk,16*1024*1024);fs.closeSync(disk);}
+    fs.copyFileSync(path.join(buildDir,'empty-data.ext2'),path.join(directory,'data.img'));
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const port = server.address().port;await new Promise(resolve=>server.close(resolve));
     const exe = qemuPath();let firmware=path.join(path.dirname(exe),'share');
@@ -100,7 +80,7 @@ async function main(arg) {
         await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
         await check(cases[0],async()=> {
           await until(async()=>(await screen()).endsWith('gsh:/ $'),'prompt');
-          await type(build.ext2Candidate?'echo load\n':'spin\n'); await until(async()=>(await screen()).includes('LOAD READY'),'63 compute threads ready');
+          await type('echo load\n'); await until(async()=>(await screen()).includes('LOAD READY'),'63 compute threads ready');
           const latencies=[];
           for(let i=0;i<5;++i) {
             const begin=Date.now(); await q.call('send-key',{keys:[{type:'qcode',data:'z'}],'hold-time':15});

@@ -1,8 +1,10 @@
+> 10.2 C 当前契约：生产仅 ext2/VFS v2；旧整文件 syscall、v1 SDK、RAM/SINODSK1/FAT12、reader/writer 路由、SCS2 op8 均已退役。实现、测试迁移及当前证据见 [C 核销记录](ext2-c-implementation.md)。下文提及旧实现的历史说明不再是可用接口。
+
 # 当前测试目录
 
 日常按 [模块选测指南](../tests/TESTING.md) 选择命令；本文是完整目录，无需每次通读。临时开发项独立登记在 [development/INDEX.md](../tests/development/INDEX.md)，不计入下面稳定回归。
 
-统一入口登记 **24 个功能组、254 个固定用例 ID**：`core` 23 组/245 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
+统一入口登记 **24 个功能组、108 个固定用例 ID**：`core` 23 组/99 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
 
 ## 统一入口：命令与接口
 
@@ -25,10 +27,10 @@
 | `completion-waits` | 6 | 完成记录阻塞等待 |
 | `terminal-waits` | 11 | 字节读取、事件或字节就绪、输出背压及等待撤销 |
 | `shell-waits` | 4 | Shell/SDK 等待、前台交接、零时长与分段 sleep |
-| `infrastructure`（手动全量） | 47 | 存储、日志、语言资源和 6 个宿主模型 |
+| `infrastructure` | 20 | 日志、语言资源和 4 个宿主模型 |
 | `rtc-driver` | 1 | RTC 解码、采样和缓存 |
-| `shell-transport`（手动全量） | 25 | Shell 通道和帧恢复 |
-| `shell-commands`（手动全量） | 103 | 命令、语法和 Shell 文件操作 |
+| `shell-transport` | 6 | 私有宿主控制通道和帧恢复 |
+| `shell-commands` | 3 | 真实 gsh/gcmd、文件与复制集成 |
 | `runner-rejects-failure` | 1 | 测试器拒绝客户机失败 |
 
 `process` 和 `files` 包含各自的冷启动读取组；`persistence` 包含独立写入与读取组。这些数据依赖由注册表显式标明，业务套件不互相调用。
@@ -39,14 +41,13 @@
 
 ## 独立系统专项（QEMU）
 
-进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一254项。
+进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一108项。
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
-| `test-boot.js <普通 BuildOnly 目录>` | 1 | ISO 身份、El Torito、FAT12、计时器、普通启动隔离；ID 为 boot.ordinary |
-| `test-volume-isolation.js --build-dir <ShellBridge 目录>` | 4 | 新旧卷并存、旧接口保存/冷恢复、目标/保护卷完整哈希、缺卷/类型/用途拒绝、失败获取和共享预算释放；5次私有VM启动，支持 --list；详见 [卷隔离契约](volume-isolation.md) |
+| `test-boot.js <普通 BuildOnly 目录>` | 1 | ISO 身份、El Torito、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |
 | `test-thread-waits.js <ShellBridge 目录>` | 8 | SNX v2 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、28 字节 v2 创建参数、64/1024 配额耗尽及恢复、动态栈回退/复用、精确句柄/TID 碰撞、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |
 | `test-memory-waits.js <ShellBridge 目录>` | 13 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照、多缓冲区调用睡醒后重查；支持 --list，独立私有 VM，不自动加入 core |
@@ -94,8 +95,8 @@
 | `test-task-queues.js` → `test-task-queues.cpp` | 6 | 编译生产 FIFO/定时堆/反馈队列，验证96节点、撤销、容量、tick回绕、同期限次序、额度累计和代数提升后的选择/撤销/新线程竞争 |
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
-| `test-src32-refactor.js --group <组>` | 39 | 编译 `test-src32-storage.cpp`、`test-klog.cpp`、`test-locale.cpp` 并验证语言生成器；storage-core15、storage-admission8、diagnostics16；纳入 infrastructure |
-| infrastructure 中的 C++ 模型 | 6 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-file-text.cpp`、`test-text-scan.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
+| `test-src32-refactor.js --group diagnostics` | 16 | 编译 klog/locale 并验证语言生成器；纳入 infrastructure |
+| infrastructure 中的 C++ 模型 | 4 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
 | rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样与缓存 |
 
 前六个入口支持 `--list`（VFS 先指定组名），报告分别为 `Build Output/dev/runs/user-heap-*`、`mm-boundaries-*`、`identifiers-*`、`vfs-<group>-*`、`task-queues-*`、`vm-config-*` 下的 JSON。这些独立宿主项不计入统一注册表。C++ 文件由对应驱动编译，不另算一次测试；内部断言也不另计数。
@@ -139,22 +140,20 @@
 
 独立 `test-task-liveness.js <ShellBridge目录>`：5项，支持 --list；用户门禁/磁盘锁交错、公平性、实际运行周期和慢设备回收。保持统一入口的固定ID数量不变。
 
-工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 254 项注册表。选择组合见 TESTING.md。
+工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 108 项注册表。选择组合见 TESTING.md。
 
-稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一254个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
+稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一108个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
 
 调度稳定独立专项：test-scheduling.js 2项（调度字段/前缀兼容/累计降级、长唤醒取样；--latency仅后者1项），test-scheduling-console.js 1项（私有负载下PS/2到VGA延迟）；test-task-queues扩展至6项。统一注册表固定ID数量不变，分步组合见TESTING.md。
 
 稳定新增专项：test-console.js --audit5、--oom1、--oom-large-shell1（普通构建目录）；test-memory-performance.js2及--cleanup2（ShellBridge目录）。预览使用--list加相同选项，选测组合见TESTING.md。
 
-只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 254 项。
+只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 108 项。
 
-ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image <本轮构建目录>`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 254 项。
+ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image <本轮构建目录>`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 108 项。
 
-VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence、代数等待、失败预算、卷锁和最后引用。不是实际 ext2 磁盘回收验收；不改变统一 254 项。
+VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence、代数等待、失败预算、卷锁和最后引用。不是实际 ext2 磁盘回收验收；不改变统一 108 项。
 
-可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 20 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 254 项；不替代正式调用者和 PIO 时序验收。
+可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 20 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 108 项；不替代正式调用者和 PIO 时序验收。
 
-10.2 B 临时候选专项见 tests/development/ext2-startup：宿主启动组合4、真实候选VM3、该次停止后Linux盘后验1、候选编辑模型3、启动矩阵8/只读策略2、冷重启2、大文件性能3。分别显式预览和运行，不加入统一254项；B已分步验收完成，C迁入正式入口后清理临时登记。
-
-B 复查临时覆盖：ext2-startup/review.js 6、commit-failure.js 1、host-check.js 7、recovery.js 2；普通候选 test-console.js --fallback 1。只显式选跑，见 TESTING 与 development/INDEX，不加入统一 254 项。控制台 audit/OOM/调度原 8 项现支持候选 ext2 夹具。
+10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 3（已加入 shell-commands）、linux 1、editor 3、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 7、recovery 2。除 shell-commands 外不加入统一 108 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。

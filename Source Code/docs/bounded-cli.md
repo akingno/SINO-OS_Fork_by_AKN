@@ -61,22 +61,9 @@ words). Reply payload echoes that nonce, followed by the operation data:
 | 5 RELEASE | token | cancel if running, then close this observation |
 | 6 HEARTBEAT | empty | empty |
 | 7 READ | token, role, offset, capacity<=4096 | raw captured bytes; status=byte count |
-| 8 START_ROOT (10.1 only) | root_rights:u32, followed by the START body | opaque token:u32; S_AGAIN while the root is being prepared |
+| 8 (retired) | any | S_INVALID |
 
-START_ROOT accepts nonzero rights within FS_WORKSPACE_RIGHTS (no EXECUTE).
-Its extra 4 bytes count against the same 7388-byte payload maximum. Ordinary
-reads use READ|LOOKUP|ENUM|DELEGATE; explicit readonly-mutation tests may request
-the other workspace bits. The capture caller also explicitly supplies the legacy /boot execution/delegation
-directory through the existing pending_boot mechanism, so ext2qa can create a
-restricted child. Ordinary START receives no such grant. No Ring 3 syscall or
-ambient authority is added.
-A dedicated sleeping kernel worker opens the already mounted new root, using a
-private handle table until it can transfer ownership to the current session.
-A replaced/expired session receives no late result. S_AGAIN means no process
-was started; the host retries with a new request ID. Other errors are not retried.
-Fresh HELLO/expiry also closes the cached directory handles. The old START
-operation and its maximum argument/input capacities are unchanged. Remove op8,
-the worker and ext2qa when the 10.2 workspace migration replaces this fixture.
+10.2 C removed START_ROOT, root_rights, its root preparation worker/cache and ext2qa. START now uses the existing sleeping launch worker to acquire one explicit namespace root grant (FS_WORKSPACE_RIGHTS, no EXECUTE) and the immutable boot execution grant. This is the private host control protocol; strict Ring 3 callers gain no ambient capability. The launch worker owns temporary handles until transfer, closes them on all outcomes and rejects late work from an expired/replaced session. S_AGAIN means preparation is pending and the host retries with a new request ID. No root selection option remains.
 
 START's fixed body prefix is 208 bytes, path includes a NUL and zero padding,
 unused offsets are zero. Body lengths are exact; maximum v2 payload is 7388 bytes

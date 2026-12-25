@@ -13,11 +13,7 @@
 #include "job_probe.h"
 #endif
 static int TestInvalidRead(void* output,u32 bytes){
-#ifdef SINO_EXT2_CANDIDATE
  int d=GrantDirectory("/boot",FS_READ|FS_LOOKUP);if(d<0)return d;int f=OpenAtV2(d,"readme.txt",FS_READ);Close(d);if(f<0)return f;int r=FileReadAtV2(f,0,output,bytes);Close(f);return r;
-#else
- return TestRead("/boot/readme.txt",output,bytes);
-#endif
 }
 static volatile int worker_done;
 static int event_handle;
@@ -73,11 +69,7 @@ static void contracts_files(int verify_only) {
       if (contracts_data[i] != (u8)(i * 37u + 11u))
         equal = 0;
     check(equal, "binary bytes including NUL preserved");
-#ifdef SINO_EXT2_CANDIDATE
     check(TestWrite("/home/user/contracts-api/a.bin",contracts_data,MAX_FILE+1)==0,"file length exceeds one IO chunk");
-#else
-    check(TestWrite("/home/user/contracts-api/a.bin",contracts_data,MAX_FILE+1)==S_INVALID,"legacy file size bound");
-#endif
     check(TestWrite("/home/user/contracts-api/a.bin", "short", 5) == 0 &&
               TestRead("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE) == 5,
           "overwrite shrinks file");
@@ -103,11 +95,7 @@ static void contracts_files(int verify_only) {
   check(equal, "persistent binary content");
 }
 static void contracts_headless(void) {
-#ifdef SINO_EXT2_CANDIDATE
   check(*(const u8*)(USER_ARGUMENTS+256)==0,"retired executable text reserved zero");
-#else
-  check(streq(Executable(), "/boot/probe.snx"), "immutable executable path");
-#endif
   check(api(0xffffffffu, 0, 0, 0) == S_INVALID, "unknown syscall rejected");
   check(TestInvalidRead((void*)USER_ARGUMENTS,4) == S_INVALID,
         "readonly launch page output denied");
@@ -170,11 +158,6 @@ int main(void) {
   if (arg[0]=='/' && arg[1]=='s' && arg[2]=='t' && arg[3]=='a' && arg[4]=='c' && arg[5]=='k' && arg[6]=='-') { return stackmemory::run(arg); }
   if (streq(arg,"/audit-gate") || streq(arg,"/audit-fair") || streq(arg,"/audit-bulk")) { return liveness::run(arg); }
   if (streq(arg, "/disk-read") || streq(arg, "/disk-speed") || streq(arg, "/disk-a") || streq(arg, "/disk-b") || streq(arg, "/disk-output") || streq(arg, "/disk-verify")) return diskprobe::run(arg);
-  if (streq(arg, "/vfs-live")) {
-    Log("VFS USER live start\n");
-    for (u32 i = 0; i < 384; ++i) { Yield(1); }
-    Log("VFS USER live pass\n"); return 0;
-  }
   if (pidprobe::matches(arg)) { return pidprobe::run(arg); }
   if (threadprobe::matches(arg)) { return threadprobe::run(arg); }
   if (eventprobe::matches(arg)) {

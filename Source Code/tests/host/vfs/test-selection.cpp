@@ -99,7 +99,7 @@ static void explicit_geometry() {
 }
 static void overlap() {
   reset(); disk(0, 50000); disk(1); vol::Claims claims;
-  auto legacy = view(0, 2048, 20000, VolumePurpose::LegacySnapshot, false);
+  auto legacy = view(0, 2048, 20000, VolumePurpose::Fixture, false);
   u64 token = 0; OK(claims.acquire(legacy, token)); u64 other = 0;
   EXPECT(claims.acquire(view(0, 2048, 20000), other), Status::Busy);
   EXPECT(claims.acquire(legacy, other), Status::Busy);
@@ -119,7 +119,7 @@ static void overlap() {
   EXPECT(claims.check(view(0, 22048, 1000, VolumePurpose::Filesystem, false)), Status::Busy);
   for (auto& alias : aliases) { OK(claims.release(alias)); }
   // Runtime selection skips a claimed legacy interval and never probes it.
-  reset(); disk(0); disk(1); auto all_legacy = view(0, 0, 32768, VolumePurpose::LegacySnapshot, false);
+  reset(); disk(0); disk(1); auto all_legacy = view(0, 0, 32768, VolumePurpose::Fixture, false);
   OK(claims.acquire(all_legacy, token)); partition(1, 0, 2048, 16000);
   Probes probes; probes.valid(1, 2048, 1); vol::Policy policy;
   vol::Selected selected; OK(vol::select(vol::ata_inventory(), probes.probe(), policy, claims, selected));
@@ -127,26 +127,13 @@ static void overlap() {
   assert(probes.calls == 1 && selected.view.device_identity() == 2); OK(claims.release(selected.claim)); OK(claims.release(token)); no_writes();
 }
 static void no_format() {
-  reset(); disk(1); sector(1, 2)[56] = 0x53; sector(1, 2)[57] = 0xef;
-  vol::Claims claims; Volume legacy; u64 token = 0;
-  EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::NotFound); assert(!media[1].reads && !token);
-  disk(0); sector(0, 2)[56] = 0x53; sector(0, 2)[57] = 0xef;
-  EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::NotSupported); assert(!token && !legacy.valid());
-  std::memcpy(sector(0, 0), "SINODSK1", 8);
-  EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::NotSupported); assert(!token);
-  std::memset(sector(0, 2), 0, 512); std::memset(sector(0, 0), 0, 512); partition(0, 0, 2048, 20000, 0x83);
-  EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::NotSupported);
-  sector(0, 0)[511] = 0; EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::Corrupt);
-  std::memset(sector(0, 0), 0, 512); sector(0, 0)[0] = 0x42;
-  EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::NotSupported);
-  std::memset(sector(0, 0), 0, 512); media[0].fail = true;
-  EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::Io); media[0].fail = false;
-  OK(vol::legacy_snapshot(claims, legacy, token)); assert(legacy.purpose() == VolumePurpose::LegacySnapshot && token);
-  EXPECT(claims.check(view(0, 0, 32768)), Status::Busy); OK(claims.release(token));
-  partition(0, 0, 2048, 20000, 0x7f); OK(vol::legacy_snapshot(claims, legacy, token));
-  assert(legacy.start_sector() == 2048 && legacy.sector_count() == 20000); OK(claims.release(token));
-  sector(0, 2050)[56] = 0x53; sector(0, 2050)[57] = 0xef;
-  EXPECT(vol::legacy_snapshot(claims, legacy, token), Status::NotSupported); no_writes();
+  reset(); disk(0); disk(1); Probes probes;
+  vol::Claims claims; vol::Policy policy; policy.allow_raw=true; vol::Selected selected;
+  EXPECT(vol::select(vol::ata_inventory(),probes.probe(),policy,claims,selected),Status::NotFound);
+  assert(!selected.claim && !selected.view.valid()); no_writes();
+  media[0].fail=true;
+  EXPECT(vol::select(vol::ata_inventory(),probes.probe(),policy,claims,selected),Status::Io);
+  assert(!selected.claim); no_writes();
 }
 static void selection_diagnostics() {
   reset(); disk(0); disk(3); partition(3, 0, 2048, 12000);

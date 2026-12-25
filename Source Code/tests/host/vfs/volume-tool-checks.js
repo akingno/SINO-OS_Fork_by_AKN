@@ -6,12 +6,13 @@ module.exports = directory => {
         const file = path.join(directory, name), fd = fs.openSync(file, 'wx');
         try { fs.ftruncateSync(fd, bytes); } finally { fs.closeSync(fd); } return file;
     };
-    const iso = image('SINO.iso', 2048), legacy = image('legacy.img', volumes.legacyBytes);
+    const iso = image('SINO.iso', 2048), legacy = image('legacy.img', volumes.defaultDataBytes);
     const one = image('fixture,one.img', 33 * 1024 * 1024), two = image('protected.img', 9 * 1024 * 1024);
     const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     const before = [one, two].map(hash);
     const fixture = {file:one, ideIndex:1, readonly:true};
-    assert.throws(() => volumes.plan(iso, one), /16 MiB/);
+    assert.equal(volumes.plan(iso, one)[0].bytes,33*1024*1024);
+    assert.throws(()=>volumes.plan(iso,image('misaligned.img',513)),/bounds/);
     assert.throws(() => volumes.plan(iso, legacy, {fixtures:[fixture]}), /isolated/);
     for (const ideIndex of [0, 2, 4]) {
         assert.throws(() => volumes.plan(iso, legacy, {profile:'isolated', fixtures:[{...fixture, ideIndex}]}));

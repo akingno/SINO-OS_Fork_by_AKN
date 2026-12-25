@@ -8,7 +8,6 @@ async function run(api) {
     const baseline = await resources();
     try {
     await check('legacy versioned queries preserve compatibility', async () => {
-        assert.match(await command('help'), /run -s file.snx/);
         assert.match(await command('run -s', 1), /run -s native.snx/);
         await native('poltest', 'legacy', 'POLICY LEGACY PASS');
         const session = new RunSession(channel);
@@ -25,8 +24,8 @@ async function run(api) {
         const offset = guestLog().length;
         const faults = await value('process_faults');
         const exits = await value('process_exits');
-        if(api.build.ext2Candidate){assert.match(await command('run -s /BOOT/../boot/POLTEST.SNX strict',1),/native launch failed/);}
-        const output = await command(api.build.ext2Candidate?'run -s /boot/../boot/poltest.snx strict':'run -s /BOOT/../boot/POLTEST.SNX strict');
+        assert.match(await command('run -s /BOOT/../boot/POLTEST.SNX strict',1),/native launch failed/);
+        const output = await command('run -s /boot/../boot/poltest.snx strict');
         const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid > 0);
         await until(() => guestLog().slice(offset).includes('POLICY STRICT PASS'), 'strict policy');

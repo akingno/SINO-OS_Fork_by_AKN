@@ -111,13 +111,9 @@ static inline int TerminalCall(u32 op,int handle,void* buffer,u32 bytes,u32 valu
   return api(SYS_TERMINAL,(u32)&r,sizeof(r),0);
 }
 static inline int TerminalEditSend(int t, const TerminalEdit* edit) {
-#ifdef SINO_EXT2_CANDIDATE
   if(!edit){return S_INVALID;}
   TerminalEditV2 snapshot=*edit;snapshot.size=sizeof(snapshot);snapshot.version=2;
   return TerminalCall(TERM_EDIT,t,&snapshot,sizeof(snapshot),0,TERM_EDIT_BLOCK);
-#else
-  return TerminalCall(TERM_EDIT, t, (void*)edit, sizeof(*edit), 0, TERM_EDIT_BLOCK);
-#endif
 }
 static inline int TerminalEditWait(int t) {
   return TerminalCall(TERM_EDIT_STATUS, t, 0, 0, 0, TERM_EDIT_BLOCK);
@@ -143,7 +139,6 @@ static inline int GrantDirectory(const char *path, u32 rights) {
   return api(SYS_DIR_GRANT, (u32)path, rights, 0);
 }
 static inline int WorkspaceDirectory(void){return api(SYS_WORKSPACE,0,0,0);}
-static inline int DirectoryCommit(int directory,CommitInfo *out){return api(SYS_DIRECTORY_COMMIT,directory,(u32)out,sizeof(*out));}
 static inline int StartDirectory(void) {
   return api(SYS_START_DIRECTORY, 0, 0, 0);
 }
@@ -154,20 +149,6 @@ static inline int OpenAt(int directory, const char *path, u32 rights, u32 flags)
   OpenRequest request = {(u32)path, rights, flags};
   return api(SYS_OPEN_AT, (u32)directory, (u32)&request, sizeof(request));
 }
-static inline int FileReadAt(int file, u32 offset, void *buffer, u32 bytes) {
-  FileIo io = {offset, (u32)buffer, bytes};
-  return api(SYS_FILE_READ_AT, (u32)file, (u32)&io, sizeof(io));
-}
-static inline int FileWriteAt(int file, u32 offset, const void *data, u32 bytes) {
-  FileIo io = {offset, (u32)data, bytes};
-  return api(SYS_FILE_WRITE_AT, (u32)file, (u32)&io, sizeof(io));
-}
-static inline int FileGetStat(int file, FileStat *out) {
-  return api(SYS_FILE_STAT, (u32)file, (u32)out, sizeof(*out));
-}
-static inline int DirectoryRead(int directory, DirPage *page) {
-  return api(SYS_DIR_READ, (u32)directory, (u32)page, sizeof(*page));
-}
 static inline int RemoveAt(int directory, const char *path, int is_directory) {
   return api(SYS_REMOVE_AT, (u32)directory, (u32)path, (u32)is_directory);
 }
@@ -175,18 +156,8 @@ static inline int RenameAt(int source_dir, const char *source, int target_dir, c
   RenameSpec spec = {(u32)source_dir, (u32)source, (u32)target_dir, (u32)target};
   return api(SYS_RENAME_AT, (u32)&spec, sizeof(spec), 0);
 }
-static inline int FileStage(int directory, const char *path, u32 expected_revision) {
-  StageSpec spec = {(u32)path, expected_revision};
-  return api(SYS_FILE_STAGE, (u32)directory, (u32)&spec, sizeof(spec));
-}
 /* Once the stage handle is valid, result is filled even on publish/commit
    failure. Always inspect published/durable as well as the return code. */
-static inline int FilePublish(int stage, CommitInfo *result) {
-  return api(SYS_FILE_PUBLISH, (u32)stage, (u32)result, sizeof(*result));
-}
-static inline int FileCommit(int stage, CommitInfo *result) {
-  return api(SYS_FILE_COMMIT, (u32)stage, (u32)result, sizeof(*result));
-}
 static inline int QueryCliInfo(CliInfo *out) {
   return api(SYS_CLI_INFO, (u32)out, sizeof(*out), 0);
 }
@@ -232,40 +203,11 @@ static inline int CliWriteAll(int handle, const void *data, u32 bytes) {
   }
   return (int)written;
 }
-static inline int Read(const char *p, void *b, u32 n) {
-  return api(SYS_READ, (u32)p, (u32)b, n);
-}
-static inline int Write(const char *p, const void *b, u32 n) {
-  return api(SYS_WRITE, (u32)p, (u32)b, n);
-}
-static inline int Mkdir(const char *p) {
-  return api(SYS_MKDIR, (u32)p, 0, 0);
-}
-static inline int Remove(const char *p, int dir) {
-  return api(SYS_REMOVE, (u32)p, (u32)dir, 0);
-}
-static inline int List(const char *p, FileInfo *b, u32 n) {
-  return api(SYS_LIST, (u32)p, (u32)b, n);
-}
-static inline const char *Executable(void) {
-  return (const char *)(USER_ARGUMENTS + 256);
-}
 static inline const char *Arguments(void) {
   return (const char *)USER_ARGUMENTS;
 }
 /* A failed snapshot leaves the previous committed bank intact. Retry transient
-   device completion failures, never acknowledge until SYS_SYNC confirms. */
-static inline int Sync(void) {
-  int r = S_IO;
-  for (int i = 0; i < 3; i++) {
-    r = api(SYS_SYNC, 0, 0, 0);
-    if (r != S_IO)
-      return r;
-    if (i < 2)
-      Yield(1);
-  }
-  return r;
-}
+   device completion failures, never acknowledge until DirectoryCommitV2 confirms. */
 static inline int Calendar(CalendarTime *value) {
   return api(SYS_CALENDAR, (u32)value, sizeof(*value), 0);
 }

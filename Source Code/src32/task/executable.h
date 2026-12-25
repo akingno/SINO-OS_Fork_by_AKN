@@ -1,6 +1,5 @@
 #ifndef SINO_TASK_EXECUTABLE_H
 #define SINO_TASK_EXECUTABLE_H
-#ifdef SINO_EXT2_CANDIDATE
 #include "../vfs/vfs.h"
 #include "../fs/ext2/startup.h"
 #include "../mm/kmalloc.h"
@@ -45,5 +44,4 @@ public:
   }
 };
 }
-#endif
 #endif

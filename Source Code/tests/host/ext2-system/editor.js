@@ -9,7 +9,7 @@ const report={result:'FAIL',sourceSha256:sources().sha256,cases:[]};
 try {
   for(const name of names){
     const exe=path.join(folder,name+'.exe'),options={encoding:'utf8',windowsHide:true,timeout:30000};
-    fs.writeFileSync(path.join(folder,name+'-build.log'),execFileSync(tool('g++'),['-std=c++17','-DSINO_EXT2_CANDIDATE=1','-O2',path.join(__dirname,'../../host/test-'+name+'.cpp'),'-o',exe],options));
+    fs.writeFileSync(path.join(folder,name+'-build.log'),execFileSync(tool('g++'),['-std=c++17','-O2',path.join(__dirname,'../../host/test-'+name+'.cpp'),'-o',exe],options));
     fs.writeFileSync(path.join(folder,name+'.log'),execFileSync(exe,[],options));
     report.cases.push({id:'ext2.editor.'+name,result:'PASS'});
   }

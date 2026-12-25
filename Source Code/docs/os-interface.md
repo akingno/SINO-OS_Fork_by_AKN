@@ -1,3 +1,5 @@
+> 10.2 C 当前契约：生产仅 ext2/VFS v2；旧整文件 syscall、v1 SDK、RAM/SINODSK1/FAT12、reader/writer 路由、SCS2 op8 均已退役。实现、测试迁移及当前证据见 [C 核销记录](ext2-c-implementation.md)。下文提及旧实现的历史说明不再是可用接口。
+
 # OS interface
 
 The user ABI provides discovery, strict process policy, completion records and
@@ -377,7 +379,7 @@ hold the lock through any syscall that uses the cache buffer.
 
 SNX v2 uses the magic `0x31584e53`, a 32-byte header and link base
 `0x40000000`. The header's `abi` field must be 2. Other versions return
-`S_INVALID` before reserving a process slot. The on-disk file limit is 64 KiB.
+`S_INVALID` before reserving a process slot. File size is u64 and subject to filesystem/device capacity; 64 KiB bounds one I/O request.
 `memory_bytes` may reach 16 MiB, including BSS, as reported by
 `SystemInfo.image_bytes`.
 
@@ -504,8 +506,6 @@ ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高
 
 完成记录ProcessCompletion的detail位于偏移24（原保留字）：0无附加原因，1为OOM；仍72字节v2，偏移28保留0。普通分配返回错误不等于进程OOM终止。RunSpec/RunRead/RunLimits/RunResult仅属run_capture.h私有测试通道，不是SDK用户接口。
 
-Stage 10.2 B development candidate (`SINO_EXT2_CANDIDATE=1`): SystemInfo.max_file
-is zero, meaning there is no legacy global file-length limit. File v2 retains
-its 65536-byte per-request I/O limit and u64 offsets. image_bytes still reports
-the SNX 16 MiB memory-image limit. The default build keeps the previous values
-until the stage C switch; candidate acceptance is recorded in ext2-startup.md.
+Stage 10.2 C: SystemInfo.max_file is reserved zero. File v2 retains its
+65536-byte per-request I/O limit and u64 offsets. image_bytes still reports
+the SNX 16 MiB memory-image limit. All builds use ext2; see ext2-startup.md.

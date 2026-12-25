@@ -1,4 +1,5 @@
 #include "../../../user/sdk.h"
+#include "../../support/retired-file-wire.h"
 static_assert(sizeof(void*) == 4, "SDK probe is i386");
 static_assert(sizeof(FileIo) == 12 && sizeof(FileStat) == 32 && sizeof(StageSpec) == 8 && sizeof(CommitInfo) == 32, "v1 retained");
 static_assert(sizeof(FileIoV2) == 32 && sizeof(FileStatV2) == 56 && sizeof(StageSpecV2) == 32 && sizeof(CommitInfoV2) == 56);

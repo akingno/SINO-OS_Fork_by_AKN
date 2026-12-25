@@ -14,10 +14,8 @@ if (-not $SelfTest -and ([Text.Encoding]::UTF8.GetByteCount($Command) -gt 255 -o
 }
 if ($SelfTest) {
     $functionalSuite = if ($Suite -eq 'commands') { 'shell-commands' } else { 'shell-transport' }
-    $planArguments = @('--validate', $functionalSuite)
-    if ($Full) { $planArguments += '--full' }
-    & node (Join-Path $PSScriptRoot 'Source Code/tests/host/test-core.js') @planArguments
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & (Join-Path $PSScriptRoot 'regression.ps1') -Suite $functionalSuite -Full:$Full
+    exit $LASTEXITCODE
 }
 $devRoot = Join-Path $PSScriptRoot 'Build Output\dev'
 New-Item -ItemType Directory -Path $devRoot -Force | Out-Null

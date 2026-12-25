@@ -12,12 +12,12 @@ const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).d
 
 async function runCases(api) {
   for (const item of cases) await api.check(item.name, async()=> {
-    if(item.name==='storage') { await api.command('echo job > job-fixture'); if(!api.build.ext2Candidate)await api.command('disktest 0 80');else await api.command('sync'); }
+    if(item.name==='storage') { await api.command('echo job > job-fixture'); await api.command('sync'); }
     const baseline = await api.resources();
     const offset = api.guestLog().length;
     const faults = await api.value('process_faults');
     const pid = await api.launch('probe','/j17-'+item.name);
-    if(item.name==='storage'&&api.build.ext2Candidate){await api.until(()=>api.guestLog().slice(offset).includes('JOB STORAGE READY'),'storage grants ready');await api.command('disktest 0 80');}
+    if(item.name==='storage'&&api.build.ext2System){await api.until(()=>api.guestLog().slice(offset).includes('JOB STORAGE READY'),'storage grants ready');await api.command('disktest 0 80');}
     await api.until(() => api.guestLog().slice(offset).includes('JOB PASS '+item.name), item.name);
     await api.gone(pid);
     await api.until(async () => (await api.processes()).length === 0, 'all descendants reaped');

@@ -34,7 +34,7 @@ cp ${outputs} "$host/"
 async function vm(name,input,argument,timeout){
  const id='ext2.'+mode+'.'+name,start=Date.now(),label='ext2-'+mode+'-'+name;
  await execute({name:label,memoryMiB:mode==='performance'?1024:4096,cases:[{id,name}],volumes:()=>[{file:input,ideIndex:1,readonly:false}],async run(api){await api.check(name,async item=>{
-   assert.equal(api.build.ext2Candidate,true);assert.equal(await api.value('ext2_boot_status'),0);
+   assert.equal(api.build.ext2System,true);assert.equal(await api.value('ext2_boot_status'),0);
    const before=api.guestLog().length;
    let ioBefore,lowMin=Infinity,freeMin=Infinity,samples=0,latencyMax=0,nextSample=0;
    if(name==='copy'){ioBefore=await api.memory(api.symbols.disk_io_counts,12);report.memoryBefore=await api.command('mem');}

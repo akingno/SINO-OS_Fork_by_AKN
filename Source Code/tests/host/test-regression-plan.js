@@ -18,7 +18,7 @@ async function test(id, action) { await action(); passed++; console.log('PASS ' 
     await test('plan.stress-isolation', () => {
         const core = createPlan('core', {full:true});
         assert(!core.names.includes('process-stress'));
-        assert.equal(core.count, 245);
+        assert.equal(core.count, 99);
         assert.equal(createPlan('stress').count, 9);
     });
     await test('plan.total-budget', () => {
@@ -26,8 +26,8 @@ async function test(id, action) { await action(); passed++; console.log('PASS ' 
         assert(createPlan('core', {full:true}).count > 50);
     });
     await test('plan.suite-budget', () => {
-        assert.throws(() => createPlan('shell-transport'), /exceeds 20/);
-        assert.equal(createPlan('shell-transport', {full:true}).count, 25);
+        assert.equal(createPlan('shell-transport').count, 6);
+        assert(Object.values(catalog).every(suite=>suite.checks<=20));
     });
     await test('plan.unknown', () => {
         for (const selection of ['', 'missing', 'files,', '__proto__', 'terminal-gui',

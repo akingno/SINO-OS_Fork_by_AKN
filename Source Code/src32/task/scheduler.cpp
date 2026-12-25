@@ -7,7 +7,6 @@
 #include "../mm/page.h"
 #include "../mm/vma.h"
 #ifdef SINO_SHELL_BRIDGE
-#include "../vfs/test_fixture.h"
 #endif
 
 extern "C" {
@@ -388,7 +387,6 @@ namespace task {
   }
   bool hasWork(u32 now) {
 #ifdef SINO_SHELL_BRIDGE
-    if (vfs::fixture::hasWork(now)) { return true; }
 #endif
     return reclaimPending || lowReclaimPending || highReclaimPending ||
            victimPending[0] || victimPending[1] ||
@@ -534,7 +532,6 @@ namespace task {
         case 1:
           object_cleanup_step(maintenanceBudget);
 #ifdef SINO_SHELL_BRIDGE
-          vfs::fixture::service(maintenanceBudget);
 #endif
           break;
         case 2: serviceTransactions(); break;

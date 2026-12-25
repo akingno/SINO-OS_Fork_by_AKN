@@ -5,7 +5,6 @@
 #include "shell_commands.h"
 #include "shell_banner.h"
 #include "line_edit.h"
-#ifdef SINO_EXT2_CANDIDATE
 #include "fs_client.h"
 #include "shell_completion.h"
 #define SHELL_PATH_BYTES FILE_V2_PATH_BYTES
@@ -13,19 +12,11 @@ static sino::fs_client::Session filesystem;
 static sino::file_v2::NativeTransport transport;
 static sino::file_v2::Client<sino::file_v2::NativeTransport> files(transport);
 static int raw_path(const char* base,const char* input,char* out) {return sino::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
-#else
-#define SHELL_PATH_BYTES 128
-#define raw_path shell_path
-#endif
 static CliInfo cli;
 static ShellWords words;
 static int terminal, root, cwd_handle, writable;
 static char cwd[SHELL_PATH_BYTES], previous_cwd[SHELL_PATH_BYTES];
-#ifdef SINO_EXT2_CANDIDATE
 static char (*history)[SHELL_LINE];
-#else
-static char history[16][SHELL_LINE];
-#endif
 static char hostname[32] = "sino";
 static u32 history_total, history_count, request_id;
 static i32 last_code, last_start;
@@ -68,13 +59,9 @@ static void render_edit(u32 action) {
   static TerminalEdit frame;
   memset(&frame, 0, sizeof(frame));
   copy(frame.text, "gsh:/");
-#ifdef SINO_EXT2_CANDIDATE
   const char* display=cwd;u32 bytes=strlen(cwd);
   if(bytes>80){display+=bytes-80;while(((u8)*display&0xc0)==0x80){++display;}copy(frame.text+strlen(frame.text),"...");}
   copy(frame.text + strlen(frame.text), display);
-#else
-  copy(frame.text + strlen(frame.text), cwd);
-#endif
   copy(frame.text + strlen(frame.text), " $ ");
   u32 prefix = strlen(frame.text);
   copy(frame.text + prefix, line);
@@ -157,21 +144,12 @@ static void external(u32 program, u32 rights) {
   /* Keep write workers minimally authorized. The Shell owns COMMIT and must
    * flush successful mutations before publishing its next prompt. */
   if (writable && reason == PROCESS_EXITED && !code &&
-      (program == IX_WRITETOOLS || program == IX_BOOTCOPY)) {
-#ifdef SINO_EXT2_CANDIDATE
+      (rights & (FS_WRITE | FS_CREATE | FS_REMOVE))) {
     CommitInfoV2 saved;
     int save = DirectoryCommitV2(root, &saved);
-#else
-    CommitInfo saved;
-    int save = DirectoryCommit(root, &saved);
-#endif
     if (save < 0) {
       put("save failed "); integer(save);
-#ifdef SINO_EXT2_CANDIDATE
       put("; published changes are not confirmed durable\n");
-#else
-      put("; changes remain in RAM, retry sync\n");
-#endif
       code = 1;
     }
   }
@@ -248,7 +226,7 @@ static void redirect_echo(u32 op_pos) {
     words.used += strlen(arg) + 1;
   }
   words.argc++;
-  external(IX_WRITETOOLS, FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
+  external(IX_COMMAND, FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
 }
 static void help_catalog(void) {
   put("Commands: help NAME for purpose, parameters and options.\n");
@@ -296,9 +274,7 @@ static void execute(void) {
     return;
   const ShellCommand *entry = shell_command(words.bytes + words.offsets[0]);
   const char *command = entry ? entry->name : words.bytes + words.offsets[0];
-#ifdef SINO_EXT2_CANDIDATE
   if(!entry){put("unknown command: ");put(command);put("\n");status(127,PROCESS_EXITED,0);return;}
-#endif
   if (entry) {
     static ShellWords normalized; normalized=words;
     u32 used = 0;
@@ -365,14 +341,7 @@ static void execute(void) {
         put("\n");
       } else {
         put(item->name);
-#ifdef SINO_EXT2_CANDIDATE
         put(item->kind==0?": builtin\n":": /boot/gcmd.snx\n");
-#else
-        put(item->kind == 0   ? ": builtin\n"
-            : item->kind == 5 ? ": /boot/writer.snx (catalog 6)\n"
-            : item->kind == 2 ? ": /boot/tview.snx (catalog 5)\n"
-                              : ": /boot/gcmd.snx (catalog 4)\n");
-#endif
       }
     } else {
       help_catalog();
@@ -411,39 +380,12 @@ static void execute(void) {
   } else if (streq(command, "cd")) {
     if (usage(1, 2))
       return;
-#ifdef SINO_EXT2_CANDIDATE
     const char* target=words.argc==1?"/":argument(1);
     if(path_prefix(target,"/home/user")){target=target[10]?target+10:"/";}
     else if(path_prefix(target,"~")){target=target[1]?target+1:"/";}
     int result=path_prefix(target,"/boot")?S_DENIED:streq(target,"-")?filesystem.back(files):filesystem.change_directory(files,target);
     if(result<0){put("cd failed ");integer(result);put("\n");status(1,PROCESS_EXITED,0);return;}
     copy(cwd,filesystem.cwd());copy(previous_cwd,filesystem.previous_cwd());
-#else
-    static char path[SHELL_PATH_BYTES];
-    const char *target = words.argc == 1 ? "/" : words.bytes + words.offsets[1];
-    if (streq(target, "-"))
-      copy(path, previous_cwd);
-    else if (home_path(target, path)) {
-      put("cd: outside grant or path too long\n");
-      status(1, PROCESS_EXITED, 0);
-      return;
-    }
-    int next = *path ? OpenAt(root, path, FS_READ | FS_LOOKUP | FS_ENUM,
-                              OPEN_DIRECTORY)
-                     : root;
-    if (next < 0) {
-      put("cd failed ");
-      integer(next);
-      put("\n");
-      status(1, PROCESS_EXITED, 0);
-      return;
-    }
-    if (cwd_handle != root)
-      Close(cwd_handle);
-    cwd_handle = next;
-    copy(previous_cwd, cwd);
-    copy(cwd, path);
-#endif
   } else if (streq(command, "history")) {
     if (usage(1, 1))
       return;
@@ -453,18 +395,14 @@ static void execute(void) {
       put(history[i % 16]);
       put("\n");
     }
-  } else if (entry && (entry->kind == 1 || entry->kind == 3)) {
+  } else if (entry && entry->kind == 1) {
     external(IX_COMMAND, 0);
     return;
   } else if (entry && entry->kind == 5) {
     if (!writable_session())
       return;
-    int dual = streq(command, "cp") || streq(command, "mv"),
-        text = streq(command, "write") || streq(command, "append"),
-        sync = streq(command, "sync");
-    if ((sync && words.argc != 1) ||
-        (!sync && !text && words.argc != (dual ? 3u : 2u)) ||
-        (text && words.argc < 3)) {
+    int dual = streq(command, "cp") || streq(command, "mv");
+    if (words.argc != (dual ? 3u : 2u)) {
       put("usage: ");
       put(entry->usage);
       put("\n");
@@ -497,9 +435,7 @@ static void execute(void) {
       words.used += strlen(value) + 1;
     }
     u32 rights = FS_LOOKUP;
-    if (sync)
-      rights = FS_COMMIT;
-    else if (streq(command, "touch"))
+    if (streq(command, "touch"))
       rights |= FS_CREATE | FS_WRITE;
     else if (streq(command, "mkdir"))
       rights |= FS_CREATE;
@@ -509,11 +445,10 @@ static void execute(void) {
       rights |= FS_REMOVE | FS_CREATE;
     else
       rights |= FS_READ | FS_WRITE | FS_CREATE;
-    external(boot_copy ? (int)IX_BOOTCOPY : (int)IX_WRITETOOLS, rights);
+    external(IX_COMMAND, rights);
     return;
   } else if (entry && entry->kind == 2) {
-    int ls = streq(command, "ls"),
-        walk = streq(command, "tree") || streq(command, "find");
+    int ls = streq(command, "ls");
     u32 index = 1;
     if (ls && index < words.argc && words.bytes[words.offsets[index]] == '-') {
       const char *option = words.bytes + words.offsets[index++];
@@ -523,17 +458,9 @@ static void execute(void) {
         status(2, PROCESS_EXITED, 0);
         return;
       }
-    } else if ((streq(command, "head") || streq(command, "tail")) &&
-               words.argc > 1 && streq(words.bytes + words.offsets[1], "-n"))
-      index = 3;
-    else if (streq(command, "wc") && words.argc > 1 &&
-             words.bytes[words.offsets[1]] == '-')
-      index = 2;
-    else if (streq(command, "grep"))
-      index =
-          words.argc > 1 && streq(words.bytes + words.offsets[1], "-n") ? 3 : 2;
-    u32 maximum = index + 1 + (streq(command, "find") ? 1 : 0);
-    if (words.argc > maximum || (!(ls || walk) && words.argc != index + 1) ||
+    }
+    u32 maximum = index + 1;
+    if (words.argc > maximum || (!ls && words.argc != index + 1) ||
         words.argc < index) {
       put("usage: ");
       put(entry->usage);
@@ -556,22 +483,19 @@ static void execute(void) {
      * command/options. No ambient cwd or global path enters the worker. */
     u32 at = index < words.argc ? words.offsets[index] : words.used;
     words.offsets[index] = at;
-    char filter[256];
-    int filtered = streq(command, "find") && words.argc > index + 1;
-    if (filtered)
-      copy(filter, words.bytes + words.offsets[index + 1]);
-    if(at+strlen(path)+1+(filtered?strlen(filter)+1:0)>sizeof(words.bytes)){put("argument limit\n");status(1,PROCESS_EXITED,0);return;}
-    copy(words.bytes + at, path);
-    words.used = at + strlen(path) + 1;
-    if (filtered) {
-      words.offsets[index + 1] = words.used;
-      copy(words.bytes + words.used, filter);
-      words.used += strlen(filter) + 1;
-    }
+    if(at+strlen(path)+1>sizeof(words.bytes)){put("argument limit\n");status(1,PROCESS_EXITED,0);return;}
+    copy(words.bytes + at, path);words.used=at+strlen(path)+1;
     if (words.argc < index + 1)
       words.argc = index + 1;
-    external(boot ? (int)IX_BOOTTOOLS : (int)IX_READTOOLS,
-             FS_READ | FS_LOOKUP | ((ls || walk) ? FS_ENUM : 0));
+    if (boot) {
+      const u32 extra=5;
+      if(words.used+extra>sizeof(words.bytes)){put("argument limit\n");status(1,PROCESS_EXITED,0);return;}
+      for(u32 i=words.used;i>words.offsets[1];--i)words.bytes[i+extra-1]=words.bytes[i-1];
+      for(u32 i=1;i<words.argc;++i)words.offsets[i]+=extra;
+      words.used+=extra;copy(words.bytes,ls?"ls-boot":"cat-boot");
+    }
+    external(IX_COMMAND,
+             FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0));
     return;
   } else {
     put("unknown command: ");
@@ -590,101 +514,6 @@ static int starts(const char *s, const char *prefix) {
   return 1;
 }
 static void complete_input(void) {
-#ifndef SINO_EXT2_CANDIDATE
-  if (editor.cursor != length)
-    return;
-  u32 start = editor.cursor;
-  while (start && line[start - 1] != ' ')
-    start--;
-  for (u32 i = 0; i < length; i++)
-    if (line[i] == '\\' || line[i] == '\'' || line[i] == '"')
-      return;
-  char token[SHELL_LINE];
-  copy(token, line + start);
-  u32 n = 0, prefix = 0;
-  if (!start) {
-    for (u32 i = 0; i < sizeof(shell_commands) / sizeof(*shell_commands); i++)
-      if (shell_commands[i].kind != 4 &&
-          starts(shell_commands[i].name, token)) {
-        copy(candidates[n++], shell_commands[i].name);
-      }
-  } else {
-    static char path[SHELL_PATH_BYTES]; char parent[SHELL_LINE];
-    copy(parent, token);
-    char *base = token;
-    for (u32 i = 0; token[i]; i++)
-      if (token[i] == '/')
-        base = token + i + 1;
-    prefix = (u32)(base - token);
-    if (prefix)
-      parent[prefix] = 0;
-    else
-      copy(parent, ".");
-    if (raw_path(cwd, parent, path))
-      return;
-    if (!*path)
-      copy(path, ".");
-    int dir = OpenAt(root, path, FS_READ | FS_LOOKUP | FS_ENUM, OPEN_DIRECTORY);
-    if (dir < 0)
-      return;
-    DirEntry entries[8];
-    DirPage page = {0, 0, (u32)entries, 8, 0, 0};
-    int error = 0;
-    do {
-      error = DirectoryRead(dir, &page);
-      if (error < 0)
-        break;
-      for (u32 i = 0; i < page.count; i++)
-        if (n < 128 && starts(entries[i].name, base)) {
-          copy(candidates[n], entries[i].name);
-          if (entries[i].dir)
-            copy(candidates[n] + strlen(candidates[n]), "/");
-          n++;
-        }
-    } while (!page.done);
-    Close(dir);
-    if (error < 0)
-      return;
-  }
-  if (!n)
-    return;
-  u32 common = strlen(candidates[0]);
-  for (u32 i = 1; i < n; i++) {
-    u32 j = 0;
-    while (j < common && candidates[0][j] == candidates[i][j])
-      j++;
-    common = j;
-  }
-  while (common && ((u8)candidates[0][common] & 0xc0) == 0x80)
-    common--;
-  u32 typed = strlen(token + prefix);
-  if (common > typed) {
-    char suffix[SHELL_LINE];
-    u32 used = 0;
-    for (u32 i = typed; i < common; i++) {
-      char c = candidates[0][i];
-      if (c == ' ' || c == '\\' || c == '\'' || c == '"' || c == '|' ||
-          c == '&' || c == ';' || c == '<' || c == '>' || c == '$' ||
-          c == '`' || c == '*' || c == '?')
-        suffix[used++] = '\\';
-      suffix[used++] = c;
-    }
-    if (line_insert(&editor, suffix, used) < 0)
-      return;
-  } else if (n > 1) {
-    render_edit(1);
-    for (u32 i = 0; i < n; i++) {
-      for (u32 j = 0; candidates[i][j]; j++)
-        if ((u8)candidates[i][j] < 32 || candidates[i][j] == 127)
-          candidates[i][j] = '?';
-      put(candidates[i]);
-      put("\n");
-    }
-  }
-  if (n == 1 && candidates[0][strlen(candidates[0]) - 1] != '/')
-    line_insert(&editor, " ", 1);
-  render_edit(0);
-#else
   static sino::shell_completion::Word word;
   if(sino::shell_completion::locate(line,length,editor.cursor,word)<0){return;}
   if(word.command){
@@ -719,7 +548,6 @@ static void complete_input(void) {
     }
   }
   render_edit(0);
-#endif
 }
 static void edit_key(int key) {
   if (key == 328) {
@@ -756,7 +584,6 @@ int main(void) {
     Log("gsh requires an interactive session\n");
     return 2;
   }
-#ifdef SINO_EXT2_CANDIDATE
   sino::fs_client::Memory memory{nullptr,
     [](void*,u32 bytes)->void*{u32 p=AnonMap(bytes);return AnonMapStatus(p)==S_OK?(void*)p:nullptr;},
     [](void*,void* p){AnonUnmap(p);}};
@@ -764,7 +591,6 @@ int main(void) {
   u32 historyAddress=AnonMap(16*SHELL_LINE);
   if(AnonMapStatus(historyAddress)!=S_OK){filesystem.release();return 1;}
   history=(char (*)[SHELL_LINE])historyAddress;
-#endif
   TerminalInfo display;
   u32 columns = 120, rows = 25;
   if (TerminalGetInfo(terminal, &display) == 0) {
@@ -779,11 +605,9 @@ int main(void) {
       put("\n");
     }
   writable = cli.argc == 1 && streq(cli.bytes, "shell-write");
-#ifdef SINO_EXT2_CANDIDATE
   FileStatV2 workspace{};
   if(FileGetStatV2(root,&workspace)<0){return 1;}
   writable=writable&&!workspace.readonly;
-#endif
   put("SINO user Shell\nSINO 0.10 | ");
   integer((i32)columns);
   put(" x ");

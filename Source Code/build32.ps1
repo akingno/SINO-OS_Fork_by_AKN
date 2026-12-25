@@ -27,7 +27,6 @@ if ($BuildId) {
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
 $bootSources = @('boot','loader','mbr')
-if ($TestImage -or $ShellBridge) { $bootSources += 'hello' }
 foreach ($source in $bootSources) {
     & $nasmPath @bootDefines -f bin -Wall -Werror -w-reloc-abs-word -w-reloc-abs-dword (Join-Path $sourcePath "$source.asm") -o (Join-Path $buildPath "$source.bin") -l (Join-Path $buildPath "$source.lst")
     if ($LASTEXITCODE -ne 0) { throw "Assembly failed: $source" }
@@ -39,8 +38,7 @@ if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }
-$kernelSources = @('kernel','lib/kstring','panic','fs/boot_fat12','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','locale','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','net','console','vfs/legacy','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','storage','disk')
-if ($ShellBridge) { $kernelSources += 'vfs/test_fixture' }
+$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','locale','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','net','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
 foreach ($variant in $variants) {
     # The kernel owns its mapped stack; Windows stack-guard probing is inapplicable.
     # Emit per-function stack reports beside objects for entry-stack audits.
@@ -53,7 +51,6 @@ foreach ($variant in $variants) {
     }
     if ($variant -eq 'test') { $cflags += '-DSELFTEST=1' }
     if ($ShellBridge) { $cflags += '-DSINO_SHELL_BRIDGE=1' }
-    if ($env:SINO_EXT2_CANDIDATE -eq '1') { $cflags += '-DSINO_EXT2_CANDIDATE=1' }
     if ($env:SINO_EXT2_READONLY -eq '1') { $cflags += '-DSINO_EXT2_READONLY=1' }
     if ($variant -eq 'test' -and $ShellBridge) { $cflags += '-DSINO_KMAP_FORCE_SLOT=1' }
     if ($BuildId) { $cflags += @('-include',(Join-Path $buildPath 'build-id.h')) }

@@ -1,0 +1,97 @@
+#include "../../user/sdk.h"
+#include "../support/sha256.h"
+#include "../support/retired-file-wire.h"
+static CliInfo cli;
+static u8 data[65536];
+static char names[4096];
+static int root;
+#include "../../user/process_info.h"
+#include "../../user/stream.h"
+#include "../../user/shell_echo.h"
+static int put(const char* text){int n=CliWriteAll(cli.out,text,strlen(text));return n<0?n:S_OK;}
+#include "../../user/file_commands.h"
+static bool same(const void* a,const void* b,u32 n){for(u32 i=0;i<n;++i){ if(((const u8*)a)[i]!=((const u8*)b)[i]){ return false; } }return true;}
+static DirPageV2 DirectoryPageV2(void* buffer,u32 capacity){DirPageV2 p{sizeof(p),2};p.buffer=(u32)buffer;p.capacity=capacity;return p;}
+static void check(bool ok,const char* why){if(!ok){Log("EXT2 QA FAIL: ");Log(why);Log("\n");CliWriteAll(cli.err,why,strlen(why));Exit(1);}}
+static void send(const void* p,u32 n){check(CliWriteAll(cli.out,p,n)==(int)n,"capture");}
+static FileStatV2 stat_file(int f){FileStatV2 s{};check(FileGetStatV2(f,&s)==S_OK,"stat v2");return s;}
+static int open_file(const char* name,u32 rights=FS_READ){int f=OpenAt(root,name,rights,0);check(f>0,"open file");return f;}
+static u32 hash_bytes(u32 h,const void* p,u32 n){const u8* b=(const u8*)p;while(n--){ h=(h^*b++)*16777619u; }return h;}
+static void c_oom(bool dir) {
+  int f=dir?OpenAt(root,"indexed",FS_READ|FS_LOOKUP|FS_ENUM,OPEN_DIRECTORY):open_file("continuous");check(f>0,"C open");
+  // Same operation on resident storage gives the expected cursor and byte prefix.
+  DirPageV2 reference=DirectoryPageV2(data,65536);
+  if(dir){check(DirectoryReadV2(f,&reference)==S_OK,"C reference directory");}
+  else{check(FileReadAtV2(f,0,data,65536)==65536,"C reference file");}
+  Sha256 h;u8 expected[32],actual[32];h.add(data,dir?reference.used:65536);h.finish(expected);
+  u32 allocation=AnonMap(8*1024*1024);check(AnonMapStatus(allocation)==S_OK,"C virtual buffer");
+  u32 address=(allocation+0x3fffff)&~0x3fffffu; // Unbacked PDE, distinct from stack/image.
+  char hex[9]{};for(u32 i=0;i<8;++i){hex[i]="0123456789abcdef"[(address>>(28-i*4))&15];}
+  Log("EXT2 C output page=0x");Log(hex);Log("\n");
+  DirPageV2 page=DirectoryPageV2((void*)address,65536);
+  if(dir){check(DirectoryReadV2(f,&page)==S_OK,"C OOM directory resume");check(page.cursor==reference.cursor&&page.count==reference.count&&page.used==reference.used,"C cursor exactly once");}
+  else{check(FileReadAtV2(f,0,(void*)address,65536)==65536,"C OOM read resume");}
+  Sha256 resumed;resumed.add((void*)address,dir?page.used:65536);resumed.finish(actual);check(same(actual,expected,32),"C OOM bytes");
+  if(dir){reference.buffer=(u32)data;check(DirectoryReadV2(f,&reference)==S_OK&&DirectoryReadV2(f,&page)==S_OK,"C continuation");check(reference.cursor==page.cursor&&reference.used==page.used&&same(data,(void*)address,page.used),"C next cursor");}
+  check(AnonUnmap((void*)allocation)==S_OK,"C buffer cleanup");Close(f);send("oom",3);
+}
+static volatile u32 cGo;
+static int cFile,cDirectory;
+static u8 cBuffers[4][65536];
+static int c_reader(void* arg) {
+  u32 index=(u32)arg;while(!cGo){Yield(1);}
+  int n=FileReadAtV2(cFile,0,cBuffers[index],65536);check(n==65536,"C concurrent read");return 0;
+}
+static int c_deep(void*) {
+  while(!cGo){Yield(1);}Yield(1);Log("EXT2 C deep started\n");
+  char path[256]{};u32 at=0;for(u32 i=2;i<=40;++i){path[at++]='d';if(i>=10){path[at++]=(char)('0'+i/10);}path[at++]=(char)('0'+i%10);path[at++]='/';}memcpy(path+at,"leaf",5);
+  int f=OpenAt(cDirectory,path,FS_READ,0);check(f>0,"C deep open");Close(f);return 0;
+}
+static void c_cleanup(bool cancel) {
+  cFile=open_file("continuous");cDirectory=OpenAt(root,"d1",FS_READ|FS_LOOKUP,OPEN_DIRECTORY);check(cDirectory>0,"C deep directory");
+  u32 tids[5];for(u32 i=0;i<4;++i){int tid=sino::thread::create(c_reader,(void*)i);check(tid>0,"C reader create");tids[i]=(u32)tid;}
+  int tid=sino::thread::create(c_deep);check(tid>0,"C deep create");tids[4]=(u32)tid;
+  Log("EXT2 C tids ");for(u32 t:tids){char hex[10]{};for(u32 i=0;i<8;++i){hex[i]="0123456789abcdef"[(t>>(28-i*4))&15];}hex[8]=' ';Log(hex);}Log("\n");
+  Log("EXT2 C cleanup ready\n");Yield(50);cGo=1;Yield(cancel?500:120);
+  Log("EXT2 C normal exit\n");Exit(0);
+}
+
+
+static void c_io(bool dir) {
+  if(!dir){
+    int f=open_file("continuous");check(FileReadAtV2(f,0,data,8192)==512,"C confirmed sector prefix");send(data,512);
+    check(FileReadAtV2(f,512,data,8192)==S_IO,"C next file read reports IO");Close(f);
+  }else{
+    int f=OpenAt(root,"indexed",FS_READ|FS_LOOKUP|FS_ENUM,OPEN_DIRECTORY);check(f>0,"C IO directory");
+    DirPageV2 page=DirectoryPageV2(data,65536);check(DirectoryReadV2(f,&page)==S_OK&&page.count&&!page.done&&page.cursor==8192,"C safe directory prefix");
+    sino::directory_v2::Iterator iter;check(iter.reset(page,data,sizeof(data),0)==S_OK,"C prefix wire");sino::directory_v2::EntryView e;u32 count=0,sum=0,x=0;
+    while(iter.next(e)){u32 h=hash_bytes(2166136261u,e.name,e.name_bytes);u8 kind=(u8)e.kind;h=hash_bytes(h,&kind,1);h=hash_bytes(h,&e.object_key,8);++count;sum+=h;x^=h;}
+    u32 result[]={count,sum,x};send(result,sizeof(result));send(&page.cursor,8);
+    check(DirectoryReadV2(f,&page)==S_IO&&page.cursor==8192,"C next directory read reports IO");Close(f);
+  }
+}
+
+int file_io_probe() {
+  char* argv[17];
+  int argc = CliArguments(&cli, argv, 17);
+  check(argc > 0, "arguments"); root = StartDirectory(); check(root > 0, "start directory");
+  if(streq(argv[0],"fixture")){
+    for(u32 i=1;i<cli.argc;++i)cli.offsets[i-1]=cli.offsets[i];--cli.argc;
+    int result=cli.argc&&streq(cli.bytes+cli.offsets[0],"sync")?S_OK:file_commands::execute(cli);
+    if(result==S_OK&&cli.argc&&streq(cli.bytes+cli.offsets[0],"sync")){
+      int home=OpenAtV2(root,"home/user",FS_COMMIT,OPEN_DIRECTORY);CommitInfoV2 saved{};result=home<0?home:DirectoryCommitV2(home,&saved);if(home>0)Close(home);if(result==0)put("Home data saved\n");
+    }
+    if(result==file_commands::NotAFileCommand){result=S_INVALID;}
+    if(result<0){char text[16];number(0u-(u32)result,text);put("file error -");put(text);put("\n");}return result<0?1:0;
+  }
+  { int home=OpenAtV2(root,"home",FS_READ|FS_LOOKUP|FS_ENUM|FS_DELEGATE,OPEN_DIRECTORY);check(home>0,"candidate data root");Close(root);root=home; }
+  check(GrantDirectory("/", FS_READ) == S_DENIED, "strict ambient denial");
+  if (streq(argv[0], "c-io-file")) { c_io(false); }
+  else if (streq(argv[0], "c-io-dir")) { c_io(true); }
+  else if (streq(argv[0], "c-read-anon") || streq(argv[0], "c-read-table")) { c_oom(false); }
+  else if (streq(argv[0], "c-dir-anon") || streq(argv[0], "c-dir-table")) { c_oom(true); }
+  else if (streq(argv[0], "c-exit")) { c_cleanup(false); }
+  else if (streq(argv[0], "c-cancel")) { c_cleanup(true); }
+  else { check(false, "mode"); }
+  return 0;
+}

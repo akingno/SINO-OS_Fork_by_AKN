@@ -3,7 +3,6 @@
 #include "sdk.h"
 // Test fixture operations, not a public SDK or a kernel compatibility path.
 // The candidate exclusively uses explicit directory grants and v2 wire layouts.
-#ifdef SINO_EXT2_CANDIDATE
 using TestFileStat=FileStatV2;
 using TestCommitInfo=CommitInfoV2;
 inline int TestFileReadAt(int h,u64 o,void* b,u32 n){return FileReadAtV2(h,o,b,n);}
@@ -56,21 +55,4 @@ inline int TestList(const char* p,TestFileInfo* out,u32 max){
     if(result<0)break;
   }Close(dir);return result<0?result:(int)count;
 }
-#else
-using TestFileStat=FileStat;using TestCommitInfo=CommitInfo;using TestFileInfo=FileInfo;
-inline int TestRead(const char* p,void* b,u32 n){return Read(p,b,n);}
-inline int TestWrite(const char* p,const void* b,u32 n){return Write(p,b,n);}
-inline int TestMkdir(const char* p){return Mkdir(p);}
-inline int TestRemove(const char* p,u32 d){return Remove(p,d);}
-inline int TestSync(){return Sync();}
-inline int TestList(const char* p,TestFileInfo* b,u32 n){return List(p,b,n);}
-inline int TestMove(const char* a,const char* b){return api(SYS_MOVE,(u32)a,(u32)b,0);}
-inline int TestFileReadAt(int h,u32 o,void* b,u32 n){return FileReadAt(h,o,b,n);}
-inline int TestFileWriteAt(int h,u32 o,const void* b,u32 n){return FileWriteAt(h,o,b,n);}
-inline int TestFileGetStat(int h,TestFileStat* s){return FileGetStat(h,s);}
-inline int TestFilePublish(int h,TestCommitInfo* s){return FilePublish(h,s);}
-inline int TestFileCommit(int h,TestCommitInfo* s){return FileCommit(h,s);}
-inline int TestDirectoryCommit(int h,TestCommitInfo* s){return DirectoryCommit(h,s);}
-inline int TestFileStage(int h,const char* p,u32 r){return FileStage(h,p,r);}
-#endif
 #endif

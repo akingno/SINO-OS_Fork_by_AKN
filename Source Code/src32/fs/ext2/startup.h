@@ -16,11 +16,9 @@ Status prepare_startup(const block::Volume& readonly_system, const volume::Inven
                        const volume::Policy&, volume::Claims&, Startup&);
 // Boot rollback only, requires all consumer references already released.
 Status release_startup(volume::Claims&, Startup&);
-#ifdef SINO_EXT2_CANDIDATE
-void initialize_candidate();
+void initialize_startup();
 int workspace_status();
 bool system_node(const NodeRef&);
 bool trusted_program(const NodeRef&, const char* absolute);
-#endif
 }
 #endif

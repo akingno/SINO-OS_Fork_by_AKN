@@ -1,3 +1,5 @@
+> 10.2 C 当前契约：生产仅 ext2/VFS v2；旧整文件 syscall、v1 SDK、RAM/SINODSK1/FAT12、reader/writer 路由、SCS2 op8 均已退役。实现、测试迁移及当前证据见 [C 核销记录](ext2-c-implementation.md)。下文提及旧实现的历史说明不再是可用接口。
+
 # 运行时卷发现与身份选择
 
 `src32/vfs/volume.h/cpp` 在 [有界块设备](block-device.md) 上提供主分区/裸卷发现、只读格式探测接口、唯一候选/UUID选择和区间归属。容量来自运行时Device；IDE位置和镜像文件名不是文件系统身份。本层不定义ext2结构、不格式化介质、不新增syscall或磁盘格式。
@@ -49,21 +51,15 @@ Policy由启动/挂载调用者提供，包含UniqueValidFilesystem或MatchUuid�
 
 ## 区间归属
 
-Claims按设备本次启动身份和半开扇区区间检查，不按文件路径或格式容量检查。不同用途重叠，或任意一方可写的重叠，均Busy；同一用途的只读别名允许重叠，独立区间可各自读写。固定17份claim容纳16个新VFS挂载和过渡快照，表满Limit。u64 token单调不回绕，失败不消耗token，释放清零；旧token不能释放复用槽位上的新归属。
+Claims按设备本次启动身份和半开扇区区间检查，不按文件路径或格式容量检查。不同用途重叠，或任意一方可写的重叠，均Busy；同一用途的只读别名允许重叠，独立区间可各自读写。固定16份claim容纳16个VFS挂载，表满Limit。u64 token单调不回绕，失败不消耗token，释放清零；旧token不能释放复用槽位上的新归属。
 
-runtime_claims是storage与新挂载入口共享的实例，不执行I/O或分配。LegacySnapshot先登记再读其快照头；格式准入失败立即释放。storage初始化后若后续设备失败仍保守持有其区间，防止新路径认领可能已被触碰的卷。选择器会跳过已被旧快照占用的候选，不调用其格式probe；因此即使新根禁止裸卷，也可与已占用的旧裸卷并存。挂载成功后由后端保有Selected.claim，初始化回滚/卸载时显式释放；不能只保留一个无claim的可写Volume副本去调用设备。
+runtime_claims 为挂载入口共享的归属表，不执行 I/O 或分配。后端持有 Selected.claim，回滚或卸载时显式释放，不允许绕过 claim 使用可写 Volume 副本。
 
 Claims在当前单核非抢占的启动/挂载边界串行使用，不在IRQ中修改登记；增加可抢占挂载或异步设备之前须统一增加同步及设备失效处理，不能只给区间数组局部加锁后允许probe/发布之间失去一致性。
 
-## 过渡旧入口
-
-旧准入只查询IDE0，不枚举/读取IDE1/2/3。它接受现有SINODSK1裸卷、受控的小空白裸盘（原65536扇区上限仍在），或恰好一个type7f且起点至少2048的有效旧主分区；快照视图至少16392扇区。首头必须已知或全零，读取失败、其他/混合分区布局、GPT/扩展布局、ext-family标记均拒绝，失败不初始化。普通工具仍只为IDE0创建16MiB旧私有/开发盘；此例外不适用于新VFS。
-
-storage保留原双bank、CRC、提交/恢复和用户接口，实际单扇区访问统一换算为快照视图内偏移；不会越过已选分区。新核心不挂入旧/home/user，也不通过旧storage保存。
-
 ## 宿主镜像映射
 
-tools/vm-volumes.js由开发运行器和共享Shell VM使用。legacy profile只接受原16MiB数据盘IDE0和只读ISO IDE2；isolated必须显式选择，新夹具仅IDE1/3，可为其他512字节对齐、LBA28范围内大小，且须明确readonly。拒绝重复文件（含同一文件身份）、重复/保留槽位、错误大小/属性；不探测文件系统、不初始化新镜像。
+tools/vm-volumes.js由开发运行器和共享Shell VM使用。standard profile 接受可选的数据盘 IDE0 和只读 ISO IDE2，数据盘按 512 字节对齐及 LBA28 上界检查；isolated必须显式选择，新夹具仅IDE1/3，可为其他512字节对齐、LBA28范围内大小，且须明确readonly。拒绝重复文件（含同一文件身份）、重复/保留槽位、错误大小/属性；不探测文件系统、不初始化新镜像。
 
 共享shell.run的volumeProfile/extraVolumes参数仅用于显式隔离入口；每个新夹具先COPYFILE_EXCL复制到本轮私有目录，之后才挂载，不直接将来源镜像交给可写VM。正常持久化套件保持原profile，同一构建可以用于不同大小/槽位的夹具。
 

@@ -20,11 +20,7 @@ int run(void* raw) {
   else if (c.kind == 2) { c.status = sino::thread::join(c.handle, (ThreadResult*)c.output, c.timeout); }
   else if (c.kind == 3) { c.status = TerminalCall(TERM_READ, c.handle, c.output, 1, TERM_READ_BLOCK, c.timeout); }
   else if (c.kind == 4) {
-#ifdef SINO_EXT2_CANDIDATE
     c.status=api(SYS_DIR_READ,c.handle,(u32)c.output,sizeof(DirPageV2));
-#else
-    c.status=DirectoryRead(c.handle,(DirPage*)c.output);
-#endif
   }
   else if (c.kind == 5) { u32 pid; c.status = CreateProcess((const ProcessCreateSpec*)c.output, &pid); }
   else if (c.kind == 6) { c.status = api(SYS_RECVFROM, c.handle, (u32)c.output, 0); }
@@ -190,11 +186,7 @@ int buffers(const char* mode) {
   if (streq(mode, "wait-buffers-dir")) {
     handle = GrantDirectory("/boot", FS_LOOKUP | FS_ENUM);
     require(handle > 0, "directory for a two-buffer call");
-#ifdef SINO_EXT2_CANDIDATE
     *(DirPageV2*)first={sizeof(DirPageV2),2};((DirPageV2*)first)->buffer=(u32)second;((DirPageV2*)first)->capacity=280;
-#else
-    *(DirPage*)first = {0, 0, (u32)second, 1, 0, 0};
-#endif
     start(0, handle, first, 4);
   } else if (streq(mode, "wait-buffers-run")) {
     static ProcessCreateSpec spec;
