@@ -11,7 +11,7 @@ const volumes = require('./vm-volumes');
 const {qemuPath, sources} = require('./dev-run');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const hash = require('./hash-file');
 
 function bounded(promise, milliseconds, label) {
     let timer;
@@ -111,6 +111,10 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
                 throw Error('Unexpected private seed disk.');
             fs.copyFileSync(seedDisk, dataFile, fs.constants.COPYFILE_EXCL);
             report.seedDisk = {path:seedDisk, sha256:hash(seedDisk)};
+        } else if(build.ext2Candidate&&!extraVolumes.length&&!build.ext2Readonly&&!job.noCandidateData) {
+            const template=path.join(path.dirname(directory),'empty-data.ext2');
+            if(hash(template)!==build.ext2Images['empty-data.ext2'].sha256)throw Error('Candidate template identity');
+            fs.copyFileSync(template,dataFile,fs.constants.COPYFILE_EXCL);
         } else {
             const disk = fs.openSync(dataFile, 'wx');
             try {fs.ftruncateSync(disk, 16 * 1024 * 1024);} finally {fs.closeSync(disk);}

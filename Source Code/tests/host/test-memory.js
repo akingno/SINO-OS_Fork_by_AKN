@@ -17,6 +17,12 @@ function bootFile(directory, name) {
     const manifest = readJSON(path.join(directory, 'boot-manifest.json'));
     const entry = manifest.files.find(file => file.name === name);
     assert(entry, 'missing boot file ' + name);
+    if(manifest.ext2Candidate){
+        const data=Buffer.from(entry.payload,'base64');
+        assert.equal(data.length,entry.bytes);
+        assert.equal(require('node:crypto').createHash('sha256').update(data).digest('hex'),entry.sha256);
+        return data;
+    }
     const catalog = iso.readUInt32LE(17 * 2048 + 71) * 2048;
     const image = iso.subarray(iso.readUInt32LE(catalog + 40) * 2048);
     const sectorBytes = image.readUInt16LE(11), clusterBytes = image[13] * sectorBytes;
@@ -39,7 +45,8 @@ async function boot(source, label, memoryMiB, verify) {
         const {channel, report, guestLog} = context;
         let seq = 0;
         async function command(text, status = 0) {
-            const reply = await channel.request(++seq, text, 5000);
+            const candidate=build.ext2Candidate?await require('../support/candidate-command')(channel,text):null;
+            const reply = candidate || await channel.request(++seq, text, 5000);
             assert([].concat(status).includes(reply.status), text + ': ' + reply.output.toString());
             assert(!reply.overflow, text);
             return reply.output.toString();
@@ -88,7 +95,7 @@ async function boot(source, label, memoryMiB, verify) {
             await until(async () => free(await command('mem')) === baseline - retained);
             assert.doesNotMatch(await command('ps'), new RegExp('^' + pid + '\\s', 'm'));
         }
-        await verify({channel, guestLog, command, until, free, baseline, check, probe, qmp:context.qmp, directory, report});
+        await verify({candidate:!!build.ext2Candidate,channel, guestLog, command, until, free, baseline, check, probe, qmp:context.qmp, directory, report});
     }});
     if (code) throw Error('Failed gate: ' + directory);
 }
@@ -684,7 +691,7 @@ async function reclaimContracts(source) {
                 const log = () => guestLog().slice(offset);
                 await until(() => log().includes('SHELL RECLAIM READY'));
                 const shell = Number(log().match(/PROCESS start gsh\.snx pid=(0x[\da-f]+)/i)?.[1]);
-                const child = Number(log().match(/PROCESS start gcmd\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                const child = context.candidate?Number([...log().matchAll(/PROCESS start brokerqa\.snx pid=(0x[\da-f]+)/ig)].at(-1)?.[1]):Number(log().match(/PROCESS start gcmd\.snx pid=(0x[\da-f]+)/i)?.[1]);
                 assert(shell && child, 'real Shell and a live foreground command');
                 // Protect only the test controller. Shell and command use production selection.
                 const harness = Number(log().match(/PROCESS start brokerqa\.snx pid=(0x[\da-f]+)/i)?.[1]);

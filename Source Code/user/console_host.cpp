@@ -12,8 +12,12 @@ static const char* image(u32 program) {
   switch (program) {
     case IX_SHELL: return "gsh.snx";
     case IX_COMMAND: return "gcmd.snx";
+#ifdef SINO_EXT2_CANDIDATE
+    case IX_READTOOLS: case IX_BOOTTOOLS: case IX_WRITETOOLS: case IX_BOOTCOPY: return "gcmd.snx";
+#else
     case IX_READTOOLS: case IX_BOOTTOOLS: return "tview.snx";
     case IX_WRITETOOLS: case IX_BOOTCOPY: return "writer.snx";
+#endif
     default: return nullptr;
   }
 }
@@ -25,6 +29,9 @@ static int startProcess(u32 program, u32 id, int grant, u32 rights) {
   spec.image_directory = images; spec.path = (u32)path; spec.control = control; spec.request_id = id;
   spec.directory = grant; spec.directory_rights = rights;
   if (!id) { spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset; }
+  #ifdef SINO_EXT2_CANDIDATE
+  if(program==IX_SHELL){spec.boot_directory=images;spec.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM;}
+#endif
   if (program == IX_BOOTCOPY) { spec.boot_directory = images; spec.boot_rights = FS_READ | FS_LOOKUP; }
   return CreateProcess(&spec, &pid);
 }
@@ -48,6 +55,15 @@ static int start(void) {
   if (control < 0 || directory < 0) return 1;
   images = StartBootDirectory();
   if (images < 0) { return 1; }
+#ifdef SINO_EXT2_CANDIDATE
+  int diskStatus=api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceStatus,0,0);
+  if(diskStatus<0){
+    const char* why=diskStatus==S_NOTFOUND?"Data disk missing":diskStatus==S_CORRUPT?"Data disk damaged or unclean":diskStatus==S_NOTSUPPORTED?"Data disk format unsupported":diskStatus==S_IO?"Data disk I/O failed":"Data disk unavailable";
+    terminal_model_write(&model,(const u8*)why,strlen(why));
+    const char* note="; readonly fallback. Files were not erased.\nSee host disk-check report / kernel.log before recovery.\n";
+    terminal_model_write(&model,(const u8*)note,strlen(note));
+  }
+#endif
   shell = startProcess(IX_SHELL, 0, directory, FS_WORKSPACE_RIGHTS & ~FS_DELEGATE);
   return shell < 0;
 }
@@ -107,6 +123,7 @@ int main(void) {
         int status = input(classify_input(pending));
         if (status == S_AGAIN) break;
         if (status == S_CLOSED) { pending = 0; break; }
+        if (status == S_NOMEM) { Log("CONSOLE input rejected: not enough memory\n"); pending = 0; continue; }
         if (status == S_INVALID || status == S_LIMIT) { pending = 0; continue; }
         if (status < 0) { cleanup(); return 1; }
         pending = 0;

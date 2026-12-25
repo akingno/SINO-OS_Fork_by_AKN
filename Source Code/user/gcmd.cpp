@@ -9,12 +9,22 @@ static int put(const char *text) {
   u32 written;
   return StreamWriteAllFor(cli.out, text, strlen(text), 300, &written);
 }
+#ifdef SINO_EXT2_CANDIDATE
+#include "file_commands.h"
+#endif
 int main(void) {
   StartInfo start;
   if (QueryStartInfo(&start) || start.policy != PROCESS_STRICT || start.caps ||
-      QueryCliInfo(&cli) || !cli.argc || TerminalCurrent() < 0 ||
-      StartDirectory() != S_NOTFOUND)
+      QueryCliInfo(&cli) || !cli.argc || TerminalCurrent() < 0
+#ifndef SINO_EXT2_CANDIDATE
+      || StartDirectory() != S_NOTFOUND
+#endif
+      )
     return 2;
+#ifdef SINO_EXT2_CANDIDATE
+  int fileStatus=file_commands::execute(cli);
+  if(fileStatus!=file_commands::NotAFileCommand){if(fileStatus<0){char text[12];number(0u-(u32)fileStatus,text);put("file error -");put(text);put("\n");}return fileStatus<0?1:0;}
+#endif
   const char *command = cli.bytes + cli.offsets[0];
   if (streq(command, "ps")) {
     if (cli.argc != 1) { return 2; }
@@ -73,7 +83,7 @@ int main(void) {
     return code;
   }
   if (streq(command, "echo")) {
-    char out[1024];
+    static char out[3072];
     int bytes = shell_echo(cli.bytes, cli.offsets + 1, cli.argc - 1,
                            out, sizeof(out));
     if (bytes < 0) {

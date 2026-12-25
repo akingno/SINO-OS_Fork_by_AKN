@@ -23,6 +23,7 @@
 | 文件与 IPC | [ext2-write-order.md](ext2-write-order.md) | 10.2 A 写后端、具体写入/刷新边界、状态、容量、flags、属性与磁盘回收 |
 | 文件与 IPC | [ext2-readonly.md](ext2-readonly.md) | 只读 ext2 格式、开机挂载、资源观察与真实 Linux 镜像验收 |
 | 文件与 IPC | [ext2-images.md](ext2-images.md) | Windows 原生 ext2 镜像生成、系统盘布局与只读内存设备 |
+| 文件与 IPC | [ext2-startup.md](ext2-startup.md) | B 候选双卷 init、加载器、Shell、工作区回退与验收边界 |
 | 文件与 IPC | [fs-client.md](fs-client.md) | 工作区路径/目录/补全助手、原名与显示分离、Shell 调用点及容量的成组迁移 |
 | 文件与 IPC | [bounded-cli.md](bounded-cli.md) | 有限 CLI、捕获与宿主协议 |
 | 文件与 IPC | [stream-pipes.md](stream-pipes.md) | 管道端点、标准流和阻塞传输 |
@@ -41,3 +42,7 @@
 - [进程创建、管理与记账](process-management.md)：创建规格、授权、会话和查询。
 
 - [前台作业与输入模式](job-control.md)：整组完成、终端流委派与Ctrl+C。
+
+10.2 B 分步报告与测量记录见 [ext2-b-implementation.md](ext2-b-implementation.md)。
+
+10.2 B 宿主检查与调用者审计修正见 [ext2-b-review.md](ext2-b-review.md)。

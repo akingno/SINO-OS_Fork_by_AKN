@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #include "process_create.h"
 #ifndef SINO_CLEANUP_PROBE_H
 #define SINO_CLEANUP_PROBE_H
@@ -21,9 +22,9 @@ int child(const char* mode, int directory = 0) {
     static char bytes[PageBytes];
     const char* names[] = {"cleanup-stage-a", "cleanup-stage-b", "cleanup-stage-c"};
     for (const char* name : names) {
-      int file = FileStage(directory, name, 0);
+      int file = TestFileStage(directory, name, 0);
       require(file > 0, "cleanup owned staging object");
-      for (u32 i = 0; i < 16; ++i) { require(FileWriteAt(file, i * PageBytes, bytes, PageBytes) == (int)PageBytes, "staging page"); }
+      for (u32 i = 0; i < 16; ++i) { require(TestFileWriteAt(file, i * PageBytes, bytes, PageBytes) == (int)PageBytes, "staging page"); }
     }
     Log("CLEANUP DENSE EXIT\n"); return 0;
   }
@@ -72,7 +73,7 @@ int parent(const char* mode) {
   if (!dense) {
     require(terminal > 0, "gated foreground child");
     char byte;
-    while (Read(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }
+    while (TestRead(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }
     require(TerminalFeed(terminal, TERM_TEXT, "Q", 1, 0) == S_OK, "feed another address space during commit");
     Log("CLEANUP FEED\n");
   }

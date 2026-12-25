@@ -4,6 +4,16 @@ async function run(api) {
     const {check, resources, guestLog, value, launch, until, gone, processes, command} = api;
     let baseline = await resources();
     await check('durable results, rights, exhaustion and launch rollback', async () => {
+        // Exercise the actual loader: TestCreate deliberately accepts /boot only.
+        await command('echo bad > /home/user/completion-bad.snx');
+        try {
+            const session = new (require('../../../tools/run-channel').RunSession)(api.channel);
+            await session.hello();
+            const malformedBaseline=await resources();
+            for(let i=0;i<40;++i){await assert.rejects(session.start('/home/user/completion-bad.snx'),e=>e.guestStatus===-1);}
+            assert.deepEqual(await resources(),malformedBaseline,'malformed image loader rolls back every launch');
+        } finally {await command('rm /home/user/completion-bad.snx');}
+        assert.deepEqual(await resources(),baseline,'malformed image fixture released');
         const offset = guestLog().length, faults = await value('process_faults');
         const pid = await launch('comptest', 'suite');
         await until(() => guestLog().slice(offset).includes('COMPLETION SUITE PASS'), 'completion suite', 30000);

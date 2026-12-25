@@ -1,0 +1,166 @@
+#ifndef EXT2_STARTUP_SHELL_TEST_H
+#define EXT2_STARTUP_SHELL_TEST_H
+// Runs the real gsh and gcmd through their normal foreground session protocol.
+static char shell_output[98304];
+static bool includes(const char* text,const char* part) {for(;*text;++text){u32 i=0;while(part[i]&&part[i]==text[i]){++i;}if(!part[i]){return true;}}return false;}
+static int ext2_mount_check(bool fallback){
+  int root=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(root>0,"workspace always available");
+  FileStatV2 stat{};require(FileGetStatV2(root,&stat)==0&&!!stat.readonly==fallback,"workspace readonly state");
+  int h=OpenAtV2(root,"matrix-created",FS_READ|FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE);
+  if(fallback){require(h==S_READONLY,"fallback denies mutation");}
+  else{require(h>0&&FileWriteAtV2(h,0,"matrix",6)==6,"mounted workspace writable");Close(h);require(RemoveAt(root,"matrix-created",0)==0,"matrix cleanup");CommitInfoV2 result{};require(DirectoryCommitV2(root,&result)==0&&result.durable,"matrix durable");}
+  Close(root);Log("EXT2 MATRIX PASS\n");return 0;
+}
+static int ext2_wide_io() {
+  int root=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);
+  require(root>0,"wide root grant");
+  int file=OpenAtV2(root,"wide",FS_READ|FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE);
+  require(file>0,"wide create");
+  const u64 at=0x100000003ull;char output[5]{};
+  require(FileWriteAtV2(file,at,"wide",4)==4&&FileReadAtV2(file,at,output,4)==4&&streq(output,"wide"),"wide offset roundtrip");
+  FileStatV2 st{};require(FileGetStatV2(file,&st)==0&&st.length==at+4,"wide stat length");
+  FileIoV2 invalid{sizeof(invalid),FILE_V2_VERSION,~0ull-1,0,4,0,0};
+  require(api(SYS_FILE_READ_AT,file,(u32)&invalid,sizeof(invalid))==S_FILETOOLARGE,"wide overflow rejected");
+  require(FileAppendV2(file,"A",1)==1&&Close(file)==0,"wide append and release");
+  CommitInfoV2 saved{};require(DirectoryCommitV2(root,&saved)==0&&saved.durable&&saved.commit_sequence,"wide commit");
+  Close(root);Log("EXT2 CANDIDATE WIDE PASS\n");return 0;
+}
+static int ext2_interrupted(bool recovered){
+  int d=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(d>0,"recovery workspace");
+  int h=OpenAtV2(d,"kept",FS_READ);char bytes[23]{};require(h>0&&FileReadAtV2(h,0,bytes,22)==22&&streq(bytes,"committed bytes remain"),"committed bytes survive interruption");Close(h);
+  if(recovered){Close(d);Log("EXT2 RECOVERED PASS\n");return 0;}
+  h=OpenAtV2(d,"dirty-work",FS_WRITE);require(h>0&&FileWriteAtV2(h,0,"X",1)==1,"uncommitted write");Log("EXT2 INTERRUPT READY\n");for(;;){Yield(1);require(FileWriteAtV2(h,0,"X",1)==1,"ongoing interrupted write");}
+}
+static int ext2_loader_change(){
+  int d=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(d>0,"loader mutation authority");int file=OpenAtV2(d,"changing.snx",FS_WRITE);require(file>0,"loader mutation handle");
+  Log("EXT2 LOADER CHANGE READY\n");Yield(20);require(FileWriteAtV2(file,8u*1024*1024-1,"M",1)==1,"mutate loading image");Close(file);Close(d);Log("EXT2 LOADER CHANGE PASS\n");return 0;
+}
+static int ext2_shell(const char* mode="ext2-shell") {
+  bool performance=streq(mode,"ext2-perf"),cold=streq(mode,"ext2-cold")||streq(mode,"ext2-perf-cold");
+  int control=TerminalCreate(120,25);
+  int directory=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);
+  InteractiveSpec root=spec(IX_SHELL,0,"shell-write");root.rights=FS_WORKSPACE_RIGHTS&~FS_DELEGATE;
+  int shell=TestSessionStart(control,&root,directory,0);
+  require(control>0&&directory>0&&shell>0,"ext2 shell startup");
+  static u8 oldEdit[416];
+  require(TerminalCall(TERM_EDIT_VIEW,control,oldEdit,sizeof(oldEdit),0,0)==S_INVALID,"old edit layout rejected");
+  bool promptReady=false;
+  auto command=[&](const char* text,const char* expected,bool cancel=false,bool failure=false) {
+    Log("EXT2 COMMAND ");Log(text);Log("\n");
+    u32 begin=StreamTicks(),used=0,sent=0,cancelAt=0;int child=0;bool issued=promptReady,submitted=false,feedReady=promptReady,mutated=false,armed=false;
+    shell_output[0]=0;
+    while(StreamTicks()-begin<(performance?540000u:6000u)) {
+      char bytes[256];int n; do {n=TerminalDrain(control,bytes,sizeof(bytes));
+      require(n>=0||n==S_AGAIN,"ext2 drain");
+      if(n>0){require(used+(u32)n<sizeof(shell_output),"ext2 output bound");memcpy(shell_output+used,bytes,(u32)n);used+=(u32)n;shell_output[used]=0;} }while(n>0);
+      TerminalEdit edit{};
+      int e=TerminalCall(TERM_EDIT_VIEW,control,&edit,sizeof(edit),0,0);
+      if(e==S_OK){require(TerminalCall(TERM_EDIT_ACK,control,0,0,edit.serial,0)==S_OK,"ext2 edit ack");
+        if(edit.action==1&&sent==strlen(text)){submitted=true;}
+        if(edit.action==0){
+          feedReady=true;
+          if(!issued){issued=promptReady=true;used=0;shell_output[0]=0;}
+          else if(submitted&&sent==strlen(text)&&!child){
+            Log(shell_output);
+            require(failure||(!includes(shell_output,"file error")&&!includes(shell_output,"save failed")&&!includes(shell_output,"start failed")),"ext2 command success");
+            if(cancel){require(cancelAt!=0,"cancel during active copy");char ticks[16];number(StreamTicks()-cancelAt,ticks);Log("EXT2 CANCEL cleanupTicks=");Log(ticks);Log("\n");}
+            require(!expected||includes(shell_output,expected),"ext2 command output");return;
+          }
+        }
+      }
+      if(issued&&feedReady&&sent<strlen(text)){
+        int count=text[sent]==1?TerminalFeed(control,TERM_KEY,nullptr,0,331):TerminalFeed(control,TERM_TEXT,text+sent,1,0);
+        require(count>=0||count==S_AGAIN,"ext2 feed");if(count==S_OK){++sent;feedReady=false;}
+      }
+      if(!child){InteractiveSpec request{};if(TestSessionRequest(control,&request)==S_OK){
+        int grant=request.rights?directory:0;
+        if(request.program==IX_BOOTTOOLS){grant=GrantDirectory("/boot",request.rights|FS_DELEGATE);}
+        child=TestSessionStart(control,&request,grant,1);require(child>0,"ext2 worker launch");
+        if(grant>0&&grant!=directory){Close(grant);}
+      }}
+      if(child&&streq(mode,"ext2-cp-change")&&!mutated&&StreamTicks()-begin>20){int file=OpenAtV2(directory,"change-source",FS_WRITE);require(file>0&&FileWriteAtV2(file,0,"M",1)==1,"mutate active cp source");Close(file);mutated=true;}
+      if(child&&streq(mode,"ext2-commit-failure")&&!armed){ProcessCompletion done{};if(GetProcessResult(child,&done)==S_OK){Log("EXT2 COMMIT ARM\n");Yield(100);armed=true;}}
+      if(child&&cancel&&!cancelAt&&StreamTicks()-begin>30){require(TerminalFeed(control,TERM_CANCEL,nullptr,0,0)==0,"copy cancellation delivered");cancelAt=StreamTicks();}
+      if(child){int s=InteractiveFinish(control,child);if(s==S_OK){Close(child);child=0;}else{require(s==S_AGAIN,"ext2 finish");}}
+      Yield(1);
+    }
+    require(false,"ext2 shell deadline");
+  };
+  if(streq(mode,"ext2-commit-failure")){
+    command("touch published\n","save failed",false,true);require(includes(shell_output,"published changes are not confirmed durable"),"commit failure remains distinct from publication");
+  }else if(streq(mode,"ext2-cp-change")){
+    command("cp change-source changed-target\n","file error -11",false,true);int h=OpenAtV2(directory,"changed-target",FS_READ);char bytes[5]{};require(h>0&&FileReadAtV2(h,0,bytes,4)==4&&streq(bytes,"keep"),"changed source never replaces target");Close(h);
+  }else if(streq(mode,"ext2-cat-4096")||streq(mode,"ext2-cat-4097")||streq(mode,"ext2-cat-70000")){
+    const char* digits=mode+9;char text[64];copy(text,"cat cat-");copy(text+strlen(text),digits);copy(text+strlen(text),"\n");command(text,nullptr);
+    u32 wanted=0;for(const char* p=digits;*p;++p)wanted=wanted*10+(*p-'0');require(strlen(shell_output)==wanted,"cat exact output length");for(u32 i=0;i<wanted;++i)require(shell_output[i]=='Z',"cat exact output bytes");
+  }else if(streq(mode,"ext2-review")){
+    command("ls special\n","sub/");require(includes(shell_output,"line\\x0abreak"),"escaped control name");
+    command("ls -l special\n","zz-last");require(includes(shell_output,"? error -15")&&includes(shell_output,"sub/"),"unsupported entry diagnosed and unknown directory resolved");
+    command("cat special/link\n","file error -15",false,true);command("cat special/pipe\n","file error -15",false,true);command("cat special/device\n","file error -15",false,true);
+    int boot=GrantDirectory("/boot",FS_WORKSPACE_RIGHTS);require(boot==S_DENIED,"boot cannot acquire workspace write rights");boot=GrantDirectory("/boot",FS_READ|FS_LOOKUP);require(boot>0&&OpenAtV2(boot,"forbidden",FS_WRITE,OPEN_CREATE)==S_BADHANDLE,"readonly boot handle cannot write");Close(boot);
+  }else if(performance){
+    int source=OpenAtV2(directory,"large.bin",FS_READ);FileStatV2 sourceStat{};
+    require(source>0&&FileGetStatV2(source,&sourceStat)==0&&sourceStat.length==1280ull*1024*1024&&sourceStat.allocated_bytes>=sourceStat.length,"dense 1280 MiB performance source");Close(source);
+    command("cp /boot/readme.txt bootcopy\n",nullptr);
+    u32 ticks=StreamTicks();command("cp large.bin large-copy.bin\n",nullptr);
+    char elapsed[16];number(StreamTicks()-ticks,elapsed);Log("EXT2 COPY ticks=");Log(elapsed);Log("\n");
+  }else if(cold){
+    if(streq(mode,"ext2-cold")){int h=OpenAtV2(directory,"wide",FS_READ);FileStatV2 stat{};char data[6]{};require(h>0&&FileGetStatV2(h,&stat)==0&&stat.length==0x100000008ull&&FileReadAtV2(h,0x100000003ull,data,5)==5&&streq(data,"wideA"),"cold wide offset and append");Close(h);}
+    command("cat bootcopy\n",nullptr);command("ls -l .\n","large-copy.bin");
+  }else{
+  command("cat \"spa\t\n","COMPLETION space\n");
+  command("cat 'spa\t\n","COMPLETION space\n");
+  command("cat space\\ na\t\n","COMPLETION space\n");
+  command("cat spzzz\1\1\1\t\n","COMPLETION space\n");
+  command("cat /boot/readm\t\n",nullptr);
+  command("echo many/com\t\t\n","... more matches");
+  command("echo redirected>space\\ na\t\n",nullptr);
+  command("cat 'space name'\n","redirected\n");
+  command("mkdir lab\n",nullptr);
+  static char first[260],second[260],line[1024];
+  copy(first,"lab/");copy(second,"lab/");
+  for(u32 i=4;i<259;++i){first[i]=second[i]='n';}first[259]=second[259]=0;second[258]='z';
+  copy(line,"echo long-name > ");copy(line+strlen(line),first);copy(line+strlen(line),"\n");command(line,nullptr);
+  copy(line,"cp ");copy(line+strlen(line),first);copy(line+strlen(line)," ");copy(line+strlen(line),second);copy(line+strlen(line),"\n");command(line,nullptr);
+  copy(line,"echo second-name > ");copy(line+strlen(line),second);copy(line+strlen(line),"\n");command(line,nullptr);
+  copy(line,"cat ");copy(line+strlen(line),first);copy(line+strlen(line),"\t\n");command(line,"long-name\n");
+  copy(line,"cat ");copy(line+strlen(line),second);copy(line+strlen(line),"\t\n");command(line,"second-name\n");
+  command("ls -l lab\n",second+4);require(includes(shell_output,first+4),"both full long names listed");
+  copy(line,"rm ");copy(line+strlen(line),first);copy(line+strlen(line),"\n");command(line,nullptr);
+  copy(line,"rm ");copy(line+strlen(line),second);copy(line+strlen(line),"\n");command(line,nullptr);
+  command("echo first > lab/input\n",nullptr);
+  command("echo second >> lab/input\n",nullptr);
+  command("cp lab/input lab/copy\n",nullptr);
+  command("cp lab/input lab/copy\n",nullptr);
+  command("cp lab/input lab/input\n","file error",false,true);
+  command("cat lab/copy\n","first\nsecond\n");
+  command("touch lab/input\n",nullptr);
+  command("cat lab/input\n","first\nsecond\n");
+  command("mv lab/copy lab/moved\n",nullptr);
+  command("ls -l lab\n","moved");
+  command("cd lab\n",nullptr);
+  command("pwd\n","/lab\n");
+  command("cd missing/..\n","cd failed");
+  command("pwd\n","/lab\n");
+  command("cd /\n",nullptr);
+  command("cd -\n",nullptr);command("pwd\n","/lab\n");command("cd /\n",nullptr);
+  command("cd lab/input/..\n","cd failed");command("pwd\n","/\n");
+  command("cp /boot/readme.txt lab\n",nullptr);command("rm lab/readme.txt\n",nullptr);
+  command("sleep 0\n","unknown command");command("sync\n","unknown command");
+  command("cp /boot/readme.txt bootcopy\n",nullptr);
+  command("cp large.bin large-copy.bin\n",nullptr);
+  command("cp large.bin cancelled.bin\n",nullptr,true);
+  require(OpenAtV2(directory,"cancelled.bin",FS_READ)==S_NOTFOUND,"canceled cp never publishes");
+  command("echo keep > full-target\n",nullptr);
+  int filler=OpenAtV2(directory,"fill-space",FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE);require(filler>0,"space fixture create");
+  for(u32 at=0;at<4u*1024*1024;at+=sizeof(shell_output)){require(FileWriteAtV2(filler,at,shell_output,sizeof(shell_output))==(int)sizeof(shell_output),"space fixture allocation");}Close(filler);
+  command("cp large.bin full-target\n","file error",false,true);command("cat full-target\n","keep\n");
+  command("rm fill-space\n",nullptr);command("rm full-target\n",nullptr);
+  command("rm lab/moved\n",nullptr);
+  command("rm lab/input\n",nullptr);
+  command("rmdir lab\n",nullptr);
+  }
+  Close(control);Close(shell);Close(directory);
+  Log("EXT2 CANDIDATE SHELL PASS\n");return 0;
+}
+#endif

@@ -149,8 +149,12 @@
 
 只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 254 项。
 
-ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 254 项。
+ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image <本轮构建目录>`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 254 项。
 
 VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence、代数等待、失败预算、卷锁和最后引用。不是实际 ext2 磁盘回收验收；不改变统一 254 项。
 
 可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 20 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 254 项；不替代正式调用者和 PIO 时序验收。
+
+10.2 B 临时候选专项见 tests/development/ext2-startup：宿主启动组合4、真实候选VM3、该次停止后Linux盘后验1、候选编辑模型3、启动矩阵8/只读策略2、冷重启2、大文件性能3。分别显式预览和运行，不加入统一254项；B已分步验收完成，C迁入正式入口后清理临时登记。
+
+B 复查临时覆盖：ext2-startup/review.js 6、commit-failure.js 1、host-check.js 7、recovery.js 2；普通候选 test-console.js --fallback 1。只显式选跑，见 TESTING 与 development/INDEX，不加入统一 254 项。控制台 audit/OOM/调度原 8 项现支持候选 ext2 夹具。

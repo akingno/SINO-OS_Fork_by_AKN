@@ -27,6 +27,7 @@
 #include "keyboard.h"
 #include "fs/boot_fat12.h"
 #include "fs/ext2/mount.h"
+#include "fs/ext2/startup.h"
 #include "panic.h"
 #include "console.h"
 #include "terminal.h"
@@ -409,12 +410,18 @@ static void init_thread() {
   { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }
   pr_debug("TASK kernel init and mutex self-check passed\n");
   disk_init();
+#ifndef SINO_EXT2_CANDIDATE
   storage_init();
+#endif
   if (vfs::start_reclaim_worker() != vfs::Status::Ok) { panic("VFS reclaim worker allocation", 0, 0); }
 #ifdef SINO_SHELL_BRIDGE
   vfs::reclaim_selftest();
 #endif
+#ifdef SINO_EXT2_CANDIDATE
+  fs::ext2::initialize_candidate();
+#else
   fs::ext2::initialize();
+#endif
 #ifdef SELFTEST
   shell_tests();
 #endif
@@ -447,13 +454,17 @@ extern "C" void kmain(void) {
   init_kernel_page_tables();
   con_init();
   page_publish_extended();
+#ifndef SINO_EXT2_CANDIDATE
   if (!fs_init())
     panic("FAT12 mount failed", 0, 0);
+#endif
   process_init();
   net_init();
   kernel_tests();
   net_tests();
+#ifndef SINO_EXT2_CANDIDATE
   vfs_init();
+#endif
 #if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
   shell_command_init();
 #endif

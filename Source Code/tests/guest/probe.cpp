@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #include "sdk.h"
 #include "scheduler_probe.h"
 #include "event_probe.h"
@@ -11,6 +12,13 @@
 #include "process_management_probe.h"
 #include "job_probe.h"
 #endif
+static int TestInvalidRead(void* output,u32 bytes){
+#ifdef SINO_EXT2_CANDIDATE
+ int d=GrantDirectory("/boot",FS_READ|FS_LOOKUP);if(d<0)return d;int f=OpenAtV2(d,"readme.txt",FS_READ);Close(d);if(f<0)return f;int r=FileReadAtV2(f,0,output,bytes);Close(f);return r;
+#else
+ return TestRead("/boot/readme.txt",output,bytes);
+#endif
+}
 static volatile int worker_done;
 static int event_handle;
 static u32 time_buffer[4];
@@ -31,10 +39,10 @@ static void check(int ok, const char *s) {
 }
 #if MODE == 0
 /* Text-only core contracts. */
-static u8 contracts_data[MAX_FILE];
+static u8 contracts_data[MAX_FILE+1];
 static int mark_legacy_snx(void) {
   const char* path = "/home/user/abi-check.snx";
-  const int size = Read(path, contracts_data, sizeof(contracts_data));
+  const int size = TestRead(path, contracts_data, MAX_FILE);
   check(size >= (int)sizeof(NativeHeader), "SNX fixture read");
   NativeHeader header;
   memcpy(&header, contracts_data, sizeof(header));
@@ -42,50 +50,52 @@ static int mark_legacy_snx(void) {
         "SNX fixture header fits the old image size limit");
   header.abi = 1;
   memcpy(contracts_data, &header, sizeof(header));
-  check(Write(path, contracts_data, (u32)size) == S_OK, "SNX fixture version changed");
+  check(TestWrite(path, contracts_data, (u32)size) == S_OK, "SNX fixture version changed");
   Log("SNX V1 FIXTURE READY\n");
   return 0;
 }
 static void contracts_files(int verify_only) {
   const char *saved = "/home/user/contracts-persist.bin";
   if (!verify_only) {
-    check(Mkdir("/home/user/contracts-api") == 0, "contracts mkdir");
+    check(TestMkdir("/home/user/contracts-api") == 0, "contracts mkdir");
     for (u32 i = 0; i < MAX_FILE; i++)
       contracts_data[i] = (u8)(i * 37u + 11u);
-    check(Write("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE) == 0,
+    check(TestWrite("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE) == 0,
           "64 KiB binary write");
     contracts_data[0] = 0xcc;
-    check(Read("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE - 1) ==
+    check(TestRead("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE - 1) ==
                   S_LIMIT && contracts_data[0] == 0xcc,
           "whole-file short buffer untouched");
-    check(Read("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE) == MAX_FILE,
+    check(TestRead("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE) == MAX_FILE,
           "64 KiB binary read");
     int equal = 1;
     for (u32 i = 0; i < MAX_FILE; i++)
       if (contracts_data[i] != (u8)(i * 37u + 11u))
         equal = 0;
     check(equal, "binary bytes including NUL preserved");
-    check(Write("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE + 1) ==
-              S_INVALID, "file size bound");
-    check(Write("/home/user/contracts-api/a.bin", "short", 5) == 0 &&
-              Read("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE) == 5,
+#ifdef SINO_EXT2_CANDIDATE
+    check(TestWrite("/home/user/contracts-api/a.bin",contracts_data,MAX_FILE+1)==0,"file length exceeds one IO chunk");
+#else
+    check(TestWrite("/home/user/contracts-api/a.bin",contracts_data,MAX_FILE+1)==S_INVALID,"legacy file size bound");
+#endif
+    check(TestWrite("/home/user/contracts-api/a.bin", "short", 5) == 0 &&
+              TestRead("/home/user/contracts-api/a.bin", contracts_data, MAX_FILE) == 5,
           "overwrite shrinks file");
-    check(api(SYS_MOVE, (u32)"/home/user/contracts-api/a.bin",
-              (u32)"/home/user/contracts-api/b.bin", 0) == 0,
+    check(TestMove("/home/user/contracts-api/a.bin","/home/user/contracts-api/b.bin") == 0,
           "move file");
-    FileInfo info[2];
-    check(List("/home/user/contracts-api", info, 2) == 1 &&
+    TestFileInfo info[2];
+    check(TestList("/home/user/contracts-api", info, 2) == 1 &&
               streq(info[0].name, "b.bin") && info[0].size == 5 && !info[0].dir,
           "list moved file");
-    check(Remove("/home/user/contracts-api/b.bin", 0) == 0 &&
-              Remove("/home/user/contracts-api", 1) == 0,
+    check(TestRemove("/home/user/contracts-api/b.bin", 0) == 0 &&
+              TestRemove("/home/user/contracts-api", 1) == 0,
           "file and directory cleanup");
     for (u32 i = 0; i < 257; i++)
       contracts_data[i] = (u8)(i * 37u + 11u);
-    check(Write(saved, contracts_data, 257) == 0 && Sync() == 0,
+    check(TestWrite(saved, contracts_data, 257) == 0 && TestSync() == 0,
           "persistent binary commit");
   }
-  check(Read(saved, contracts_data, MAX_FILE) == 257, "persistent binary length");
+  check(TestRead(saved, contracts_data, MAX_FILE) == 257, "persistent binary length");
   int equal = 1;
   for (u32 i = 0; i < 257; i++)
     if (contracts_data[i] != (u8)(i * 37u + 11u))
@@ -93,13 +103,17 @@ static void contracts_files(int verify_only) {
   check(equal, "persistent binary content");
 }
 static void contracts_headless(void) {
+#ifdef SINO_EXT2_CANDIDATE
+  check(*(const u8*)(USER_ARGUMENTS+256)==0,"retired executable text reserved zero");
+#else
   check(streq(Executable(), "/boot/probe.snx"), "immutable executable path");
+#endif
   check(api(0xffffffffu, 0, 0, 0) == S_INVALID, "unknown syscall rejected");
-  check(Read("/boot/readme.txt", (void *)USER_ARGUMENTS, 4) == S_INVALID,
+  check(TestInvalidRead((void*)USER_ARGUMENTS,4) == S_INVALID,
         "readonly launch page output denied");
-  check(Write("/home/user/contracts-invalid", (const void *)0x100000, 4) ==
+  check(TestWrite("/home/user/contracts-invalid", (const void *)0x100000, 4) ==
               S_INVALID, "kernel source pointer denied");
-  check(Read("/home/user/contracts-invalid", contracts_data, MAX_FILE) == S_NOTFOUND,
+  check(TestRead("/home/user/contracts-invalid", contracts_data, MAX_FILE) == S_NOTFOUND,
         "invalid write has no file side effect");
   Log("CONTRACT CHECK permissions-pointers PASS\n");
   int original = api(SYS_EVENT_CREATE, 0, 0, 0);
@@ -124,7 +138,7 @@ static void contracts_headless(void) {
     check(Close(handles[i]) == 0, "handle limit cleanup");
   Log("CONTRACT CHECK handles-rights-limit PASS\n");
   contracts_files(0);
-  check(Remove("/home/user/probe.txt", 0) == 0, "shared probe file cleanup");
+  check(TestRemove("/home/user/probe.txt", 0) == 0, "shared probe file cleanup");
   Log("CONTRACT CHECK files-binary-limit-sync PASS\n");
   char count[12];
   number(check_count, count);
@@ -201,10 +215,10 @@ int main(void) {
             time_buffer[3] == 0xccccccccu,
         "time bounded output");
   Log("TIME ABI PASS: pointer rights capacity and output bounds\n");
-  check(Read("/boot/readme.txt", (void *)0x100000, 20) == S_INVALID,
+  check(TestInvalidRead((void*)0x100000,20) == S_INVALID,
         "kernel pointer");
-  check(Write("/etc/hacked", "bad", 3) == S_DENIED, "protected directory");
-  check(Write("/home/user/../../etc/hacked", "bad", 3) == S_DENIED,
+  check(TestWrite("/etc/hacked", "bad", 3) == S_DENIED, "protected directory");
+  check(TestWrite("/home/user/../../etc/hacked", "bad", 3) == S_DENIED,
         "canonical traversal");
   event_handle = api(SYS_EVENT_CREATE, 0, 0, 0);
   check(event_handle > 0, "event create");
@@ -221,7 +235,7 @@ int main(void) {
             api(SYS_EVENT_SET, (u32)event_handle, 1, 0) == S_BADHANDLE,
         "stale generation");
   Close(next);
-  check(Write("/home/user/probe.txt", "ring3 file\n", 11) == 0,
+  check(TestWrite("/home/user/probe.txt", "ring3 file\n", 11) == 0,
         "write user file");
   Log("RING3 PROBE PASS: threads events pointers permissions handles VFS\n");
   if (streq(arg, "/contracts")) {

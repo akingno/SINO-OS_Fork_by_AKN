@@ -149,7 +149,12 @@ contexts.push(['kernel init thread', 'void init_thread()', 32]);
 contexts.push(['VFS reclaim worker', 'void vfs::{anonymous}::reclaim_thread()', 32]);
 if ([...graph.nodes.values()].some(node => node.name.includes('void command_thread()'))) {
     contexts.push(['ShellBridge command thread', 'void command_thread()', 32]);
-    contexts.push(['ShellBridge root worker', 'void run_bridge_root_thread()', 32]);
+    const workers=[['ShellBridge root worker','void run_bridge_root_thread()'],['ShellBridge launch worker','void run_bridge_launch_thread()']];
+    let found=false;
+    for(const [label,symbol] of workers){
+        if([...graph.nodes.values()].some(node=>node.name.includes(symbol))){contexts.push([label,symbol,32]);found=true;}
+    }
+    if(!found){throw Error('Missing ShellBridge filesystem worker stack root');}
 }
 const nested = irq.bytes + graph.nodes.get(find('void irq_dispatch(')).bytes + 64;
 for (const [label, root, entry] of contexts) {

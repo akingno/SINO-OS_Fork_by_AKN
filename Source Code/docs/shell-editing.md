@@ -62,3 +62,12 @@ The host tests `test-line-edit.cpp`, `test-line-model.cpp` and
 `test-terminal-model.cpp` exercise the editor and display models. The
 [text console checks](text-console.md#验证) cover real PS/2 input, history,
 automatic session restart and scrollback.
+
+## Stage 10.2 B candidate
+
+With the development-only `SINO_EXT2_CANDIDATE=1` build, the editor uses a
+1023-byte line and TerminalEditV2: size/version (2), bytes/cursor/action/serial,
+and 1152 text bytes (1176 bytes total). The kernel rejects the old short request.
+The prompt abbreviates long cwd display while retaining the complete operation
+path. History uses session-owned anonymous memory. Default builds retain the
+existing layout until the stage C switch.

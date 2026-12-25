@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #include "process_create.h"
 #ifndef SINO_RANGE_PROBE_H
 #define SINO_RANGE_PROBE_H
@@ -57,7 +58,7 @@ int parent(const char* mode) {
   const int terminal = TerminalCreate(80, 25), handle = TestSpawn("/boot/reclaim.snx", childMode, terminal);
   require(terminal > 0 && handle > 0, "range child foreground");
   char byte;
-  while (Read(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }
+  while (TestRead(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }
   require(TerminalFeed(terminal, TERM_TEXT, "Q", 1, 0) == S_OK, "notify gated range from another address space");
   Log("RANGE FED\n");
   ProcessCompletion result;

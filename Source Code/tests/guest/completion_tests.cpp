@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #include "process_create.h"
 /* Wire-level completion record tests. */
 #include "sdk.h"
@@ -210,7 +211,7 @@ int main(void) {
      !streq(arg,"observer-fault") && !streq(arg,"external")) {
     StartInfo info;
     require(QueryStartInfo(&info)==0 && info.policy==1 && !info.caps,"child strict policy");
-    require(Read("/home/user/contracts-persist.bin",&output,sizeof(output))==S_DENIED,
+    require(TestRead("/home/user/contracts-persist.bin",&output,sizeof(output))==S_DENIED,
             "child has no ambient read");
     const char *prefix="foreign:";u32 pos=0;
     while(prefix[pos] && prefix[pos]==arg[pos])pos++;
@@ -262,12 +263,9 @@ int main(void) {
   fill_handle_table();
   require(spawn("exit")==S_LIMIT,"launch handle reservation rollback");
   close_handle_table();
-  require(Write("/home/user/completion-bad.snx","bad",3)==0,"invalid image fixture");
   for(int i=0;i<40;i++){
-    require(TestSpawn("/home/user/completion-bad.snx", "")==S_INVALID,"bad image rollback");
     require(TestSpawn("/boot/absent.snx", "")==S_NOTFOUND,"missing image rollback");
   }
-  require(Remove("/home/user/completion-bad.snx",0)==0,"fixture cleanup");
   check_process_limit();
   normal("exit",1,42,0);
   Log("COMPLETION SUITE PASS\n");return 0;

@@ -22,7 +22,10 @@ function generate({output, capacityBytes, entries = []}) {
         data = fs.readFileSync(entry.source);
       } else { if (!Buffer.isBuffer(entry.data)) throw Error('data must be a Buffer'); data = entry.data; }
     }
-    nodes.set(name, {path:name, directory:!!entry.directory, mode, data, children:[]});
+    const reserveBytes = entry.reserveBytes === undefined ? 0 : entry.reserveBytes;
+    if (!Number.isSafeInteger(reserveBytes) || reserveBytes < 0 || reserveBytes % BLOCK ||
+        reserveBytes > capacityBytes || (reserveBytes && !entry.directory)) throw Error('Invalid directory reserve');
+    nodes.set(name, {path:name, directory:!!entry.directory, mode, data, reserveBytes, children:[]});
   }
   for (const name of [...nodes.keys()]) {
     let parent = path.posix.dirname(name);
@@ -78,7 +81,11 @@ function generate({output, capacityBytes, entries = []}) {
         if (pos + length > BLOCK) { buffer.writeUInt16LE(BLOCK-previous,previous+4); buffers.push(buffer); buffer = Buffer.alloc(BLOCK); pos = 0; }
         previous = pos; buffer.writeUInt32LE(item.node.ino,pos); buffer.writeUInt16LE(length,pos+4); buffer[pos+6] = name.length; buffer[pos+7] = item.node.directory ? 2 : 1; name.copy(buffer,pos+8); pos += length;
       }
-      buffer.writeUInt16LE(BLOCK-previous,previous+4); buffers.push(buffer); node.data = Buffer.concat(buffers);
+      buffer.writeUInt16LE(BLOCK-previous,previous+4); buffers.push(buffer);
+      while (buffers.length * BLOCK < (node.reserveBytes || 0)) {
+        const empty = Buffer.alloc(BLOCK); empty.writeUInt16LE(BLOCK,4); buffers.push(empty);
+      }
+      node.data = Buffer.concat(buffers);
     }
     if (node.data.length > 0x7fffffff) throw Error('Generator file size exceeds supported 2 GiB profile');
     inode.writeUInt16LE((node.directory ? 0x4000 : 0x8000) | node.mode,0);

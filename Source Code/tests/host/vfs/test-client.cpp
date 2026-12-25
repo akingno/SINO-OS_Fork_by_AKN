@@ -1,6 +1,7 @@
 #include "sdk-support.h"
 #include "../../../user/fs_client.h"
 #include "../../../user/gsh_parse.h"
+#include "../../../user/shell_completion.h"
 namespace client = sino::fs_client;
 struct ClientHarness : Harness {
   ClientHarness() { base.backend.ops.iterate = iterate; }
@@ -22,6 +23,19 @@ static u32 visible(const Harness& h) {
   u32 result = 0; for (const auto& slot : h.slots) { if (slot.visible) { ++result; } } return result;
 }
 static void longnames() {
+  sino::shell_completion::Word word;
+  for(const char* text : {"cat \"space na", "cat 'space na", "cat space\\ na"}) {
+    STATUS(sino::shell_completion::locate(text,(u32)std::strlen(text),(u32)std::strlen(text),word),S_OK);
+    assert(word.begin==4 && !word.command && std::string(word.prefix)=="space na");
+  }
+  for(const char* text : {"echo x>spa", "echo x>>spa"}) {
+    STATUS(sino::shell_completion::locate(text,(u32)std::strlen(text),(u32)std::strlen(text),word),S_OK);
+    assert(!word.command && std::string(word.prefix)=="spa" && word.end==std::strlen(text));
+  }
+  const char* middle="cat 'space wrong' tail";
+  STATUS(sino::shell_completion::locate(middle,(u32)std::strlen(middle),11,word),S_OK);
+  assert(word.begin==4 && word.end==17 && std::string(word.prefix)=="space ");
+
   ClientHarness h; Heap heap; client::Session session;
   STATUS(session.initialize(1, heap.memory()), S_OK);
   std::string prefix(31, 'n'), a = prefix + "-alpha", b = prefix + "-beta";

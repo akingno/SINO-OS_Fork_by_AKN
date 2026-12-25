@@ -25,6 +25,7 @@
 #include "../mm/test_fault.h"
 #include "../panic.h"
 #include "../sync/irq.h"
+#include "executable.h"
 
 namespace task {
   ObjectCleanup* objectCleanupOwner() { return inThread() ? &current->cleanup.objects : nullptr; }
@@ -36,6 +37,9 @@ namespace task {
     u32 terminalRoles;
     u32 sessionId, manager, parent, pending_boot, boot_rights;
     char path[128];
+#ifdef SINO_EXT2_CANDIDATE
+    vfs::NodeRef image;
+#endif
     u8 *buffer[3];
     u32 input_bytes, input_position, length[2], deadline, timed, incomplete;
     u32 pending_directory, directory_rights;
@@ -47,6 +51,9 @@ namespace task {
     if (!run) {
       return;
     }
+#ifdef SINO_EXT2_CANDIDATE
+    vfs::release(run->image);
+#endif
     if (run->pending_boot) { object_unref((int)run->pending_boot - 1); }
     if (run->pending_directory) {
       object_unref((int)run->pending_directory - 1);
@@ -760,9 +767,23 @@ namespace task {
   // SNX 加载工作区仅归创建路径所有。依赖单核、内核不可抢占、装载不挂起且不递归
   // 进入来保证串行，禁止 IRQ/回调重入。读取、校验和全部映像复制完成前不能复用。
   // 若增加内核线程、异步 I/O 或可挂起加载，应先改成每次加载独占并负责回收的缓冲。
+#ifndef SINO_EXT2_CANDIDATE
   static u8 image_scratch[MAX_FILE];
+#endif
   static int launch_policy(const char* path, u32 caps, const char* arguments,
     u32 policy, int completion, bool console, bool* adopted) {
+#ifdef SINO_EXT2_CANDIDATE
+    RunData* sourceRun=completion>=0?completions[objects[completion].value].run:nullptr;
+    ExecutableSource source;
+    int sourceStatus=source.open(path,sourceRun?&sourceRun->image:nullptr);
+    if(sourceStatus<0){return sourceStatus;}
+    NativeHeader header{};sourceStatus=source.read(0,&header,sizeof(header));
+    if(sourceStatus<0){return sourceStatus;}
+    const NativeHeader* h=&header;
+    if(!native_header_valid(h,source.size())){return S_INVALID;}
+    if(console&&!source.trusted("/boot/conhost.snx")){return S_DENIED;}
+    [[maybe_unused]] const bool packaged = source.packaged();
+#else
     int n = vfs_lookup(path);
     if (n < 0) {
       return S_NOTFOUND;
@@ -779,6 +800,14 @@ namespace task {
     if (!native_header_valid(h, nodes[n].size)) {
       return S_INVALID;
     }
+#endif
+#ifdef SINO_EXT2_CANDIDATE
+#define LOADED_BOOT(path) source.trusted(path)
+#define LOADED_PACKAGED packaged
+#else
+#define LOADED_BOOT(path) (n == vfs_lookup(path))
+#define LOADED_PACKAGED (nodes[n].readonly && nodes[n].boot >= 0)
+#endif
     if (strlen(arguments) > 255) { return S_LIMIT; }
     int reserved = processIds.reserve();
     if (reserved < 0) { identifier_stats.processLimits++; return S_LIMIT; }
@@ -813,7 +842,7 @@ namespace task {
     if (run) {
       probe_mode = run->cli.argc == 1 ? run->cli.bytes : "";
     }
-    if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/probe.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/probe.snx") &&
         (streq(probe_mode, "/stack-lazy") || streq(probe_mode, "/stack-admission") ||
          streq(probe_mode, "/stack-oom") || streq(probe_mode, "/stack-oom-hard") ||
          streq(probe_mode, "/stack-reclaim") || streq(probe_mode, "/stack-anon"))) {
@@ -822,15 +851,15 @@ namespace task {
         mmtest::arm(p->space.pd, mmtest::Stage::Stack, 1, streq(probe_mode, "/stack-oom-hard"));
       }
     }
-    if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx") &&
       streq(probe_mode, "oom-image")) {
       mmtest::arm(p->space.pd, mmtest::Stage::Image, 8);
     }
-    if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx") &&
         streq(probe_mode, "oom-vma-image")) {
       mmtest::arm(p->space.pd, mmtest::Stage::Vma, 1);
     }
-    if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/fstest.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/fstest.snx") &&
       (streq(probe_mode, "anon-oom") || streq(probe_mode, "anon-fault-oom"))) {
       mmtest::arm(p->space.pd, mmtest::Stage::Anonymous, 1, true);
     }
@@ -846,8 +875,14 @@ namespace task {
         length = PAGE_SIZE;
       }
       if (length) {
+#ifdef SINO_EXT2_CANDIDATE
+        int readStatus=source.read(offset,source.buffer,length);
+        if(readStatus<0){abortBuild(*p);return readStatus;}
+        void* mapped=kmap(page);memcpy(mapped,source.buffer,length);
+#else
         void* mapped = kmap(page);
         memcpy(mapped, bytes + offset, length);
+#endif
         kunmap(mapped);
       }
     }
@@ -864,7 +899,11 @@ namespace task {
       return S_NOMEM;
     }
     char executable[128];
+#ifdef SINO_EXT2_CANDIDATE
+    executable[0]=0; // retired fixed executable-path parameter field
+#else
     vfs_path(n, executable);
+#endif
     status = register_mapping(p, USER_ARGUMENTS, PAGE_SIZE, VmaType::Params, false);
     if (status != S_OK) { abortBuild(*p); return status; }
     u8* params = (u8*)kmap(params_page);
@@ -878,8 +917,8 @@ namespace task {
     }
 #ifdef SINO_SHELL_BRIDGE
     // Temporary 10.1 C gate: exact packaged readonly inode, strict launch and named mode.
-    if (policy == PROCESS_STRICT && nodes[n].readonly && nodes[n].boot >= 0 &&
-        n == vfs_lookup("/boot/ext2qa.snx")) {
+    if (policy == PROCESS_STRICT && LOADED_PACKAGED &&
+        LOADED_BOOT("/boot/ext2qa.snx")) {
       const bool anon = streq(probe_mode, "c-read-anon") || streq(probe_mode, "c-dir-anon");
       const bool table = streq(probe_mode, "c-read-table") || streq(probe_mode, "c-dir-table");
       if (anon || table) { mmtest::arm(p->space.pd, anon ? mmtest::Stage::Anonymous : mmtest::Stage::Table, 0); }
@@ -888,8 +927,8 @@ namespace task {
       streq(probe_mode, "wait-buffers-net");
     // These modes need compatibility authority for the calls they exercise.
     // Their exact read-only probe selectors may inject preparation failure too.
-    if ((policy == PROCESS_STRICT || severalBuffers || streq(probe_mode, "wait-completion")) && nodes[n].readonly && nodes[n].boot >= 0 &&
-        n == vfs_lookup("/boot/reclaim.snx")) {
+    if ((policy == PROCESS_STRICT || severalBuffers || streq(probe_mode, "wait-completion")) && LOADED_PACKAGED &&
+        LOADED_BOOT("/boot/reclaim.snx")) {
       const bool copy = streq(probe_mode, "copy");
       // Ordinary launches never carry the network grant this call needs.
       if (streq(probe_mode, "wait-buffers-net")) { caps |= CAP_NETWORK; }
@@ -948,7 +987,7 @@ namespace task {
         mmtest::arm(p->space.pd, mmtest::Stage::HighFallback, 0, false, mmtest::Stage::HighFallback);
       }
     }
-    if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/poltest.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/poltest.snx") &&
       (streq(arguments, "paging-c") || streq(arguments, "paging-c-oom"))) {
       int status = paging_probe_setup(p, streq(arguments, "paging-c-oom"));
       if (status != S_OK) {
@@ -957,7 +996,7 @@ namespace task {
       }
       check_launch_mappings(p);
     }
-    if (policy == PROCESS_STRICT && n == vfs_lookup("/boot/memv2.snx")) {
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx")) {
       if (streq(probe_mode, "wide")) { check_launch_mappings(p); }
       if (streq(probe_mode, "oom-vma-guard") || streq(probe_mode, "oom-vma-stack") ||
           streq(probe_mode, "oom-stack-data") || streq(probe_mode, "oom-stack-publish")) {
@@ -978,7 +1017,7 @@ namespace task {
     }
 #ifdef SINO_SHELL_BRIDGE
     // Read-only test programs receive an explicit bootstrap image grant.
-    if (!console && !run && nodes[n].readonly && nodes[n].boot >= 0) {
+    if (!console && !run && LOADED_PACKAGED) {
       int boot = filesys_boot_execute(p->handles);
       if (boot < 0) { abortBuild(*p); return boot; }
       p->boot_directory = (u32)boot;
@@ -1050,15 +1089,20 @@ namespace task {
     p->life = ProcessLife::Live;
     p->caps = caps & (CAP_HOME | CAP_NETWORK | CAP_MANAGE);
     u32 j = 0;
-    while (nodes[n].name[j] && j < 31) {
-      p->name[j] = nodes[n].name[j];
+#ifdef SINO_EXT2_CANDIDATE
+    const char* imageName=path;for(const char* at=path;*at;++at){if(*at=='/'){imageName=at+1;}}
+#else
+    const char* imageName=nodes[n].name;
+#endif
+    while (imageName[j] && j < 31) {
+      p->name[j] = imageName[j];
       j++;
     }
     p->mainThread->initialize( USER_BASE + h->entry, USER_MAIN_STACK_TOP);
 #ifdef SINO_SHELL_BRIDGE
-    p->mainThread->overflowProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") &&
+    p->mainThread->overflowProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.snx") &&
       streq(arguments, "/kernel-stack-overflow");
-    p->mainThread->irqProbe = !run && nodes[n].readonly && n == vfs_lookup("/boot/probe.snx") && streq(arguments, "/schedule-irq");
+    p->mainThread->irqProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.snx") && streq(arguments, "/schedule-irq");
 #endif
     if (run && run->timed) {
       armTimer(p->timer, run->deadline, TimerKind::Run, p);
@@ -1080,6 +1124,9 @@ namespace task {
     }
     return (int)p->pid;
   }
+
+#undef LOADED_BOOT
+#undef LOADED_PACKAGED
   int launchConsole(void) {
     return launch_policy("/boot/conhost.snx", 0, "", PROCESS_COMPAT, -1, true);
   }
@@ -1235,7 +1282,14 @@ namespace task {
       if (spec.argc) { memcpy(data->cli.offsets, (const void*)spec.offsets, spec.argc * 4); }
       if (spec.argv_bytes) { memcpy(data->cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
     }
-    if (!status) { status = filesys_executable(current->handles, spec.image_directory, relative, data->path); }
+    if (!status) {
+#ifdef SINO_EXT2_CANDIDATE
+      status=filesys_image_node(current->handles,spec.image_directory,relative,data->image);
+      u32 n=0;while(relative[n]&&n<sizeof(data->path)-1){data->path[n]=relative[n];++n;}data->path[n]=0;
+#else
+      status = filesys_executable(current->handles, spec.image_directory, relative, data->path);
+#endif
+    }
     if (!status && ((!spec.directory != !spec.directory_rights) || (!spec.boot_directory != !spec.boot_rights))) { status = S_INVALID; }
     if (!status && !validArguments(data->cli)) { status = S_INVALID; }
     if (!status && spec.directory) {
@@ -1720,6 +1774,14 @@ namespace task {
         if (!current->workspace_frontend) {
           return S_DENIED;
         }
+        if (a == (u32)ConsoleOp::WorkspaceStatus) {
+          if(b || c){return S_INVALID;}
+#ifdef SINO_EXT2_CANDIDATE
+          return fs::ext2::workspace_status();
+#else
+          return S_OK;
+#endif
+        }
         if (a == (u32)ConsoleOp::ReadKey) {
           return b || c ? S_INVALID : key_read();
         }
@@ -1940,7 +2002,16 @@ namespace task {
       ProcessCreateSpec spec;
       UACCESS_TRY(copy_from_user(user_pd, &spec, a, sizeof(spec)));
       if (spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
+#ifdef SINO_EXT2_CANDIDATE
+      struct ImagePath {
+        char* text = static_cast<char*>(kmalloc(4096));
+        ~ImagePath() { kfree(text); }
+      } imagePath;
+      if (!imagePath.text) { return S_NOMEM; }
+      UACCESS_TRY(copy_string_from_user(user_pd, imagePath.text, spec.path, 4096));
+#else
       UACCESS_TRY(copy_string_from_user(user_pd, path, spec.path, sizeof(path)));
+#endif
       for (;;) {
         const u32 epoch = userAccessEpoch();
         UACCESS_TRY(uaccess_prepare(user_pd, c, sizeof(u32), UserAccess::WRITE));
@@ -1949,7 +2020,11 @@ namespace task {
         if (epoch == userAccessEpoch()) { break; }
       }
       u32 pid = 0;
+      #ifdef SINO_EXT2_CANDIDATE
+      int result = createProcess(spec, imagePath.text, pid);
+#else
       int result = createProcess(spec, path, pid);
+#endif
       if (result >= 0) { *reinterpret_cast<u32*>(c) = pid; }
       return result;
     }
@@ -2062,6 +2137,9 @@ namespace task {
         }
         SystemInfo info = {sizeof(SystemInfo), 1, SYSTEM_FEATURES, 100,
           MaxProcesses, MaxThreads, HANDLES, OBJECTS, MAX_FILE, SNX_V2_IMAGE_BYTES, 16384, 0};
+#ifdef SINO_EXT2_CANDIDATE
+        info.max_file=0; // No global file-size ceiling; v2 I/O remains bounded.
+#endif
         return copy_to_user(user_pd, a, &info, sizeof(info));
       }
     case SYS_START_INFO: {

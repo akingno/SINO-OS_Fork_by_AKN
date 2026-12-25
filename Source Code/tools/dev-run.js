@@ -38,7 +38,7 @@ function sources() {
     for (const name of ['src32','user','disk32','resources','tools','tests']) walk(path.join(sourceRoot, name));
     for (const name of fs.readdirSync(sourceRoot)) if (/^build.*\.(js|ps1)$/.test(name)) files.push(path.join(sourceRoot, name));
     files.push(path.join(sourceRoot, 'LICENSE'));
-    files.push(path.join(sourceRoot, 'release/launch.ps1'));
+    for(const name of fs.readdirSync(path.join(sourceRoot,'release')))if(name.endsWith('.ps1'))files.push(path.join(sourceRoot,'release',name));
     files.push(path.join(repoRoot, 'dev.ps1'));
     files.push(path.join(repoRoot, 'run.ps1'));
     const inputs = files.sort().map(file => ({path:path.relative(repoRoot,file).replaceAll('\\','/'),sha256:sha(fs.readFileSync(file))}));
@@ -88,6 +88,8 @@ function record(directory) {
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
         ext2Uuid:(process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
+        ext2Candidate:process.env.SINO_EXT2_CANDIDATE==='1',
+        ext2Readonly:process.env.SINO_EXT2_READONLY==='1',
         createdAt:new Date().toISOString()
     };
     const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/schedload.snx'));
@@ -98,6 +100,12 @@ function record(directory) {
         const bytes = fs.readFileSync(path.join(sourceRoot,'build32/user/'+name+'.snx'));
         fs.writeFileSync(path.join(directory,name+'.snx'),bytes);
         build.consoleFixtures[name] = sha(bytes);
+    }
+    build.ext2Images = {};
+    for (const [name,source] of [['system.ext2','system-normal.ext2'],['empty-data.ext2','empty-data.ext2']]) {
+        const bytes = fs.readFileSync(path.join(sourceRoot,'build32',source));
+        fs.writeFileSync(path.join(directory,name),bytes);
+        build.ext2Images[name] = {bytes:bytes.length,sha256:sha(bytes)};
     }
     writeJSON(path.join(directory,'boot-manifest.json'),manifest);
     writeJSON(path.join(directory,'build.json'),build);
@@ -127,14 +135,18 @@ async function availablePort() {
 async function run(directory) {
     await check();
     const build = record(directory);
+    const dataFile=build.ext2Candidate?path.join(devRoot,'data-ext2.img'):path.join(devRoot,'data.img');
     const exe = qemuPath();
     let firmware = path.join(path.dirname(exe),'share');
     if (fs.existsSync(path.join(firmware,'qemu','bios-256k.bin'))) firmware = path.join(firmware,'qemu');
+    if(build.ext2Candidate&&!fs.existsSync(dataFile))fs.copyFileSync(path.join(directory,'empty-data.ext2'),dataFile,fs.constants.COPYFILE_EXCL);
     if (!fs.existsSync(dataFile)) {
         const fd = fs.openSync(dataFile,'wx');
         try {fs.ftruncateSync(fd,16*1024*1024);} finally {fs.closeSync(fd);}
     }
     if (!fs.statSync(dataFile).isFile() || fs.statSync(dataFile).size !== 16*1024*1024) throw Error('Unexpected development data disk.');
+    // Non-clean ext2 requires an explicit host e2fsck -p gate before QEMU opens it.
+    require('./check-data')(dataFile,path.join(directory,'disk-check'));
     const volumeMap = volumes.plan(build.iso, dataFile);
     const port = await availablePort();
     const name = `SINO Dev ${build.buildId}`;

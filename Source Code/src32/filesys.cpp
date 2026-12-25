@@ -177,12 +177,16 @@ int filesys_executable(Handle* owner, u32 directory, const char* relative, char*
   return S_OK;
 }
 int filesys_boot_execute(Handle* owner) {
+#ifdef SINO_EXT2_CANDIDATE
+  return filesys_root_directory(owner,"/boot",FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE);
+#else
   int node = vfs_lookup("/boot");
   if (node < 0) { return S_NOTFOUND; }
   FileObject* f;
   int h = reserve(owner, ObjType::DIRECTORY, FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE, &f);
   if (h >= 0) { bind(f, node); }
   return h;
+#endif
 }
 static int open_at(Handle* owner, u32 h, const char* path, const OpenRequest* r) {
   if (!r->rights || (r->rights & ~FS_RIGHTS) || (r->flags & ~15u) ||
@@ -350,7 +354,11 @@ static int finish(Handle* owner, u32 h, int commit, CommitInfo* out) {
 }
 
 int filesys_workspace(Handle* owner) {
+#ifdef SINO_EXT2_CANDIDATE
+  return filesys_root_directory(owner,"/home/user",FS_WORKSPACE_RIGHTS);
+#else
   return grant(owner,CAP_HOME,"/home/user",FS_WORKSPACE_RIGHTS);
+#endif
 }
 static int legacy_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c,
                  u32* user_pd, const RenameSpec* rename_snapshot) {
@@ -577,8 +585,56 @@ int filesys_root_directory(Handle* owner, const char* path, u32 rights) {
   }
   u32 handle = reserved.handle; filesys_adapter::publish(&context, reserved); return (int)handle;
 }
+#ifdef SINO_EXT2_CANDIDATE
+int filesys_image_node(Handle* owner,u32 h,const char* relative,vfs::NodeRef& out) {
+  using namespace vfs;
+  Object* object=handle_get(owner,h,ObjType::DIRECTORY,FS_LOOKUP|FS_EXECUTE);
+  if(!object||legacy_value(object->value)){return S_BADHANDLE;}
+  ++object->refs;
+  RequestBinding binding; AuthorityContext authority; PathRef file;
+  Status s=open_file_binding(*(OpenFile*)object->value,owner[(h&255)-1].rights,object,binding);
+  if(s==Status::Ok){s=authority_context(*binding.directory,binding.rights,authority);}
+  if(s==Status::Ok){s=authority_resolve(authority,{relative,strlen(relative)},FS_EXECUTE,file);}
+  NodeStat stat{};if(s==Status::Ok){s=vfs::stat(file.node,stat);}
+  if(s==Status::Ok&&stat.kind!=NodeKind::Regular){s=stat.kind==NodeKind::Directory?Status::IsDirectory:Status::NotSupported;}
+  if(s==Status::Ok){s=retain(file.node,out);}
+  release(file);object_unref((int)(object-objects));return (int)s;
+}
+static int candidate_grant(Handle* owner,u32 caps,const char* path,u32 rights) {
+  using namespace vfs;
+  Status s=directory_rights(rights);if(s!=Status::Ok){return (int)s;}
+  if(rights&FS_EXECUTE){return S_DENIED;}
+  const char* base=nullptr;u32 length=0;
+  const char* bases[]={"/boot","/home/user"};
+  for(const char* candidate:bases) {
+    u32 n=strlen(candidate),i=0;while(i<n&&path[i]==candidate[i]){++i;}
+    if(i==n&&(!path[i]||path[i]=='/')){base=candidate;length=n;break;}
+  }
+  if(!base){return S_DENIED;}
+  const bool home=length==10;
+  if((rights&(FS_WRITE|FS_CREATE|FS_REMOVE|FS_COMMIT))&&(!home||!(caps&CAP_HOME))){return S_DENIED;}
+  PathRef anchor,location;s=resolve(ResolveMode::KernelAbsolute,nullptr,{base,length},anchor);
+  const char* suffix=path+length;if(*suffix=='/'){++suffix;}if(!*suffix){suffix=".";}
+  if(s==Status::Ok){s=resolve(ResolveMode::Beneath,&anchor,{suffix,strlen(suffix)},location);}
+  release(anchor);if(s!=Status::Ok){return (int)s;}
+  filesys_adapter::Context context{owner,nullptr,nullptr};ReservedOpen reserved;
+  s=filesys_adapter::reserve(&context,BindingKind::Directory,rights,reserved);
+  if(s==Status::Ok){s=adopt_directory_authority(location,rights,*reserved.directory);}release(location);
+  if(s!=Status::Ok){if(reserved.token){filesys_adapter::cancel(&context,reserved);}return (int)s;}
+  u32 handle=reserved.handle;filesys_adapter::publish(&context,reserved);return (int)handle;
+}
+#endif
 int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
-  if (call == SYS_DIR_GRANT) { return legacy_call(owner, caps, call, a, b, c, user_pd, nullptr); }
+  if (call == SYS_DIR_GRANT) {
+#ifdef SINO_EXT2_CANDIDATE
+    if(c){return S_INVALID;}
+    char* path=(char*)kmalloc(vfs::PathBytes);if(!path){return S_NOMEM;}
+    int result=copy_string_from_user(user_pd,path,a,vfs::PathBytes);
+    if(!result){result=candidate_grant(owner,caps,path,b);}kfree(path);return result;
+#else
+    return legacy_call(owner, caps, call, a, b, c, user_pd, nullptr);
+#endif
+  }
   RenameSpec rename{}; const RenameSpec* snapshot = nullptr;
   u32 handle = a;
   if (call == SYS_RENAME_AT) {

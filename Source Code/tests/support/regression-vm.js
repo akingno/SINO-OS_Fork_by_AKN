@@ -6,7 +6,7 @@ const shell = require('../../tools/shell-test');
 const {volume} = require('../../tools/test-volume');
 const {createGuest} = require('./guest-context');
 const {assertCaseIds} = require('./regression-plan');
-const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const hash = require('../../tools/hash-file');
 
 async function runVM({directory, build, name, definition, seeds}) {
     const folder = path.join(directory, name);
@@ -15,7 +15,7 @@ async function runVM({directory, build, name, definition, seeds}) {
     fs.copyFileSync(build.iso, iso, fs.constants.COPYFILE_EXCL);
     fs.writeFileSync(path.join(folder, 'build.json'), JSON.stringify({...build, iso}));
     fs.writeFileSync(path.join(folder, 'shell-job.json'), JSON.stringify({
-        selfTest:true, timeoutMs:15000, suite:definition.shell,
+        selfTest:true, timeoutMs:15000, suite:definition.shell, noCandidateData:!!definition.noCandidateData,
         casePlan:definition.cases
     }));
     const seed = definition.seedFrom && seeds.get(definition.seedFrom);
@@ -36,7 +36,7 @@ async function runVM({directory, build, name, definition, seeds}) {
     // owns cloning, attachment validation and teardown. Inputs remain immutable.
     const extraVolumes = definition.volumes ? await definition.volumes(folder) : [];
     const originalHashes = extraVolumes.map(item => hash(item.file));
-    const code = await shell.run(folder, {execute, seedDisk:seed?.path,
+    const code = await shell.run(folder, {execute, seedDisk:seed?.path, memoryMiB:definition.memoryMiB,
         volumeProfile:extraVolumes.length ? 'isolated' : 'legacy', extraVolumes});
     for (let i = 0; i < extraVolumes.length; ++i) {
         assert.equal(hash(extraVolumes[i].file), originalHashes[i], 'specialty input unchanged');
@@ -65,7 +65,7 @@ async function runVM({directory, build, name, definition, seeds}) {
     assert(result.cases.every(item => item.result === 'PASS'));
     if (definition.snapshot) {
         const disk = path.join(folder, 'shell-data.img');
-        definition.snapshot(volume(disk).current.records);
+        definition.snapshot(build.ext2Candidate?require('./ext2-snapshot')(disk):volume(disk).current.records);
         seeds.set(name, {path:disk, sha256:hash(disk)});
     }
     return {checks:result.cases.length, caseIds:result.cases.map(item => item.id), report:reportFile,

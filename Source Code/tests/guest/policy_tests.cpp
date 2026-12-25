@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #include "process_create.h"
 /* Fixed wire contracts deliberately independent of the new SDK wrappers. */
 #include "sdk.h"
@@ -139,7 +140,12 @@ static void query_tests(int strict) {
   require(api(QUERY_SYSTEM,(u32)buffer,64,0)==0,"system query available");
   require(buffer[0]==48 && buffer[1]==1 && (buffer[2]&7)==7 && buffer[3]==100 &&
           buffer[4]==64 && buffer[5]==64 && buffer[6]==24 && buffer[7]==256 &&
-          buffer[8]==65536 && buffer[9]==SNX_V2_IMAGE_BYTES && buffer[10]==16384 &&
+#ifdef SINO_EXT2_CANDIDATE
+          buffer[8]==0 && buffer[9]==SNX_V2_IMAGE_BYTES
+#else
+          buffer[8]==65536 && buffer[9]==SNX_V2_IMAGE_BYTES
+#endif
+          && buffer[10]==16384 &&
           buffer[11]==0 && buffer[12]==0xccccccccu,"system wire layout and tail");
   for(u32 i=0;i<16;i++) buffer[i]=0xccccccccu;
   require(api(QUERY_START,(u32)buffer,23,0)==S_INVALID && buffer[0]==0xccccccccu,
@@ -159,7 +165,7 @@ static void query_tests(int strict) {
   ConsoleWaitRequest console{};
   require(ConsoleWait(&console) == S_DENIED, "console wait denied to untrusted compat and strict programs");
   for(u32 i=0;i<16;i++)buffer[i]=0xccccccccu;
-  require(api(SYS_DIRECTORY_COMMIT,0,(u32)buffer,sizeof(CommitInfo))==S_BADHANDLE && buffer[0]==0xccccccccu,"directory commit requires owned authorization and preserves output");
+  require(api(SYS_DIRECTORY_COMMIT,0,(u32)buffer,sizeof(TestCommitInfo))==S_BADHANDLE && buffer[0]==0xccccccccu,"directory commit requires owned authorization and preserves output");
   const u32 retired[] = {SYS_WINDOW, SYS_SCENE, SYS_EVENT, 0x111, 0x112, SYS_LEASE,
     SYS_CLIP_GET, SYS_CLIP_SET, SYS_WINDOW_POLICY, SYS_WINDOW_TITLE, SYS_OPEN_PATH,
     SYS_FILE_CLIP, SYS_DROP_ZONES, SYS_WINDOW_SIZE, SYS_SPAWN, SYS_SPAWN_TRACKED, SYS_KILL,
@@ -199,8 +205,8 @@ int main(void) {
   query_tests(strict);
   reclaimScore_tests(strict);
   if (!strict) {
-    FileInfo items[1];
-    require(List("/home/user",items,1)>=0,"legacy file reads remain available");
+    TestFileInfo items[1];
+    require(TestList("/home/user",items,1)>=0,"legacy file reads remain available");
     Log("POLICY LEGACY PASS\n"); return 0;
   }
   const u32 denied[]={SYS_READ,SYS_WRITE,
@@ -210,9 +216,9 @@ int main(void) {
     SYS_MOVE,SYS_CONSOLE};
   for(u32 i=0;i<sizeof(denied)/sizeof(denied[0]);i++)
     require(api(denied[i],0,0,0)==S_DENIED,"old entry is denied before effects");
-  require(Read("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&
-          Read("/boot/readme.txt",buffer,sizeof(buffer))==S_DENIED,"no ambient file read");
-  require(Write("/home/user/policy-escape","bad",3)==S_DENIED,"ambient write denied");
+  require(TestRead("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&
+          TestRead("/boot/readme.txt",buffer,sizeof(buffer))==S_DENIED,"no ambient file read");
+  require(TestWrite("/home/user/policy-escape","bad",3)==S_DENIED,"ambient write denied");
   int event=api(SYS_EVENT_CREATE,0,0,0), duplicate;
   require(event>0 && api(SYS_EVENT_WAIT,event,0,0)==S_AGAIN,"local event allowed");
   duplicate=api(SYS_DUP,event,1,0);

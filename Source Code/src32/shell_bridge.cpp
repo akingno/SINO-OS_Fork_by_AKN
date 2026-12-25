@@ -307,6 +307,11 @@ static void list_tree(Sink* out, int parent, u32 depth) {
     }
 }
 static int run_program(Context* c, const char* path, const char* args) {
+#ifdef SINO_EXT2_CANDIDATE
+  int pid=process_launch_args(path,CAP_HOME,args);
+  if(pid<0){return error(c->out,path,"native launch failed");}
+  put(c->out,"Started user process ");num(c->out,(u32)pid);put(c->out,"\n");return 0;
+#else
   int n = vfs_lookup(path);
   if (n < 0)
     return verror(c->out, path);
@@ -350,7 +355,9 @@ static int run_program(Context* c, const char* path, const char* args) {
   native_base = native_size = 0;
   pr_debug("NATIVE32 shell program returned\n");
   return 0;
+#endif
 }
+
 static void two(Sink* out, u32 n) {
   if (n < 10)
     put(out, "0");

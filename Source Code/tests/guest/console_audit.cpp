@@ -5,5 +5,10 @@ static int auditReadKey() {
   if (key == 18) { Exit(99); }
   return key;
 }
+static int auditFeed(int handle,u32 type,const void* data,u32 bytes,u32 value){
+  if(type==TERM_TEXT&&bytes==1&&*(const char*)data=='!'){return S_NOMEM;}
+  return TerminalFeed(handle,type,data,bytes,value);
+}
+#define TerminalFeed auditFeed
 #define ConsoleReadKey auditReadKey
 #include "../../user/console_host.cpp"

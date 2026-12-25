@@ -5,10 +5,27 @@
 #include "shell_commands.h"
 #include "shell_banner.h"
 #include "line_edit.h"
+#ifdef SINO_EXT2_CANDIDATE
+#include "fs_client.h"
+#include "shell_completion.h"
+#define SHELL_PATH_BYTES FILE_V2_PATH_BYTES
+static sino::fs_client::Session filesystem;
+static sino::file_v2::NativeTransport transport;
+static sino::file_v2::Client<sino::file_v2::NativeTransport> files(transport);
+static int raw_path(const char* base,const char* input,char* out) {return sino::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
+#else
+#define SHELL_PATH_BYTES 128
+#define raw_path shell_path
+#endif
 static CliInfo cli;
 static ShellWords words;
 static int terminal, root, cwd_handle, writable;
-static char cwd[128], previous_cwd[128], history[16][SHELL_LINE];
+static char cwd[SHELL_PATH_BYTES], previous_cwd[SHELL_PATH_BYTES];
+#ifdef SINO_EXT2_CANDIDATE
+static char (*history)[SHELL_LINE];
+#else
+static char history[16][SHELL_LINE];
+#endif
 static char hostname[32] = "sino";
 static u32 history_total, history_count, request_id;
 static i32 last_code, last_start;
@@ -19,7 +36,7 @@ static LineEditor editor;
 #define line editor.text
 #define length editor.length
 static int clear_next, recall = -1, rejected;
-static char draft[256];
+static char draft[SHELL_LINE];
 static void put(const char *text) {
   u32 written;
   if (StreamWriteAllFor(cli.out, text, strlen(text), 300, &written) < 0)
@@ -48,10 +65,16 @@ static void edit_failure(const char *stage, int error) {
   Exit(1);
 }
 static void render_edit(u32 action) {
-  TerminalEdit frame;
+  static TerminalEdit frame;
   memset(&frame, 0, sizeof(frame));
   copy(frame.text, "gsh:/");
+#ifdef SINO_EXT2_CANDIDATE
+  const char* display=cwd;u32 bytes=strlen(cwd);
+  if(bytes>80){display+=bytes-80;while(((u8)*display&0xc0)==0x80){++display;}copy(frame.text+strlen(frame.text),"...");}
+  copy(frame.text + strlen(frame.text), display);
+#else
   copy(frame.text + strlen(frame.text), cwd);
+#endif
   copy(frame.text + strlen(frame.text), " $ ");
   u32 prefix = strlen(frame.text);
   copy(frame.text + prefix, line);
@@ -135,11 +158,20 @@ static void external(u32 program, u32 rights) {
    * flush successful mutations before publishing its next prompt. */
   if (writable && reason == PROCESS_EXITED && !code &&
       (program == IX_WRITETOOLS || program == IX_BOOTCOPY)) {
+#ifdef SINO_EXT2_CANDIDATE
+    CommitInfoV2 saved;
+    int save = DirectoryCommitV2(root, &saved);
+#else
     CommitInfo saved;
     int save = DirectoryCommit(root, &saved);
+#endif
     if (save < 0) {
       put("save failed "); integer(save);
+#ifdef SINO_EXT2_CANDIDATE
+      put("; published changes are not confirmed durable\n");
+#else
       put("; changes remain in RAM, retry sync\n");
+#endif
       code = 1;
     }
   }
@@ -152,14 +184,14 @@ static int path_prefix(const char *path, const char *prefix) {
       return 0;
   return !*path || *path == '/';
 }
-static int home_path(const char *path, char out[128]) {
+static int home_path(const char *path, char out[SHELL_PATH_BYTES]) {
   if (path_prefix(path, "/home/user"))
     path = path[10] ? path + 10 : "/";
   else if (path_prefix(path, "~"))
     path = path[1] ? path + 1 : "/";
   else if (path_prefix(path, "/boot"))
     return -1;
-  return shell_path(cwd, path, out);
+  return raw_path(cwd, path, out);
 }
 static const char *argument(u32 index) {
   return words.bytes + words.offsets[index];
@@ -185,8 +217,8 @@ static int hostname_valid(const char *name) {
 static void redirect_echo(u32 op_pos) {
   int append = line[op_pos + 1] == '>';
   u32 start = op_pos + 1 + (u32)append;
-  ShellWords target;
-  char path[128];
+  static ShellWords target;
+  static char path[SHELL_PATH_BYTES];
   if (!words.argc || !streq(argument(0), "echo") || words.argc == 16 ||
       shell_parse(line + start, length - start, &target) || target.argc != 1) {
     put("syntax error: expected echo text > path or echo text >> path\n");
@@ -200,7 +232,10 @@ static void redirect_echo(u32 op_pos) {
     status(1, PROCESS_EXITED, 0);
     return;
   }
-  ShellWords original = words;
+  u32 required=strlen(path)+8;
+  for(u32 i=1;i<words.argc;++i){required+=strlen(argument(i))+1;}
+  if(required>sizeof(words.bytes)){put("argument limit\n");status(1,PROCESS_EXITED,0);return;}
+  static ShellWords original; original=words;
   copy(words.bytes, append ? "echo>>" : "echo>");
   words.offsets[0] = 0;
   words.offsets[1] = strlen(words.bytes) + 1;
@@ -261,8 +296,11 @@ static void execute(void) {
     return;
   const ShellCommand *entry = shell_command(words.bytes + words.offsets[0]);
   const char *command = entry ? entry->name : words.bytes + words.offsets[0];
+#ifdef SINO_EXT2_CANDIDATE
+  if(!entry){put("unknown command: ");put(command);put("\n");status(127,PROCESS_EXITED,0);return;}
+#endif
   if (entry) {
-    ShellWords normalized = words;
+    static ShellWords normalized; normalized=words;
     u32 used = 0;
     for (u32 i = 0; i < normalized.argc; i++) {
       const char *arg = i ? normalized.bytes + normalized.offsets[i] : command;
@@ -327,10 +365,14 @@ static void execute(void) {
         put("\n");
       } else {
         put(item->name);
+#ifdef SINO_EXT2_CANDIDATE
+        put(item->kind==0?": builtin\n":": /boot/gcmd.snx\n");
+#else
         put(item->kind == 0   ? ": builtin\n"
             : item->kind == 5 ? ": /boot/writer.snx (catalog 6)\n"
             : item->kind == 2 ? ": /boot/tview.snx (catalog 5)\n"
                               : ": /boot/gcmd.snx (catalog 4)\n");
+#endif
       }
     } else {
       help_catalog();
@@ -369,7 +411,15 @@ static void execute(void) {
   } else if (streq(command, "cd")) {
     if (usage(1, 2))
       return;
-    char path[128];
+#ifdef SINO_EXT2_CANDIDATE
+    const char* target=words.argc==1?"/":argument(1);
+    if(path_prefix(target,"/home/user")){target=target[10]?target+10:"/";}
+    else if(path_prefix(target,"~")){target=target[1]?target+1:"/";}
+    int result=path_prefix(target,"/boot")?S_DENIED:streq(target,"-")?filesystem.back(files):filesystem.change_directory(files,target);
+    if(result<0){put("cd failed ");integer(result);put("\n");status(1,PROCESS_EXITED,0);return;}
+    copy(cwd,filesystem.cwd());copy(previous_cwd,filesystem.previous_cwd());
+#else
+    static char path[SHELL_PATH_BYTES];
     const char *target = words.argc == 1 ? "/" : words.bytes + words.offsets[1];
     if (streq(target, "-"))
       copy(path, previous_cwd);
@@ -393,6 +443,7 @@ static void execute(void) {
     cwd_handle = next;
     copy(previous_cwd, cwd);
     copy(cwd, path);
+#endif
   } else if (streq(command, "history")) {
     if (usage(1, 1))
       return;
@@ -421,16 +472,16 @@ static void execute(void) {
       return;
     }
     int boot_copy = streq(command, "cp") && path_prefix(argument(1), "/boot");
-    ShellWords original = words;
+    static ShellWords original; original=words;
     words.used = 0;
     for (u32 i = 0; i < original.argc; i++) {
       const char *value = original.bytes + original.offsets[i];
-      char path[128];
+      static char path[SHELL_PATH_BYTES];
       if (boot_copy && i == 0)
         value = "cp-boot";
       if (i == 1 || (dual && i == 2)) {
         int boot_source = boot_copy && i == 1;
-        if (boot_source ? shell_path("", value[5] ? value + 5 : "/", path)
+        if (boot_source ? raw_path("", value[5] ? value + 5 : "/", path)
                         : home_path(value, path)) {
           put("path outside grant or too long\n");
           status(1, PROCESS_EXITED, 0);
@@ -440,6 +491,7 @@ static void execute(void) {
           copy(path, ".");
         value = path;
       }
+      if(strlen(value)+1>sizeof(words.bytes)-words.used){put("argument limit\n");status(1,PROCESS_EXITED,0);return;}
       words.offsets[i] = words.used;
       copy(words.bytes + words.used, value);
       words.used += strlen(value) + 1;
@@ -489,10 +541,10 @@ static void execute(void) {
       status(2, PROCESS_EXITED, 0);
       return;
     }
-    char path[128];
+    static char path[SHELL_PATH_BYTES];
     const char *target = index == words.argc ? "." : argument(index);
     int boot = path_prefix(target, "/boot");
-    if (boot ? shell_path("", target[5] ? target + 5 : "/", path)
+    if (boot ? raw_path("", target[5] ? target + 5 : "/", path)
              : home_path(target, path)) {
       put("path outside grant or too long\n");
       status(1, PROCESS_EXITED, 0);
@@ -508,6 +560,7 @@ static void execute(void) {
     int filtered = streq(command, "find") && words.argc > index + 1;
     if (filtered)
       copy(filter, words.bytes + words.offsets[index + 1]);
+    if(at+strlen(path)+1+(filtered?strlen(filter)+1:0)>sizeof(words.bytes)){put("argument limit\n");status(1,PROCESS_EXITED,0);return;}
     copy(words.bytes + at, path);
     words.used = at + strlen(path) + 1;
     if (filtered) {
@@ -537,6 +590,7 @@ static int starts(const char *s, const char *prefix) {
   return 1;
 }
 static void complete_input(void) {
+#ifndef SINO_EXT2_CANDIDATE
   if (editor.cursor != length)
     return;
   u32 start = editor.cursor;
@@ -545,7 +599,7 @@ static void complete_input(void) {
   for (u32 i = 0; i < length; i++)
     if (line[i] == '\\' || line[i] == '\'' || line[i] == '"')
       return;
-  char token[256];
+  char token[SHELL_LINE];
   copy(token, line + start);
   u32 n = 0, prefix = 0;
   if (!start) {
@@ -555,7 +609,7 @@ static void complete_input(void) {
         copy(candidates[n++], shell_commands[i].name);
       }
   } else {
-    char path[128], parent[256];
+    static char path[SHELL_PATH_BYTES]; char parent[SHELL_LINE];
     copy(parent, token);
     char *base = token;
     for (u32 i = 0; token[i]; i++)
@@ -566,7 +620,7 @@ static void complete_input(void) {
       parent[prefix] = 0;
     else
       copy(parent, ".");
-    if (shell_path(cwd, parent, path))
+    if (raw_path(cwd, parent, path))
       return;
     if (!*path)
       copy(path, ".");
@@ -605,7 +659,7 @@ static void complete_input(void) {
     common--;
   u32 typed = strlen(token + prefix);
   if (common > typed) {
-    char suffix[256];
+    char suffix[SHELL_LINE];
     u32 used = 0;
     for (u32 i = typed; i < common; i++) {
       char c = candidates[0][i];
@@ -630,6 +684,42 @@ static void complete_input(void) {
   if (n == 1 && candidates[0][strlen(candidates[0]) - 1] != '/')
     line_insert(&editor, " ", 1);
   render_edit(0);
+#else
+  static sino::shell_completion::Word word;
+  if(sino::shell_completion::locate(line,length,editor.cursor,word)<0){return;}
+  if(word.command){
+    char common[256]{};u32 matches=0;
+    for(const auto& command:shell_commands){if(!starts(command.name,word.prefix)){continue;}
+      if(!matches){copy(common,command.name);}else{u32 i=0;while(common[i]&&common[i]==command.name[i]){++i;}common[i]=0;}++matches;
+    }
+    if(!matches){return;}
+    if(matches>1&&strlen(common)==strlen(word.prefix)){
+      render_edit(1);for(const auto& command:shell_commands){if(starts(command.name,word.prefix)){put(command.name);put("\n");}}
+    }else if(sino::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,common,matches==1)<0){return;}
+  }else{
+    static char parent[FILE_V2_PATH_BYTES],spelling[FILE_V2_PATH_BYTES];
+    copy(spelling,word.prefix);u32 prefix=0;
+    for(u32 i=0;spelling[i];++i){if(spelling[i]=='/'){prefix=i+1;}}
+    memcpy(parent,spelling,prefix);parent[prefix]=0;
+    const char* search=prefix?parent:".";int searchRoot=0;
+    if(path_prefix(search,"/boot")){searchRoot=StartBootDirectory();if(searchRoot<=0){return;}search=search[5]&&search[6]?search+6:".";}
+    else if(path_prefix(search,"/home/user")){search=search[10]?search+10:"/";}
+    else if(path_prefix(search,"~")){search=search[1]?search+1:"/";}
+    sino::fs_client::Completion result;
+    if(filesystem.complete(files,search,word.prefix+prefix,result,searchRoot)<0||!result.matches){return;}
+    if(strlen(result.common)>strlen(word.prefix+prefix)||result.matches==1){
+      spelling[prefix]=0;
+      if(filesystem.apply_completion(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,spelling)<0){return;}
+    }else{
+      render_edit(1);
+      for(u32 i=0;i<result.stored;++i){const auto* candidate=filesystem.candidate(i);char escaped[1021];
+        sino::directory_v2::EntryView entry{};entry.name=candidate->name;entry.name_bytes=candidate->bytes;
+        if(sino::fs_client::display_name(entry,escaped,sizeof(escaped))==S_OK){put(escaped);put("\n");}}
+      if(result.more){put("... more matches\n");}
+    }
+  }
+  render_edit(0);
+#endif
 }
 static void edit_key(int key) {
   if (key == 328) {
@@ -666,6 +756,15 @@ int main(void) {
     Log("gsh requires an interactive session\n");
     return 2;
   }
+#ifdef SINO_EXT2_CANDIDATE
+  sino::fs_client::Memory memory{nullptr,
+    [](void*,u32 bytes)->void*{u32 p=AnonMap(bytes);return AnonMapStatus(p)==S_OK?(void*)p:nullptr;},
+    [](void*,void* p){AnonUnmap(p);}};
+  if(filesystem.initialize(root,memory)<0){return 1;}
+  u32 historyAddress=AnonMap(16*SHELL_LINE);
+  if(AnonMapStatus(historyAddress)!=S_OK){filesystem.release();return 1;}
+  history=(char (*)[SHELL_LINE])historyAddress;
+#endif
   TerminalInfo display;
   u32 columns = 120, rows = 25;
   if (TerminalGetInfo(terminal, &display) == 0) {
@@ -680,13 +779,18 @@ int main(void) {
       put("\n");
     }
   writable = cli.argc == 1 && streq(cli.bytes, "shell-write");
+#ifdef SINO_EXT2_CANDIDATE
+  FileStatV2 workspace{};
+  if(FileGetStatV2(root,&workspace)<0){return 1;}
+  writable=writable&&!workspace.readonly;
+#endif
   put("SINO user Shell\nSINO 0.10 | ");
   integer((i32)columns);
   put(" x ");
   integer((i32)rows);
   put(writable ? "\n/ = /home/user (read-write)\n"
                : "\n/ = /home/user (read-only)\n");
-  put("Type help for commands; about for sources.\n");
+  put("Type help for commands.\n");
   prompt();
   char utf[4];
   u32 utf_used = 0, utf_need = 0;

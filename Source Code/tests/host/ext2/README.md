@@ -1,6 +1,6 @@
 # 稳定 ext2 后端专项
 
-生成工具与内存设备：`test-ext2.js image` 8 项（先 --list），先 BuildOnly；生成器本身不依赖 WSL，独立 Linux 验收依赖 Debian/e2fsprogs。细节见 [image/README.md](image/README.md)。
+生成工具与内存设备：`test-ext2.js image <本轮构建目录>` 8 项（先 --list），先 BuildOnly；生成器本身不依赖 WSL，独立 Linux 验收依赖 Debian/e2fsprogs。细节见 [image/README.md](image/README.md)。
 
 仓库根目录执行 `node 'Source Code/tests/host/test-ext2.js' read`（16 项）或 `reject`（9 项），每次先对相同分组加 `--list`。成功仅看本次精确 JSON 的 test-summary 摘要。该专项直接编译生产后端，不替代真实 syscall/QEMU 验收；Linux 样本说明见 [长期样本](../../fixtures/ext2/README.md)。不加入统一默认回归。
 

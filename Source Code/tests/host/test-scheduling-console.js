@@ -26,6 +26,7 @@ async function main(arg) {
     assert.equal(sources().sha256,fixtureBuild.sourceSha256,'fixture source identity');
     const fixture=fs.readFileSync(path.join(fixtureDir,'schedload.snx'));
     assert.equal(createHash('sha256').update(fixture).digest('hex'),fixtureBuild.schedulerFixtureSha256,'fixture identity');
+    if(build.ext2Candidate){require('../support/boot-fixture')(iso,buildDir,directory,{'GCMD.SNX':fixture});}else{
     const layout=require('../../tools/boot-layout');
     const manifest=JSON.parse(fs.readFileSync(path.join(buildDir,'boot-manifest.json')));
     const file=manifest.files.find(f=>f.name==='GCMD.SNX'); assert(file);
@@ -44,8 +45,9 @@ async function main(arg) {
       if(iso.subarray(offset,offset+11).toString()==='GCMD    SNX') { iso.writeUInt32LE(fixture.length,offset+28); found=true; break; }
     }
     assert(found,'private fixture directory entry');
+    }
     fs.writeFileSync(path.join(directory,'SINO.iso'), iso);
-    const disk = fs.openSync(path.join(directory,'data.img'),'wx'); fs.ftruncateSync(disk,16*1024*1024);fs.closeSync(disk);
+    if(build.ext2Candidate)fs.copyFileSync(path.join(buildDir,'empty-data.ext2'),path.join(directory,'data.img'));else{const disk = fs.openSync(path.join(directory,'data.img'),'wx'); fs.ftruncateSync(disk,16*1024*1024);fs.closeSync(disk);}
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const port = server.address().port;await new Promise(resolve=>server.close(resolve));
     const exe = qemuPath();let firmware=path.join(path.dirname(exe),'share');
@@ -98,7 +100,7 @@ async function main(arg) {
         await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
         await check(cases[0],async()=> {
           await until(async()=>(await screen()).endsWith('gsh:/ $'),'prompt');
-          await type('spin\n'); await until(async()=>(await screen()).includes('LOAD READY'),'63 compute threads ready');
+          await type(build.ext2Candidate?'echo load\n':'spin\n'); await until(async()=>(await screen()).includes('LOAD READY'),'63 compute threads ready');
           const latencies=[];
           for(let i=0;i<5;++i) {
             const begin=Date.now(); await q.call('send-key',{keys:[{type:'qcode',data:'z'}],'hold-time':15});

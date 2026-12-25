@@ -14,7 +14,9 @@
 
 ## 模块 → 默认命令 → 追加条件
 
-ext2 镜像生成与内存块设备（10.2 B0）：`node 'Source Code/tests/host/test-ext2.js' image` 8 项，先 --list。先用普通或 ShellBridge BuildOnly 生成当前 build32 副产物；镜像专项验证完整源文件、只读内存设备、确定性、容量失败、非法输入、跨块组大文件和 Debian e2fsck -fn。新增内核单元构建两种镜像并审计内存设备回调栈；构建镜像脚本变化加普通 boot 1。不更改或验证 B/C 的根目录/加载器切换；不追加写后端全套。
+ext2 B 双卷启动准备（候选已接入 init，默认切换留 C）：`node 'Source Code/tests/development/ext2-startup/test.js' <本轮构建目录>` 4 项，先 --list；核对生产 namespace 组合、数据回退、创建/提交 user 及回滚。挂载引用/拓扑变化加 reference 6、path 4；新增单元构建两种内核。候选 `SINO_EXT2_CANDIDATE=1` 构建：`node "Source Code/tests/development/ext2-startup/vm.js" <本轮 ShellBridge 目录>` 3 项（先 --list），另 `linux.js <同一目录>` 1 项核对该次 VM 盘的 fsck 与全部复制字节；正常启动选 boot 1。不得把局部通过当作 B 全部完成。
+
+ext2 镜像生成与内存块设备（10.2 B0）：`node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list。先用普通或 ShellBridge BuildOnly 生成并保存本轮构建目录中的 ext2 镜像及哈希；镜像专项验证完整源文件、只读内存设备、确定性、容量失败、非法输入、跨块组大文件和 Debian e2fsck -fn。新增内核单元构建两种镜像并审计内存设备回调栈；构建镜像脚本变化加普通 boot 1。不更改或验证 B/C 的根目录/加载器切换；不追加写后端全套。
 
 ext2 可写后端（10.2 A）：稳定 `node 'Source Code/tests/host/test-ext2.js' write` 20 项、`write-faults` 8 项、`write-order` 14 项，均先加 `--list`。write 合并状态基础，覆盖正式显式可写挂载、分配/三级映射、文件/目录/发布、flags/HTree/属性、OOM/ENOSPC、回收与 WSL Debian 双向往返；write-faults 遍历 create/mkdir/remove/rename/truncate/stage/reclaim/commit 的实际写/flush 失败边界。仅使用本轮私有镜像，Linux e2fsck -fn 正常基线不允许修复掩盖错误；中断场景单列 -fn/-p/修复后 -fn。Linux 不可用记失败。修改读解析器加 read/reject；回收核心改动加 reclaim；新增单元构建两种镜像并审计实际回调栈。后端宿主覆盖不冒充正式 Shell/PIO 集成，调用者切换仍按阶段计划验收。
 
@@ -198,3 +200,11 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 调度执行机制变化还需按受影响契约考虑management9、jobs5、ranges2、cleanup4；先按实际实施步骤划分，不将不相关全量组合拆开规避上限。managed-cli断连后切换观察窗口32tick覆盖两个最大时间片，不恢复100ms假设。控制台负载夹具仅按hash构建，不打包正式盘；显式`--baseline`只用于历史对照，不能作为当前源码验收。
 
 A 审计修正：write 20 包含尾字节、发布状态/已写前缀、分资源 ENOSPC、逐操作 OOM、后台自动 clean 和性能上限；write-faults 8 包含逐读、逐写及 flush 失败；write-order 14 枚举生产扇区轨迹的逐写前缀和刷新窗口全部保留子集，经精确状态去重后在 Debian 检查及只读挂载。三组加 reclaim 5 共 47，按改动拆步，不追加无关套件。源身份变化后不得强行复用旧镜像。系统 cleanup 第 4 项覆盖真实进程等待磁盘时的 HLT、Critical 受害者选择与完成发布；Object 等待修改组合为 cleanup 4、completion-waits 6、reclaim 9、pools 5、kernel-sleep 3、maintenance 4、jobs 5、process 8、boot 1，共 45。
+
+10.2 B 收尾选测：`tests/development/ext2-startup/matrix.js <候选构建>` 8 项；只读策略构建 `SINO_EXT2_READONLY=1` 用 `matrix.js readonly <构建>` 2 项，`lifecycle.js cold <候选构建>` 2 项，`lifecycle.js performance <候选构建>` 3 项；均先把构建目录替换为 --list。performance 为显式 1280 MiB 复制基线，最长 90 分钟，保存复制 tick、镜像、完整 SHA256、冷启动及 Debian fsck 证据。非全量回归。
+
+10.2 B 复查命令：`ext2-startup/review.js <候选 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。普通候选控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
+
+宿主 ext2 检查变更选 `tests/development/ext2-startup/host-check.js` 7 项，先 --list；Shell 提交错误提示选同目录 `commit-failure.js <候选构建>` 1 项。数据盘检查只在明确恢复入口运行，普通正常磁盘验收禁止自动修复。
+
+宿主恢复与屏幕诊断追加 `ext2-startup/recovery.js <候选构建>` 2 项、`test-console.js <普通候选构建> --fallback` 1 项，均先 --list；只在停止后的私有原盘修复。

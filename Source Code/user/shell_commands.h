@@ -10,6 +10,44 @@ typedef struct {
   const char *usage;
   const char *details;
 } ShellCommand;
+#ifdef SINO_EXT2_CANDIDATE
+static const ShellCommand shell_commands[] = {
+{"ps", 1, "ps", "List processes in this session, including CPU time and resident memory."},
+{"clear", 0, "clear",
+     "Clear the display history and redraw the prompt.\n  No arguments. Shortcut: Ctrl+L."},
+{"touch", 5, "touch path",
+     "Create an empty file if absent; keep existing contents.\n  path: workspace file path. Requires a writable session."},
+{"mkdir", 5, "mkdir path",
+     "Create one directory.\n  path: new directory; its parent must exist. No -p option."},
+{"rm", 5, "rm path",
+     "Remove one file.\n  path: existing workspace file. No recursive removal."},
+{"rmdir", 5, "rmdir path",
+     "Remove one empty directory.\n  path: existing workspace directory; leave it with cd first."},
+{"cp", 5, "cp source target",
+     "Copy file contents. Requires a writable session.\n  source: workspace file, or a read-only /boot file.\n  target: file path or existing directory; may replace a file."},
+{"mv", 5, "mv source target",
+     "Rename or move a workspace file or directory.\n  source: existing path. target: new path or existing directory.\n  An existing destination file is not overwritten."},
+{"help", 0, "help [command]",
+     "List all recognized commands by category.\n  command: optional name or alias for purpose and parameter details.\n  [] means optional; ... means more arguments."},
+{"pwd", 0, "pwd",
+     "Print this Shell's current workspace directory. No arguments."},
+{"cd", 0, "cd [path]",
+     "Change the current workspace directory.\n  path: relative or absolute workspace path; omitted means root.\n  ..: parent directory. -: previous directory. / maps to /home/user."},
+{"history", 0, "history",
+     "Print up to 16 recent nonempty command lines.\n  No arguments; Up/Down recall previous input."},
+{"status", 0, "status",
+     "Show the result retained from the previous command.\n  code: exit/result code; 0 usually means success.\n  reason: 0=no worker result, 1=exited, 2=faulted,\n          3=canceled, 4=killed.\n  start: 0=no startup error; negative values explain rejection.\n  status itself preserves this result; builtins can update it."},
+{"exit", 0, "exit [0..255]",
+     "Exit the Shell.\n  code: optional integer 0..255; omitted uses the retained code.\n  The text console starts a fresh Shell after exit."},
+{"echo", 1, "echo [-n] [-e] [text...]",
+     "Print text arguments separated by spaces.\n  -n: do not append a newline.\n  -e: interpret \\n (newline), \\t (tab) and \\\\ (backslash).\n  Options may be combined as separate arguments: -n -e, not -ne.\n  Use single quotes to preserve backslashes through Shell parsing.\n  Example: echo -e 'first\\nsecond'\n  > path: replace a file; >> path: append (writable session)."},
+{"ls", 2, "ls [-a|-l|-la|-al] [path]",
+     "List entries in a directory; omitted path means current directory.\n  -a: include names beginning with a dot.\n  -l: print kind (f=file, d=directory) and byte length.\n  -la or -al: combine both options."},
+{"cat", 2, "cat path",
+     "Display a file as safe text without pagination.\n  path: workspace or read-only /boot file."},
+
+};
+#else
 static const ShellCommand shell_commands[] = {
     {"ps", 1, "ps", "List processes in this session, including CPU time and resident memory."},
     {"whoami", 0, "whoami",
@@ -101,6 +139,7 @@ static const ShellCommand shell_commands[] = {
     {"fault", 3, "fault",
      "Trigger an intentional invalid-instruction fault in the worker.\n  No arguments; the Shell should remain available afterward."},
 };
+#endif
 static int shell_equal(const char *a, const char *b) {
   while (*a && *a == *b) {
     a++;

@@ -67,7 +67,7 @@
 
 `node 'Source Code/verify-system.js'` 只运行 1 个宿主键盘逻辑检查，不需要 ISO；系统功能验收使用 regression.ps1。注册表变更运行 tests/host/test-regression-plan.js（12 项），报告选择变更运行 tests/host/test-report-summary.js --group selections（4 项）；路径相对 Source Code/。
 
-发行启动文件在 `Source Code/release/`：将 `SINO.iso`、`Start SINO.cmd`、`launch.ps1` 放在同一目录，从 ISO 启动，个人文件写入 `Data/data.img`。
+发行启动文件在 `Source Code/release/`：将 `SINO.iso`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1` 放在同一目录，从 ISO 启动，个人文件写入 `Data/data.img`。
 
 Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutSeconds 5` 设置超时。报告在 `Build Output/dev/runs/shell-.../`。通道仅在 `-ShellBridge` 构建中启用。
 
@@ -82,7 +82,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 开机文字 Shell | user/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
 | 构建、引导 | build32.ps1、build-image32.js、src32/loader.asm、src32/kernel.cpp:kmain | `tests/host/test-boot.js <普通 BuildOnly 目录>`；1 项 |
 | FAT12 启动卷 | src32/fs/boot_fat12.cpp:fs_init / fs_read / fs_read_at、src32/boot-ramdisk.h | 普通镜像无窗口启动；ShellBridge 验证 `/boot` 读取 |
-| ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
+| ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
 | 物理页分配、启动页表 | src32/mm/page.cpp:page_init / kpage_alloc_contiguous、page_internal.h:BuddyZone、src32/mm/paging.cpp:paging_bootstrap / init_kernel_page_tables | 普通镜像无窗口启动，核对启动日志 |
 | 内核 slab 缓存 | src32/mm/slab.h、src32/mm/slab.cpp、src32/mm/page.h:PageFrame | 普通启动与 process 核对启动自检；页归属变更加 images、anonymous，详见 TESTING.md |
 | 内核通用堆 | src32/mm/kmalloc.h、src32/mm/kmalloc.cpp、src32/mm/page.cpp:heap_page_alloc / heap_page_free | 普通启动与 process 核对大小类、清零、多页精确兜底、释放及页归属，基线见 TESTING.md |

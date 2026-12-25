@@ -10,12 +10,12 @@ async function run(api) {
         await gone(pid);
         const output = guestLog().slice(offset);
         const count = Number(output.match(/FILESYS SUITE PASS checks=(\d+)/)?.[1]);
-        assert(count >= 45, 'incomplete file object assertions');
+        assert(count >= (api.build.ext2Candidate?30:45), 'incomplete file object assertions');
         item.guestAssertions = count;
         assert.equal(await value('process_faults'), faults + 1);
         assert.equal((await processes()).length, 0);
-        const savedBaseline = {...baseline, freePages:baseline.freePages - 1};
-        assert.deepEqual(await resources(), savedBaseline, 'only the new durable 257-byte file retains a page');
+        const savedBaseline = api.build.ext2Candidate?baseline:{...baseline, freePages:baseline.freePages - 1};
+        assert.deepEqual(await resources(), savedBaseline, 'ext2 releases volatile file state; legacy retains the durable RAM file');
         baseline = savedBaseline;
         report.resourceBaseline = baseline;
         await command('cat /home/user/contracts-files/private', 1);

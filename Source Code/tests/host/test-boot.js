@@ -12,13 +12,15 @@ const vm = require('../../tools/vm-config');
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function boot(executable, directory, buildId, ext2) {
+async function boot(executable, directory, buildId, ext2, candidate) {
     let firmware = path.join(path.dirname(executable), 'share');
     if (fs.existsSync(path.join(firmware, 'qemu', 'bios-256k.bin')))
         firmware = path.join(firmware, 'qemu');
-    const disk = fs.openSync(path.join(directory, 'data.img'), 'wx');
-    try { fs.ftruncateSync(disk, 16 * 1024 * 1024); }
-    finally { fs.closeSync(disk); }
+    if(candidate)fs.copyFileSync(path.join(path.dirname(directory),'empty-data.ext2'),path.join(directory,'data.img'),fs.constants.COPYFILE_EXCL);
+    else {
+      const disk=fs.openSync(path.join(directory,'data.img'),'wx');
+      try{fs.ftruncateSync(disk,16*1024*1024);}finally{fs.closeSync(disk);}
+    }
 
     const kernelLog = path.join(directory, 'kernel.log');
     const reservation = net.createServer();
@@ -52,7 +54,7 @@ async function boot(executable, directory, buildId, ext2) {
             assert(child.exitCode === null && child.signalCode === null, 'QEMU exited during boot');
             if (log.includes('SINO CLI ready\n') && log.includes('CONSOLE SHELL ready\n')) {
                 assert(log.includes(`SINO BUILD ID: ${buildId}\n`), 'Guest build ID mismatch');
-                assert(log.includes('FAT12 RAM disk ready'), 'FAT12 volume did not mount');
+                assert(log.includes(candidate?'EXT2 system root ready':'FAT12 RAM disk ready'), 'system volume did not mount');
                 assert(log.includes('TIMER IRQ0 delivered'), 'Timer interrupt did not arrive');
                 assert(log.includes('VFS reclaim worker ready'), 'Reclaim worker did not start');
                 assert(log.includes('PAGE allocator self-check passed'), 'Page allocator checks did not pass');
@@ -66,14 +68,17 @@ async function boot(executable, directory, buildId, ext2) {
                 assert(log.includes('TASK kernel stack area self-check passed (8 KiB usable + 4 KiB guard)'),
                     'Kernel entry stack checks did not pass');
                 assert(!log.includes('SINO SHELL BRIDGE'), 'Expected an ordinary build without ShellBridge');
-                if (ext2) {
+                if (candidate) {
+                    assert.match(log,/EXT2 system root ready; data status=0x00000000/);
+                    assert.doesNotMatch(log,/FAT12 RAM disk ready/);
+                } else if (ext2) {
                     assert.match(log, /EXT2 mount status=0x00000000/);
                     assert.match(log, /EXT2 readonly device=0x[0-9a-f]{16} start=0x[0-9a-f]{16} sectors=0x[0-9a-f]{16} block=0x00001000 uuid=12345678-1234-5678-9abc-123456789abc/i);
                 } else {
                     assert.match(log, /EXT2 not found: no available filesystem/);
                     assert.doesNotMatch(log, /EXT2 failure/);
                 }
-                assert.match(log, /EXT2 skipped slot=0x00000000 reason=0xFFFFFFFB/);
+                if(!candidate)assert.match(log, /EXT2 skipped slot=0x00000000 reason=0xFFFFFFFB/);
                 assert.doesNotMatch(log, /MEM watermark|MEM reclaim/, 'ordinary startup stays above LOW');
                 assert.match(log, /PROCESS start conhost\.snx pid=0x[0-9A-F]{8} reclaim=0xFFFFFCE0\n/);
                 assert.match(log, /PROCESS start gsh\.snx pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
@@ -117,11 +122,11 @@ async function main(args) {
         ext2Hash = hash(bytes); fs.writeFileSync(path.join(run, 'ext2.img'), bytes, {flag:'wx'});
     }
     console.log(`Boot logs: ${run}`);
-    const profile = await boot(executable, run, build.buildId, !!ext2Hash);
+    const profile = await boot(executable, run, build.buildId, !!ext2Hash, build.ext2Candidate);
     if (ext2Hash) { assert.equal(hash(fs.readFileSync(path.join(run, 'ext2.img'))), ext2Hash, 'whole ext2 image unchanged'); }
     fs.writeFileSync(path.join(run, 'boot-report.json'), JSON.stringify({result:'PASS',
         buildId:build.buildId, profile, cases:[{id:ext2Hash ? 'boot.ordinary-ext2' : 'boot.ordinary', result:'PASS'}]}, null, 2));
-    console.log(`PASS headless CD boot for ${build.buildId} with FAT12, timer IRQ0 and ShellBridge disabled`);
+    console.log(`PASS headless CD boot for ${build.buildId} with system volume, timer IRQ0 and ShellBridge disabled`);
 }
 
 main(process.argv.slice(2)).catch(error => {

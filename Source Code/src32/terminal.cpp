@@ -25,7 +25,7 @@ struct Terminal {
   u32 foreground_object, control_object; /* Object index + 1. */
   u32 input_size, output_size, line_size, events;
   u8 *input, *output;
-  u8 line[256];
+  u8 line[TERMINAL_LINE_BYTES];
   TerminalEvent event[8];
   u32 shell, task, root, rights, request_id, phase, manager, identity;
   ClientIdentity shell_client;
@@ -386,7 +386,7 @@ static int feed_status(const Terminal& t, u32 type, u32 bytes, u32 value = 0) {
 }
 struct TextInput {
   // Pending text follows the committed prefix in the same bounded buffer.
-  u8 text[512], echo[256];
+  u8 text[TERMINAL_LINE_BYTES+256], echo[256];
   u32 line_size, committed_size, echo_size;
   u8* line() { return text + committed_size; }
 };
@@ -408,7 +408,13 @@ static int prepare_text(const Terminal& t, const u8* text, u32 bytes, TextInput&
         continue;
       }
       // Reserve the final byte for Enter, even after excess input.
-      if (input.line_size >= sizeof(t.line) - 1 && ch != '\n') { continue; }
+      if (input.line_size >= sizeof(t.line) - 1 && ch != '\n') {
+#ifdef SINO_EXT2_CANDIDATE
+        return S_LIMIT;
+#else
+        continue;
+#endif
+      }
       input.line()[input.line_size++] = ch;
       input.echo[input.echo_size++] = ch;
       if (ch == '\n') {
@@ -450,9 +456,17 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
     const bool text = request.input_type == TERM_TEXT;
     int status = feed_status(t, request.input_type, text ? 1u : 0u, request.input_value);
     if (status == S_OK && text && !editing_input(t)) {
-      TextInput input;
       const u8 byte = (u8)request.input_value;
+#ifdef SINO_EXT2_CANDIDATE
+      const bool backspace=byte==8||byte==127;
+      const u32 committed=(t.mode&TERM_LINE)?(byte=='\n'?t.line_size+1:0):1;
+      const u32 echoed=(t.mode&TERM_LINE)&&backspace&&!t.line_size?0:1;
+      if((t.mode&TERM_LINE)&&!backspace&&byte!='\n'&&t.line_size>=sizeof(t.line)-1){status=S_LIMIT;}
+      else if(committed>BufferBytes-t.input_size||((t.mode&TERM_ECHO)&&echoed>BufferBytes-t.output_size)){status=S_AGAIN;}
+#else
+      TextInput input;
       status = prepare_text(t, &byte, 1, input);
+#endif
     }
     if (status != S_AGAIN) {
       return S_OK;
@@ -567,7 +581,13 @@ static int feed(Terminal* t, const TerminalRequest* r) {
     }
     return S_OK;
   }
+#ifdef SINO_EXT2_CANDIDATE
+  struct PendingText { TextInput* value=static_cast<TextInput*>(kmalloc(sizeof(TextInput))); ~PendingText(){kfree(value);} } pending;
+  if(!pending.value){return S_NOMEM;}
+  TextInput& input=*pending.value;
+#else
   TextInput input;
+#endif
   const int prepared = prepare_text(*t, text, r->bytes, input);
   if (prepared) {
     return prepared;
@@ -837,6 +857,9 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(TerminalEdit), UserAccess::READ));
     if(t->edit_pending)return S_AGAIN;
     const TerminalEdit *e=(const TerminalEdit*)r->buffer;
+#ifdef SINO_EXT2_CANDIDATE
+    if(e->size!=sizeof(TerminalEditV2)||e->version!=2){return S_INVALID;}
+#endif
     if(e->bytes>sizeof(e->text)||e->cursor>e->bytes||e->action>2||e->serial)return S_INVALID;
     for(u32 i=0;i<e->bytes;i++)if((u8)e->text[i]<32||e->text[i]==127)return S_INVALID;
     if(e->cursor<e->bytes&&((u8)e->text[e->cursor]&0xc0)==0x80)return S_INVALID;

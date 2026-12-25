@@ -98,6 +98,9 @@ u32 issue(int d, u8 command) {
 }
 Disk disks[4];
 extern "C" u32 disk_wait_stats[4];
+#ifdef SINO_SHELL_BRIDGE
+extern "C" { u32 disk_io_counts[3]; } // read sectors, write sectors, flush attempts; private observation
+#endif
 u32 disk_wait_stats[4]; // commands, IRQs, completed, errors; private inspection
 void disk_irq(u32 irq) {
   const int index = irq == 14 ? 0 : 1;
@@ -165,6 +168,9 @@ static int transfer(int d, u32 lba, u8* buffer, bool write) {
   if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
   const u16 p = port(d);
   outb(p + 2, 1); outb(p + 3, (u8)lba); outb(p + 4, (u8)(lba >> 8)); outb(p + 5, (u8)(lba >> 16));
+#ifdef SINO_SHELL_BRIDGE
+  ++disk_io_counts[write?1:0];
+#endif
   const u32 epoch = issue(d, write ? 0x30 : 0x20);
   if (write ? !shortWait(d, true, deadline) : !waitIrq(d, epoch, true, deadline)) {
     quarantine(d); ++disk_wait_stats[3]; return 0;
@@ -191,6 +197,9 @@ int disk_flush(int d) {
   const u32 deadline = ticks + FlushTicks;
   select(d, 0);
   if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
+#ifdef SINO_SHELL_BRIDGE
+  ++disk_io_counts[2];
+#endif
   const u32 epoch = issue(d, 0xe7);
   const bool ok = waitIrq(d, epoch, false, deadline);
   ch.active = false;

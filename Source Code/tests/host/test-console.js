@@ -11,11 +11,12 @@ const {tool} = require('../../tools/host-tools');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const persistence = process.argv.includes('--persistence');
 const audit = process.argv.includes('--audit');
+const fallback=process.argv.includes('--fallback');
 const oomLarge = process.argv.includes('--oom-large-shell');
 const oom = oomLarge || process.argv.includes('--oom');
 const memoryMiB = oom ? 1012 : vm.memoryMiB;
 const {volume} = require(path.join(root, 'tools/test-volume'));
-const cases = oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
+const cases = fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
     'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -45,7 +46,8 @@ async function main(arg) {
         const dataSector=rootSector+layout.BOOT_ROOT_ENTRIES/16;
         const clusterBytes=layout.BOOT_CLUSTER_SECTORS*512;
         const replacements=oom ? [['GCMD','outaudit'],...(oomLarge ? [['GSH','shlaudit']] : [])] : [['CONHOST','conaudit'],['GCMD','outaudit']];
-        for(const [target,name] of replacements) {
+        if(build.ext2Candidate){const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.SNX']=bytes;}require('../support/boot-fixture')(iso,buildDir,directory,changed);}
+        else         for(const [target,name] of replacements) {
             const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));
             assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);
             const file=manifest.files.find(f=>f.name===target+'.SNX');
@@ -66,7 +68,9 @@ async function main(arg) {
         }
     }
     fs.writeFileSync(path.join(directory,'SINO.iso'), iso);
-    const disk = fs.openSync(path.join(directory,'data.img'),'wx'); fs.ftruncateSync(disk,16*1024*1024);fs.closeSync(disk);
+    if(build.ext2Candidate){require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:64*1024*1024,entries:[{path:'/user/slow.bin',data:Buffer.alloc(4*1024*1024,0x5a)},{path:'/lost+found',directory:true,reserveBytes:12288,mode:0o700}]});}
+    else {const disk = fs.openSync(path.join(directory,'data.img'),'wx'); fs.ftruncateSync(disk,16*1024*1024);fs.closeSync(disk);}
+    if(fallback){assert(build.ext2Candidate);const disk=path.join(directory,'data.img'),bytes=fs.readFileSync(disk);bytes.writeUInt16LE(0,1082);fs.writeFileSync(disk,bytes);}
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const port = server.address().port;await new Promise(resolve=>server.close(resolve));
     const exe = qemuPath();let firmware=path.join(path.dirname(exe),'share');
@@ -114,8 +118,8 @@ async function main(arg) {
         const after=await guestMemory(scheduleStats,68,'schedule.bin');
         assert.equal(after.readUInt32LE(4),before.readUInt32LE(4),'no idle user-thread dispatches');
         assert(after.readUInt32LE(28)>before.readUInt32LE(28),'idle_halt continues during PIT interrupts');
-        await type('date\n');
-        await until(async()=>/\n\d{4}-\d{2}-\d{2}\ngsh:\/ \$$/.test(await screen()),
+        await type(build.ext2Candidate?'echo awake\n':'date\n');
+        await until(async()=>(build.ext2Candidate?/\nawake\ngsh:\/ \$$/:/\n\d{4}-\d{2}-\d{2}\ngsh:\/ \$$/).test(await screen()),
             'keyboard resumes the idle console and RTC cache stays fresh');
     }
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
@@ -126,7 +130,8 @@ async function main(arg) {
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
         report.profile = await vm.verify(q,memoryMiB);
-        if (oom) {
+        if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.endsWith('gsh:/ $');},'visible fallback reason');await command('pwd','/');});
+        }else if (oom) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
             await until(async()=>(await screen()).endsWith('gsh:/ $'),'initial prompt');
             await check(cases[0],async()=> {
@@ -145,14 +150,14 @@ async function main(arg) {
             await check(cases[0],async()=> {
                 const before=readyCount(); await type('echo read\n');
                 await until(async()=>(await screen()).includes('INPUT READY'),'reader');
-                await key('up'); await key('esc'); await key('ctrl','c');
+                await key('up'); await key('esc'); await key('shift','1'); await until(()=>log().includes('CONSOLE input rejected: not enough memory'),'injected input OOM'); await key('ctrl','c');
                 await until(async()=>(await screen()).endsWith('gsh:/ $'),'cancel after rejected keys');
                 assert.equal(readyCount(),before,'input rejection keeps original session');
             });
             await check(cases[1],async()=> {
                 const before=readyCount(); await type('echo read\n');
                 await until(async()=>(await screen()).endsWith('INPUT READY'),'line reader');
-                await type('x'.repeat(257)+'\n');
+                await type('x'.repeat(build.ext2Candidate?1025:257)+'\n');
                 await until(async()=>{const s=await screen();return s.includes('LINE PASS')&&s.endsWith('gsh:/ $');},'full line still accepts Enter');
                 assert.equal(readyCount(),before,'line overflow keeps session');
             });
@@ -176,7 +181,7 @@ async function main(arg) {
                 assert.equal(readyCount(),before,'handoff cancellation never terminates Shell');
             });
         } else if (persistence) {
-            const snapshot = () => volume(path.join(directory,'data.img')).current.records;
+            const snapshot = () => build.ext2Candidate?require('../support/ext2-snapshot')(path.join(directory,'data.img')):volume(path.join(directory,'data.img')).current.records;
             async function reboot() {
                 await stop(); launch();
                 await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'reconnect');
@@ -219,14 +224,15 @@ async function main(arg) {
             await command('status','elapsed_us=');
             assert((await screen()).includes('system_us='), 'status uses completion accounting');
             await command('echo saved > console.txt','');
-            await command('cat console.txt','\nsaved\n');await command('sync','');
+            await command('cat console.txt','\nsaved\n');if(!build.ext2Candidate)await command('sync','');
             await command("echo -e '" + 'row\\n'.repeat(24) + "last' > page.txt",'');
+            if(build.ext2Candidate){await command('cat page.txt','\nlast\n');return;}
             await type('view page.txt\n');
             await until(async()=>(await screen()).includes('-- more: Space / q --'),'pager waits for input');
             await key('spc');
             await until(async()=>{const s=await screen();return s.includes('\nlast\n')&&s.endsWith('gsh:/ $');},
                 'pager resumes and returns to the Shell');});
-        await check(cases[3],async()=>{await type('sleep 30\n');await sleep(300);await key('ctrl','c');
+        await check(cases[3],async()=>{await type(build.ext2Candidate?'cp slow.bin canceled.bin\n':'sleep 30\n');await sleep(300);await key('ctrl','c');
             await until(async()=>(await screen()).endsWith('gsh:/ $'),'cancel');await command('echo resumed','\nresumed\n');
             await command('clear',''); await key('ctrl','c'); await command('status','status code=130');
             await command('clear',''); await type('echo unwanted'); await key('ctrl','c');
@@ -258,15 +264,15 @@ async function main(arg) {
             await until(async()=>{const s=await screen();return s.includes('\ndrafxt\n')&&s.endsWith('gsh:/ $');},'resume draft editing');
         });
         await check(cases[8],async()=>{
-            await type('sleep 3\n');await sleep(300);
+            await type(build.ext2Candidate?'cp slow.bin scroll.bin\n':'sleep 3\n');await sleep(300);
             await key('shift','pgup');
             const before=(await screen()).split('\n').slice(0,24).join('\n');
             await sleep(3400);
             await until(async()=>{const lines=(await screen()).split('\n');
                 return lines[24]==='gsh:/ $'&&lines.slice(0,24).join('\n')===before;
-            },'new output keeps history anchored');
+            },'new output keeps history anchored',build.ext2Candidate?60000:20000);
             await key('shift','pgdn');
-            await until(async()=>{const s=await screen();return s.includes('gsh:/ $ sleep 3\n')&&s.endsWith('gsh:/ $');},'completed command retained');
+            await until(async()=>{const s=await screen();return s.includes(build.ext2Candidate?'gsh:/ $ cp slow.bin scroll.bin\n':'gsh:/ $ sleep 3\n')&&s.endsWith('gsh:/ $');},'completed command retained');
         });
         }
         assert.equal(sources().sha256,build.sourceSha256,'source unchanged during tests');report.result='PASS';

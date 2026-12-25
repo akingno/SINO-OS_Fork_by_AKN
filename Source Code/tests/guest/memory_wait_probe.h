@@ -19,7 +19,13 @@ int run(void* raw) {
   if (c.kind == 1) { c.status = WaitProcess(c.handle, (ProcessCompletion*)c.output, c.timeout); }
   else if (c.kind == 2) { c.status = sino::thread::join(c.handle, (ThreadResult*)c.output, c.timeout); }
   else if (c.kind == 3) { c.status = TerminalCall(TERM_READ, c.handle, c.output, 1, TERM_READ_BLOCK, c.timeout); }
-  else if (c.kind == 4) { c.status = DirectoryRead(c.handle, (DirPage*)c.output); }
+  else if (c.kind == 4) {
+#ifdef SINO_EXT2_CANDIDATE
+    c.status=api(SYS_DIR_READ,c.handle,(u32)c.output,sizeof(DirPageV2));
+#else
+    c.status=DirectoryRead(c.handle,(DirPage*)c.output);
+#endif
+  }
   else if (c.kind == 5) { u32 pid; c.status = CreateProcess((const ProcessCreateSpec*)c.output, &pid); }
   else if (c.kind == 6) { c.status = api(SYS_RECVFROM, c.handle, (u32)c.output, 0); }
   else { c.status = StreamReadBlocking(c.handle, c.output, 1, c.timeout); }
@@ -148,6 +154,13 @@ int terminalChild(bool hard) {
   while ((term = TerminalCurrent()) <= 0) { require(StreamTicks() - begin < 100, "terminal attachment"); Yield(1); }
   void* p = buffer(false);
   Log("MEMORY WAIT TERMINAL READY\n");
+  // Observe the parent's EOF before faulting the output page. A hard OOM can
+  // finish immediately; it must not race the parent's two input operations.
+  for(;;){TerminalEvent event{};int status=TerminalNextEvent(term,&event);
+    require(status==S_OK||status==S_AGAIN,"terminal input handshake");
+    if(status==S_OK&&event.type==TERM_EOF){break;}
+    require(StreamTicks()-begin<200,"terminal EOF handshake deadline");Yield(1);
+  }
   const int result = TerminalCall(TERM_READ, term, p, 1, TERM_READ_BLOCK, 0);
   require(hard ? result == S_NOMEM : result == 1 && *(u8*)p == 't',
           "saved terminal request resumes after OOM");
@@ -177,7 +190,11 @@ int buffers(const char* mode) {
   if (streq(mode, "wait-buffers-dir")) {
     handle = GrantDirectory("/boot", FS_LOOKUP | FS_ENUM);
     require(handle > 0, "directory for a two-buffer call");
+#ifdef SINO_EXT2_CANDIDATE
+    *(DirPageV2*)first={sizeof(DirPageV2),2};((DirPageV2*)first)->buffer=(u32)second;((DirPageV2*)first)->capacity=280;
+#else
     *(DirPage*)first = {0, 0, (u32)second, 1, 0, 0};
+#endif
     start(0, handle, first, 4);
   } else if (streq(mode, "wait-buffers-run")) {
     static ProcessCreateSpec spec;

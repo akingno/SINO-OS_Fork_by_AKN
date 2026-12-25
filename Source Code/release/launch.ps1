@@ -116,6 +116,8 @@ public static class SinoWindow {
         try { $stream.SetLength(16777216) } finally { $stream.Dispose() }
     }
     if ((Get-Item -LiteralPath $dataDisk).Length -ne 16777216) { throw 'Legacy data disk must remain 16 MiB.' }
+    # e2fsck gate for an existing ext2 data disk; legacy creation/switch stays in C.
+    & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:SINO_WSL_DISTRO){$env:SINO_WSL_DISTRO}else{'Debian'})
     # Standalone release has no Node dependency. Record the same explicit mapping
     # as the development/shared VM helper; this is attachment evidence, not UUID.
     $isoPath = Join-Path $packageRoot 'SINO.iso'

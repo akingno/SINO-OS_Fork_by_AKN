@@ -24,7 +24,7 @@ if (bridge || variant === 'test') {
 }
 // Keep the full project copyright and MIT terms with bootable distributions.
 entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
-for(const name of ['conhost','writer','tview','gsh','gcmd'])entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
+for(const name of (process.env.SINO_EXT2_CANDIDATE==='1'?['conhost','gsh','gcmd']:['conhost','writer','tview','gsh','gcmd']))entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
 if(bridge)for(const name of ['ext2qa','termtest','pipetest','fstest','clitest','comptest','poltest','probe','fault','iofault','spin','udfault','nettest','brokerqa','heaptest','memv2','reclaim'])entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
 const directory=Buffer.alloc(layout.BOOT_ROOT_ENTRIES*32);directory.write('SINO       ',0,'ascii');directory[11]=8;
 let next=2;const manifest=[],systemEntries=[{path:'/home/user',directory:true}];
@@ -35,7 +35,7 @@ for(let i=0;i<entries.length;i++){
     const e=(i+1)*32,[base,ext]=name.split('.');directory.write(base.padEnd(8)+ext.padEnd(3),e,'ascii');directory[e+11]=32;
     directory.writeUInt16LE(clusters[0]||0,e+26);directory.writeUInt32LE(data.length,e+28);directory.writeUInt16LE(((2026-1980)<<9)|(10<<5)|18,e+24);
     clusters.forEach((c,j)=>{if(dataSector+(c-2)*layout.BOOT_CLUSTER_SECTORS+layout.BOOT_CLUSTER_SECTORS>sectors)throw Error('Floppy full');setFat(c,clusters[j+1]||0xfff);data.copy(image,(dataSector+(c-2)*layout.BOOT_CLUSTER_SECTORS)*512,j*clusterBytes,(j+1)*clusterBytes);});
-    manifest.push({name,bytes:data.length,clusters});
+    manifest.push({name,bytes:data.length,clusters,sha256:crypto.createHash('sha256').update(data).digest('hex'),payload: data.toString('base64')});
 }
 fat.copy(image,reserved*512);fat.copy(image,(reserved+layout.BOOT_FAT_SECTORS)*512);directory.copy(image,rootSector*512);
 const filename=variant==='test'?'sino32-test.img':'sino.img';fs.writeFileSync(path.join(root,filename),image);
@@ -45,9 +45,18 @@ console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, FAT
 const {generate}=require('./tools/ext2-image');
 for(const [name,capacityBytes,files] of [
     [`system-${variant}.ext2`,layout.BOOT_SYSTEM_SECTORS*512,systemEntries],
-    ['empty-data.ext2',16*1024*1024,[{path:'/user',directory:true}]]]) {
+    ['empty-data.ext2',16*1024*1024,[{path:'/user',directory:true},{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12*1024}]]]) {
     const target=path.join(build,name),temporary=target+'.new-'+crypto.randomBytes(8).toString('hex');
     try { generate({output:temporary,capacityBytes,entries:files});fs.renameSync(temporary,target); }
     finally { if(fs.existsSync(temporary))fs.unlinkSync(temporary); }
     console.log(`Built ext2 sidecar ${name}: ${capacityBytes} bytes`);
+}
+
+if(process.env.SINO_EXT2_CANDIDATE==='1') {
+    fs.readFileSync(path.join(build,`system-${variant}.ext2`)).copy(image,layout.BOOT_SYSTEM_START_SECTOR*512);
+    fs.writeFileSync(path.join(root,filename),image);
+    const manifestFile=path.join(build,`manifest-${variant}.json`),candidate=JSON.parse(fs.readFileSync(manifestFile));
+    candidate.ext2Candidate=true;candidate.sha256=crypto.createHash('sha256').update(image).digest('hex');
+    fs.writeFileSync(manifestFile,JSON.stringify(candidate,null,2)+'\n');
+    console.log('Candidate ext2 system region installed');
 }

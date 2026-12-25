@@ -503,3 +503,9 @@ SYS_CONSOLE=0x150 is restricted to the conhost process created by the trusted ke
 ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高有效级别/级别总数；见task-subsystem.md。SYS_RECLAIM_SCORE沿用0x156及原权限/数值语义，仅改名。
 
 完成记录ProcessCompletion的detail位于偏移24（原保留字）：0无附加原因，1为OOM；仍72字节v2，偏移28保留0。普通分配返回错误不等于进程OOM终止。RunSpec/RunRead/RunLimits/RunResult仅属run_capture.h私有测试通道，不是SDK用户接口。
+
+Stage 10.2 B development candidate (`SINO_EXT2_CANDIDATE=1`): SystemInfo.max_file
+is zero, meaning there is no legacy global file-length limit. File v2 retains
+its 65536-byte per-request I/O limit and u64 offsets. image_bytes still reports
+the SNX 16 MiB memory-image limit. The default build keeps the previous values
+until the stage C switch; candidate acceptance is recorded in ext2-startup.md.

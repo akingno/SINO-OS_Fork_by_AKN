@@ -70,7 +70,11 @@ int main(void) {
   require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_SNX_V2) &&
           info.image_bytes == SNX_V2_IMAGE_BYTES, "reported v2 image limit");
   require((u32)Arguments() == USER_ARGUMENTS && streq(Arguments(), "wide") &&
+#ifdef SINO_EXT2_CANDIDATE
+          !*((const char*)(USER_ARGUMENTS+256)), "reserved executable field stays empty");
+#else
           streq(Executable(), "/boot/memv2.snx"), "v2 startup strings");
+#endif
   require(QueryStartInfo((StartInfo*)USER_ARGUMENTS) == S_INVALID &&
           QueryStartInfo((StartInfo*)(USER_MAIN_STACK_TOP - 4)) == S_INVALID &&
           QueryStartInfo((StartInfo*)(USER_MAIN_STACK_TOP - threadprobe::StackBytes - sizeof(StartInfo))) == S_INVALID,

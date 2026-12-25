@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #include "process_create.h"
 /* Structured startup, argv and standard streams over fixed wire numbers. */
 #include "sdk.h"
@@ -13,7 +14,7 @@ int main(void){
     require(api(CLI_INFO,(u32)&cli,sizeof(cli),0)==0 && cli.size==sizeof(cli) &&
             cli.version==CLI_INFO_VERSION && cli.argc<=16 && !cli.reserved,"structured startup");
     require(cli.in>2 && cli.out>2 && cli.err>2 && cli.in!=cli.out,"opaque standard handles");
-    require(Read("/home/user/contracts-persist.bin",data,1)==S_DENIED,"no ambient authority");
+    require(TestRead("/home/user/contracts-persist.bin",data,1)==S_DENIED,"no ambient authority");
     const char *mode=cli.argc ? cli.bytes+cli.offsets[0] : "echo";
     CliInfo info;char *argv[17];
     require(CliArguments(&info,argv,17)==(int)cli.argc && !argv[cli.argc] &&

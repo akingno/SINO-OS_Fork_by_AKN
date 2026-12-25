@@ -44,18 +44,18 @@ async function diskless(directory, normal) {
   }}
   try {
     await until(()=>log().includes('CONSOLE SHELL ready\n'));
-    assert(log().includes('STORAGE no writable ATA data volume; RAM mode'));
+    assert(log().includes(build.ext2Candidate?'EXT2 system root ready; data status=0xFFFFFFFC':'STORAGE no writable ATA data volume; RAM mode'));
     assert(log().includes('SINO CLI ready\n'));
     q = await new QMP(port).connect(); await vm.verify(q);
     assert.equal((await q.call('query-block')).filter(b=>b.inserted).length,1,'only CD-ROM attached');
-    for (const key of ['s','y','n','c','ret']) {
+    for (const key of build.ext2Candidate?['t','o','u','c','h','spc','x','ret']:['s','y','n','c','ret']) {
       await q.call('send-key',{keys:[{type:'qcode',data:key}],'hold-time':15}); await sleep(65);
     }
     let screen;
     await until(async()=>{
       const target=path.join(folder,'vga.bin'); await q.hmp(`pmemsave 0xb8000 4000 "${target.replaceAll('\\','/')}"`);
       const bytes=fs.readFileSync(target); screen=Array.from({length:2000},(_,i)=>String.fromCharCode(bytes[i*2])).join('');
-      return /error|failed/i.test(screen);
+      return /error|failed|read-only session/i.test(screen);
     });
     return {folder,screen,buildId:build.buildId};
   } finally { if(q)q.close(); if(child.exitCode===null)child.kill(); await stopped; }
@@ -136,18 +136,22 @@ async function main(args) {
       assert((await stats()).readUInt32LE(28)>idle.readUInt32LE(28),'termination waiting on device allows HLT');
       await gone(a); await gone(b);
       const ended=guestLog().slice(offset);
-      assert(ended.includes('STORAGE committed generation'), 'terminated writer completed its in-flight save');
+      if(build.ext2Candidate){assert(ended.includes('ATA test delayed wait'),'terminated writer waited on the actual device');assert(!ended.includes('DISK A DONE'),'canceled writer did not report success');}else assert(ended.includes('STORAGE committed generation'), 'terminated writer completed its in-flight save');
       assert(!/STORAGE failed|SYS_SYNC failed|ATA channel stopped/.test(ended), 'cancellation is not an I/O failure');
       await command('sync');
       const offset2=guestLog().length;
-      await command('disktest 0 30');
-      await api.native('probe','/disk-output','DISK OUTPUT REVALIDATED');
+      if(build.ext2Candidate){
+        const pid=await launch('probe','/disk-output');
+        await until(()=>guestLog().slice(offset2).includes('DISK COMMIT READY'),'prepared commit output');
+        await command('disktest 0 30');
+        await until(()=>guestLog().slice(offset2).includes('DISK OUTPUT REVALIDATED'),'output revalidated');await gone(pid);
+      }else{await command('disktest 0 30');await api.native('probe','/disk-output','DISK OUTPUT REVALIDATED');}
       assert(guestLog().slice(offset2).includes('DISK OUTPUT REMOVED'));
       await command('disktest 1 0',1); // lost data-input IRQ; reset quiesces channel
       await command('echo reset-ok > reset.txt'); await command('sync');
       await command('disktest 2 0',1); // failed reset disables incomplete channel
       assert(guestLog().includes('ATA channel stopped after incomplete command'));
-      await command('echo stopped > stopped.txt'); await command('sync',1);
+      await command('echo stopped > stopped.txt',build.ext2Candidate?1:0); await command('sync',1);
       assert.equal((await api.processes()).length,0);
     });
     report.cases.push({...cases[1],result:'PASS'});
@@ -155,8 +159,8 @@ async function main(args) {
     if (!choice || choice===cases[3].name) {
     await phase('protocol',cases[3],async api=>{
       const {channel,command,until,guestLog}=api;
-      const session=new RunSession(channel); await session.hello();
-      await command('echo pending > pending.txt'); await command('disktest 0 40');
+
+      await command('echo pending > pending.txt');if(build.ext2Candidate)await command('cp /boot/probe.snx /home/user/protocol-probe.snx');await command('disktest 0 40');const session=new RunSession(channel);await session.hello();
       const original=channel.receive, frames=[]; let bytes=Buffer.alloc(0);
       channel.receive=function(chunk){ bytes=Buffer.concat([bytes,chunk]); while(bytes.length>=20){
         const n=bytes.readUInt32LE(16); assert(n<=8192); if(bytes.length<20+n)return;
@@ -166,7 +170,7 @@ async function main(args) {
       function send(magic,id,body){const b=Buffer.from(body);const f=Buffer.alloc(12+b.length);f.write(magic);f.writeUInt32LE(id,4);f.writeUInt32LE(b.length,8);b.copy(f,12);channel.socket.write(f);}
       try {
         const offset=guestLog().length;
-        send('SCS1',70001,'sync');
+        send('SCS1',70001,build.ext2Candidate?'run /home/user/protocol-probe.snx /disk-read':'sync');
         await until(()=>guestLog().slice(offset).includes('ATA test delayed wait'),'command owns its private buffer');
         send('SCS1',70002,'echo must-not-run');
         const heartbeat=Buffer.alloc(12);heartbeat.writeUInt32LE(6);session.nonce.copy(heartbeat,4);
@@ -174,7 +178,7 @@ async function main(args) {
         await until(()=>frames.length===3,'busy rejection, heartbeat, original command result');
         assert.equal(frames.find(f=>f.id===70002).status,-6);
         const pong=frames.find(f=>f.magic==='SCR2');assert.equal(pong.status,0);assert(pong.body.equals(session.nonce));
-        const saved=frames.find(f=>f.id===70001);assert.equal(saved.status,0);assert.equal(saved.body.toString(),'Home data saved.\n');
+        const saved=frames.find(f=>f.id===70001);assert.equal(saved.status,0);if(build.ext2Candidate)assert.match(saved.body.toString(),/^Started user process \d+\n$/);else assert.equal(saved.body.toString(),'Home data saved.\n');
         assert(frames.indexOf(pong)<frames.indexOf(saved),'lease control handled while sync sleeps');
         assert.equal(bytes.length,0);
       } finally {channel.receive=original;}

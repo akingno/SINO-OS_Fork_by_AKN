@@ -4,8 +4,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#ifdef SINO_EXT2_CANDIDATE
+#define LINE_EDIT_BYTES 1024u
+#else
+#define LINE_EDIT_BYTES 256u
+#endif
 typedef struct {
-  char text[256];
+  char text[LINE_EDIT_BYTES];
   u32 length, cursor;
 } LineEditor;
 static u32 line_previous(const LineEditor *e, u32 at) {
@@ -26,7 +31,7 @@ static u32 line_next(const LineEditor *e, u32 at) {
 }
 static void line_set(LineEditor *e, const char *s) {
   u32 i = 0;
-  while (s[i] && i < 255) {
+  while (s[i] && i < LINE_EDIT_BYTES-1) {
     e->text[i] = s[i];
     i++;
   }
@@ -34,7 +39,7 @@ static void line_set(LineEditor *e, const char *s) {
   e->length = e->cursor = i;
 }
 static int line_insert(LineEditor *e, const char *s, u32 n) {
-  if (n > 255 - e->length)
+  if (n > LINE_EDIT_BYTES-1 - e->length)
     return -1;
   for (u32 at = 0; at < n;) {
     u8 b = (u8)s[at++];

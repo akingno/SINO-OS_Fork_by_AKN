@@ -25,7 +25,8 @@ async function run(api) {
         const offset = guestLog().length;
         const faults = await value('process_faults');
         const exits = await value('process_exits');
-        const output = await command('run -s /BOOT/../boot/POLTEST.SNX strict');
+        if(api.build.ext2Candidate){assert.match(await command('run -s /BOOT/../boot/POLTEST.SNX strict',1),/native launch failed/);}
+        const output = await command(api.build.ext2Candidate?'run -s /boot/../boot/poltest.snx strict':'run -s /BOOT/../boot/POLTEST.SNX strict');
         const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid > 0);
         await until(() => guestLog().slice(offset).includes('POLICY STRICT PASS'), 'strict policy');

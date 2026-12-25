@@ -157,7 +157,7 @@ enum class AnonPurgeableOp : u32 { Clear = 0, Mark = 1, Query = 2 };
 #define CONSOLE_COLUMNS 80u
 #define CONSOLE_ROWS 25u
 typedef struct { u32 cursor; u16 cells[CONSOLE_COLUMNS * CONSOLE_ROWS]; } ConsoleFrame;
-enum class ConsoleOp : u32 { ReadKey = 0, Present = 1, Wait = 2 };
+enum class ConsoleOp : u32 { ReadKey = 0, Present = 1, Wait = 2, WorkspaceStatus = 3 };
 enum ConsoleInterest : u32 {
   CONSOLE_KEY = 1u << 0, CONSOLE_INPUT_RETRY = 1u << 1, CONSOLE_OUTPUT = 1u << 2,
   CONSOLE_REQUEST = 1u << 3, CONSOLE_SHELL_DONE = 1u << 4, CONSOLE_CHILD_DONE = 1u << 5,
@@ -208,7 +208,14 @@ enum { TERM_LINE=1, TERM_ECHO=2, TERM_PROCESSED=4 };
 enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 #define TERM_EDIT_BLOCK 1u /* extra, for TERM_EDIT and TERM_EDIT_STATUS */
 enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22 };
+typedef struct { u32 size,version,bytes,cursor,action,serial; char text[1152]; } TerminalEditV2;
+#ifdef SINO_EXT2_CANDIDATE
+typedef TerminalEditV2 TerminalEdit;
+#define TERMINAL_LINE_BYTES 1024u
+#else
 typedef struct { u32 bytes,cursor,action,serial; char text[400]; } TerminalEdit;
+#define TERMINAL_LINE_BYTES 256u
+#endif
 typedef struct { u32 op, handle, buffer, bytes, value, extra; } TerminalRequest;
 typedef struct { u32 size, version, width, height, mode, foreground, closed, reserved; } TerminalInfo;
 typedef struct { u32 type, value, width, height; } TerminalEvent;

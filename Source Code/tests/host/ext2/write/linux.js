@@ -10,6 +10,7 @@ function shell(dir,script,label) {
 }
 module.exports=(dir,exe,options)=>{
   const script=`set -eu
+export LC_ALL=C
 work=$(mktemp -d /root/sino-write-check-XXXXXX)
 mkdir "$work/windows" "$work/mount"
 cleanup() { mountpoint -q "$work/mount" && umount "$work/mount"; mountpoint -q "$work/windows" && umount "$work/windows"; rm -rf --one-file-system -- "$work"; }
@@ -17,6 +18,7 @@ trap cleanup EXIT
 mount -t drvfs ${quote(path.resolve(dir))} "$work/windows"
 for image in "$work"/windows/result-*.img; do
   e2fsck -fn "$image" > "$image.fsck.txt" 2>&1
+  if grep -Fq "? no" "$image.fsck.txt"; then exit 1; fi
 done
 for name in stage published; do
   cp "$work/windows/crash-$name.img" "$work/crash-$name.img"
@@ -30,6 +32,7 @@ for name in stage published; do
   test "$before" = 4
   test "$repaired" = 0 -o "$repaired" = 1
   e2fsck -fn "$work/crash-$name.img" > "$work/windows/crash-$name-after.txt" 2>&1
+  if grep -Fq "? no" "$work/windows/crash-$name-after.txt"; then exit 1; fi
   debugfs -R "dump /hello $work/hello-before" "$work/windows/ext2-1024.img" > /dev/null 2>&1
   debugfs -R "dump /hello $work/hello-after" "$work/crash-$name.img" > /dev/null 2>&1
   cmp "$work/hello-before" "$work/hello-after"
@@ -41,12 +44,14 @@ printf 'Linux to SINO\\n' > "$work/mount/linux-added"
 sync
 umount "$work/mount"
 e2fsck -fn "$work/roundtrip.img" > "$work/windows/linux-roundtrip-fsck.txt" 2>&1
+  if grep -Fq "? no" "$work/windows/linux-roundtrip-fsck.txt"; then exit 1; fi
 cp "$work/roundtrip.img" "$work/windows/linux-roundtrip.img"
 `;
   shell(dir,script,'linux-check');
   execFileSync(exe,[dir,'roundtrip'],options);
 };
 module.exports.prepare=dir=>shell(dir,`set -eu
+export LC_ALL=C
 work=$(mktemp -d /root/sino-write-fixtures-XXXXXX)
 mkdir "$work/windows" "$work/mount"
 cleanup() { mountpoint -q "$work/mount" && umount "$work/mount"; mountpoint -q "$work/windows" && umount "$work/windows"; rm -rf --one-file-system -- "$work"; }
@@ -59,6 +64,7 @@ setfacl -m d:u:1234:rwx "$work/mount/default-parent"
 getfacl "$work/mount/default-parent" > "$work/windows/default-acl-evidence.txt"
 umount "$work/mount"
 e2fsck -fn "$work/default-acl.img" > "$work/windows/default-acl-fsck.txt" 2>&1
+  if grep -Fq "? no" "$work/windows/default-acl-fsck.txt"; then exit 1; fi
 cp "$work/default-acl.img" "$work/windows/default-acl.img"
 cp "$work/windows/stride512.img" "$work/inline.img"
 mount -t ext4 -o loop "$work/inline.img" "$work/mount"
@@ -66,14 +72,17 @@ setfattr -n user.sino -v inline-preserve "$work/mount/hello"
 getfattr -d "$work/mount/hello" > "$work/windows/inline-evidence.txt"
 umount "$work/mount"
 e2fsck -fn "$work/inline.img" > "$work/windows/inline-fsck.txt" 2>&1
+  if grep -Fq "? no" "$work/windows/inline-fsck.txt"; then exit 1; fi
 cp "$work/inline.img" "$work/windows/inline.img"
 `,'linux-prepare');
 module.exports.results=dir=>shell(dir,`set -eu
+export LC_ALL=C
 work=$(mktemp -d /root/sino-write-results-XXXXXX)
 cleanup() { mountpoint -q "$work" && umount "$work"; rmdir "$work"; }
 trap cleanup EXIT
 mount -t drvfs ${quote(path.resolve(dir))} "$work"
 for image in "$work"/result-*.img; do
   e2fsck -fn "$image" > "$image.fsck.txt" 2>&1
+  if grep -Fq "? no" "$image.fsck.txt"; then exit 1; fi
 done
 `,'linux-results');

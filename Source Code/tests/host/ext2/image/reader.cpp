@@ -46,12 +46,13 @@ static void check_image(const std::string& dir,const char* name,bool boot) {
   if(boot) { OK(fs::block::boot_system_volume(device,volume)); }
   else { OK(fs::block::Volume::create(device,0,device.sectors,false,fs::block::VolumePurpose::Filesystem,volume)); }
   u8 sector[512]{};EQ(volume.write(0,sector,512).status,Status::ReadOnly);EQ(volume.flush(),Status::ReadOnly);
-  ext::Filesystem f;OK(ext::open(volume,f));MountRef mount;OK(register_backend(ext::operations(),&f,true,mount));
+  ext::Filesystem f;OK(ext::open(volume,f));auto uuid=load(dir,(std::string(name)+".uuid").c_str());assert(uuid.bytes.size()==16&&!std::memcmp(f.uuid.bytes,uuid.bytes.data(),16));MountRef mount;OK(register_backend(ext::operations(),&f,true,mount));
   std::ifstream manifestFile(dir+"/"+name+".nul",std::ios::binary);assert(manifestFile.good());
-  std::map<std::string,std::string> rows;std::string filename,source;
-  while(std::getline(manifestFile,filename,'\0')) { assert(bool(std::getline(manifestFile,source,'\0')));assert(rows.emplace(filename,source).second); }
+  std::map<std::string,std::string> rows;std::map<std::string,u32> modes;std::string filename,source,mode;
+  while(std::getline(manifestFile,filename,'\0')) { assert(bool(std::getline(manifestFile,source,'\0')));assert(bool(std::getline(manifestFile,mode,'\0')));modes[filename]=(u32)std::stoul(mode);assert(rows.emplace(filename,source).second); }
   for(const auto& row:rows) {
-    NodeRef node;named_node(mount,row.first,node);BackendStat st{};OK(ext::operations().stat(&f,detail::Access::get(node)->key,st));
+    NodeRef node;named_node(mount,row.first,node);BackendStat st{};OK(ext::operations().stat(&f,detail::Access::get(node)->key,st));assert(st.mode==modes[row.first]);
+    if(row.first=="lost+found") {assert(st.size==12288&&st.allocated_bytes==12288&&st.mode==0700);}
     if(row.second.empty()) {
       assert(st.kind==NodeKind::Directory);std::set<std::string> wanted,actual;
       for(const auto& child:rows) { if(child.first.empty())continue;auto split=child.first.rfind('/');if((split==std::string::npos?"":child.first.substr(0,split))==row.first)wanted.insert(split==std::string::npos?child.first:child.first.substr(split+1)); }
@@ -72,10 +73,12 @@ int main(int argc,char** argv) {
   assert(argc==2);std::string dir=argv[1];
   fs::block::MemoryDevice memory;fs::block::Device device;std::vector<u8> bytes(BOOT_SECTORS*512);for(u32 i=0;i<bytes.size();++i)bytes[i]=(u8)i;
   EQ(memory.initialize(nullptr,512,1,device),Status::Invalid);EQ(memory.initialize(bytes.data(),513,1,device),Status::Invalid);EQ(memory.initialize(bytes.data(),512,0,device),Status::Invalid);
+  EQ(memory.initialize(reinterpret_cast<const void*>(~(__UINTPTR_TYPE__)0-255),512,1,device),Status::Invalid);assert(!device.identity);
   OK(memory.initialize(bytes.data(),(u32)bytes.size(),7,device));EQ(memory.initialize(bytes.data(),512,8,device),Status::Invalid);assert(device.identity==7&&device.readonly);
   fs::block::Volume volume;OK(fs::block::boot_system_volume(device,volume));u8 out[1024];auto r=volume.read(511,out,1024);OK(r.status);assert(r.bytes==1024&&!std::memcmp(out,bytes.data()+BOOT_SYSTEM_START_SECTOR*512+511,1024));
   EQ(volume.read(BOOT_SYSTEM_SECTORS*512-1,out,2).status,Status::Invalid);EQ(device.ops.read_sector(device.context,(u32)device.sectors,out),Status::Invalid);
   EQ(volume.write(0,out,512).status,Status::ReadOnly);EQ(volume.flush(),Status::ReadOnly);auto bad=device;--bad.sectors;EQ(fs::block::boot_system_volume(bad,volume),Status::Invalid);
+  bad=device;bad.readonly=false;EQ(fs::block::boot_system_volume(bad,volume),Status::Invalid);
   std::puts("PASS ext2.image.memory");
   check_image(dir,"system",true);std::puts("PASS ext2.image.system");
   check_image(dir,"data",false);std::puts("PASS ext2.image.data");

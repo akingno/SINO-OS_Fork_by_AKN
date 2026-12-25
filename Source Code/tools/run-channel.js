@@ -44,8 +44,8 @@ class RunSession {
         let reply;const deadline=Date.now()+10000;
         do {
             reply=await this.rpc(rootRights?8:2,body);
-            if(!rootRights || reply.status!==-6)break;
-            assert(Date.now()<deadline,'root directory preparation timed out');await sleep(25);
+            if(reply.status!==-6)break;
+            assert(Date.now()<deadline,'asynchronous launch preparation timed out');await sleep(25);
         }while(true);
         if(reply.status!==0){const e=Error('Run launch failed: '+reply.status);e.guestStatus=reply.status;throw e;}
         assert.equal(reply.body.length,4);const token=reply.body.readUInt32LE();assert(token>0);

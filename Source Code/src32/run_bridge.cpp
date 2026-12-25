@@ -32,7 +32,7 @@ static void run_bridge_root_thread() {
     }
     handles_close(temporary); root_pending = false;
 }
-static int root_directory(u32 rights) {
+[[maybe_unused]] static int root_directory(u32 rights) {
   if (!rights || (rights & ~FS_WORKSPACE_RIGHTS)) { return S_INVALID; }
   u32 mode = (rights & ~ReadRootRights) ? 1u : 0u;
   if (roots[mode]) { return (int)roots[mode]; }
@@ -45,6 +45,53 @@ static int root_directory(u32 rights) {
   }
   return S_AGAIN;
 }
+#ifdef SINO_EXT2_CANDIDATE
+// Payload and handles belong to the worker until its final publication. Session
+// replacement can close owner but cannot invalidate this private launch table.
+static u8 launch_body[208+RUN_ARGS+RUN_BYTES];
+static u32 launch_size,launch_rights,launch_nonce[2];
+static u32 launch_state; // 0 idle, 1 executing, 2 result awaiting the identical retry
+static int launch_status;
+static void run_bridge_launch_thread() {
+  Handle temporary[HANDLES]{};
+  const u32* header=(const u32*)launch_body;
+  RunSpec spec={sizeof(RunSpec),1,0,(u32)(launch_body+16),header[1],header[2],
+    (u32)(launch_body+208),(u32)(launch_body+144),header[3],(u32)(launch_body+208+header[2]),header[0],0};
+  int directory=0,boot=0,result=S_OK;
+  if(launch_rights){
+    directory=filesys_root_directory(temporary,"/",FS_WORKSPACE_RIGHTS);
+    if(directory<0){result=directory;}
+    if(result==S_OK){boot=filesys_boot_execute(temporary);if(boot<0){result=boot;}}
+  }
+  if(result==S_OK){result=process_run_start(temporary,&spec,directory>0?(u32)directory:0,launch_rights,
+    boot>0?(u32)boot:0,boot>0?FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE:0);}
+  bool current=active&&nonce[0]==launch_nonce[0]&&nonce[1]==launch_nonce[1];
+  if(current&&result>0){
+    Object* object=handle_get(temporary,result,ObjType::PROCESS,0);
+    u32 rights=temporary[((u32)result&255)-1].rights;
+    int transferred=handle_open(owner,(int)(object-objects),rights);
+    if(transferred>0){++object->refs;}else{process_cancel_owned(temporary,result);}
+    result=transferred;
+  }else if(result>0){process_cancel_owned(temporary,result);}
+  handles_close(temporary);
+  launch_status=result;launch_state=current?2:0;
+}
+static int launch_request(const u8* body,u32 bytes,u32 rights) {
+  if(launch_state&& (launch_nonce[0]!=nonce[0]||launch_nonce[1]!=nonce[1])){
+    if(launch_state==1){return S_AGAIN;}launch_state=0;
+  }
+  if(launch_state){
+    if(bytes!=launch_size||rights!=launch_rights){return S_BUSY;}
+    for(u32 i=0;i<bytes;++i){if(body[i]!=launch_body[i]){return S_BUSY;}}
+    if(launch_state==1){return S_AGAIN;}
+    launch_state=0;return launch_status;
+  }
+  memcpy(launch_body,body,bytes);launch_size=bytes;launch_rights=rights;
+  launch_nonce[0]=nonce[0];launch_nonce[1]=nonce[1];launch_state=1;
+  int status=task::startKernel(run_bridge_launch_thread);
+  if(status<0){launch_state=0;return status;}return S_AGAIN;
+}
+#endif
 bool runbridge::hasWork(u32 now) {
   return active && (i32)(now - lease) >= 0;
 }
@@ -105,10 +152,22 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
     for (u32 i = end; i < 128; i++) if (path[i]) return 8;
     const u32* offsets = (const u32*)(body + 144);
     for (u32 i = argc; i < RUN_ARGC; i++) if (offsets[i]) return 8;
+    u32 argumentEnd=0;
+    for(u32 i=0;i<argc;++i){
+      if(offsets[i]!=argumentEnd||argumentEnd>=argv_bytes){return 8;}
+      while(argumentEnd<argv_bytes&&body[208+argumentEnd]){++argumentEnd;}
+      if(argumentEnd==argv_bytes){return 8;}++argumentEnd;
+    }
+    if(argumentEnd!=argv_bytes){return 8;}
     RunSpec spec = {sizeof(RunSpec), 1, 0, (u32)path, argc, argv_bytes,
         (u32)(body + 208), (u32)offsets, input_bytes,
         (u32)(body + 208 + argv_bytes), header[0], 0};
     int handle;
+#ifdef SINO_EXT2_CANDIDATE
+    (void)spec;
+    lease=ticks+RUN_BRIDGE_LEASE;
+    handle=launch_request(body,length,rights);
+#else
     if (op == 8) {
       lease = ticks + RUN_BRIDGE_LEASE;
       int directory = root_directory(rights);
@@ -121,6 +180,7 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
       handle = process_run_start(owner, &spec, (u32)directory, rights, boot_directory,
           FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE);
     } else { handle = process_run_start(owner, &spec, 0, 0, 0, 0); }
+#endif
     *status = handle < 0 ? handle : 0;
     if (handle < 0) return 8;
     *(u32*)(out + 8) = (u32)handle; lease = ticks + RUN_BRIDGE_LEASE; return 12;

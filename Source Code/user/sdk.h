@@ -111,7 +111,13 @@ static inline int TerminalCall(u32 op,int handle,void* buffer,u32 bytes,u32 valu
   return api(SYS_TERMINAL,(u32)&r,sizeof(r),0);
 }
 static inline int TerminalEditSend(int t, const TerminalEdit* edit) {
+#ifdef SINO_EXT2_CANDIDATE
+  if(!edit){return S_INVALID;}
+  TerminalEditV2 snapshot=*edit;snapshot.size=sizeof(snapshot);snapshot.version=2;
+  return TerminalCall(TERM_EDIT,t,&snapshot,sizeof(snapshot),0,TERM_EDIT_BLOCK);
+#else
   return TerminalCall(TERM_EDIT, t, (void*)edit, sizeof(*edit), 0, TERM_EDIT_BLOCK);
+#endif
 }
 static inline int TerminalEditWait(int t) {
   return TerminalCall(TERM_EDIT_STATUS, t, 0, 0, 0, TERM_EDIT_BLOCK);

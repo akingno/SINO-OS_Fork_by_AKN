@@ -54,8 +54,8 @@ async function run(api) {
         assert(count >= 70, 'incomplete headless assertions');
         item.guestAssertions = count;
         baseline = await resources();
-        assert.deepEqual(baseline, {...before, freePages:before.freePages - 1},
-            'only the 257-byte persistent binary retains one page');
+        assert.deepEqual(baseline, api.build.ext2Candidate?before:{...before, freePages:before.freePages - 1},
+            'ext2 persistent bytes live on disk; legacy retains one RAM page');
         report.resourceBaseline = baseline;
     });
     for (const [app, vector] of [['fault', 14], ['iofault', 13], ['udfault', 6]]) {

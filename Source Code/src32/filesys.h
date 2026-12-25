@@ -1,6 +1,9 @@
 #ifndef SINO_FILESYS_H
 #define SINO_FILESYS_H
 #include "object.h"
+#ifdef SINO_EXT2_CANDIDATE
+#include "vfs/vfs.h"
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -13,6 +16,9 @@ void filesys_close(int);
 int filesys_workspace(Handle*);
 /* Trusted kernel entry; path is absolute in the mounted new namespace. */
 int filesys_root_directory(Handle*, const char* path, u32 rights);
+#ifdef SINO_EXT2_CANDIDATE
+int filesys_image_node(Handle*, u32 directory, const char*, vfs::NodeRef&);
+#endif
 #ifdef __cplusplus
 }
 namespace mm { struct MaintenanceBudget; }

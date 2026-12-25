@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #include "process_create.h"
 #include "sdk.h"
 #include "pid_probe.h"
@@ -31,7 +32,7 @@ void shellFile() {
   int directory = GrantDirectory("/boot", FS_READ | FS_LOOKUP);
   int file = OpenAt(directory, "readme.txt", FS_READ, 0);
   char byte;
-  require(directory > 0 && file > 0 && FileReadAt(file, 0, &byte, 1) == 1 &&
+  require(directory > 0 && file > 0 && TestFileReadAt(file, 0, &byte, 1) == 1 &&
           Close(file) == S_OK && Close(directory) == S_OK, "directory/file workload");
 }
 void pipes() {

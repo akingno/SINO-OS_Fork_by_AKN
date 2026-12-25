@@ -4,8 +4,9 @@ const {RunSession}=require('../../../tools/run-channel');
 const group=process.argv.splice(2,1)[0];assert(['memory','cleanup'].includes(group));
 const names=group==='memory'?['read','dir']:['exit','cancel'];
 runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.'+name,name})),
- volumes(folder){const file=path.join(folder,'source-ext2.img');fs.writeFileSync(file,zlib.gunzipSync(fs.readFileSync(path.join(__dirname,'../../fixtures/ext2/ext2-4096.img.gz'))));return[{file,ideIndex:1,readonly:false,verifyUnchanged:true}];},
+ volumes(folder){if(process.env.SINO_EXT2_TEST_CANDIDATE==='1'){return[{file:require('../ext2-startup/fixture')(folder),ideIndex:1,readonly:false}];}const file=path.join(folder,'source-ext2.img');fs.writeFileSync(file,zlib.gunzipSync(fs.readFileSync(path.join(__dirname,'../../fixtures/ext2/ext2-4096.img.gz'))));return[{file,ideIndex:1,readonly:false,verifyUnchanged:true}];},
  async run(api){
+  const pins={};for(const symbol of ['vfs_open_states','vfs_live_nodes','ext2_inode_pins','ext2_temporary_buffers','vfs_volume_claims'])pins[symbol]=await api.value(symbol);const mounts=(await api.memory(api.symbols.vfs_mount_references,8)).readBigUInt64LE();
   const base=await api.resources(),session=new RunSession(api.channel);await session.hello();const rights=141;
   async function idleProgress(){const before=(await api.memory(api.symbols.task_schedule_stats+28,4)).readUInt32LE();await new Promise(resolve=>setTimeout(resolve,100));const after=(await api.memory(api.symbols.task_schedule_stats+28,4)).readUInt32LE();assert(after>before,'idle HLT progresses');}
   async function run(mode,program='/boot/ext2qa.snx'){const r=await session.run(program,[mode],Buffer.alloc(0),{timeoutTicks:2000,rootRights:rights});assert.equal(r.reason,1);assert.equal(r.code,0,r.stderr.toString());assert.equal(r.stdout.toString(),'oom');return r;}
@@ -20,7 +21,7 @@ runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.
      assert.equal(parseInt(wait[1],16),parseInt(output[1],16),'injected memory wait targets output buffer page');
     }
     // Same bytes and filename from an ordinary writable inode must not arm injection.
-    await api.command('cp /boot/ext2qa.snx /home/user/ext2qa.snx');
+    if(api.build.ext2Candidate){await api.native('brokerqa','ext2-copyqa','EXT2 COPYQA PASS');}else{await api.command('cp /boot/ext2qa.snx /home/user/ext2qa.snx');}
     const offset=api.guestLog().length;await run('c-'+name+'-anon','/home/user/ext2qa.snx');
     assert(!api.guestLog().slice(offset).includes('MM PROBE injected'),'untrusted same-name image');
    }else{
@@ -66,9 +67,9 @@ runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.
    }
   });
   await new RunSession(api.channel).hello();
-  await api.until(async()=>await api.value('vfs_open_states')===0&&await api.value('vfs_live_nodes')===0,'ext2 references released');
-  assert.equal(await api.value('ext2_inode_pins'),0);assert.equal(await api.value('ext2_temporary_buffers'),0);
-  assert.equal((await api.memory(api.symbols.vfs_mount_references,8)).readBigUInt64LE(),2n);assert.equal(await api.value('vfs_volume_claims'),2);
+  await api.until(async()=>await api.value('vfs_open_states')===pins.vfs_open_states&&await api.value('vfs_live_nodes')===pins.vfs_live_nodes,'ext2 references released');
+  assert.equal(await api.value('ext2_inode_pins'),pins.ext2_inode_pins);assert.equal(await api.value('ext2_temporary_buffers'),pins.ext2_temporary_buffers);
+  assert.equal((await api.memory(api.symbols.vfs_mount_references,8)).readBigUInt64LE(),mounts);assert.equal(await api.value('vfs_volume_claims'),pins.vfs_volume_claims);
   const end=await api.resources();assert.equal(end.objectReferences,base.objectReferences);assert.equal(end.liveObjects,base.liveObjects);
   if(group==='cleanup')await idleProgress();
  }

@@ -1,3 +1,4 @@
+#include "file_fixture.h"
 #ifndef SINO_JOB_PROBE_H
 #define SINO_JOB_PROBE_H
 #include "process_create.h"
@@ -31,7 +32,7 @@ static int run(const char* mode) {
     int t=TerminalCurrent();
     if(streq(mode,"/j17-read")) { require(t==S_NOTFOUND,"stream delegation does not grant primary control"); checkpoint('W'); readByte(); return 0; }
     if(streq(mode,"/j17-save")) {
-      checkpoint('W'); CommitInfo result{}; DirectoryCommit(StartDirectory(),&result);
+      checkpoint('W'); TestCommitInfo result{}; TestDirectoryCommit(StartDirectory(),&result);
       require(false,"canceled storage member returned to user"); return 1;
     }
     if(mode[5]=='r' && mode[6]==':') {
@@ -60,7 +61,7 @@ static int run(const char* mode) {
     }
     if(streq(kind,"storage")) {
       child("/j17-save",StartDirectory()); checkpoint('D');
-      CommitInfo result{}; DirectoryCommit(StartDirectory(),&result);
+      TestCommitInfo result{}; TestDirectoryCommit(StartDirectory(),&result);
       require(false,"canceled lock owner returned to user"); return 1;
     }
     int one=child("/j17-read"),two=child("/j17-read");
@@ -71,6 +72,9 @@ static int run(const char* mode) {
   const bool storage=streq(kind,"storage");
   int directory=storage?GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS):0;
   require(!storage||directory>0,"storage grant");
+#ifdef SINO_EXT2_CANDIDATE
+  if(storage){Log("JOB STORAGE READY\n");Yield(50);}
+#endif
   int control=TerminalCreate(80,25); require(control>0,"session control");
   char rootMode[40]; copy(rootMode,"/j17-r:"); copy(rootMode+7,kind);
   int root=start(control,rootMode,0,directory);
