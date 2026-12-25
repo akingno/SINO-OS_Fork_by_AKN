@@ -863,6 +863,13 @@ namespace task {
       return status;
     }
 #ifdef SINO_SHELL_BRIDGE
+    // Temporary 10.1 C gate: exact packaged readonly inode, strict launch and named mode.
+    if (policy == PROCESS_STRICT && nodes[n].readonly && nodes[n].boot >= 0 &&
+        n == vfs_lookup("/boot/ext2qa.snx")) {
+      const bool anon = streq(probe_mode, "c-read-anon") || streq(probe_mode, "c-dir-anon");
+      const bool table = streq(probe_mode, "c-read-table") || streq(probe_mode, "c-dir-table");
+      if (anon || table) { mmtest::arm(p->space.pd, anon ? mmtest::Stage::Anonymous : mmtest::Stage::Table, 0); }
+    }
     const bool severalBuffers = streq(probe_mode, "wait-buffers-dir") || streq(probe_mode, "wait-buffers-run") ||
       streq(probe_mode, "wait-buffers-net");
     // These modes need compatibility authority for the calls they exercise.
@@ -2629,3 +2636,17 @@ namespace task {
   }
 
 }
+
+#ifdef SINO_SHELL_BRIDGE
+// GCC/i386 inspection offsets only, not a C++ object serialization ABI.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+// Read-only host inspection metadata; no new syscall, mutable hook or traversal.
+extern "C" const u32 ext2_probe_thread_layout[] = {
+  1, sizeof(task::Thread), (u32)task::threads, task::GlobalThreads,
+  __builtin_offsetof(task::Thread, process), __builtin_offsetof(task::Process, pid),
+  __builtin_offsetof(task::Thread, kernelWait), __builtin_offsetof(task::Thread, deviceWaiting),
+  __builtin_offsetof(task::Thread, state), __builtin_offsetof(task::Thread, tid)
+};
+#pragma GCC diagnostic pop
+#endif

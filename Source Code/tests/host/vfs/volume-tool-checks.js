@@ -29,5 +29,14 @@ module.exports = directory => {
     assert.throws(() => volumes.verify(wrong, plan, directory), /readonly/);
     wrong[1].inserted.ro = true; wrong[1].device = 'sino-volume-3';
     assert.throws(() => volumes.verify(wrong, plan, directory), /mapping identity/);
+    for (const faultSectors of [[], [-1], [1,1], [one.length+33*1024*1024], ['1']]) {
+        assert.throws(() => volumes.plan(iso,legacy,{profile:'isolated',fixtures:[{...fixture,faultSectors}]}), /fault sectors/);
+    }
+    const injected=volumes.plan(iso,legacy,{profile:'isolated',fixtures:[{...fixture,faultSectors:[2,7]}]});
+    const entry=injected.find(v=>v.ideIndex===1),wrapped='blkdebug:blkdebug-1.ini:fixture,one.img';
+    const observed=injected.map(v=>({device:v.id,inserted:{file:v===entry?wrapped:v.file,ro:v.readonly,image:{'virtual-size':v.bytes}}}));
+    assert(volumes.args(injected,directory).some(a=>a.includes('blkdebug:blkdebug-1.ini:fixture,,one.img')));
+    assert(volumes.verify(observed,injected,directory).every(v=>v.verified));
+    observed[1].inserted.file='blkdebug:wrong.ini:fixture,one.img';assert.throws(()=>volumes.verify(observed,injected,directory),/identity/);
     assert.deepEqual([one, two].map(hash), before, 'Planning/verification must not alter fixture images');
 };

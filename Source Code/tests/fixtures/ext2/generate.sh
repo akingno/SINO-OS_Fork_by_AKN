@@ -30,6 +30,9 @@ for name in ext2-1024 ext2-2048 ext2-4096 rev0 plain; do
   if [ "$rc" -gt 1 ]; then exit "$rc"; fi
   mount_image ext2; gap_directory; unmount_image
   debugfs -R 'stat /indexed' "$file" > "$dest/$name-index.txt" 2>&1
+  if [ "$name" = ext2-4096 ]; then
+    { printf "continuous\n"; debugfs -R "blocks /continuous" "$file"; printf "indexed\n"; debugfs -R "blocks /indexed" "$file"; } > "$dest/$name-blocks.txt"
+  fi
   manifest "$name"
   gzip -n -c "$file" > "$dest/$name.img.gz"
 done
@@ -57,4 +60,4 @@ debugfs -R "stat /$last/tail" "$file" > "$dest/large-tail.txt" 2>&1
  : > "$dest/large-fsck.txt"
 manifest large
 perl "$scripts/pack-segments.pl" "$file" | gzip -n > "$dest/large.segments.gz"
-(cd "$dest" && sha256sum *.gz *-tree.nul *-hashes.nul > SHA256SUMS)
+(cd "$dest" && sha256sum *.gz *-tree.nul *-hashes.nul *-blocks.txt > SHA256SUMS)

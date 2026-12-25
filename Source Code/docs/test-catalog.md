@@ -126,7 +126,8 @@
 | tests/host/suites/ | 按进程、文件、IPC、内存维护等模块组织的业务实现，业务套件不相互调用 |
 | tests/guest/ | Ring 3 探针、组件和夹具 |
 | tests/support/ | ID 清单、选择/计划/记录器、VM 与观察工具 |
-| tests/development/ | ext2 A 宿主 read 16 / reject 9 项；VM mount/slot3/bad/ambiguous 各 1 项，独立 UUID 构建另 1 项；B 的 Ring 3 ext2-4096/1024/2048/rev0 为 8/2/2/1 项。临时入口与受控夹具的启用和收尾条件见 [INDEX](../tests/development/INDEX.md)；不加入默认稳定回归 |
+| tests/fixtures/ | 长期保留的真实文件系统镜像、独立 Linux 清单/摘要及生成工具；不随临时探针删除 |
+| tests/development/ | ext2 VM mount/slot3/bad/unsupported/rollback/ambiguous 各 1 项，独立 UUID 构建另 1 项；B 的 Ring 3 ext2-4096/1024/2048/rev0 为 8/2/2/1 项；C faults memory/cleanup 各 2、io 2 项。临时入口与受控夹具的启用和收尾条件见 [INDEX](../tests/development/INDEX.md)；不加入默认稳定回归 |
 
 同一个阻塞等待从独立入口与统一入口运行，执行的是同一份用例，不是两套覆盖。宿主模型验证算法边界，真实 VM 验证 ABI、权限、调度与资源回收，不能按同名功能互删。Shell 通道中的 echo/pwd/解析错误用于协议、状态与恢复序列；Shell 命令测试用于命令语义，保留两者。
 
@@ -145,3 +146,5 @@
 调度稳定独立专项：test-scheduling.js 2项（调度字段/前缀兼容/累计降级、长唤醒取样；--latency仅后者1项），test-scheduling-console.js 1项（私有负载下PS/2到VGA延迟）；test-task-queues扩展至6项。统一注册表固定ID数量不变，分步组合见TESTING.md。
 
 稳定新增专项：test-console.js --audit5、--oom1、--oom-large-shell1（普通构建目录）；test-memory-performance.js2及--cleanup2（ShellBridge目录）。预览使用--list加相同选项，选测组合见TESTING.md。
+
+只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 254 项。

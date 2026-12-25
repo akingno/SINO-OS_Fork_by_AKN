@@ -1,6 +1,6 @@
-# 只读 ext2 后端（10.1 A/B）
+# 只读 ext2 后端（10.1 A–C）
 
-实现位于 `src32/fs/ext2/`，通过现有 BackendOps、DirectorySink、有界 Volume 与卷选择器接入。普通和 ShellBridge 均在 init 线程中于 `storage_init` 之后、测试夹具之前执行开机挂载；失败记录 Status，继续启动旧系统。普通 Shell、程序加载仍使用 legacy；10.1 B 已接入新目录句柄上的正式 v2 syscall，C 的故障注入及 10.2 普通工作区切换另行实施。
+实现位于 `src32/fs/ext2/`，通过现有 BackendOps、DirectorySink、有界 Volume 与卷选择器接入。普通和 ShellBridge 均在 init 线程中于 `storage_init` 之后、测试夹具之前执行开机挂载；失败记录 Status，继续启动旧系统。普通 Shell、程序加载仍使用 legacy；10.1 B 已接入新目录句柄上的正式 v2 syscall，C 的故障/退出验收已接入，10.2 普通工作区切换尚未开始。
 
 默认唯一合法候选、允许裸卷、只读；设置构建环境变量 `SINO_EXT2_UUID` 可按 UUID 选择，接受带连字符或连续 32 位十六进制。UUID 必须非零，构建先规范为小写。变量必须在整个构建开始前设置，默认验收不要设置。支持 MBR 主分区；LBA28 的 128 GiB 边界由现有块设备层统一执行。
 
@@ -24,13 +24,13 @@ lookup 和 iterate 使用同一目录块扫描器。迭代在读块前扣除完�
 
 `ext2_boot_status`、`vfs_volume_claims`、`ext2_temporary_buffers`、`ext2_inode_pins` 为宿主只读观察符号，不是用户 ABI。另有 `vfs_live_nodes`（含加载中/预留节点）、`vfs_open_states`（含预留/关闭中状态）、u64 `vfs_mount_references`（挂载总引用数）。计数在实际申请/保活与物理释放处更新，不引入遍历或 I/O。占用计数在 Claims 登记/释放时更新。仅旧数据盘时为 1，挂上 ext2 后为 2，坏卷/歧义失败后回到 1；成功时挂载引用=2，失败时为 0，节点/打开状态/临时缓冲/inode pin 均为 0；根由挂载表保活，不常驻额外 NodeRef。
 
-验收入口与真实镜像来源见 [ext2 开发验收](../tests/development/ext2/README.md)。
+稳定验收见 [后端专项](../tests/host/ext2/README.md)，真实镜像来源见 [长期样本](../tests/fixtures/ext2/README.md)；临时 syscall/故障验收见 [开发专项](../tests/development/ext2/README.md)。
 
 ## 10.1 B：正式文件 syscall
 
 filesys.cpp 按创建时的归属分流，同一 DIRECTORY/FILE/STAGING Object 类型保留。过渡标记只在旧 FileObject 的首字段；新 payload 为 OpenFile。新句柄拒绝 v1，旧句柄在准备输出前拒绝 v2，双向跨归属 RenameAt 返回 CrossDevice。RenameSpec 只取一次快照，后续选路与执行共用；睡眠后仍重新校验实际句柄身份。新根的对象不被当作可信 /boot，程序加载继续走旧授权。
 
-新分支经 file_request → execute_request → VFS → ext2。真实 RequestAdapter 用 uaccess 准备整段缓冲、逐页复制路径；每次返回映射后立即复制，后端返回再准备输出。acquire/drop 持有现有 Object 引用，不建立平行引用池。用户页 OOM 沿原调用栈恢复，执行开始后的内核申请失败不重放；专门故障注入留在 C。
+新分支经 file_request → execute_request → VFS → ext2。真实 RequestAdapter 用 uaccess 准备整段缓冲、逐页复制路径；每次返回映射后立即复制，后端返回再准备输出。acquire/drop 持有现有 Object 引用，不建立平行引用池。用户页 OOM 沿原调用栈恢复，执行开始后的内核申请失败不重放；C 已验证真实输出页 OOM 恢复。
 
 结果对象先 allocate_open_file + object_new + handle_reserve；句柄内部 rights 最高位只表示尚未发布，get/duplicate/close 均拒绝，不能由用户指定。后端成功后 publish_open_file + handle_publish 不分配、不睡眠。失败 handle_cancel 归还同一 Object；逻辑关闭、维护预算分步释放继续由 object_cleanup_step 执行。保留状态不是新的用户权利或 ABI。
 
@@ -39,3 +39,15 @@ filesys_root_directory 是可信内核绝对路径入口。SCS2 op8 在 ShellBri
 目录 commit 先检查 FS_COMMIT；无权返回 BadHandle 且结果头不变。有权在只读卷返回 ReadOnly、published=1、durable=0，设备命令数不变。子进程只能收缩目录权利，路径逃出子目录返回 Denied；缺少句柄权利仍为 BadHandle。测试入口、清单摘要、实际权利组合见开发验收 README。
 
 根目录工作线程只在 START_ROOT 首次需要对应授权时创建，任务完成即退出；创建失败原样返回错误，不占用开机线程基线。未发布句柄取消仅退回仍为该槽最新值的 cookie，已发布身份不回收。
+
+## 10.1 C：故障与回收
+
+仅 ShellBridge 的严格启动、只读打包 `/boot/ext2qa.snx` 精确 inode 与 `c-read-anon/c-read-table/c-dir-anon/c-dir-table` 参数可绑定实际页目录，注入一次 Anonymous/Table 分配失败。新缓冲置于未映射 PDE；恢复后核对字节摘要和目录游标、后继页，不重放请求。可写同名副本不触发注入，普通内核没有该门控。
+
+共享 VM 的 isolated 私有夹具可指定 1–8 个唯一且卷内的 `faultSectors`。工具生成只针对 read_aio 的 blkdebug EIO 规则，QMP 同时核对配置/后端路径、容量与只读属性；规则内容不能变化。真实 ATA 错误计数增长，文件返回完整确认的 512 字节，目录交付首个完整叶块的记录；续读返回 S_IO，目录游标不再推进。原始样本与私有副本完整哈希不变。
+
+退出/取消用例观测同一文件四个读线程（一个设备等待、三个相同节点锁等待），以及不同锁队列中的深路径线程。完整 TID 来自探针日志，布局来自仅 ShellBridge 的 `ext2_probe_thread_layout` 常量（GCC/i386 当次构建，只读观察，非用户 ABI）。请求终止后设备尚未完成时，不能发布完成记录；无关严格进程仍运行。释放会话根后，打开状态、活节点、临时缓冲和 inode pin 归零，挂载引用/claim 均保持 2，Object 引用与活槽回到启动基线。
+
+宿主后端稳定入口为 `tests/host/test-ext2.js` read 16 / reject 9，长期样本和生成脚本为 `tests/fixtures/ext2/`。VM 开发专项、具名注入门控及线程布局符号登记在 INDEX，10.2 C 由正式调用者承接覆盖后删除；本阶段未切换普通 Shell 或实现写入。
+
+开机 rollback 场景保持超级块完整而清零根 inode mode：选卷成功并持有 claim 后，parse 返回 Corrupt，卷占用回到旧盘基线 1。终止检查额外要求节点锁等待者立即唤醒，只保留正在等设备的线程，并验证终止后的无关进程与 HLT 进展；OOM 的实际等待页必须是探针公布的输出缓冲页。

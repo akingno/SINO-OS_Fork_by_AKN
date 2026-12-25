@@ -21,12 +21,26 @@ function plan(iso, legacy, {profile = 'legacy', fixtures = []} = {}) {
     const result = [record(legacy, 0, false, 'legacy'), record(iso, 2, true, 'boot')];
     for (const fixture of fixtures) {
         assert(fixture && [1, 3].includes(fixture.ideIndex) && typeof fixture.readonly === 'boolean', 'Fixture needs IDE 1/3 and explicit readonly policy');
-        result.push(record(fixture.file, fixture.ideIndex, fixture.readonly, 'fixture'));
+        const entry = record(fixture.file, fixture.ideIndex, fixture.readonly, 'fixture');
+        if (fixture.faultSectors !== undefined) {
+            const sectors = fixture.faultSectors;
+            assert(Array.isArray(sectors) && sectors.length > 0 && sectors.length <= 8 && new Set(sectors).size === sectors.length &&
+                sectors.every(n => Number.isSafeInteger(n) && n >= 0 && n < entry.bytes / 512), 'Invalid read fault sectors');
+            entry.faultSectors = [...sectors];
+            entry.faultConfig = path.join(path.dirname(entry.file), `blkdebug-${entry.ideIndex}.ini`);
+            entry.faultRules = sectors.map(n => `[inject-error]\nevent = "read_aio"\nerrno = "5"\nsector = "${n}"\nonce = "off"\n`).join('\n');
+            fs.writeFileSync(entry.faultConfig, entry.faultRules);
+        }
+        result.push(entry);
     }
     return result.sort((a, b) => a.ideIndex - b.ideIndex);
 }
+function transport(volume, directory) {
+    const relative = file => path.relative(directory, file).replaceAll('\\', '/');
+    return volume.faultConfig ? `blkdebug:${relative(volume.faultConfig)}:${relative(volume.file)}` : relative(volume.file);
+}
 function args(volumes, directory) {
-    return volumes.flatMap(volume => ['-drive', `file=${path.relative(directory, volume.file).replaceAll('\\', '/').replaceAll(',', ',,')},format=raw,if=ide,index=${volume.ideIndex},id=${volume.id}${volume.purpose === 'boot' ? ',media=cdrom' : ''},readonly=${volume.readonly ? 'on' : 'off'}`]);
+    return volumes.flatMap(volume => ['-drive', `file=${transport(volume, directory).replaceAll(',', ',,')},format=raw,if=ide,index=${volume.ideIndex},id=${volume.id}${volume.purpose === 'boot' ? ',media=cdrom' : ''},readonly=${volume.readonly ? 'on' : 'off'}`]);
 }
 function verify(blocks, volumes, directory) {
     const inserted = blocks.filter(block => block.inserted);
@@ -35,7 +49,12 @@ function verify(blocks, volumes, directory) {
         const matches = inserted.filter(block => block.device === volume.id);
         assert.equal(matches.length, 1, 'Missing/duplicate IDE mapping identity');
         const block = matches[0].inserted;
-        const file = fs.realpathSync(path.resolve(directory, block.file));
+        if (volume.faultConfig) {
+            assert.equal(block.file, transport(volume, directory), 'Unexpected blkdebug backing/config identity');
+            assert.equal(fs.readFileSync(volume.faultConfig, 'utf8'), volume.faultRules, 'Fault rules changed');
+            assert.equal(block.image['virtual-size'], volume.bytes, 'Fault volume capacity');
+        }
+        const file = fs.realpathSync(volume.faultConfig ? volume.file : path.resolve(directory, block.file));
         assert.equal(file, volume.file, 'Mounted image differs from IDE mapping');
         assert.equal(block.ro, volume.readonly, 'Mounted readonly policy differs');
     }

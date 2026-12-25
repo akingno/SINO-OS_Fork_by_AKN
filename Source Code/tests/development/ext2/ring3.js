@@ -5,7 +5,7 @@ const fixture=process.argv.splice(2,1)[0];
 assert(['ext2-1024','ext2-2048','ext2-4096','rev0'].includes(fixture),'Choose ext2-1024/ext2-2048/ext2-4096/rev0');
 const names=fixture==='ext2-4096'?['basic','directory','wide','dispatch','delegation','hardlink','close-flight','output-flight']:fixture==='rev0'?['directory']:['basic','wide'];
 const cases=names.map(name=>({id:'ext2.ring3.'+fixture+'.'+name,name}));
-const fixtures=path.join(__dirname,'fixtures');
+const fixtures=path.join(__dirname,'../../fixtures/ext2');
 function nul(bytes){const list=[];let begin=0;for(let i=0;i<bytes.length;++i)if(bytes[i]===0){list.push(bytes.subarray(begin,i));begin=i+1;}assert.equal(begin,bytes.length);return list;}
 const rows=nul(fs.readFileSync(path.join(fixtures,fixture+'-tree.nul'))),tree=[];
 for(let i=0;i<rows.length;i+=12)tree.push({kind:rows[i].toString(),inode:BigInt(rows[i+1].toString()),size:BigInt(rows[i+6].toString()),allocated:BigInt(rows[i+7].toString())*512n,name:rows[i+10]});
@@ -48,6 +48,7 @@ runSpecialty({name:'ext2-ring3-'+fixture,cases,
       else if(name==='close-flight'||name==='output-flight'){
         const label=name==='close-flight'?'close':'output',rounds=label==='close'?24:16,offset=api.guestLog().length;
         const token=await session.start('/boot/ext2qa.snx',[name],Buffer.alloc(0),10000,normal);
+        let succeeded=false;
         try {
           for(let round=0;round<rounds;++round){
             await api.until(async()=>{
@@ -61,7 +62,8 @@ runSpecialty({name:'ext2-ring3-'+fixture,cases,
           assert.equal(result.reason,1);assert.equal(result.code,0,(await session.read(token,2)).toString());
           assert.equal((await session.read(token,1)).toString(),name);
           assert.equal((api.guestLog().slice(offset).match(/ATA test delayed wait/g)||[]).length,rounds,'each operation crosses a delayed device wait');
-        } finally {await session.release(token);}
+          succeeded=true;
+        } finally {try{await session.release(token);}catch(error){if(succeeded)throw error;}}
       }
       else {const result=await run('hardlink');assert.equal(result.readBigUInt64LE(),tree.find(r=>r.name.equals(Buffer.from('hello'))).inode);}
     });

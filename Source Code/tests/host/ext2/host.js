@@ -7,7 +7,7 @@ const names=groups[group].map(n=>'ext2.host.'+n);
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 function splitNul(bytes){const result=[];let start=0;for(let i=0;i<bytes.length;i++)if(bytes[i]===0){result.push(bytes.subarray(start,i));start=i+1;}assert.equal(start,bytes.length);return result;}
 function prepare(dir){
-  const fixtures=path.join(__dirname,'fixtures');
+  const fixtures=path.join(__dirname,'../../fixtures/ext2');
   for(const line of fs.readFileSync(path.join(fixtures,'SHA256SUMS'),'utf8').trim().split(/\r?\n/)){const [digest,name]=line.split(/\s+/);assert.equal(hash(fs.readFileSync(path.join(fixtures,name))),digest,'fixture hash '+name);}
   for(const name of fs.readdirSync(fixtures)){
     if(name.endsWith('.gz'))fs.writeFileSync(path.join(dir,name.slice(0,-3)),zlib.gunzipSync(fs.readFileSync(path.join(fixtures,name))));

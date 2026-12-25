@@ -49,3 +49,5 @@ node 'Source Code/tests/host/test-volume-isolation.js' --build-dir 'Build Output
 ## 验证范围
 
 固定夹具验证真实卷访问和新旧路径隔离，不代表ext2格式、正式文件syscall或普通Shell接入。夹具与探针的启用限制、删除条件统一登记在 [开发设施登记](../tests/development/INDEX.md)。
+
+只读 ext2 的真实 I/O 错误由 isolated 夹具的 `faultSectors` 接入 blkdebug，仅允许 1–8 个唯一、有效扇区的 read_aio/EIO 规则，不接受任意 QEMU 参数。配置在私有副本旁生成；QMP 核对完整 blkdebug 后端标识、容量、读写属性及配置字节，测试退出仍检查输入与副本完整哈希。默认 legacy/boot 卷不配置故障。
