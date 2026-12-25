@@ -48,7 +48,7 @@ static int run(const char* mode) {
     const u32 address = AnonMap(4096); require(AnonMapStatus(address) == 0);
     output = (void*)address; *(volatile u32*)output = 0;
     Log("DISK COMMIT READY\n");
-    Yield(50); // Host arms the delay after stage I/O, specifically for Commit.
+    // READY logging waits for the host to arm the delay and release this probe.
     const int tid = sino::thread::create(closer, nullptr); require(tid > 0);
     require(TestFileCommit(stageHandle, (TestCommitInfo*)output) == S_INVALID);
     ThreadResult result; require(sino::thread::join(tid, &result, 500) == 0);

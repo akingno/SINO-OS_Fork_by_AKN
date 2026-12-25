@@ -14,9 +14,7 @@ const groupAt=args.indexOf('--group');
 const group=groupAt<0 ? 'all' : args[groupAt+1];
 const groups={
  'diagnostics':['klog.explicit-length','klog.hex-compatibility','klog.no-prefix-or-newline',
-  'locale.generator-roundtrip','locale.reject-missing','locale.reject-duplicate','locale.reject-parameters',
-  'locale.complete-catalog','locale.language-fallback','locale.invalid-key','locale.vfs-node-limit','locale.vfs-node-limit-en',
-  'locale.format-overflow','locale.format-zero-capacity','locale.live-language','runner.runtime-source-unchanged']
+  'runner.runtime-source-unchanged']
 };
 assert(group==='all'||Object.hasOwn(groups,group),'Unknown refactor group');
 const unknown=args.filter((arg,i)=>arg!=='--list' && !(groupAt>=0 && (i===groupAt || i===groupAt+1)));
@@ -30,9 +28,7 @@ const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file))
 const known = new Set(); // Historical baseline mode can no longer excuse repaired defects.
 const report = {baseline, runtimeModified: false, checks: [], sourceHashes: {}, testHashes: {},
   started: new Date().toISOString()};
-const generatorPath = 'tools/build-locale.py';
-report.testHashes[generatorPath] = sha256(path.join(root, generatorPath));
-for (const name of ['test-src32-refactor.js', 'test-locale.cpp', 'test-klog.cpp']) {
+for (const name of ['test-src32-refactor.js', 'test-klog.cpp']) {
   report.testHashes[`tests/host/${name}`] = sha256(path.join(__dirname, name));
 }
 function hashSources(folder) {
@@ -58,34 +54,7 @@ try {
   for(const line of execFileSync(klogExe,[],{encoding:'utf8',windowsHide:true,timeout:30000}).trim().split(/\r?\n/)) {
     const match=line.match(/^CHECK\t([\w.-]+)\t([01])$/);assert(match,line);check(match[1],match[2]==='1');
   }
-  const fixture = path.join(run, 'locale-roundtrip');
-  for (const folder of ['tools', 'src32']) fs.mkdirSync(path.join(fixture, folder), {recursive:true});
-  fs.cpSync(path.join(root, 'resources'), path.join(fixture, 'resources'), {recursive:true});
-  const generator = path.join(fixture, 'tools/build-locale.py');
-  fs.copyFileSync(path.join(root, generatorPath), generator);
-  execFileSync(host.python(), [generator], {windowsHide:true, timeout:30000});
-  check('locale.generator-roundtrip', ['locale_keys.h', 'locale_data.inc'].every(name =>
-    fs.readFileSync(path.join(root, 'src32', name)).equals(fs.readFileSync(path.join(fixture, 'src32', name)))));
-  const lang = path.join(fixture, 'resources/locale/en-US.json');
-  const original = fs.readFileSync(lang, 'utf8');
-  const rejected = text => {
-    fs.writeFileSync(lang, text);
-    try {execFileSync(host.python(), [generator], {windowsHide:true, stdio:'pipe', timeout:30000}); return false;}
-    catch (e) {return e.status !== undefined && e.status !== 0;}
-    finally {fs.writeFileSync(lang, original);}
-  };
-  const missing = JSON.parse(original); delete missing[Object.keys(missing)[0]];
-  check('locale.reject-missing', rejected(JSON.stringify(missing)));
-  const existingKey = Object.keys(JSON.parse(original))[0];
-  check('locale.reject-duplicate', rejected(original.replace('{', '{'+JSON.stringify(existingKey)+':"duplicate",')));
-  const broken = JSON.parse(original); broken.VFS_ERROR_NODE_LIMIT = '{wrong}';
-  check('locale.reject-parameters', rejected(JSON.stringify(broken)));
-  const localeExe=path.join(run,'locale-test.exe');
-  execFileSync(host.tool('g++'), [path.join(__dirname,'test-locale.cpp'),path.join(root,'src32/locale.cpp'),
-    '-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',localeExe], {windowsHide:true,timeout:30000});
-  for (const line of execFileSync(localeExe,[],{encoding:'utf8',windowsHide:true,timeout:30000}).trim().split(/\r?\n/)) {
-    const match=line.match(/^CHECK\t([\w.-]+)\t([01])$/); assert(match,line); check(match[1],match[2]==='1');
-  }
+
  }
 } catch (error) {
   console.error(error.stack || String(error));

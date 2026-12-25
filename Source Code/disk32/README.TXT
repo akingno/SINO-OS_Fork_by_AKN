@@ -9,7 +9,7 @@ Exiting the Shell starts a fresh Shell session.
 Your workspace is /home/user. Successful Shell file changes save automatically
 before the next prompt. A save failure means persistence is unconfirmed.
 /boot is read-only. Keep SINO.iso attached while running.
-The host launcher stores personal data in Data/data.img.
+The host launcher stores personal data in Data/data-ext2.img.
 The VGA text display supports ASCII; UTF-8 file data remains supported.
 
 This custom C/assembly OS is not compatible with Windows, Linux or DOS programs.

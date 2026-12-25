@@ -6,8 +6,6 @@
 #include "../lib/kstring.h"
 #include "../mm/page.h"
 #include "../mm/vma.h"
-#ifdef SINO_SHELL_BRIDGE
-#endif
 
 extern "C" {
   task::ScheduleStats task_schedule_stats;
@@ -386,8 +384,6 @@ namespace task {
     if (mm::page_watermark_high() != mm::PageWatermark::Normal) { highReclaimPending = true; }
   }
   bool hasWork(u32 now) {
-#ifdef SINO_SHELL_BRIDGE
-#endif
     return reclaimPending || lowReclaimPending || highReclaimPending ||
            victimPending[0] || victimPending[1] ||
            migrationState == MigrationState::Scanning || memoryHasWork() || transactionWork() || object_cleanup_work() || queuedWork(now);
@@ -531,8 +527,6 @@ namespace task {
         case 0: if (!urgentReady()) { serviceCleanup(); } break;
         case 1:
           object_cleanup_step(maintenanceBudget);
-#ifdef SINO_SHELL_BRIDGE
-#endif
           break;
         case 2: serviceTransactions(); break;
         case 3: serviceMemory(); break;

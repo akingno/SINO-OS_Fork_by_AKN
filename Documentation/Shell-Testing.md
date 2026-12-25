@@ -3,7 +3,7 @@
 在仓库根目录使用 Windows PowerShell，工具要求与 Development.md 一致。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Command 'echo hello'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Command 'uptime'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Command 'echo one two | wc'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Command 'cat missing.txt' -ExpectedExitCode 1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
@@ -55,6 +55,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 ## stat 与 help 维护
 
-stat 分别显示内容后端、用户快照范围和数据卷可用性。RAM 表示当前工作集位于内存，Persistence 表示节点的快照归属，Data disk 表示数据卷是否就绪。具体文件版本是否已经持久化仍以写入后的成功 Sync 为准。/home/user 根目录会在启动时重建，后代节点才写入快照。只读的内置应用标识文件显示 RAM (read-only)，启动资源显示 FAT12。
+stat 显示文件类型、64 位长度和分配量等元数据。文件来自 ext2，/boot 只读；工作区修改命令成功前自动提交并刷新数据盘，提交失败会报告持久化尚未确认。
 
 help 说明公开命令、ls 选项、SNX 启动参数、脚本别名与会话终止方式。命令测试会从当前公开命令表检查 help 覆盖率，并验证 stat 的目录边界和后端分类。

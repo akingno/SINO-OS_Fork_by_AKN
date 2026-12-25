@@ -10,7 +10,7 @@
 
 参考 [Linux ext-family超级块](https://github.com/torvalds/linux/blob/master/Documentation/filesystems/ext4/super.rst)的格式大小、UUID及修订/特性校验边界。ProbeInfo报告格式类型、容量和可选有效UUID；格式检查由probe实现负责。旧入口对1024+56处两字节标记的拒绝只防误初始化，不代表验证为ext2。
 
-这些是内核内部接口，不增加固定用户ABI。storage.cpp调用旧准入，并经有界视图完成原读/写/flush，不按BIOS位置/签名扫描其他磁盘；独立VFS通过现有ShellBridge受控夹具验证卷隔离。旧快照不提供通用格式化工具或用途配置表。
+这些是内核内部接口，不增加固定用户 ABI。ext2 启动通过有界视图与运行时选卷获得数据卷；旧 storage 准入和快照已删除，未知镜像从不自动格式化。
 
 ## 布局发现
 

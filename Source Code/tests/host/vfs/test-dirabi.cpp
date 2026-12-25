@@ -8,6 +8,7 @@
 #include "../../../src32/vfs/directory.h"
 #include "../../../src32/vfs/internal.h"
 #include "../../../user/directory_v2.h"
+#include "../../support/retired-file-wire.h"
 using namespace vfs;
 using namespace vfs::detail;
 namespace sdk = sino::directory_v2;

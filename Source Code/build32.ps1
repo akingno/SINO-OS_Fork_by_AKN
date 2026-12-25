@@ -4,9 +4,6 @@ if ($BuildId -and $BuildId -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'BuildId 
 $taskRoot = $PSScriptRoot
 $ext2Uuid = ($env:SINO_EXT2_UUID -replace '-', '').ToLowerInvariant()
 if ($ext2Uuid -and ($ext2Uuid -notmatch '^[0-9a-f]{32}$' -or $ext2Uuid -eq ('0' * 32))) { throw 'SINO_EXT2_UUID must be a nonzero UUID.' }
-$localePython = if ($env:SINO_PYTHON) { $env:SINO_PYTHON } else { 'python' }
-& $localePython (Join-Path $taskRoot 'tools/build-locale.py')
-if ($LASTEXITCODE -ne 0) { throw 'Locale resource validation failed.' }
 $nasmPath = Join-Path $taskRoot 'tools\nasm-3.02\nasm.exe'
 $toolRoot = $env:SINO_TOOLCHAIN
 if (-not $toolRoot) {
@@ -38,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }
-$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','locale','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','net','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
+$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','net','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
 foreach ($variant in $variants) {
     # The kernel owns its mapped stack; Windows stack-guard probing is inapplicable.
     # Emit per-function stack reports beside objects for entry-stack audits.

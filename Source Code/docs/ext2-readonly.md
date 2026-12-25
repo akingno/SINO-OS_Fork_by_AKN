@@ -26,28 +26,10 @@ lookup 和 iterate 使用同一目录块扫描器。迭代在读块前扣除完�
 
 稳定验收见 [后端专项](../tests/host/ext2/README.md)，真实镜像来源见 [长期样本](../tests/fixtures/ext2/README.md)；临时 syscall/故障验收见 [开发专项](../tests/development/ext2/README.md)。
 
-## 10.1 B：正式文件 syscall
+## 正式 syscall 与故障覆盖
 
-filesys.cpp 按创建时的归属分流，同一 DIRECTORY/FILE/STAGING Object 类型保留。过渡标记只在旧 FileObject 的首字段；新 payload 为 OpenFile。新句柄拒绝 v1，旧句柄在准备输出前拒绝 v2，双向跨归属 RenameAt 返回 CrossDevice。RenameSpec 只取一次快照，后续选路与执行共用；睡眠后仍重新校验实际句柄身份。新根的对象不被当作可信 /boot，程序加载继续走旧授权。
+10.2 C 后所有文件对象统一使用 OpenFile/v2 请求执行器，不再按旧/新节点分流。旧 v1 请求大小拒绝，退役整文件 syscall 返回 S_INVALID。授权、用户缓冲准备、部分确认及分批清理见 [文件对象](file-objects.md) 和 [VFS](vfs-core.md)。
 
-新分支经 file_request → execute_request → VFS → ext2。真实 RequestAdapter 用 uaccess 准备整段缓冲、逐页复制路径；每次返回映射后立即复制，后端返回再准备输出。acquire/drop 持有现有 Object 引用，不建立平行引用池。用户页 OOM 沿原调用栈恢复，执行开始后的内核申请失败不重放；C 已验证真实输出页 OOM 恢复。
+SCS2 op8/START_ROOT、独立 ext2qa 和临时 VM 入口已删除。受控 START 通过正式启动工作线程取得显式根授权和只读 boot 执行授权；无根选择选项，严格程序不因此获得环境能力。
 
-结果对象先 allocate_open_file + object_new + handle_reserve；句柄内部 rights 最高位只表示尚未发布，get/duplicate/close 均拒绝，不能由用户指定。后端成功后 publish_open_file + handle_publish 不分配、不睡眠。失败 handle_cancel 归还同一 Object；逻辑关闭、维护预算分步释放继续由 object_cleanup_step 执行。保留状态不是新的用户权利或 ABI。
-
-filesys_root_directory 是可信内核绝对路径入口。SCS2 op8 在 ShellBridge 中把新根交给严格进程，使用统一的 process_run_start → filesys_acquire_directory → SYS_START_DIRECTORY。读取会话只交付 READ|LOOKUP|ENUM|DELEGATE；只读修改拒绝验收显式使用第二个权限上限为 FS_WORKSPACE_RIGHTS 的目录对象，不授予 EXECUTE。旧 /boot 执行目录独立按现有 pending_boot 机制显式交付，用于子进程委派；原 SCS2 START 不取得此授权。真实根目录读取在可睡眠的内核工作线程中完成；会话替换/过期时，未交付结果由该工作线程自己的临时句柄表释放。正常镜像没有此工作线程或 ext2qa 程序。
-
-目录 commit 先检查 FS_COMMIT；无权返回 BadHandle 且结果头不变。有权在只读卷返回 ReadOnly、published=1、durable=0，设备命令数不变。子进程只能收缩目录权利，路径逃出子目录返回 Denied；缺少句柄权利仍为 BadHandle。测试入口、清单摘要、实际权利组合见开发验收 README。
-
-根目录工作线程只在 START_ROOT 首次需要对应授权时创建，任务完成即退出；创建失败原样返回错误，不占用开机线程基线。未发布句柄取消仅退回仍为该槽最新值的 cookie，已发布身份不回收。
-
-## 10.1 C：故障与回收
-
-仅 ShellBridge 的严格启动、只读打包 `/boot/ext2qa.snx` 精确 inode 与 `c-read-anon/c-read-table/c-dir-anon/c-dir-table` 参数可绑定实际页目录，注入一次 Anonymous/Table 分配失败。新缓冲置于未映射 PDE；恢复后核对字节摘要和目录游标、后继页，不重放请求。可写同名副本不触发注入，普通内核没有该门控。
-
-共享 VM 的 isolated 私有夹具可指定 1–8 个唯一且卷内的 `faultSectors`。工具生成只针对 read_aio 的 blkdebug EIO 规则，QMP 同时核对配置/后端路径、容量与只读属性；规则内容不能变化。真实 ATA 错误计数增长，文件返回完整确认的 512 字节，目录交付首个完整叶块的记录；续读返回 S_IO，目录游标不再推进。原始样本与私有副本完整哈希不变。
-
-退出/取消用例观测同一文件四个读线程（一个设备等待、三个相同节点锁等待），以及不同锁队列中的深路径线程。完整 TID 来自探针日志，布局来自仅 ShellBridge 的 `ext2_probe_thread_layout` 常量（GCC/i386 当次构建，只读观察，非用户 ABI）。请求终止后设备尚未完成时，不能发布完成记录；无关严格进程仍运行。释放会话根后，打开状态、活节点、临时缓冲和 inode pin 归零，挂载引用/claim 均保持 2，Object 引用与活槽回到启动基线。
-
-宿主后端稳定入口为 `tests/host/test-ext2.js` read 16 / reject 9，长期样本和生成脚本为 `tests/fixtures/ext2/`。VM 开发专项、具名注入门控及线程布局符号登记在 INDEX，10.2 C 由正式调用者承接覆盖后删除；本阶段未切换普通 Shell 或实现写入。
-
-开机 rollback 场景保持超级块完整而清零根 inode mode：选卷成功并持有 claim 后，parse 返回 Corrupt，卷占用回到旧盘基线 1。终止检查额外要求节点锁等待者立即唤醒，只保留正在等设备的线程，并验证终止后的无关进程与 HLT 进展；OOM 的实际等待页必须是探针公布的输出缓冲页。
+输出页 OOM、同名非可信副本、真实 ATA 错误前缀及退出/取消等待覆盖由稳定 fstest/file_io_probe 承担，宿主入口位于 tests/host/ext2-system/faults.js 与 io.js。线程观察元数据为 task_thread_inspection，只读且不属于用户 ABI。历史 10.1 结果保留原构建身份；迁移与当前证据见 [C 实施记录](ext2-c-implementation.md)。

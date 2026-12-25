@@ -17,8 +17,6 @@
 #include "sync/mutex.h"
 #include "task/kernel_wait.h"
 #include "vfs/reclaim.h"
-#ifdef SINO_SHELL_BRIDGE
-#endif
 #include "net.h"
 #include "keyboard.h"
 #include "fs/ext2/mount.h"
@@ -394,8 +392,6 @@ static void init_thread() {
   vfs::reclaim_selftest();
 #endif
   fs::ext2::initialize_startup();
-#ifdef SELFTEST
-#endif
 #ifdef SINO_SHELL_BRIDGE
   terminal::consoleSelfTest();
   shell_bridge_init();

@@ -23,7 +23,7 @@ before the next prompt. Commit errors report unconfirmed persistence. /boot is r
 
 3. Build from source
 
-Install Node.js, Python and GCC/GNU Binutils with i386 output. NASM 3.02 is
+Install Node.js and GCC/GNU Binutils with i386 output. NASM 3.02 is
 included in Source Code. Set SINO_TOOLCHAIN to the GCC bin directory if
 needed. From the repository root, run:
 
@@ -40,4 +40,4 @@ and Source Code/SOURCES.md for the notices and source information.
 
 An existing unclean ext2 data image is checked with WSL Debian e2fsck -p before startup. Clean disks need no WSL. Set SINO_WSL_DISTRO to select another installed distribution. Errors stop startup; inspect Data/disk-check. Automatic -y is never used.
 
-Stage 10.2 C: keep empty-data.ext2 beside launch.ps1, check-data.ps1 and empty-data.ext2. The launcher copies it to Data/data-ext2.img only when absent. Existing Data/data.img is preserved and is not migrated or formatted. Clean ext2 starts without Linux tools; a dirty disk requires WSL Debian e2fsck and a successful check before startup.
+Existing Data/data.img is preserved; it is not migrated or formatted.

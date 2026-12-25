@@ -50,6 +50,7 @@ static int child(void) {
           "grant does not restore ambient caps");
   if (streq(argv[0], "anon-io")) return anon_io_test();
   if (streq(argv[0], "uaccess-io")) return uaccess_io_test();
+  if (streq(argv[0], "no-directory")) { require(StartDirectory() == S_NOTFOUND, "no ambient startup directory"); return 0; }
   int dir = StartDirectory();
   require(dir > 0, "child receives directory context");
   require(GrantDirectory("/home/user", FS_READ | FS_LOOKUP) == S_DENIED &&
@@ -425,6 +426,10 @@ int main(void) {
   u32 full=0;while(full<24&&(held[full]=OpenAtV2(dir,"child",FS_READ))>0)++full;
   require(full<24&&held[full]==S_LIMIT&&OpenAtV2(dir,"no-leak",FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE)==S_LIMIT,"handle reservation before create");
   for(u32 i=0;i<full;++i)Close(held[i]);require(OpenAtV2(dir,"no-leak",FS_READ)==S_NOTFOUND,"no leaked create");
+  int narrow = api(SYS_DUP, (u32)dir, FS_READ|FS_LOOKUP|FS_ENUM|FS_DELEGATE, 0);
+  require(narrow > 0 && child_run(narrow,FS_WRITE|FS_LOOKUP,"read","/boot/fstest.snx") == S_BADHANDLE,"launch cannot amplify grant rights");
+  Close(narrow);
+  result(child_run(0,0,"no-directory","/boot/fstest.snx"),PROCESS_EXITED);
   result(child_run(dir,FS_READ|FS_LOOKUP|FS_ENUM,"read","/boot/fstest.snx"),PROCESS_EXITED);
   result(child_run(dir,FS_READ|FS_WRITE|FS_LOOKUP|FS_CREATE,"fault","/boot/fstest.snx"),PROCESS_FAULTED);
   require(OpenAtV2(dir,"unpublished",FS_READ)==S_NOTFOUND,"fault aborts stage");

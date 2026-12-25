@@ -4,9 +4,9 @@ SINO is an independently maintained fork of [SkysoftStudio-Felix/SINO-OS](https:
 
 | Area | Source |
 | --- | --- |
-| BIOS boot and FAT12 layout | `src32/boot.asm`, `src32/loader.asm`, `src32/boot-layout.h` |
+| BIOS boot and image layout | `src32/boot.asm`, `src32/loader.asm`, `src32/boot-layout.h` |
 | Kernel and memory management | `src32/kernel.cpp`, `src32/mm/`, `src32/task/` |
-| Files and snapshot storage | `src32/fs/`, `src32/vfs/legacy.cpp`, `src32/storage.cpp` |
+| Files and ext2 storage | `src32/fs/ext2/`, `src32/filesys.cpp`, `src32/vfs/` |
 | Backend-independent VFS core | `src32/vfs/vfs.h`, `backend.h`, `authority.h`, `mount.cpp`, `node.cpp`, `path.cpp`, `observation.cpp`, `io.cpp`, `authority.cpp` |
 | Text console and Shell | `src32/console.cpp`, `user/console_host.cpp`, `user/gsh.cpp` |
 | Loopback networking | `src32/net.cpp`, `user/netlib.cpp` |
@@ -17,7 +17,7 @@ SINO is an independently maintained fork of [SkysoftStudio-Felix/SINO-OS](https:
 | --- | --- |
 | NASM 3.02 | Bundled assembler under BSD-2-Clause. See its [license](tools/nasm-3.02/LICENSE). |
 | QEMU and its SeaBIOS/VGA firmware | External emulator and firmware installed by the user. [QEMU](https://www.qemu.org/) |
-| GCC/GNU Binutils, Node.js and Python | External tools for compilation, image building, testing and language-resource validation. |
+| GCC/GNU Binutils, Node.js | External tools for compilation, image building, testing. |
 
 ## Protocol and architecture references
 

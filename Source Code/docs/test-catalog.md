@@ -4,7 +4,7 @@
 
 日常按 [模块选测指南](../tests/TESTING.md) 选择命令；本文是完整目录，无需每次通读。临时开发项独立登记在 [development/INDEX.md](../tests/development/INDEX.md)，不计入下面稳定回归。
 
-统一入口登记 **24 个功能组、108 个固定用例 ID**：`core` 23 组/99 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
+统一入口登记 **24 个功能组、95 个固定用例 ID**：`core` 23 组/86 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
 
 ## 统一入口：命令与接口
 
@@ -27,10 +27,10 @@
 | `completion-waits` | 6 | 完成记录阻塞等待 |
 | `terminal-waits` | 11 | 字节读取、事件或字节就绪、输出背压及等待撤销 |
 | `shell-waits` | 4 | Shell/SDK 等待、前台交接、零时长与分段 sleep |
-| `infrastructure` | 20 | 日志、语言资源和 4 个宿主模型 |
+| `infrastructure` | 8 | 日志和 4 个宿主模型 |
 | `rtc-driver` | 1 | RTC 解码、采样和缓存 |
 | `shell-transport` | 6 | 私有宿主控制通道和帧恢复 |
-| `shell-commands` | 3 | 真实 gsh/gcmd、文件与复制集成 |
+| `shell-commands` | 2 | 真实 gsh/gcmd、文件与复制集成 |
 | `runner-rejects-failure` | 1 | 测试器拒绝客户机失败 |
 
 `process` 和 `files` 包含各自的冷启动读取组；`persistence` 包含独立写入与读取组。这些数据依赖由注册表显式标明，业务套件不互相调用。
@@ -41,7 +41,7 @@
 
 ## 独立系统专项（QEMU）
 
-进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一108项。
+进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一95项。
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
@@ -95,7 +95,7 @@
 | `test-task-queues.js` → `test-task-queues.cpp` | 6 | 编译生产 FIFO/定时堆/反馈队列，验证96节点、撤销、容量、tick回绕、同期限次序、额度累计和代数提升后的选择/撤销/新线程竞争 |
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
-| `test-src32-refactor.js --group diagnostics` | 16 | 编译 klog/locale 并验证语言生成器；纳入 infrastructure |
+| `test-src32-refactor.js --group diagnostics` | 4 | 编译并验证 klog；纳入 infrastructure |
 | infrastructure 中的 C++ 模型 | 4 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
 | rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样与缓存 |
 
@@ -116,7 +116,7 @@
 | `event_probe.cpp/.h`、`pid_probe.cpp/.h`、`scheduler_probe.cpp/.h`、`thread_probe.cpp/.h` | 链接到 probe 的组件，由相应宿主专项调用；不是独立 SNX |
 | `handle_fixture.h` | Event、管道、终端探针共用的句柄容量夹具 |
 
-`tests/support/*-cases.json` 持有固定 ID；`regression-suites.js` / `regression-catalog.js` 只组合统一回归，`case-recorder.js` 统一记录执行。`guest-context.js`、`wait-probes.js`、`regression-vm.js`、`iso-boot.js` 提供观察与 VM 支持，`specialty.js` 是独立专项共用的启动入口。Shell 场景在 `shell-command-cases.js` / `shell-transport-cases.js`；构建、通道、QMP 和卷检查共用工具在 tools/。
+正式命令由 ext2-system/vm.js 的真实 gsh/gcmd 测试覆盖；控制通道仅承担测试协议。
 
 ## 目录职责与重复覆盖边界
 
@@ -140,20 +140,22 @@
 
 独立 `test-task-liveness.js <ShellBridge目录>`：5项，支持 --list；用户门禁/磁盘锁交错、公平性、实际运行周期和慢设备回收。保持统一入口的固定ID数量不变。
 
-工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 108 项注册表。选择组合见 TESTING.md。
+工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 95 项注册表。选择组合见 TESTING.md。
 
-稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一108个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
+稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一95个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
 
 调度稳定独立专项：test-scheduling.js 2项（调度字段/前缀兼容/累计降级、长唤醒取样；--latency仅后者1项），test-scheduling-console.js 1项（私有负载下PS/2到VGA延迟）；test-task-queues扩展至6项。统一注册表固定ID数量不变，分步组合见TESTING.md。
 
 稳定新增专项：test-console.js --audit5、--oom1、--oom-large-shell1（普通构建目录）；test-memory-performance.js2及--cleanup2（ShellBridge目录）。预览使用--list加相同选项，选测组合见TESTING.md。
 
-只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 108 项。
+只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 95 项。
 
-ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image <本轮构建目录>`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 108 项。
+ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image <本轮构建目录>`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 95 项。
 
-VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence、代数等待、失败预算、卷锁和最后引用。不是实际 ext2 磁盘回收验收；不改变统一 108 项。
+VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence、代数等待、失败预算、卷锁和最后引用。不是实际 ext2 磁盘回收验收；不改变统一 95 项。
 
-可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 20 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 108 项；不替代正式调用者和 PIO 时序验收。
+可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 19 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 95 项；不替代正式调用者和 PIO 时序验收。
 
-10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 3（已加入 shell-commands）、linux 1、editor 3、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 7、recovery 2。除 shell-commands 外不加入统一 108 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
+10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（已加入 shell-commands）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 7、recovery 2。除 shell-commands 外不加入统一 95 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
+
+发行启动器专项：`node "Source Code/tests/host/test-release.js" <本轮普通 BuildOnly 目录>`，2 项，先 `--list`。直接运行发行 launch.ps1 的无窗口测试模式，覆盖新目录实际盘映射、中文路径非清洁盘修复及可写屏幕；使用私有目录和独立 QMP 端口。该入口必须运行真实启动器，不能由 specialty.js 的 ShellBridge VM 启动替代。

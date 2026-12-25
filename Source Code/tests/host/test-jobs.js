@@ -17,7 +17,7 @@ async function runCases(api) {
     const offset = api.guestLog().length;
     const faults = await api.value('process_faults');
     const pid = await api.launch('probe','/j17-'+item.name);
-    if(item.name==='storage'&&api.build.ext2System){await api.until(()=>api.guestLog().slice(offset).includes('JOB STORAGE READY'),'storage grants ready');await api.command('disktest 0 80');}
+    if(item.name==='storage'&&api.build.ext2System){await api.until(()=>api.guestLog().slice(offset).includes('JOB STORAGE READY'),'storage grants ready');await api.command('disktest 0 80');await api.command('probe-continue');}
     await api.until(() => api.guestLog().slice(offset).includes('JOB PASS '+item.name), item.name);
     await api.gone(pid);
     await api.until(async () => (await api.processes()).length === 0, 'all descendants reaped');

@@ -6,17 +6,15 @@
 
 ## 硬件与引导
 
-32 位 x86 保护模式，BIOS 引导。2.88 MB 的 FAT12 镜像以 El Torito 类型 3 软盘仿真启动，并预加载到物理地址 2 MiB。布局定义在 `src32/boot-layout.h`。E820 分配器管理 52 MiB 起、4 GiB 以下的可用物理页。内核直接映射到 1 GiB，高页通过 `kmap` 临时访问。
+32 位 x86 保护模式，BIOS 引导。2.88 MB 的 BIOS 启动镜像（内含 ext2 系统卷）以 El Torito 类型 3 软盘仿真启动，并预加载到物理地址 2 MiB。布局定义在 `src32/boot-layout.h`。E820 分配器管理 52 MiB 起、4 GiB 以下的可用物理页。内核直接映射到 1 GiB，高页通过 `kmap` 临时访问。
 
-快照存储使用 CRC 与交替提交持久化 `/home/user`。
+系统 ext2 卷只读，数据 ext2 卷挂载到 `/home`；修改命令自动提交工作区。
 
 ## 文件系统（vfs/）
 
-现有文件系统位于 `src32/vfs/legacy.cpp/h`，负责 RAM 节点、路径查找和 FAT12 启动文件读取。`src32/filesys.cpp/h` 保留文件对象、目录授权和用户 ABI，`src32/storage.cpp/h` 负责用户目录快照。调用者显式包含 `vfs/legacy.h`。
+`src32/vfs/` 提供节点引用、挂载、路径、目录授权、范围 I/O、发布和回收；`src32/fs/ext2/` 提供标准 ext2 后端。`filesys.cpp/h` 将现有 Object/句柄接到 OpenFile 和 v2 请求执行器。普通 Shell 与测试构建均使用这条路径，旧 RAM 节点树、FAT12 和快照实现已删除。
 
-独立VFS的节点引用、固定挂载、路径解析、范围I/O和修改/发布接口在src32/vfs/vfs.h，后端操作表在backend.h，目录权利和可信来源在authority.h/cpp。正式filesys与普通Shell使用legacy；独立核心由宿主契约专项及受控ShellBridge夹具调用，现有filesys的纯FS_*委派判定复用授权模块。职责和所有权见 [vfs-core.md](vfs-core.md)。
-
-`src32/fs/block_device.h/cpp` 提供独立有界卷视图：u64设备/卷/字节范围经预检后转换到现有LBA28单扇区PIO，单批65536字节，明确对齐、只读和部分确认。`vfs/volume.h/cpp`负责运行时布局发现、只读probe接口、唯一候选/UUID选择和区间归属；旧快照已通过只考虑IDE0的准入使用有界视图，新卷从不自动格式化。设备工作量与选择规则见 [block-device.md](block-device.md)、[volume-selection.md](volume-selection.md)。[私有VM隔离](volume-isolation.md)通过仅ShellBridge启用的固定后端验证新读取与旧保存/冷恢复并存、整卷哈希及共享预算释放；普通启动不链接此夹具。
+系统卷作为只读根包含 /boot，数据卷覆盖 /home。系统卷失败停止启动；数据卷失败提供只读工作区并显示原因，不自动格式化未知盘。块设备使用 u64 范围检查、LBA28 寻址和有界 PIO，128 GiB 是寻址上界而非实测容量。卷选择支持裸卷/MBR 主分区、唯一候选或 UUID 策略。详见 [VFS](vfs-core.md)、[启动](ext2-startup.md) 和 [卷选择](volume-selection.md)。
 
 ## 内存管理（mm/）
 
@@ -37,7 +35,7 @@
 
 ## 进程与线程
 
-64 个进程槽位，每进程最多 4 个线程和 24 个句柄。每进程有独立页目录和 32 KiB 内核入口栈，栈下方有 4 KiB 未映射保护页。用户选择子 1B/23，IOPL=0，无 I/O 位图。PIT 每两个 tick 抢占用户代码；内核和系统调用有意不可抢占。上下文切换仅保存整数寄存器；用户程序不得使用 FPU/SIMD。
+64 个用户进程槽，另有独立内核进程槽；全局 1024 个线程槽，每进程最多 64 条线程记录和 24 个句柄。每进程有独立页目录，每线程有 8 KiB 可用内核栈和 4 KiB 无映射保护页。用户选择子 1B/23，IOPL=0，无 I/O 位图。调度采用三类六级队列，用户反馈级别的执行额度为 2/4/8/16 tick；内核和系统调用有意不可抢占。上下文切换仅保存整数寄存器；用户程序不得使用 FPU/SIMD。
 
 INT 0x80 提供有界的文件、进程、线程、同步事件、句柄和文本会话原语。CPL3 故障终止该进程，CPL0 故障仍然 panic。代际标记句柄检查对象类型和访问权限，进程退出时回收对象和地址空间。
 
@@ -52,7 +50,7 @@ INT 0x80 提供有界的文件、进程、线程、同步事件、句柄和文�
 
 ## 系统调用接口
 
-通过 feature 位逐步启用，当前掩码为 8388607，共 23 个机制。
+通过 feature 位逐步启用，当前掩码为 16777199，共 23 个机制。
 
 | Feature 位 | 值 | 说明 |
 | --- | --- | --- |
@@ -60,7 +58,7 @@ INT 0x80 提供有界的文件、进程、线程、同步事件、句柄和文�
 | STRICT_POLICY | 2 | 严格进程策略 |
 | START_INFO | 4 | 启动信息查询 |
 | COMPLETION | 8 | 进程完成记录 |
-| BOUNDED_RUN | 16 | 有限 CLI（参数、标准流、超时） |
+| BOUNDED_RUN（退役） | 16 | 不再发布此 feature，旧编号拒绝 |
 | FILE_OBJECTS | 32 | 目录授权、文件对象、区间 I/O |
 | PIPES | 64 | 管道（全局 8 个） |
 | TERMINALS | 128 | 文本会话后端 |
@@ -79,6 +77,7 @@ INT 0x80 提供有界的文件、进程、线程、同步事件、句柄和文�
 | MPROTECT | 1048576 | 匿名映射读写保护 |
 | MPROTECT_RANGE | 2097152 | 匿名分配内的范围改权 |
 | ANON_UNMAP_RANGE | 4194304 | 匿名分配内的部分解除映射 |
+| PROCESS_CREATE | 8388608 | 显式映像来源、目录授权和标准流的进程创建 |
 
 详细契约见 [os-interface.md](os-interface.md)。
 
@@ -89,11 +88,11 @@ conhost 管理 128 行历史、键盘滚屏和输入行显示；内核提交 80�
 Shift+PageUp/PageDown 浏览历史时保持视口，并将当前输入光标所在行固定在底部。
 ShellBridge 镜像保持独立无窗口测试通道。
 
-Shell、gcmd、tview 和 writer 均为 Ring 3 程序，启动代理按现有目录授权和标准流契约运行它们。
+正式产品为 conhost、gsh 和 gcmd，均为 Ring 3 程序，启动代理按现有目录授权和标准流契约运行它们。
 
 ## RTC 与时间
 
-`rtc.cpp` 为 SYS_TIME 和 Shell 的 date/time 提供缓存样本。采样或解码失败时保留上次样本，样本超过 200 tick 时返回 `S_AGAIN`。SYS_TIME 校验输出缓冲区后复制缓存值。
+`rtc.cpp` 为时间系统调用及 ext2 时间字段提供 RTC 日历来源。采样或解码失败时保留上次样本，样本超过 200 tick 时返回 `S_AGAIN`。SYS_TIME 校验输出缓冲区后复制缓存值。
 
 ## 当前限制
 

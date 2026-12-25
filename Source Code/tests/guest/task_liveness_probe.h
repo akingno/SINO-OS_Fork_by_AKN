@@ -30,7 +30,7 @@ static int run(const char* mode) {
     const u32 p=AnonMap(8*1024*1024); require(AnonMapStatus(p)==0);
     for(u32 i=0;i<8*1024*1024;i+=4096) { *(volatile u8*)(p+i)=1; }
     require(TestWrite("/home/user/audit-gate",payload,8192)==0);
-    Log("AUDIT SAVE READY\n");Yield(50);
+    Log("AUDIT SAVE READY\n");
     const int saver=sino::thread::create(save); require(saver>0);
     while(!saving) { Yield(0); } Yield(1);
     Log("AUDIT RANGE BEGIN\n"); require(AnonUnmap((void*)p)==0);

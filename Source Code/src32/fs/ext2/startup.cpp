@@ -1,10 +1,12 @@
 #include "startup.h"
+#ifndef SINO_VFS_HOST
 #include "../memory_device.h"
 #include "../../boot-ramdisk.h"
 #include "../../vfs/authority.h"
 #include "../../lib/kstring.h"
 #include "../../panic.h"
 #include "../../klog.h"
+#endif
 namespace fs::ext2 {
 namespace {
 Status check_path(const char* text, u32 length, NodeKind kind) {
@@ -68,6 +70,7 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   if (s != Status::Ok) { Status rollback = release_data(claims,state.data); if (rollback != Status::Ok) { return rollback; } }
   return Status::Ok;
 }
+#ifndef SINO_VFS_HOST
 namespace {
 Startup running;
 block::MemoryDevice boot_memory;
@@ -117,4 +120,5 @@ bool trusted_program(const NodeRef& file,const char* absolute) {
   }
   return false;
 }
+#endif
 }

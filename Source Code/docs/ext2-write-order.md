@@ -4,7 +4,7 @@
 
 实现已接入 BackendOps：`write_runtime.cpp` 管理预留事务、位图和映射；`write_file.cpp` 处理写入/追加/任意长度截断；`write_directory.cpp` 处理目录修改、HTree 撤销和 stage/publish；`write_metadata.cpp` 校验/保留属性及同步备份特性；`write_reclaim.cpp` 承担最后引用和截断后的有预算磁盘回收。`write.cpp` 仍是状态原语，正式提交必须走 `volume_commit`。显式 writable Policy 可挂载清洁卷；默认开机 Policy 仍只读，启动盘/Shell 切换属于后续阶段。
 
-真实 Linux 镜像的正常往返、默认 ACL/内嵌属性限制、发布与孤儿回收已通过宿主后端验证；稳定 write 20 / write-faults 8 / write-order 14 已通过；A 收尾另以三个指定删除变体核对跨 inode 表块发布、回收与截断交错缓存、截短尾块清零，普通启动及两种构建通过。历次系统组合与本次复查的精确记录见 Stage 10.2 计划，不能把这份实现说明当作测试报告。
+真实 Linux 镜像的正常往返、默认 ACL/内嵌属性限制、发布与孤儿回收已通过宿主后端验证；A 阶段 write 20 / write-faults 8 / write-order 14 已通过（历史数量；当前去重后 write 19，回收故障独有断言迁入 write-faults，见 C 实施记录）；A 收尾另以三个指定删除变体核对跨 inode 表块发布、回收与截断交错缓存、截短尾块清零，普通启动及两种构建通过。历次系统组合与本次复查的精确记录见 Stage 10.2 计划，不能把这份实现说明当作测试报告。
 
 ## 准入、容量与保留字段
 
@@ -75,7 +75,7 @@ run_reclaim_batch 由 IF=1 工作线程取得同一 commit_mutex，一批只处�
 
 Clean → DirtyPending（D0/D1）→ Dirty → CleanPending（C2）→ Clean；任一真实写/flush 失败转 Faulted，保存首错及当时 binding/effects。Faulted 拒绝新的 load/lookup/iterate/stat/read/write/commit，允许关闭、任务失败移交及资源观察。不能把临时运行期故障挂载伪装成只读正常卷。
 
-A0 状态表是后续实现和逐写故障用例的检查表；必须用 SINO 实际写出的镜像验证每个具名边界，并按共同契约记录修复前 fsck、-p 退出码、允许人工状态及无关已提交文件。正常场景任何结构错误直接失败，不能靠修复变绿。稳定入口为 `test-ext2.js write` 20 项、`write-faults` 8 项、`write-order` 14 项；精确已运行报告由阶段实施记录持有，正常镜像检查、逐写失败隔离和选定中断恢复分别记录，不相互冒充。
+A0 状态表是后续实现和逐写故障用例的检查表；必须用 SINO 实际写出的镜像验证每个具名边界，并按共同契约记录修复前 fsck、-p 退出码、允许人工状态及无关已提交文件。正常场景任何结构错误直接失败，不能靠修复变绿。稳定入口为 `test-ext2.js write` 19 项、`write-faults` 8 项、`write-order` 14 项；精确已运行报告由阶段实施记录持有，正常镜像检查、逐写失败隔离和选定中断恢复分别记录，不相互冒充。
 
 
 修正后的资源与性能边界：回收间接块按层缓存，读一块计 16 单位，释放一个位图位计 1，最多 64 个空指针计 1；切换位图预留 16 单位固定元数据 I/O，每批同位图只写回/刷新一次。缓存记录任务所有者，事务开始或任务切换使其失效，不能跨修改复用旧间接块。截断预检仍在卷锁下遍历完整树，但每个间接块只读一次。分配分别保留块/inode 搜索组，完整环绕后才报 NoSpace。逻辑文件偏移决定数据写入顺序，已确认前缀以实际成功扇区和旧可见长度计算。

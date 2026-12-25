@@ -50,45 +50,4 @@ Status mount(const volume::Inventory& inventory, const volume::Policy& policy, v
   }
   out.selected = selected; return Status::Ok;
 }
-#ifndef SINO_VFS_HOST
-namespace {
-Mounted boot;
-Status boot_device(void*, u32 slot, block::Device& device) {
-  Status s = block::ata_device(slot, device);
-  if (s == Status::Ok) {
-    pr_debug("EXT2 inspect slot="); pr_debug_hex(slot); pr_debug(" device="); hex64(device.identity);
-    pr_debug(" sectors="); hex64(device.sectors); pr_debug("\n");
-  }
-  return s;
-}
-}
-void initialize() {
-  volume::Policy policy; policy.allow_raw = true;
-#ifdef SINO_EXT2_UUID
-  const char* uuid = SINO_EXT2_UUID;
-  for (u32 i = 0; i < 16; ++i) {
-    auto digit = [](char c) -> u8 { return (u8)(c <= '9' ? c - '0' : c - 'a' + 10); };
-    policy.expected.bytes[i] = (u8)(digit(uuid[i * 2]) * 16 + digit(uuid[i * 2 + 1]));
-  }
-  policy.mode = volume::SelectionMode::MatchUuid;
-#endif
-  Status s = mount({nullptr, boot_device, volume::InventorySlots}, policy, volume::runtime_claims(), boot);
-  ext2_boot_status = (i32)s;
-  pr_debug("EXT2 mount status="); pr_debug_hex((u32)s); pr_debug("\n");
-  if (s == Status::NotFound || s == Status::Busy) { pr_debug("EXT2 not found: no available filesystem\n"); }
-  if (s != Status::Ok) { return; }
-  auto& chosen = boot.selected;
-  pr_debug("EXT2 readonly device="); hex64(chosen.view.device_identity());
-  pr_debug(" start="); hex64(chosen.view.start_sector()); pr_debug(" sectors="); hex64(chosen.view.sector_count());
-  pr_debug(" block="); pr_debug_hex(boot.filesystem.block_size); pr_debug(" uuid=");
-  char uuid_text[37]{}; u32 at = 0;
-  for (u32 i = 0; i < 16; ++i) {
-    if (i == 4 || i == 6 || i == 8 || i == 10) { uuid_text[at++] = '-'; }
-    u8 b = boot.filesystem.uuid.bytes[i]; uuid_text[at++] = "0123456789abcdef"[b >> 4]; uuid_text[at++] = "0123456789abcdef"[b & 15];
-  }
-  pr_debug(uuid_text);
-  pr_debug("\n");
-  if (!(boot.filesystem.state & 1) || (boot.filesystem.state & 2)) { pr_debug("EXT2 warning: unclean/error volume, readonly\n"); }
-}
-#endif
 }

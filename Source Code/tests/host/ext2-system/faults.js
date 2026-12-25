@@ -30,7 +30,7 @@ runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.
     try{
      await api.until(()=>api.guestLog().slice(offset).includes('EXT2 C cleanup ready'),'cleanup ready');
      const match=api.guestLog().slice(offset).match(/EXT2 C tids ((?:[0-9a-f]{8} ){5})/);assert(match);const tids=match[1].trim().split(' ').map(t=>parseInt(t,16));
-     await api.command('disktest 0 300');
+     await api.command('disktest 0 300');await api.command('probe-continue');
      const layout=await api.memory(api.symbols.task_thread_inspection,40),v=Array.from({length:10},(_,i)=>layout.readUInt32LE(i*4));assert.equal(v[0],1);
      async function readThreads(){
       const pointers=await api.memory(v[2],v[3]*4),found=[];

@@ -31,10 +31,6 @@
       "name": "root"
     },
     {
-      "id": "ext2.candidate.files",
-      "name": "files"
-    },
-    {
       "id": "ext2.candidate.shell",
       "name": "shell"
     }
@@ -403,54 +399,6 @@
     {
       "id": "klog.no-prefix-or-newline",
       "name": "klog.no-prefix-or-newline"
-    },
-    {
-      "id": "locale.complete-catalog",
-      "name": "locale.complete-catalog"
-    },
-    {
-      "id": "locale.language-fallback",
-      "name": "locale.language-fallback"
-    },
-    {
-      "id": "locale.invalid-key",
-      "name": "locale.invalid-key"
-    },
-    {
-      "id": "locale.vfs-node-limit",
-      "name": "locale.vfs-node-limit"
-    },
-    {
-      "id": "locale.vfs-node-limit-en",
-      "name": "locale.vfs-node-limit-en"
-    },
-    {
-      "id": "locale.format-overflow",
-      "name": "locale.format-overflow"
-    },
-    {
-      "id": "locale.format-zero-capacity",
-      "name": "locale.format-zero-capacity"
-    },
-    {
-      "id": "locale.live-language",
-      "name": "locale.live-language"
-    },
-    {
-      "id": "locale.generator-roundtrip",
-      "name": "locale.generator-roundtrip"
-    },
-    {
-      "id": "locale.reject-missing",
-      "name": "locale.reject-missing"
-    },
-    {
-      "id": "locale.reject-duplicate",
-      "name": "locale.reject-duplicate"
-    },
-    {
-      "id": "locale.reject-parameters",
-      "name": "locale.reject-parameters"
     },
     {
       "id": "runner.runtime-source-unchanged",

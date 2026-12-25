@@ -10,7 +10,7 @@ try {
   let vm;
   const standalone=path.join(directory,'ext2-candidate-report.json');
   if(fs.existsSync(standalone)){vm=JSON.parse(fs.readFileSync(standalone));assert.equal(vm.result,'PASS');assert.equal(vm.buildId,build.buildId);}
-  else {const regression=JSON.parse(fs.readFileSync(path.join(directory,'regression-report.json')));const suite=regression.suites.find(s=>s.name==='shell-commands');assert(suite);assert.equal(suite.result,'PASS');assert.equal(suite.checks,3);vm={vmReport:suite.report};}
+  else {const regression=JSON.parse(fs.readFileSync(path.join(directory,'regression-report.json')));const suite=regression.suites.find(s=>s.name==='shell-commands');assert(suite);assert.equal(suite.result,'PASS');assert.equal(suite.checks,2);vm={vmReport:suite.report};}
   const stopped=JSON.parse(fs.readFileSync(vm.vmReport));assert.equal(stopped.vmStopped,true);assert.equal(stopped.result,'PASS');
   const folder=path.dirname(vm.vmReport),disk=path.join(folder,'volume-1.img');
   assert(fs.existsSync(disk));

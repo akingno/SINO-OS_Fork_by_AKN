@@ -72,7 +72,7 @@ static int run(const char* mode) {
   const bool storage=streq(kind,"storage");
   int directory=storage?GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS):0;
   require(!storage||directory>0,"storage grant");
-  if(storage){Log("JOB STORAGE READY\n");Yield(50);}
+  if(storage){Log("JOB STORAGE READY\n");}
   int control=TerminalCreate(80,25); require(control>0,"session control");
   char rootMode[40]; copy(rootMode,"/j17-r:"); copy(rootMode+7,kind);
   int root=start(control,rootMode,0,directory);

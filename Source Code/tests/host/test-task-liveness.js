@@ -16,7 +16,7 @@ async function runCases(api) {
   const offset=guestLog().length;
   await command('mmtest-hold 1 2');
   const pid=await launch('probe','/audit-gate');
-  if(api.build.ext2System){await until(()=>guestLog().slice(offset).includes('AUDIT SAVE READY'),'fixture written before arming disk delay');await command('disktest 0 50');}
+  if(api.build.ext2System){await until(()=>guestLog().slice(offset).includes('AUDIT SAVE READY'),'fixture written before arming disk delay');await command('disktest 0 50');await command('probe-continue');}
   const marker='MEM test transaction held pid=0x'+pid.toString(16).toUpperCase().padStart(8,'0');
   await until(()=>guestLog().slice(offset).includes(marker),'exact saving process held at range gate');
   assert(guestLog().slice(offset).includes('ATA test delayed wait'),'save entered delayed device I/O');

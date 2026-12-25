@@ -14,10 +14,9 @@ static sino::file_v2::Client<sino::file_v2::NativeTransport> files(transport);
 static int raw_path(const char* base,const char* input,char* out) {return sino::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
 static CliInfo cli;
 static ShellWords words;
-static int terminal, root, cwd_handle, writable;
-static char cwd[SHELL_PATH_BYTES], previous_cwd[SHELL_PATH_BYTES];
+static int terminal, root, writable;
+static char cwd[SHELL_PATH_BYTES];
 static char (*history)[SHELL_LINE];
-static char hostname[32] = "sino";
 static u32 history_total, history_count, request_id;
 static i32 last_code, last_start;
 static u32 last_reason = PROCESS_EXITED;
@@ -181,17 +180,6 @@ static int writable_session(void) {
   status(1, PROCESS_EXITED, 0);
   return 0;
 }
-static int hostname_valid(const char *name) {
-  if (!*name || strlen(name) >= sizeof(hostname))
-    return 0;
-  for (; *name; name++) {
-    char c = *name;
-    if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
-        !(c >= '0' && c <= '9') && c != '-')
-      return 0;
-  }
-  return 1;
-}
 static void redirect_echo(u32 op_pos) {
   int append = line[op_pos + 1] == '>';
   u32 start = op_pos + 1 + (u32)append;
@@ -322,55 +310,13 @@ static void execute(void) {
     status(0, PROCESS_EXITED, 0);
     return;
   }
-  if (streq(command, "help") || streq(command, "which")) {
-    int which = streq(command, "which");
-    if (usage(which ? 2 : 1, 2))
-      return;
-    if (words.argc == 2) {
-      const ShellCommand *item = shell_command(words.bytes + words.offsets[1]);
-      if (!item || (which && item->kind == 6 && !writable)) {
-        put(which ? "which: unavailable command\n"
-                  : "help: unavailable command\n");
-        status(1, PROCESS_EXITED, 0);
-        return;
-      }
-      if (!which) {
-        put(item->usage);
-        put("\n");
-        put(item->details);
-        put("\n");
-      } else {
-        put(item->name);
-        put(item->kind==0?": builtin\n":": /boot/gcmd.snx\n");
-      }
-    } else {
-      help_catalog();
-    }
-  } else if (streq(command, "whoami")) {
-    if (usage(1, 1))
-      return;
-    put("user\n");
-  } else if (streq(command, "hostname")) {
-    if (usage(1, 2))
-      return;
-    if (words.argc == 2) {
-      if (!hostname_valid(argument(1))) {
-        put("hostname: use 1..31 letters, digits or hyphens\n");
-        status(2, PROCESS_EXITED, 0);
-        return;
-      }
-      copy(hostname, argument(1));
-    }
-    put(hostname);
-    put("\n");
-  } else if (streq(command, "env")) {
-    if (usage(1, 1))
-      return;
-    put("USER=user\nHOME=/home/user\nPWD=/");
-    put(cwd);
-    put("\nHOSTNAME=");
-    put(hostname);
-    put("\nSHELL=gsh\nPATH=/boot\nVERSION=0.10\n");
+  if (streq(command, "help")) {
+    if (usage(1,2)) return;
+    if(words.argc==2){
+      const ShellCommand* item=shell_command(argument(1));
+      if(!item){put("help: unavailable command\n");status(1,PROCESS_EXITED,0);return;}
+      put(item->usage);put("\n");put(item->details);put("\n");
+    }else{help_catalog();}
   } else if (streq(command, "pwd")) {
     if (usage(1, 1))
       return;
@@ -385,7 +331,7 @@ static void execute(void) {
     else if(path_prefix(target,"~")){target=target[1]?target+1:"/";}
     int result=path_prefix(target,"/boot")?S_DENIED:streq(target,"-")?filesystem.back(files):filesystem.change_directory(files,target);
     if(result<0){put("cd failed ");integer(result);put("\n");status(1,PROCESS_EXITED,0);return;}
-    copy(cwd,filesystem.cwd());copy(previous_cwd,filesystem.previous_cwd());
+    copy(cwd,filesystem.cwd());
   } else if (streq(command, "history")) {
     if (usage(1, 1))
       return;
@@ -506,7 +452,6 @@ static void execute(void) {
   }
   status(0, PROCESS_EXITED, 0);
 }
-static char candidates[128][128];
 static int starts(const char *s, const char *prefix) {
   while (*prefix)
     if (*s++ != *prefix++)
@@ -578,7 +523,6 @@ int main(void) {
   StartInfo start;
   terminal = TerminalCurrent();
   root = StartDirectory();
-  cwd_handle = root;
   if (QueryStartInfo(&start) || start.policy != PROCESS_STRICT || start.caps ||
       QueryCliInfo(&cli) || terminal < 0 || root < 0) {
     Log("gsh requires an interactive session\n");

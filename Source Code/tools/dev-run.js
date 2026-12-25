@@ -13,7 +13,6 @@ const sourceRoot = path.resolve(__dirname, '..');
 const repoRoot = path.dirname(sourceRoot);
 const devRoot = path.join(repoRoot, 'Build Output', 'dev');
 const currentFile = path.join(devRoot, 'current-run.json');
-const dataFile = path.join(devRoot, 'data.img');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -35,7 +34,7 @@ function sources() {
             else if (item.isFile()) files.push(file);
         }
     }
-    for (const name of ['src32','user','disk32','resources','tools','tests']) walk(path.join(sourceRoot, name));
+    for (const name of ['src32','user','disk32','tools','tests']) walk(path.join(sourceRoot, name));
     for (const name of fs.readdirSync(sourceRoot)) if (/^build.*\.(js|ps1)$/.test(name)) files.push(path.join(sourceRoot, name));
     files.push(path.join(sourceRoot, 'LICENSE'));
     for(const name of fs.readdirSync(path.join(sourceRoot,'release')))if(name.endsWith('.ps1'))files.push(path.join(sourceRoot,'release',name));
@@ -203,7 +202,6 @@ if (require.main === module) (async()=>{
     if (command==='check') return check();
     const directory = runPath(value);
     if (command==='prepare') {
-        execFileSync(host.python(), [path.join(sourceRoot,'tools/build-locale.py')], {windowsHide:true,stdio:'inherit'});
         if (!/^[A-Za-z0-9._-]{1,64}$/.test(buildId || '')) throw Error('Invalid build ID.');
         fs.mkdirSync(directory,{recursive:true});
         let commit='unknown';

@@ -509,3 +509,5 @@ ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高
 Stage 10.2 C: SystemInfo.max_file is reserved zero. File v2 retains its
 65536-byte per-request I/O limit and u64 offsets. image_bytes still reports
 the SNX 16 MiB memory-image limit. All builds use ext2; see ext2-startup.md.
+
+`SYS_UI_LANGUAGE` retains its historical number and returns `S_INVALID` under both compatibility and strict policies. The GUI language table and `UiLanguage()` SDK wrapper have been removed.

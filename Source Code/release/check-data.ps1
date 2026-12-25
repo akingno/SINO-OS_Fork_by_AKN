@@ -78,11 +78,12 @@ set -e
 sync
 exit "$code"
 '@
+        if($Image -match '[,;]'){throw 'WSL drvfs cannot check this image path containing comma or semicolon; move the package to another folder.'}
         $script=$script.Replace('__FOLDER__',$folder).Replace('__FILE__',$filename).Replace('__OFFSET__',[string]$region.offset).Replace('__BYTES__',[string]$region.bytes)
         $stem=Join-Path $ReportDirectory ('e2fsck-'+$region.offset)
         [IO.File]::WriteAllText($stem+'.sh',$script.Replace("`r`n","`n"),(New-Object Text.UTF8Encoding($false)))
         # stdin is UTF-8; native exit status is retained, never tested as a bit mask.
-        $oldEncoding=$OutputEncoding;$OutputEncoding=New-Object Text.UTF8Encoding($false)
+        $oldEncoding=$OutputEncoding;$OutputEncoding=[Text.UTF8Encoding]::new($false)
         try {$ErrorActionPreference='Continue';$output=($script.Replace("`r`n","`n")+"`n") | & wsl.exe -d $Distro -u root --cd /root -- bash -s 2>&1;$code=$LASTEXITCODE}finally{$OutputEncoding=$oldEncoding;$ErrorActionPreference='Stop'}
         $output | Out-File -LiteralPath ($stem+'.log') -Encoding utf8
         $entry.runnerExitCode=$code

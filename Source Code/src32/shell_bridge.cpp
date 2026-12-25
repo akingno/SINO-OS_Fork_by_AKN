@@ -174,6 +174,9 @@ static int command(Context* c,int argc,char** argv) {
       return error(out, cmd, "run native.snx [argument]");
     return run_program(c, argv[1], argc == 3 ? argv[2] : "");
   }
+  if (streq(cmd, "probe-continue")) {
+    return argc==1 && task::testContinueReady()?0:error(out,cmd,"no waiting probe");
+  }
   if (streq(cmd, "disktest")) {
     u32 mode, duration;
     if (argc != 3 || !parse_number(argv[1], &mode) || !parse_number(argv[2], &duration)) return 2;

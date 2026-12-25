@@ -10,7 +10,7 @@ async function infrastructure({directory, command, readJSON}) {
         path.join(folder, 'output.txt'), {SINO_REFACTOR_REPORT_DIR:folder});
     const result = readJSON(path.join(folder, 'src32-refactor-report.json'));
     assert.equal(result.goalSatisfied, true);
-    assert(result.checks.length === 16 && result.checks.every(c => c.result === 'PASS'));
+    assert(result.checks.length === 4 && result.checks.every(c => c.result === 'PASS'));
     const model = path.join(folder, 'terminal-model.exe');
     await command(host.tool('g++'), [path.join(hostRoot, 'test-terminal-model.cpp'),
         '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-missing-field-initializers', '-o', model],
@@ -24,7 +24,7 @@ async function infrastructure({directory, command, readJSON}) {
     await command(parser,[],parserOutput);
     assert.equal(fs.readFileSync(parserOutput,'utf8').trim(),'GSH PARSER PASS');
     const editor=path.join(folder,'line-edit.exe');
-    await command(host.tool('g++'),[path.join(hostRoot,'test-line-edit.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',editor],path.join(folder,'line-edit-build.txt'));
+    await command(host.tool('g++'),[path.join(hostRoot,'test-line-edit.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-missing-field-initializers','-o',editor],path.join(folder,'line-edit-build.txt'));
     const editOutput=path.join(folder,'line-edit-output.txt');await command(editor,[],editOutput);assert.equal(fs.readFileSync(editOutput,'utf8').trim(),'LINE EDIT PASS');
     for(const [name,marker] of [['line-model','LINE MODEL PASS']]){
       const exe=path.join(folder,name+'.exe');await command(host.tool('g++'),[path.join(hostRoot,'test-'+name+'.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-missing-field-initializers','-o',exe],path.join(folder,name+'-build.txt'));

@@ -5,7 +5,7 @@ the command line and the console host draws the resulting text and caret.
 
 ## One owner of the edit line
 
-gsh owns a bounded 255-byte UTF-8 line and a byte cursor at codepoint boundaries.
+gsh owns a bounded 1023-byte UTF-8 line and a byte cursor at codepoint boundaries.
 At the prompt it uses raw input without backend echo. Left/Right/Home/End,
 Delete and Backspace edit codepoints; Up/Down recall the 16-entry history and
 restore the unfinished draft when returning below the newest entry. Enter
@@ -63,11 +63,6 @@ The host tests `test-line-edit.cpp`, `test-line-model.cpp` and
 [text console checks](text-console.md#验证) cover real PS/2 input, history,
 automatic session restart and scrollback.
 
-## Stage 10.2 B candidate
+## Current editor protocol
 
-With the development-only `SINO_EXT2_CANDIDATE=1` build, the editor uses a
-1023-byte line and TerminalEditV2: size/version (2), bytes/cursor/action/serial,
-and 1152 text bytes (1176 bytes total). The kernel rejects the old short request.
-The prompt abbreviates long cwd display while retaining the complete operation
-path. History uses session-owned anonymous memory. Default builds retain the
-existing layout until the stage C switch.
+All builds use a 1023-byte line and TerminalEditV2: size/version (2), bytes/cursor/action/serial and 1152 text bytes (1176 bytes total). The old short request is rejected. The prompt abbreviates long cwd display while preserving the complete operation path. History uses session-owned anonymous memory. No candidate build switch remains.

@@ -166,7 +166,7 @@ static void query_tests(int strict) {
     SYS_CLIP_GET, SYS_CLIP_SET, SYS_WINDOW_POLICY, SYS_WINDOW_TITLE, SYS_OPEN_PATH,
     SYS_FILE_CLIP, SYS_DROP_ZONES, SYS_WINDOW_SIZE, SYS_SPAWN, SYS_SPAWN_TRACKED, SYS_KILL,
     SYS_PROCESSES, SYS_PROCESS_CANCEL, SYS_PROCESS_GROUP, SYS_RUN_START, SYS_RUN_RESULT,
-    SYS_RUN_READ, SYS_RUN_LIMITS, SYS_READ, SYS_WRITE, SYS_MKDIR, SYS_REMOVE, SYS_LIST, SYS_SYNC, SYS_MOVE};
+    SYS_RUN_READ, SYS_RUN_LIMITS, SYS_READ, SYS_WRITE, SYS_MKDIR, SYS_REMOVE, SYS_LIST, SYS_SYNC, SYS_MOVE, SYS_UI_LANGUAGE};
   for (u32 call : retired) {
     require(api(call, USER_BASE, 0, 0) == S_INVALID, "retired syscall rejected under either policy");
   }
@@ -226,7 +226,7 @@ int main(void) {
   while(!done && (u32)api(SYS_TICKS,0,0,0)-start<100) Yield(1);
   require(done,"local thread scheduled");
   TimeOfDay time;
-  require(Time(&time)==0 && UiLanguage()>=0,"public time and language");
+  require(Time(&time)==0,"public time");
   query_tests(1);
   Log("POLICY STRICT PASS\n"); return 0;
 }

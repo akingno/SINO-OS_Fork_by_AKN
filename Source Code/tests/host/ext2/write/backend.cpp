@@ -258,12 +258,6 @@ static void publish_faults(const std::string& dir) {
     if(fail==boundaries) break;
   }
 }
-static void reclaim_faults(const std::string& dir) {
-  Writable f(dir); NodeRef file; make(f,f.root,"sino-reclaim",file); put(file,900000,"reclaim"); erase(f,f.root,"sino-reclaim");
-  ReleaseFence fence; ReclaimSink sink(fence); release(file,sink); fence.seal(); assert(fence.inspect().pending==1);
-  f.media.fail_command=f.media.commands+1; f.drain(true);
-  auto state=fence.inspect(); assert(!state.pending && state.error==Status::Io && f.fs.writer->session.repair_records);
-}
 static void reclaim_interleave(const std::string& dir,const char* format) {
   Writable f(dir,format); NodeRef first,second;
   make(f,f.root,"reclaim-first",first); make(f,f.root,"reclaim-second",second);
@@ -334,7 +328,6 @@ int backend_checks(int argc,char** argv) {
   indexed(dir); backend_pass("indexed"); flags_test(dir); backend_pass("flags");
   space_test(dir); backend_pass("no-space"); memory_test(dir); backend_pass("no-memory");
   faults(dir); backend_pass("write-failures"); publish_faults(dir); backend_pass("publish-failures");
-  reclaim_faults(dir); backend_pass("reclaim-failure");
   performance(dir); backend_pass("performance");
   return 0;
 }

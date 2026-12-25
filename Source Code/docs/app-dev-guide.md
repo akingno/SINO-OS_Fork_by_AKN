@@ -14,7 +14,7 @@
 2. 在 `tools/build-user.js` 中登记产物名、源文件和 MODE
 3. `dev.ps1 -BuildOnly` 构建内核和所有用户应用
 
-构建检查包括必需的链接符号、64 KiB 文件上限和 16 MiB 的 SNX v2 内存映像上限。
+构建检查包括必需的链接符号和 16 MiB 的 SNX v2 内存映像上限；64 KiB 仅限制单次文件 I/O，不限制程序文件长度。
 
 内置 Ring 3 C++ 程序及 SDK 运行时共用 `tools/build-user.js`，启用 GCC `-fstack-clash-protection` 为较大的固定大小栈帧和动态栈分配生成 4 KiB 逐页探测，让越界访问在 Guard 内触发缺页。独立构建的 SNX 和手写汇编需自行保证逐页访问。更换编译器或目标时应复核两种栈分配的指令和 freestanding 链接。
 
@@ -25,12 +25,12 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 ## ABI 限制
 
 - 使用 freestanding C++17 和整数指令，无 FPU/SIMD、宿主 libc、异常或动态链接
-- 64 个进程，每进程最多 4 个线程
+- 64 个用户进程槽，另设内核进程槽；全局 1024 个线程槽，每进程最多 64 条线程记录
 - 每进程 24 个本地句柄
-- 每线程 16 KiB 可用栈，紧邻下方有 16 KiB 无映射保护区。工作栈由内核选址
+- 用户主栈 16 KiB；工作栈默认 16 KiB，可选 4 KiB–1 MiB 并按需填页。两者下方均有 16 KiB 无映射保护区；工作栈由内核选址
 - `sino::thread::create` 启动的线程可以直接返回退出码，或通过 `sino::thread::exit` 提交退出码
-- Read/Write 返回 `src32/api.h` 中定义的统一负数错误码
-- Home 写能力不授权写入 `/boot`、`/etc` 或内核内存
+- 文件访问使用 File/Dir v2；读写先返回已确认字节数，零进展错误返回统一负数状态。旧整文件 Read/Write 已退役
+- 目录句柄权限只能收缩，工作区授权不含执行权；系统卷只读，文件授权不允许访问内核内存
 
 ## 文字控制台
 
@@ -55,7 +55,6 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 - `QuerySystemInfo(SystemInfo*)`：只读系统信息（48 字节），含 features 位
 - `QueryStartInfo(StartInfo*)`：只读启动策略（24 字节）
-- `UiLanguage()`：当前 UI 语言（0 中文，1 英文）
 - `Time(TimeOfDay*)`：缓存的本地 RTC 时间（12 字节，时/分/秒）
 - `Calendar(CalendarTime*)`：完整日期时间（32 字节）
 
@@ -134,7 +133,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 - `user/console_host.cpp`：受信任的文字控制台宿主
 - `user/gsh.cpp`：严格 Ring 3 Shell
-- `user/tview.cpp`、`user/write_tool.cpp`：读取和写入文件的工具
+- `user/file_commands.h`、`user/gcmd.cpp`：读取和写入文件的工具
 
 ## 详细契约文档
 

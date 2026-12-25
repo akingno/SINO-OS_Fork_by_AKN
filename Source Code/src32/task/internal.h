@@ -142,6 +142,9 @@ struct CleanupCursor {
   u32 releasedLow, releasedHigh;
 };
 struct Process {
+#ifdef SINO_SHELL_BRIDGE
+  const char* testReadyMarker;
+#endif
   terminal::ControlIdentity consoleCompletion;
   u32 pid, caps;
   ProcessLife life;

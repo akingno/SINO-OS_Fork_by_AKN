@@ -9,6 +9,6 @@ Copyright (c) 2026 akingno (AKN) for fork modifications.
 Full project MIT terms: /boot/license.txt.
 
 The source tree includes NASM 3.02 under BSD-2-Clause. GCC, GNU Binutils,
-Node.js and Python are host build tools. QEMU supplies the emulator and
+Node.js are host build tools. QEMU supplies the emulator and
 SeaBIOS/VGA firmware. See Source Code/SOURCES.md for component notices
 and technical references.

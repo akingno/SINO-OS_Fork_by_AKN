@@ -5,7 +5,7 @@ static u32 exercise(const std::string& dir,FaultOperation op,const char* name,u3
   Writable f(dir); NodeRef file; make(f,f.root,"matrix-file",file); put(file,500000,"matrix old data");
   if(op!=FaultOperation::Commit) f.commit();
   ReleaseFence fence; ReclaimSink sink(fence); BackendCallContext call{sink,&f.mount};
-  if(op==FaultOperation::Reclaim) { erase(f,f.root,"matrix-file"); release(file,sink); fence.seal(); }
+  if(op==FaultOperation::Reclaim) { erase(f,f.root,"matrix-file"); release(file,sink); fence.seal(); assert(fence.inspect().pending==1); }
   const auto before=f.media.bytes;
   const u32 start=read_failure?f.media.reads:f.media.commands;
   if(fail) { if(read_failure) { f.media.fail_read=start+fail; } else { f.media.fail_command=start+fail; } }
@@ -21,7 +21,12 @@ static u32 exercise(const std::string& dir,FaultOperation op,const char* name,u3
     else if(op==FaultOperation::Rename) result=rename(source.path,target.path,&call);
     else if(op==FaultOperation::Truncate) result=truncate(file,17,&call);
     else if(op==FaultOperation::Stage) result=stage(target.path,Expectation::Absent,nullptr,0,staged,&call);
-    else if(op==FaultOperation::Reclaim) { f.drain(true); result=fence.inspect().error; assert(!fence.inspect().pending); }
+    else if(op==FaultOperation::Reclaim) {
+      f.drain(true); const auto state=fence.inspect(); result=state.error;
+      assert(!state.pending);
+      // The failed job must remain available for repair after its fence completes.
+      if(fail) { assert(state.error==Status::Io && f.fs.writer->session.repair_records); }
+    }
     else { u64 sequence=0; result=vfs::commit(f.root,sequence); assert((result==Status::Ok)==(sequence!=0)); }
   }
   const u32 commands=(read_failure?f.media.reads:f.media.commands)-start;

@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {generate}=require('../../../tools/ext2-image');
-const cases=['root','files','shell'].map(name=>({id:'ext2.candidate.'+name,name}));
+const cases=['root','shell'].map(name=>({id:'ext2.candidate.'+name,name}));
 const definition={name:'ext2-candidate',cases,
   volumes(folder){
     const file=path.join(folder,'candidate-input.img');
@@ -18,10 +18,6 @@ const definition={name:'ext2-candidate',cases,
       assert.match(api.guestLog(),/EXT2 system root ready/);
       assert.doesNotMatch(api.guestLog(),/FAT12 RAM disk ready/);
       await api.native('brokerqa','ext2-wide','EXT2 CANDIDATE WIDE PASS');
-    });
-    await api.check('files',async()=>{
-      const offset=api.guestLog().length,pid=await api.launch('fstest','suite');
-      await api.until(()=>api.guestLog().slice(offset).includes('FILESYS SUITE PASS checks='),'v2 file probes',60000);await api.gone(pid);
     });
     await api.check('shell',async()=>{
       const pid=await api.launch('brokerqa','ext2-shell');

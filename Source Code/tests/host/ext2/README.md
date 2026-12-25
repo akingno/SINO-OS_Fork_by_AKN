@@ -11,7 +11,7 @@
 
 ## 可写后端
 
-`test-ext2.js write` 20 项（含原状态基础 5 项），`write-faults` 8 项、`write-order` 14 项；均先 `--list`，每组独立运行。实现位于 write/，不依赖 development/，不增加统一 254 项。
+`test-ext2.js write` 19 项（含原状态基础 5 项），`write-faults` 8 项、`write-order` 14 项；均先 `--list`，每组独立运行。实现位于 write/，不依赖 development/，不增加统一 95 项。
 
 生产后端通过正式 mount/选卷/claim 接到 VFS；覆盖 1/2/4 KiB、revision 0、无 sparse_super 的卷、512 字节 inode、三重间接/4 GiB 稀疏偏移、截断再扩展、硬链接替换/旧句柄、删除后写入和有预算回收。外部 ACL/xattr 复制/共享释放、真实默认 ACL 的新建拒绝与改名/替换放行、真实 inode 内属性保留/替换拒绝均有断言。
 
@@ -20,3 +20,5 @@
 报告记录当前源码身份；输入镜像校验 SHA256，生成样本保留 ACL/attr 和 fsck 证据。成功仅使用本轮精确报告摘要，失败查对应 failure.log 或具体镜像的 fsck 报告。本专项不运行 QEMU，不代替 B/C 的正式调用者、设备时序和大文件 cp 性能验收。
 
 write-order 的 14 项为 append/grow/create/mkdir/mkdir-expand/publish-absent/replace/replace-attributes/remove/hardlink-remove/rmdir/rename/rename-sector/rename-directory。每个唯一磁盘状态保留 SHA256、-fn/-p/人工修复及最终 -fn 退出码，实际 ext2 只读挂载核对完整旧/新内容及无关文件。只允许共同契约规定的三类人工状态；跨扇区目录项使用逐扇区刷新，不能靠发出 WRITE 的顺序假定缓存落盘顺序。每窗口最多 16 条有效写，超过即失败；无效写消除和精确扇区去重不减少不同状态，不随机采样。
+
+reclaim-failure 的独立用例已移除；write-faults/reclaim-boundaries 保留初始 pending==1、失败后 fence 完成、I/O错误及 repair_records 保留断言，并对逐读/写/flush故障执行。

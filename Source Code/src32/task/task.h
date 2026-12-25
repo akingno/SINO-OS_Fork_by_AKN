@@ -45,6 +45,7 @@ void threadStorageSelfTest();
 void endSession(u32 identity);
 int cancelGroup(u32 session, u32 group);
 #ifdef SINO_SHELL_BRIDGE
+bool testContinueReady();
 bool testProtectReclaimHarness(u32 pid);
 bool testTransactionHold(u32 kind, u32 phase);
 bool testCleanupHold(u32 pid);

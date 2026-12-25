@@ -214,9 +214,6 @@ static inline int Calendar(CalendarTime *value) {
 static inline int Time(TimeOfDay *value) {
   return api(SYS_TIME, (u32)value, sizeof(*value), 0);
 }
-static inline int UiLanguage(void) {
-  return api(SYS_UI_LANGUAGE, 0, 0, 0);
-}
 static inline int Close(int h) {
   return api(SYS_CLOSE, (u32)h, 0, 0);
 }

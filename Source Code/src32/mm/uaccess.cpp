@@ -5,19 +5,6 @@
 #include "address_space.h"
 #include "../lib/kstring.h"
 
-int uaccess_resident(u32* pd, u32 address, u32 bytes, UserAccess access) {
-  auto* space = task::userAddressSpace(pd);
-  if (!space || !paging_is_active(pd) || (access != UserAccess::READ && access != UserAccess::WRITE) ||
-      address < space->layout.begin || address >= space->layout.end || bytes > space->layout.end - address) { return S_INVALID; }
-  if (space->closed()) { return S_AGAIN; }
-  if (!bytes) { return S_OK; }
-  for (u32 page = page_floor(address);; page += PAGE_SIZE) {
-    if (space->prepare(page, access == UserAccess::WRITE, false) != mm::UserPageStatus::Ok) { return S_INVALID; }
-    if (!(paging_user_flags(pd, page) & PAGE_PRESENT)) { return S_AGAIN; }
-    if (page == page_floor(address + bytes - 1)) { return S_OK; }
-  }
-}
-
 int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
   auto* space = task::userAddressSpace(pd);
   if (!space || !paging_is_active(pd)) { return S_INVALID; }

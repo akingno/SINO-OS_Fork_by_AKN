@@ -2,7 +2,7 @@
 
 普通镜像使用 BIOS VGA mode 3（80×25），内核启动唯一受信任的 `conhost.snx`。
 conhost 创建文本会话、取得 `/home/user` 工作区授权并启动 PROCESS_STRICT、caps=0 的 `gsh.snx`。
-命令继续通过现有交互协议启动 gcmd、tview、writer，整组成员清理完成后恢复 Shell 前台。
+命令继续通过现有交互协议启动 gcmd，整组成员清理完成后恢复 Shell 前台。
 退出或 Ctrl+D 结束 Shell 时，conhost 关闭旧会话、清理观察句柄，再启动新会话。
 内核init线程等待conhost完整清理后重新启动；存活不足100 tick或启动失败时，先阻塞100 tick。正常存活期间不轮询、不周期唤醒。
 
@@ -28,7 +28,7 @@ ShellBridge 测试镜像不自动启动 conhost/gsh，保持原有进程槽、�
 内核在同一关中断边界检查条件和入队，重试使用入队时的请求快照。
 `gsh` 发布编辑帧后阻塞等候 ACK，`conhost` 按输出、编辑帧、显示确认的顺序处理。
 
-可写 Shell 的写入、创建、改名和删除命令完成后，Shell 使用自己持有的 COMMIT 权限提交用户快照，成功落盘后才返回下一次提示符；不扩大写工具的权限。正常操作无需手动 sync。保存失败会显示 save failed，并令命令状态失败；RAM 中的改动可用 sync 重试。进程中途被取消、强制关闭或磁盘写入失败的未完成操作不作成功保存承诺。
+可写 Shell 的修改命令在成功返回提示符前，通过 DirectoryCommitV2 提交所在 ext2 卷的数据、元数据并刷新设备。发布成功但提交失败时报告未确认持久化，不回滚已发布内容，不提供手动 sync。取消后的私有对象通过有界回收释放；中断或设备失败的未完成操作不承诺成功保存，非清洁盘交由宿主离线检查。
 
 ## 验证
 
@@ -57,4 +57,4 @@ conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消�
 
 审计补充入口：`test-console.js <普通目录> --audit`共5项，使用hash登记的私有conaudit/outaudit替换；仅私有conhost将Ctrl+R映射为退出。`--oom`和`--oom-large-shell`各1项，1012 MiB私有VM，后一项Shell先驻留750 MiB；验证OOM提示、原会话与后续命令。预览使用`--list`加相同选项，原ISO和正式启动盘不改写。
 
-10.2 B 候选：ConsoleOp::WorkspaceStatus=3 仅允许既有可信 conhost，两个参数必须为零，返回数据挂载状态；默认旧构建返回 S_OK。不改普通进程权限。候选显示只读回退原因并说明文件未被擦除；输入 S_NOMEM 拒绝当前键并记录日志，保持会话存活。
+10.2 C 正式：ConsoleOp::WorkspaceStatus=3 仅允许既有可信 conhost，两个参数必须为零，返回数据挂载状态。不改普通进程权限。控制台显示只读回退原因并说明文件未被擦除；输入 S_NOMEM 拒绝当前键并记录日志，保持会话存活。

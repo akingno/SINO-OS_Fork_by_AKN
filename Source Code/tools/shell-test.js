@@ -87,7 +87,7 @@ class ShellChannel {
 
 function scenarios(job) {
     if (!job.selfTest) return [{command:job.command, status:job.expectedExitCode}];
-    if (job.suite === 'commands') return require('../tests/support/shell-command-cases');
+    if (job.suite === 'commands') throw Error('Use the shell-commands suite for real gsh/gcmd commands.');
     return require('../tests/support/shell-transport-cases');
 }
 
@@ -112,7 +112,8 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
             fs.copyFileSync(seedDisk, dataFile, fs.constants.COPYFILE_EXCL);
             report.seedDisk = {path:seedDisk, sha256:hash(seedDisk)};
         } else if(build.ext2System&&!extraVolumes.length&&!build.ext2Readonly&&!job.noCandidateData) {
-            const template=path.join(path.dirname(directory),'empty-data.ext2');
+            const local=path.join(directory,'empty-data.ext2');
+            const template=fs.existsSync(local)?local:path.join(path.dirname(directory),'empty-data.ext2');
             if(hash(template)!==build.ext2Images['empty-data.ext2'].sha256)throw Error('Candidate template identity');
             fs.copyFileSync(template,dataFile,fs.constants.COPYFILE_EXCL);
         }

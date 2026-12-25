@@ -42,10 +42,10 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 
 ## 环境要求
 
-- **宿主**：Windows，GCC/GNU Binutils（能生成 i386 目标），Node.js，Python（构建时 locale 校验），源码包含 NASM 3.02
-- **环境变量**：`SINO_TOOLCHAIN`（GCC bin 目录）、`SINO_QEMU_DIR`（QEMU 目录）、`SINO_PYTHON`（Python 路径）
+- **宿主**：Windows，GCC/GNU Binutils（能生成 i386 目标），Node.js，源码包含 NASM 3.02
+- **环境变量**：`SINO_TOOLCHAIN`（GCC bin 目录）、`SINO_QEMU_DIR`（QEMU 目录）
 - **客户机**：32 位 x86，4096 MiB RAM、单核，标准 VGA 文字模式，PS/2，BIOS/MBR，ATA IDE
-- **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。日常宿主/VM 测试使用仓库压缩样本，不需要 WSL；命令与二进制清单格式见 [ext2 专项](../tests/host/ext2-system/README.md)。
+- **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。只读样本解析可使用仓库压缩样本离线验证；Linux 互操作、fsck 和非清洁盘恢复检查要求 WSL；命令与二进制清单格式见 [ext2 专项](../tests/host/ext2-system/README.md)。
 
 构建检查内核不超过保留扇区推导的容量（当前 380 KiB，见 [boot-image.md](boot-image.md)）、BSS 在保留页表之前、内置 SNX v2 的内存映像不超过 16 MiB。
 
@@ -59,7 +59,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 
 构建带命令通道的专用 ISO，在私有无窗口 VM 中运行自测。参数：
 
-- `-Command 'echo hello'`：执行单条命令
+- `-Command 'uptime'`：执行单条命令
 - `-SelfTest -Suite commands -Full`：3 项真实 Shell 命令集成检查
 - `-ExpectedExitCode 1`：断言预期失败
 - `-TimeoutSeconds 5`：单命令超时
@@ -74,7 +74,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\regression.ps1 -Suite core -Full
 ```
 
-`core` 由 23 个功能组、99 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
+`core` 由 23 个功能组、86 个用例组成，包含基础设施、RTC、Shell 通道/命令、进程、策略、完成记录、CLI、文件、管道、文本会话、交互代理、回环网络、独立持久化及测试器失败拒绝。宿主程序验证终端和编辑模型，系统接口由私有 VM 验证。
 
 独立验证持久化：
 
@@ -82,7 +82,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\regression.ps1 -Suite persistence
 ```
 
-共 4 项：通过无界面探针和命令通道提交二进制、文本数据，宿主核对 CRC 有效快照中的精确字节，再用同一 ISO 和私有盘副本冷启动读取。
+共 4 项：通过无界面探针和命令通道提交二进制、文本数据，宿主核对 ext2 镜像中的精确字节，再用同一 ISO 和私有盘副本冷启动读取。
 
 两种选择都会构建带 ShellBridge 的新 ISO，保存同次构建的符号。报告位于 `Build Output/dev/runs/regression-.../regression-report.json`。
 
@@ -160,7 +160,7 @@ node 'Source Code/verify-system.js'
 node 'Source Code/tests/host/test-src32-refactor.js'
 ```
 
-16 项独立 diagnostics 检查（先 --list），验证 klog 字节/十六进制输出、locale 查询/格式化及语言资源生成器。旧 storage-core/storage-admission 已随 RAM 快照实现退役。
+4 项独立 diagnostics 检查（先 --list），验证 klog 字节/十六进制输出和源码不变。旧 storage-core/storage-admission 已随 RAM 快照实现退役。
 
 ## 内存与阻塞等待专项
 
@@ -191,4 +191,4 @@ B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image
 
 正常镜像使用 e2fsck -fn，任何错误失败，不靠修复通过。stage/发布后旧引用两种中断单列修复前 -fn、-p 退出码和修复后 -fn，核对无关已提交字节。逐写/flush 故障专项验证后端隔离与资源交接，正常基线也做 fsck；不宣称它的每个错误镜像均经 Linux 修复。
 
-现有 ext2 数据盘非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`SINO_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录>`。候选开发使用独立 `Build Output/dev/data-ext2.img`，C 前默认数据盘不切换。
+现有 ext2 数据盘非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`SINO_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录>`。开发默认使用 `Build Output/dev/data-ext2.img`，旧 data.img 保留且不自动迁移。

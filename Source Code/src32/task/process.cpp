@@ -15,7 +15,6 @@
 #include "../filesys.h"
 #include "../pipe.h"
 #include "../terminal.h"
-#include "../locale.h"
 #include "../console.h"
 #include "../lib/kstring.h"
 #include "../mm/page.h"
@@ -25,6 +24,22 @@
 #include "executable.h"
 
 namespace task {
+#ifdef SINO_SHELL_BRIDGE
+  // A single private-VM rendezvous; only exact immutable probe/mode pairs arm it.
+  static bool readyMarker(const char* expected, const char* actual, u32 length) {
+    if (!expected || length != strlen(expected)) { return false; }
+    for (u32 i=0; i<length; ++i) { if (expected[i]!=actual[i]) { return false; } }
+    return true;
+  }
+  static WaitQueue testReadyQueue;
+  static Process* testReadyOwner;
+  static bool testReadyReleased;
+  bool testContinueReady() {
+    if(!testReadyOwner || testReadyReleased) { return false; }
+    testReadyReleased=true; testReadyQueue.notifyAll(); return true;
+  }
+#endif
+
   ObjectCleanup* objectCleanupOwner() { return inThread() ? &current->cleanup.objects : nullptr; }
   typedef struct {
     CliInfo cli;
@@ -808,6 +823,14 @@ namespace task {
     if (run) {
       probe_mode = run->cli.argc == 1 ? run->cli.bytes : "";
     }
+    p->testReadyMarker=nullptr;
+    if(LOADED_BOOT("/boot/probe.snx")) {
+      if(streq(probe_mode,"/disk-output")) p->testReadyMarker="DISK COMMIT READY\n";
+      if(streq(probe_mode,"/j17-storage")) p->testReadyMarker="JOB STORAGE READY\n";
+      if(streq(probe_mode,"/audit-gate")) p->testReadyMarker="AUDIT SAVE READY\n";
+    }
+    if(LOADED_BOOT("/boot/fstest.snx") && (streq(probe_mode,"c-exit")||streq(probe_mode,"c-cancel")))
+      p->testReadyMarker="EXT2 C cleanup ready\n";
     if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/probe.snx") &&
         (streq(probe_mode, "/stack-lazy") || streq(probe_mode, "/stack-admission") ||
          streq(probe_mode, "/stack-oom") || streq(probe_mode, "/stack-oom-hard") ||
@@ -1640,7 +1663,7 @@ namespace task {
     case SYS_CLOSE: case SYS_DUP:
     case SYS_THREAD_CREATE: case SYS_THREAD_JOIN: case SYS_THREAD_DETACH: case SYS_THREAD_EXIT_CODE:
     case SYS_EVENT_CREATE: case SYS_EVENT_SET: case SYS_EVENT_WAIT: case SYS_EVENT_WAIT_BLOCK:
-    case SYS_DIRECTORY_COMMIT: case SYS_TIME: case SYS_CALENDAR: case SYS_UI_LANGUAGE:
+    case SYS_DIRECTORY_COMMIT: case SYS_TIME: case SYS_CALENDAR:
     case SYS_SYSTEM_INFO: case SYS_START_INFO:
     case SYS_PROCESS_CREATE: case SYS_PROCESS_MANAGE: case SYS_PROCESS_LIST: case SYS_PROCESS_INFO:
     case SYS_PROCESS_RESULT:
@@ -1660,7 +1683,7 @@ namespace task {
   static bool retiredCall(u32 call) {
     switch (call) {
     case SYS_READ: case SYS_WRITE: case SYS_MKDIR: case SYS_REMOVE:
-    case SYS_LIST: case SYS_SYNC: case SYS_MOVE: return true;
+    case SYS_LIST: case SYS_SYNC: case SYS_MOVE: case SYS_UI_LANGUAGE: return true;
     case SYS_SPAWN: case SYS_SPAWN_TRACKED: case SYS_KILL: case SYS_PROCESS_CANCEL: case SYS_PROCESSES: case SYS_PROCESS_GROUP:
     case SYS_RUN_START: case SYS_RUN_RESULT: case SYS_RUN_READ: case SYS_RUN_LIMITS:
     case 0x111: case 0x112:
@@ -2174,8 +2197,6 @@ namespace task {
         }
         return result;
       }
-    case SYS_UI_LANGUAGE:
-      return settings_language;
     case SYS_DUP:
       return handle_duplicate(current->handles, a, b);
     case SYS_EXIT:
@@ -2207,6 +2228,21 @@ namespace task {
         return S_INVALID;
       }
       UACCESS_TRY(uaccess_prepare(user_pd, a, c, UserAccess::READ));
+#ifdef SINO_SHELL_BRIDGE
+      if(readyMarker(current->testReadyMarker,(const char*)a,c)) {
+        if(testReadyOwner) { return S_BUSY; }
+        testReadyOwner=current;testReadyReleased=false;
+        klog_write_bytes((const void*)a,c);
+        const u32 deadline=ticks+30000;
+        while(!testReadyReleased && (i32)(ticks-deadline)<0) {
+          const u32 epoch=testReadyQueue.epoch();
+          if(!testReadyQueue.wait(epoch,deadline)) { break; }
+        }
+        const bool released=testReadyReleased;
+        testReadyOwner=nullptr;testReadyReleased=false;
+        return released?(int)c:S_TIMEOUT;
+      }
+#endif
       klog_write_bytes((const void*)a, c);
       return (int)c;
     case SYS_CLOSE:

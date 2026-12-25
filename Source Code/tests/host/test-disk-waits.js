@@ -142,7 +142,7 @@ async function main(args) {
       {
         const pid=await launch('probe','/disk-output');
         await until(()=>guestLog().slice(offset2).includes('DISK COMMIT READY'),'prepared commit output');
-        await command('disktest 0 30');
+        await command('disktest 0 30');await command('probe-continue');
         await until(()=>guestLog().slice(offset2).includes('DISK OUTPUT REVALIDATED'),'output revalidated');await gone(pid);
       }
       assert(guestLog().slice(offset2).includes('DISK OUTPUT REMOVED'));

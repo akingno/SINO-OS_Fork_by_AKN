@@ -103,7 +103,7 @@ async function main(arg) {
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
         report.profile = await vm.verify(q,memoryMiB);
-        if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.endsWith('gsh:/ $');},'visible fallback reason');await command('pwd','/');});
+        if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('/ = /home/user (read-only)')&&s.endsWith('gsh:/ $');},'visible fallback reason');await command('pwd','/');});
         }else if (oom) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
             await until(async()=>(await screen()).endsWith('gsh:/ $'),'initial prompt');

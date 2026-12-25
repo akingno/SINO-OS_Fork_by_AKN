@@ -66,3 +66,54 @@
 ## 完成范围
 
 C 默认切换、逐符号删除、稳定测试接管、开发/发行数据模板与文档均完成。没有新增符号链接支持、Unix 身份权限或开机修复器；没有启动 10.3。后端读写/顺序实现及复制循环未在 C 优化，沿用 A/B 已验收契约和 B 的 1280 MiB 基线。本轮实际复制为 21 MiB+137 并做 Linux 完整字节核对，不宣称测试过 128 GiB。旧开发/发行 data.img 未改写；所有验收使用私有盘。
+
+
+## C 审查修正（基线 296ab91，2026-12-25）
+
+按 writeext2.md 的 C 修正清单核对，第 1–24 条均采纳；本轮不进入 10.3。原有未提交的文档更新保留。审计原文和上述历史报告不改写为本轮证据。
+
+- 1–3：发行启动实际接入 data-ext2.img；嵌套调用的 WSL stdin 使用无 BOM UTF-8，无法用于 drvfs 的逗号/分号路径明确报错。新增真实发行脚本的两项私有测试，覆盖旧 data.img 保留、QMP 实际映射、中文目录修复和可写屏幕。HeadlessTest/QmpPort 仅便于无窗口、独立端口验收；普通启动仍显示窗口。
+- 4–10：删除失效语言测试、补行编辑宿主编译选项；压力基线核对完整资源归还；独立工具查找/复制 empty-data.ext2；内存测试不再依赖控制通道的分号和 echo；启动后端宿主编译隔离内核 include；disk_test 读取首块存在的盘；目录 ABI 拒绝测试使用历史线格式快照。第 7 条改成两次独立缺页进程启动，并明确断言不声称它们同时等待。
+- 11–14：增加子程序目录权限不放大、无授权不自动获得工作区、挂载引用回归基线和只读回退屏幕断言。
+- 15：四处固定 Yield(50) 改为真实 READY/放行握手。只有 ShellBridge 中匹配不可变程序身份与精确模式的探针启用；宿主设置延迟后发送 probe-continue。等待有绝对期限，终止解栈后清除所有者，不改变普通镜像 ABI 或设备调度。
+- 16–19：更新镜像内文本、发行说明、入口和契约文档，清除现行描述中的 FAT/RAM 快照、退役工具、旧控制命令及语言表要求。新增发行专项登记在 AGENTS、TESTING 和 test-catalog。
+- 20–23：删除死 Shell 分支及缓存、未使用的 ext2 initialize/boot、uaccess_resident、hello.asm、空宏块、旧数据盘变量、FAT 宿主回退、DEMO.SH 和 basic 头。
+- 24：按用户决定删除语言表、翻译资源、生成器和 SDK 包装；SYS_UI_LANGUAGE 保留编号，两种策略均返回 S_INVALID，policy 覆盖。构建不再需要 Python。稳定注册表现为 24 组/96 项（core 87、stress 9），infrastructure 8、diagnostics 4。上述 108 项是 C 初次完成时的历史数量。
+
+### 本轮构建与分步证据
+
+测试源码身份：10987efa4971339e9b708809ead719e782169b55bfe64f1e75e344e0daed6ff8。
+普通构建 N=`dev-20261225-193256-2d6f91e8`；ShellBridge B=`regression-20261225-193220-441a7c5e`。下列路径相对 Build Output/dev/runs，N/B 为这两个精确目录。两种内核栈检查通过，最大 5028/6144 字节。
+
+| 步骤 | 精确证据 | 已验收 |
+| --- | --- | --- |
+| 1：发行/宿主/启动/控制台 | N/release-D36QRB/release-report.json；vm-config-31wEhm/vm-config-report.json；ext2-host-check-YIB4Bu/report.json；B/ext2-recovery-report.json；N/boot-jarPlD/boot-report.json；N/console-kt5knK/console-report.json；N/console-sLpBcP/console-report.json | 26/26 |
+| 2：迁移入口与语言退役 | B/regression-report.json 中 infrastructure 8 项 PASS；regression-check-6hGjfL/regression-report.json 压力9项；ext2-startup-KscxXu/report.json；B/ext2-b-commit-failure-report.json；vfs-dirabi-cNiSVG/dirabi-report.json；B/disk-waits-report.json；Build Output/c-review-plan.log 的12项宿主检查 | 41/41 |
+| 3：内存入口 | B/memory-{images,anonymous,vma,purgeable,reclaim}-report.json，各7/7/2/5/9项 | 30/30 |
+| 4：六个独立入口 | regression-check-{7GwFUX,mmYKAs,QyLBAX,7L0vd6}/regression-report.json，各6/9/4/11项；cli-20261225-193700-b32866e9/cli-report.json；shell-20261225-193738-1eddb054/shell-report.json | 32/32 |
+| 5：授权/引用/握手 | regression-check-CBPNzz/regression-report.json 19项；B/{jobs,task-liveness,ext2-c-memory,ext2-c-cleanup,ext2-c-io}-report.json，各5/5/2/2/2项 | 35/35 |
+| 6：共用资源基线 | B/{event-waits,thread-waits,pids,memory-waits,cleanup,kernel-sleep,maintenance,ranges}-report.json，各8/8/8/13/4/3/4/2项 | 50/50 |
+| 7：其他引用调用者 | regression-check-P8nh7c/regression-report.json 15项；B/process-management-report.json 9项；B/process-create-report.json 4项；B/scheduling-report.json、B/memory-performance-report.json 各2项 | 32/32 |
+
+第一步的 VM 配置与 host-check 报告使用先前源码 2a9a9bf23515077b34220285c04c2f8e5bdf0c3ec8465c9edf2e852e57264cc0；之后只修正新探针握手和新发行测试的输出句柄，不影响这两项检查对象。CLI 报告没有 cases 数组，通用摘要工具不能解析；原 cli-report.json 明确记录 PASS、reason=1、code=0、incomplete=false、VM 已停止，作为该独立入口的证据，不改写原报告。
+
+失败记录保留：首轮 WSL/Get-CimInstance、本机串口 TCP 被沙箱拒绝；获准访问后仅重跑相应失败项。B/regression-report.json 整体仍为 FAIL，因为同轮 process-stress 未启动，但 infrastructure 的8项均通过；压力9项重跑报告单列，不宣称原整体通过。初次 ShellBridge 编译发现新增握手误用内核没有的 memcmp，改为有界字节比较，并修正等待期限退出检查。发行测试初次因子进程继承输出管道挂起，已停止该私有进程，改为文件句柄与相对 VGA 导出路径后两项通过。
+
+私有破坏验证5/5通过，汇总位于 Build Output/c-review-mutations/report.json：权限放大、自动补目录、漏还程序引用、忽略readonly状态和错误readonly文字均按目标原因失败，私有副本源码最终恢复。正式工作区未引入故障。1280 MiB 复制基线沿用 B，本轮未重跑，不宣称测试过128 GiB。10.3 未开始。
+
+上述7步共246项通过，另5处私有破坏验证通过。最终静态检查发现删除语言资源后 resources 空目录不会保留在干净克隆中，已从源码指纹遍历移除；实际删除空目录后再次构建两种镜像。另删除 uaccess_resident 遗留注释并更新测试入口状态文字。这三处收尾不改变运行逻辑，历史测试报告保持原身份；最终构建与启动证据见下方追加。
+
+最终收尾源码身份 `9fb4a6e13f56af6b180a1cfe86965d43b43012ba1ede325ac55709668f1f6d3b`：ShellBridge `regression-20261225-194540-1d913c68`、普通 `dev-20261225-194616-cc82bfcc` 均构建成功，构建时 resources 目录确实不存在；普通 `dev-20261225-194616-cc82bfcc/boot-V233fz/boot-report.json` 为额外启动1/1。最终 git diff --check 通过。所有24条已核销，没有延期项；第7条的并发语义限制和 CLI 摘要格式限制已在上文明确。未进入10.3。
+
+
+## 10.1/10.2 测试有限去重（2026-12-25）
+
+范围仅为用户批准的4项重复覆盖，以及 reclaim-failure 独有断言迁移后的原用例删除。不修改生产源码，不合并其他入口，不开始10.3。此前报告的用例数量和源码身份保持历史原值；以下记录当前数量和本轮新证据。
+
+步骤1：删除 ext2-system/editor.js 的3项重复运行，line-edit/line-model/terminal-model 留在 infrastructure；删除 vm.js 的 ext2.candidate.files，完整 fstest suite 及冷启动仍由 files/files-reboot 验证。保留 root/大偏移和真实Shell用例，shell-commands 由3项变2项。稳定注册表现为24组/95项，core86、stress9；Linux报告接收端及注册表断言同步更新。验收25/25通过：regression-20261225-195210-ec54304a/regression-report.json 的 infrastructure8、files2、shell-commands2；同目录 ext2-candidate-linux-report.json 1项；Build Output/ext2-dedupe-plan.log 的注册表12项。构建/测试源码身份20f1b69dba8be90f6850b51a3a884bdc30e956560db3e30bcceef9d976252f6b。
+
+步骤2：将回收开始时的 pending==1，以及失败后 fence 完成、I/O错误和 repair_records 保留断言集中到 write-faults/reclaim-boundaries，再删除 write 中原 reclaim-failure；write 由20项变19项，write-faults8和write-order14保持不变。
+
+第二步27/27通过：ext2-write-backend-FlZe0E/backend-report.json 19项、ext2-write-faults-Ov27hd/faults-report.json 8项，路径相对 Build Output/dev/runs；两份报告源码身份均为 ac67e056ac5e7b76e0d072d9f308e2e28803d2044ebe2a23a9df0aa6e8fcebd0。包含 Linux 正常镜像检查、双向往返及迁移后的回收故障断言。先预览，再按精确报告读取摘要；不重跑无变更的write-order14，不复用第一步旧源码身份的VM。
+
+本轮两步合计52项通过，各步25/27项、每个专项至多19项。最终检查无活动的 editor 或 ext2.candidate.files 注册/入口引用，无原 reclaim_faults 函数或 reclaim-failure 注册项；保留历史报告中的旧名称和数量。git diff --check 通过。仅完成批准的5项去重，没有其他合并，10.3未开始。

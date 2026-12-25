@@ -12,8 +12,6 @@ enum class UserAccess { READ, WRITE };
 
 /* Returns S_OK or an S_* error. A prepared range may be borrowed only
  * during the current syscall, while its address space stays active. */
-// Non-sleeping revalidation after a lock wait; S_AGAIN requires preparation outside the lock.
-int uaccess_resident(u32* pd, u32 address, u32 bytes, UserAccess access);
 int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access);
 int copy_from_user(u32* pd, void* out, u32 address, u32 bytes);
 /* Fixed-size copies leave the destination unchanged on prepare failure.

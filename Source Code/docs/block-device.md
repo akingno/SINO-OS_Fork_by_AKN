@@ -14,7 +14,7 @@
 
 ATA适配的512字节取自现有驱动固定传输约定，并非新增了IDENTIFY的4Kn检测；不能据此将4Kn设备交给现有驱动。其他Device描述若明确报告非512字节逻辑扇区，本视图返回NotSupported。
 
-运行时发现/选择器和旧快照使用本视图，准入/归属契约见 [volume-selection.md](volume-selection.md)。旧storage只考虑IDE0，在准入后将bank读/写/flush转换到快照视图内；新卷不自动初始化。[私有卷隔离](volume-isolation.md)通过受控后端验证。后端不直接操作disks[]。
+运行时发现/选择器和 ext2 使用本视图，准入/归属契约见 [volume-selection.md](volume-selection.md)。新卷不自动初始化，后端不直接操作 disks[]；真实私有盘隔离由 matrix 和 cleanup 专项验证。
 
 ## 几何与请求契约
 

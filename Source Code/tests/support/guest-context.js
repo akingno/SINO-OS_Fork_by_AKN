@@ -72,7 +72,7 @@ function createGuest(context) {
             refs += n;
             if (n) live++;
         }
-        return {freePages:await value('free_pages'), objectReferences:refs, liveObjects:live};
+        return {mountReferences:Number((await memory(symbols.vfs_mount_references,8)).readBigUInt64LE()), freePages:await value('free_pages'), objectReferences:refs, liveObjects:live};
     }
     async function processes() {
         return (await command('ps')).split(/\r?\n/).flatMap(line => {

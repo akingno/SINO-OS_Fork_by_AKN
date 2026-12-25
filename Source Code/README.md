@@ -7,8 +7,8 @@
 ```
 src32/                内核（C++17 + x86 汇编）
   mm/                 内存管理（page, slab, kmalloc, paging, kmap, vma, address_space, range, uaccess）
-  fs/                 FAT12 启动卷读取（boot_fat12.cpp）
-  vfs/                现有 RAM 节点与启动文件服务（legacy.cpp）及独立的新 VFS 核心
+  fs/                 有界块设备、只读内存设备与 ext2 后端
+  vfs/                节点引用、挂载、路径、授权、v2 文件接口与回收
   lib/                内核工具库（kstring.cpp）
   loader.asm          引导加载器
   kernel.cpp          内核主入口
@@ -21,15 +21,12 @@ user/                 Ring 3 用户态程序
   console_host.cpp    VGA 文字控制台前端（conhost.snx）
   gsh.cpp             SI-SHELL 主程序
   gcmd.cpp            Shell 外部命令工具
-  tview.cpp           只读文件查看器
-  write_tool.cpp      写工作区工具（writer.snx）
   sdk.h               用户态 SDK（与 api.h 同步）
   runtime.cpp         用户态运行库与匿名映射堆
   linker.ld           用户态链接脚本（基址 0x40000000）
 disk32/               启动卷文档与示例
 tools/                构建、发布与共享开发工具
   build-user.js       用户态程序构建
-  build-locale.py     语言资源生成与校验
   qmp.js              QEMU 控制接口
   shell-test.js       Shell 命令通道测试
 tests/                宿主套件、Ring 3 测试探针与测试辅助模块
@@ -58,7 +55,7 @@ docs/                 技术契约文档
 
     powershell -NoProfile -ExecutionPolicy Bypass -File ..\dev.ps1 -BuildOnly
 
-需要：Node.js、Python、能生成 i386 目标的 G++ / GNU Binutils、QEMU、源码中包含的 NASM 3.02。工具链不在 PATH 时设置 `SINO_TOOLCHAIN` 环境变量；QEMU 不在 PATH 时设置 `SINO_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
+需要：Node.js、能生成 i386 目标的 G++ / GNU Binutils、QEMU、源码中包含的 NASM 3.02。工具链不在 PATH 时设置 `SINO_TOOLCHAIN` 环境变量；QEMU 不在 PATH 时设置 `SINO_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
 
 构建产物输出到 `Build Output/dev/runs/<构建编号>/`。
 

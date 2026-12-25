@@ -52,7 +52,7 @@ static void c_cleanup(bool cancel) {
   u32 tids[5];for(u32 i=0;i<4;++i){int tid=sino::thread::create(c_reader,(void*)i);check(tid>0,"C reader create");tids[i]=(u32)tid;}
   int tid=sino::thread::create(c_deep);check(tid>0,"C deep create");tids[4]=(u32)tid;
   Log("EXT2 C tids ");for(u32 t:tids){char hex[10]{};for(u32 i=0;i<8;++i){hex[i]="0123456789abcdef"[(t>>(28-i*4))&15];}hex[8]=' ';Log(hex);}Log("\n");
-  Log("EXT2 C cleanup ready\n");Yield(50);cGo=1;Yield(cancel?500:120);
+  Log("EXT2 C cleanup ready\n");cGo=1;Yield(cancel?500:120);
   Log("EXT2 C normal exit\n");Exit(0);
 }
 

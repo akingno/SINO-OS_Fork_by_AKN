@@ -121,7 +121,9 @@ int disk_test(u32 mode, u32 duration) {
   if (mode == 3) { testDrop = 0; return 0; }
   testDrop = mode;
   u8 sector[512];
-  const int result = disk_read(0, 0, sector);
+  int device = 0;
+  while (device < 3 && !disks[device].present) { ++device; }
+  const int result = disk_read(device, 0, sector);
   testDrop = 0;
   return result ? 0 : S_IO;
 }

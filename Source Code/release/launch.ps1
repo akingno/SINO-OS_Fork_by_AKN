@@ -1,4 +1,4 @@
-param()
+param([switch]$HeadlessTest, [ValidateRange(1024,65535)][int]$QmpPort = 4585)
 # Standalone release profile; kept in sync with tools/vm-config.js.
 $memoryMiB = 4096
 $cpuCount = 1
@@ -31,7 +31,7 @@ try {
     if(Test-Path -LiteralPath (Join-Path $qemuShare 'qemu\bios-256k.bin')){$qemuShare=Join-Path $qemuShare 'qemu'}
     $iso = Join-Path $packageRoot 'SINO.iso'
     $baseData = Join-Path $packageRoot 'Data'
-    $port=4585
+    $port=$QmpPort
     $vmName='SINO Desktop'
     $dataRoot=$baseData
     if (-not (Test-Path -LiteralPath $qemuExe)) { throw 'QEMU is missing. Keep the QEMU folder beside this launcher.' }
@@ -106,6 +106,7 @@ public static class SinoWindow {
     if ($active) {
         $existing = Get-Process -Id $active.ProcessId
         # MainWindowHandle excludes hidden windows. Enumerate owned GUI windows.
+        if($HeadlessTest){throw "QMP port already belongs to a running VM"}
         Show-SinoDisplay $existing
         exit 0
     }
@@ -133,16 +134,17 @@ public static class SinoWindow {
     $sharePath=if($dataUri.Scheme-eq $shareUri.Scheme-and $dataUri.Host-eq $shareUri.Host-and $dataUri.Segments[1]-eq $shareUri.Segments[1]){[Uri]::UnescapeDataString($dataUri.MakeRelativeUri($shareUri).ToString())}else{$qemuShare}
     $arguments = @('-L',('"'+$sharePath+'"'),'-name',('"'+$vmName+'"'),
         '-machine','pc,vmport=on','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga','std','-nic','none',
-        '-drive','file=data.img,format=raw,if=ide,index=0,id=sino-volume-0',
+        '-drive','file=data-ext2.img,format=raw,if=ide,index=0,id=sino-volume-0',
         '-drive','file=../SINO.iso,format=raw,media=cdrom,if=ide,index=2,id=sino-volume-2,readonly=on')
-    $arguments+=@('-boot','order=d','-rtc','base=localtime','-display','gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off',
+    $arguments+=@('-boot','order=d','-rtc','base=localtime','-display',$(if($HeadlessTest){'none'}else{'gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off'}),
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
         '-qmp',('tcp:127.0.0.1:'+$port+',server=on,wait=off'))
     # The official GUI executable needs no console. Hidden also hides its display.
     $process = Start-Process -FilePath $qemuExe -ArgumentList $arguments -WorkingDirectory $dataRoot `
-        -WindowStyle Normal -RedirectStandardError (Join-Path $dataRoot 'startup.log') -PassThru
-    Show-SinoDisplay $process
+        -WindowStyle $(if($HeadlessTest){'Hidden'}else{'Normal'}) -RedirectStandardError (Join-Path $dataRoot 'startup.log') -PassThru
+    if($HeadlessTest){$process.Id | Set-Content -LiteralPath (Join-Path $dataRoot 'test-process.pid')}else{Show-SinoDisplay $process}
 } catch {
+    if($HeadlessTest){[Console]::Error.WriteLine($_.Exception.Message);exit 1}
     Add-Type -AssemblyName System.Windows.Forms
     [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'SINO - Startup failed') | Out-Null
     exit 1
