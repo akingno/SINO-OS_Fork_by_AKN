@@ -96,7 +96,7 @@ function record(directory) {
     fs.writeFileSync(path.join(directory,'schedload.snx'),fixture);
     build.schedulerFixtureSha256 = sha(fixture);
     build.consoleFixtures = {};
-    for (const name of ['conaudit','outaudit','shlaudit','hello']) {
+    for (const name of ['conaudit','outaudit','shlaudit','hello','rootqa']) {
         const bytes = fs.readFileSync(path.join(sourceRoot,'build32/user/'+name+'.snx'));
         fs.writeFileSync(path.join(directory,name+'.snx'),bytes);
         build.consoleFixtures[name] = sha(bytes);

@@ -51,6 +51,7 @@
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
+| `test-console.js <普通 BuildOnly 目录> --root` | 4 | 普通版私有 Ring 3 探针检查禁执行、委派根边界、系统只读、跨卷路径和当前目录继承 |
 | `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello.snx，验证 PATH、argv、HOME、PWD、标准流和返回码 |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |

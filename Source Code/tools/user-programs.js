@@ -7,6 +7,7 @@ const system = [
  ['gcmd', 'user/gcmd.cpp', 0],
 ];
 const fixtures = [
+ ['rootqa', 'tests/guest/root_qa.cpp', 0],
  ['shlaudit', 'tests/guest/shell_audit.cpp', 0],
  ['conaudit', 'tests/guest/console_audit.cpp', 0],
  ['outaudit', 'tests/guest/console_output.cpp', 0],

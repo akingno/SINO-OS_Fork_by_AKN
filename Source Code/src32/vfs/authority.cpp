@@ -139,7 +139,15 @@ Status authority_resolve(const AuthorityContext& context, PathView path, u32 req
   if (requested & ~FS_RIGHTS) { return Status::Invalid; }
   Status status = require(context, FS_LOOKUP | requested);
   if (status != Status::Ok) { return status; }
-  return resolve(ResolveMode::Beneath, &AuthorityAccess::path(*AuthorityAccess::object(context)), path, out);
+  status = resolve(ResolveMode::Beneath, &AuthorityAccess::path(*AuthorityAccess::object(context)), path, out);
+  // Directory rights may span multiple mounts. Only the final program's
+  // mount controls execution, regardless of name or traversal history.
+  if (status == Status::Ok && (requested & FS_EXECUTE) &&
+      Access::get(out.node)->kind != NodeKind::Directory) {
+    status = executable_status(out.node);
+    if (status != Status::Ok) release(out);
+  }
+  return status;
 }
 Status authority_parent(const AuthorityContext& context, PathView path, Operation operation, ParentPath& out) {
   Status status = authorize(context, operation);

@@ -60,6 +60,8 @@ Status retain(const PathRef&, PathRef&);
 void release(MountRef&);
 void release(NodeRef&);
 void release(PathRef&);
+// Check the resolved file, including any mount crossings. Does not sleep.
+Status executable_status(const NodeRef&);
 u64 mount_identity(const MountRef&);
 Status root(const MountRef&, NodeRef&);
 Status lookup(const NodeRef& parent, Name, NodeRef&);
@@ -71,7 +73,9 @@ constexpr u32 PathBytes = 4096, ParentWalkLimit = PathBytes / 2;
 // Immutable snapshot of the root-to-cwd chain. Each process owns one
 // reference; chdir replaces the snapshot without changing other owners.
 struct WorkingDirectory;
-// base is borrowed for this walk and must have the same root as the authority.
+// A process walk borrows base and verifies its root against the authority.
+// A leading slash restarts at that root. Explicit directory walks without a
+// base still require relative paths.
 struct PathView { const char* bytes; u32 length; const WorkingDirectory* base = nullptr; };
 Status pin_directory(const PathRef& root, PathView relative, WorkingDirectory*& out);
 const PathRef& cwd_root(const WorkingDirectory*);

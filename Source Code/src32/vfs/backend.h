@@ -103,7 +103,7 @@ constexpr u32 MountCapacity = 16;
 // Operations/context must outlive registration; a mount owns the registry ref.
 // No dynamic unmount syscall. unregister_backend is for unattached boot rollback
 // and isolated backend tests, and rejects every other live reference.
-Status register_backend(const BackendOps&, void* context, bool readonly, MountRef&);
+Status register_backend(const BackendOps&, void* context, bool readonly, MountRef&, bool executable = false);
 Status unregister_backend(MountRef&);
 Status attach_root(const MountRef&);
 Status attach_mount(const MountRef&, const PathRef& covered_directory);

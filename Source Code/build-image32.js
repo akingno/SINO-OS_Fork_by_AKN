@@ -13,7 +13,7 @@ const entries=['README.TXT','ABOUT.TXT','KERNEL.TXT','SOURCES.TXT'].map(name=>[n
 entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
 for(const [name] of require('./tools/user-programs').programs(bridge).images)
     entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
-const manifest=[],systemEntries=[{path:'/home/user',directory:true}];
+const manifest=[],systemEntries=[{path:'/apps',directory:true},{path:'/home/user',directory:true}];
 for(let i=0;i<entries.length;i++){
     let [name,data]=entries[i];if(name.endsWith('.TXT'))data=Buffer.from(data.toString().replace(/\r?\n/g,'\r\n'),'utf8');
     systemEntries.push({path:'/boot/'+name.toLowerCase(),data,mode:name.endsWith('.SNX')?0o755:0o644});

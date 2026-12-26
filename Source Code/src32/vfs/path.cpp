@@ -179,7 +179,12 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
   Status status = validate(path, components);
   if (status != Status::Ok) { return status; }
   if (mode == ResolveMode::KernelAbsolute && path.bytes[0] != '/') { return Status::Invalid; }
-  if (mode == ResolveMode::Beneath && path.bytes[0] == '/') { return Status::Invalid; }
+  if (mode == ResolveMode::Beneath && path.bytes[0] == '/') {
+    if (!path.base) return Status::Invalid;
+    if (!anchor || !same_path(*anchor,cwd_root(path.base))) return Status::Denied;
+    // Retain the delegated anchor, never restart from the global namespace.
+    path.base = nullptr;
+  }
   if (topology.locked()) { return Status::Again; }
   struct WalkGuard { WalkGuard() { ++registry.walkers; } ~WalkGuard() { --registry.walkers; } } guard;
   Walk walk{};
@@ -255,7 +260,7 @@ Status pin_directory(const PathRef& root, PathView path, WorkingDirectory*& out)
   dir->refs = 1;
   // Only record spelling after the complete raw walk succeeded (no symlinks).
   u32 used = 0;
-  if (path.base && path.base->name[1]) {
+  if (path.base && path.bytes[0] != '/' && path.base->name[1]) {
     while (path.base->name[used]) {
       dir->name[used] = path.base->name[used];
       ++used;

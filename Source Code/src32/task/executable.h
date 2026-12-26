@@ -20,6 +20,14 @@ public:
       vfs::PathRef resolved;s=vfs::resolve(vfs::ResolveMode::KernelAbsolute,nullptr,{path,strlen(path)},resolved);
       if(s==vfs::Status::Ok){s=vfs::retain(resolved.node,file_);}vfs::release(resolved);
     }
+    // Only a direct kernel launch in the private test build may run a data
+    // image. A user-created child always supplies a captured file.
+#ifdef SINO_SHELL_BRIDGE
+    if (captured && captured->valid())
+#endif
+    {
+      if (s==vfs::Status::Ok) s=vfs::executable_status(file_);
+    }
     if(s==vfs::Status::Ok){s=vfs::stat(file_,version_);}
     if(s!=vfs::Status::Ok){return (int)s;}
     if(version_.kind!=vfs::NodeKind::Regular||version_.size<sizeof(NativeHeader)||version_.size>SNX_V2_IMAGE_BYTES){return S_INVALID;}

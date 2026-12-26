@@ -16,7 +16,8 @@ const oomLarge = process.argv.includes('--oom-large-shell');
 const oom = oomLarge || process.argv.includes('--oom');
 const memoryMiB = oom ? 1012 : vm.memoryMiB;
 const startup=process.argv.includes('--startup');
-const cases = startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
+const roots=process.argv.includes('--root');
+const cases = roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
     'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -38,7 +39,11 @@ async function main(arg) {
         ticksAddress = Number.parseInt(symbols.match(/^([0-9a-f]+) \w _ticks\s*$/m)?.[1],16);
         assert(Number.isInteger(scheduleStats) && Number.isInteger(ticksAddress),'scheduler inspection symbols');
     }
-    if (startup) {
+    const rootProbe=roots && fs.readFileSync(path.join(buildDir,'rootqa.snx'));
+    if (roots) {
+        assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
+        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.SNX':rootProbe,'GSH.SNX':rootProbe});
+    } else if (startup) {
         const hello=fs.readFileSync(path.join(buildDir,'hello.snx'));
         assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures.hello);
         bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},hello);
@@ -47,7 +52,10 @@ async function main(arg) {
         {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.SNX']=bytes;}bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,changed);}
     }
     fs.writeFileSync(path.join(directory,'SINO.img'), bootDisk);
-    {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:64*1024*1024,entries:[{path:'/user/slow.bin',data:Buffer.alloc(4*1024*1024,0x5a)},{path:'/lost+found',directory:true,reserveBytes:12288,mode:0o700}]});}
+    {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:64*1024*1024,entries:roots?[
+        {path:'/user/program.snx',mode:0o755,data:rootProbe},
+        {path:'/user/box/local',data:Buffer.from('local')}
+    ]:[{path:'/user/slow.bin',data:Buffer.alloc(4*1024*1024,0x5a)},{path:'/lost+found',directory:true,reserveBytes:12288,mode:0o700}]});}
     if(fallback){assert(build.ext2System);const disk=path.join(directory,'data.img'),bytes=fs.readFileSync(disk);bytes.writeUInt16LE(0,1082);fs.writeFileSync(disk,bytes);}
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const port = server.address().port;await new Promise(resolve=>server.close(resolve));
@@ -108,7 +116,12 @@ async function main(arg) {
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
         report.profile = await vm.verify(q,memoryMiB);
-        if(startup) {
+        if(roots) {
+            await until(()=>log().includes('ROOT done'),'root process completion');
+            assert(log().includes('SINO BUILD ID: '+build.buildId));
+            assert(!log().includes('SINO SHELL BRIDGE'));
+            for(const id of cases) await check(id,async()=>assert(log().includes('ROOT '+id.split('.').pop()+'\n')));
+        } else if(startup) {
             await check(cases[0],async()=>{
                 await until(()=>log().includes('CONSOLE SHELL ready'),'startup console');
                 assert(log().includes(`SINO BUILD ID: ${build.buildId}`));

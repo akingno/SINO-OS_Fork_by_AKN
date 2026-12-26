@@ -44,7 +44,7 @@ struct Mount {
   Mutex commit_mutex;
   ReleaseFence background_reclaim;
   u32 slot;
-  bool readonly, attached;
+  bool readonly, executable, attached;
   PathRef covered;
 };
 inline Status retain_mount(Mount& mount) {

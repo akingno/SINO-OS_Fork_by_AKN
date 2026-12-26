@@ -232,3 +232,7 @@ OpenFile 先释放无磁盘附件，再带自身 fence 归还引用，封闭接�
 修改请求在执行前通过 RequestAdapter.reserve_reclaim 预留独立完成条目；BackendCallContext 显式传入同一个 ReclaimSink，并由核心提供本次挂载的借用引用，后端预留任务时取得自己的 MountRef。局部路径/节点、失败的 create/stage 结果和发布后观察引用也沿这个接收器释放。请求结束，finish_reclaim 封闭并交接条目：空条目固定大小释放，非空条目交给现有 Object 清理服务；没有额外用户句柄或对象池。普通文件最后关闭也显式归属发起线程的 ObjectCleanup，不依赖跨睡眠全局 owner；调度退出清理的显式 owner 保持优先。进程的 pending 只在任务完成/失败移交后递减一次。实际 ext2 的最后引用与截断回收已接入这些接口；任务的块树游标、属性块和 inode 保留记录均先于副作用预留。生产任务的 commit_after 在批次出锁后重新取得同一卷锁完成提交，再归还 fence；首错隔离/资源移交始终在卷锁内完成。合成自检不替代真实镜像的磁盘回收与 Linux 检查，具体覆盖见 ext2-write-order.md。
 
 ObjectCleanup 在 Objects/Final 只剩 pending 时登记进程唤醒并离开 reap 队列；最后一次 pending 归零清除登记再入队，不影响 HLT 或其他进程的内存回收选择。开始退出清理时清零运行中累计的释放页统计，保持 pending 及其资源归属。
+
+## 进程根与挂载权限（11.3 0-4）
+
+挂载的 readonly 和 executable 独立设置。执行默认关闭，只有系统根显式开启。目录授权的 FS_EXECUTE 允许尝试查找程序，最终文件所属挂载决定能否执行。路径不提前折叠，跨挂载的 `..` 沿已验证的祖先链返回。进程路径使用带 base 的 PathView，绝对路径也要先核对 base 与授权根一致，然后从该根重新遍历。没有 base 的显式目录操作仍只接受相对路径。详见 [进程目录契约](file-objects.md)。

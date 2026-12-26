@@ -1408,11 +1408,16 @@ namespace task {
     }
     if (!status && (spec.startup_flags & INHERIT_FS)) {
       data->cwd = vfs::share_cwd(current->cwd);
-    } else if (!status && spec.control && (spec.directory_rights & FS_DELEGATE)) {
-      status = filesys_pin_root(data->pending_directory - 1, data->directory_rights, data->cwd);
+    } else if (!status && ((spec.control && (spec.directory_rights & FS_DELEGATE)) ||
+                           (!spec.boot_directory && (spec.directory_rights & FS_LOOKUP)))) {
+      const bool home = spec.control && current->workspace_frontend && !spec.boot_directory;
+      status = filesys_pin_root(data->pending_directory - 1, data->directory_rights, data->cwd, home);
     }
     if (!status) {
-      status=filesys_image_node(current->handles,spec.image_directory,relative,data->image);
+      const bool at_cwd = spec.image_directory == FS_AT_CWD;
+      if (at_cwd && !current->cwd) status = S_BADHANDLE;
+      else status = filesys_image_node(current->handles, at_cwd ? current->directory : spec.image_directory,
+                                      relative, data->image, at_cwd ? current->cwd : nullptr);
       u32 n=0;while(relative[n]&&n<sizeof(data->path)-1){data->path[n]=relative[n];++n;}data->path[n]=0;
     }
     if (!status && !spec.control) {
@@ -1949,9 +1954,10 @@ namespace task {
       }
       return S_INVALID;
     case SYS_WORKSPACE:
-      if(!current->workspace_frontend || a || b || c){
+      if(!current->workspace_frontend || a > WORKSPACE_NAMESPACE || b || c){
         return S_DENIED;
       }
+      if (a == WORKSPACE_NAMESPACE) return filesys_root_directory(current->handles,"/",FS_RIGHTS);
       return filesys_workspace(current->handles);
     case SYS_TERMINAL: {
         if (b!=sizeof(TerminalRequest) || c) {
@@ -2044,7 +2050,8 @@ namespace task {
     }
     case SYS_CHDIR:
       if (b || c) { return S_INVALID; }
-      return filesys_chdir(current->cwd, user_pd, a);
+      if (current->cwd && !handle_get(current->handles,current->directory,ObjType::DIRECTORY,FS_LOOKUP)) return S_BADHANDLE;
+      return filesys_chdir(current->cwd, user_pd, a, current->boot_directory != 0);
     case SYS_START_DIRECTORY: {
         if (a > 1 || b || c) {
           return S_INVALID;

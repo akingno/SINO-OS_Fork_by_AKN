@@ -32,7 +32,7 @@ try {
   const snx=manifest.files.map(f=>f.name).filter(name=>name.endsWith('.SNX'));
   if(!snx.includes('PROBE.SNX'))assert.deepEqual(snx,['CONHOST.SNX','GSH.SNX','GCMD.SNX']);
   else assert(snx.includes('HELLO.SNX'));
-  const entries=[{path:'/home/user',directory:true},...manifest.files.map(f=>{
+  const entries=[{path:'/apps',directory:true},{path:'/home/user',directory:true},...manifest.files.map(f=>{
     const data=Buffer.from(f.payload,'base64');
     assert.equal(data.length,f.bytes);if(f.sha256)assert.equal(hash(data),f.sha256);
     return {path:'/boot/'+f.name.toLowerCase(),mode:f.name.endsWith('.SNX')?0o755:0o644,data};

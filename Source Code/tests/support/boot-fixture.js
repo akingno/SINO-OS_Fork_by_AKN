@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 module.exports=function(bootDisk,buildDir,directory,replacements,hello){
  const layout=require('../../tools/boot-layout'),manifest=JSON.parse(fs.readFileSync(path.join(buildDir,'boot-manifest.json')));
- const entries=[{path:'/home/user',directory:true},...manifest.files.map(f=>({path:'/boot/'+f.name.toLowerCase(),data:replacements[f.name]||Buffer.from(f.payload,'base64'),mode:f.name.endsWith('.SNX')?0o755:0o644}))];
+ const entries=[{path:'/apps',directory:true},{path:'/home/user',directory:true},...manifest.files.map(f=>({path:'/boot/'+f.name.toLowerCase(),data:replacements[f.name]||Buffer.from(f.payload,'base64'),mode:f.name.endsWith('.SNX')?0o755:0o644}))];
  for(const name of Object.keys(replacements))assert(manifest.files.some(f=>f.name===name));
  if(hello) {
    assert(!entries.some(e=>e.path==='/boot/hello.snx'));

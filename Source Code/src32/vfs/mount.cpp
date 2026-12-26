@@ -9,7 +9,7 @@ namespace vfs {
 namespace detail { Registry registry{}; Mutex topology{}; }
 using namespace detail;
 
-Status register_backend(const BackendOps& ops, void* context, bool readonly, MountRef& out) {
+Status register_backend(const BackendOps& ops, void* context, bool readonly, MountRef& out, bool executable) {
   Lock topology_lock(topology); if (!topology_lock) { return Status::Closed; }
   if (out.valid() || !ops.root || !ops.load || !ops.forget || !ops.stat) { return Status::Invalid; }
   u32 slot = 0;
@@ -25,7 +25,7 @@ Status register_backend(const BackendOps& ops, void* context, bool readonly, Mou
   }
   registry.mounts.take(1, mount->id);
   mount->root_key = key; mount->ops = &ops; mount->context = context;
-  mount->readonly = readonly; mount->slot = slot;
+  mount->readonly = readonly; mount->executable = executable; mount->slot = slot;
   mount->refs.value = 2; // Registry plus returned reference.
   vfs_mount_references += 2;
   registry.slots[slot] = mount; Access::set(out, mount);
@@ -54,6 +54,13 @@ void release(MountRef& ref) {
   Mount* mount = Access::get(ref);
   if (!mount) { return; }
   Access::set(ref, static_cast<Mount*>(nullptr)); drop_mount(*mount);
+}
+Status executable_status(const NodeRef& ref) {
+  Node* file = Access::get(ref);
+  if (!file) return Status::BadHandle;
+  if (file->kind == NodeKind::Directory) return Status::IsDirectory;
+  if (file->kind != NodeKind::Regular) return Status::NotSupported;
+  return file->mount->executable ? Status::Ok : Status::Denied;
 }
 u64 mount_identity(const MountRef& ref) {
   Mount* mount = Access::get(ref); return mount ? mount->id : 0;

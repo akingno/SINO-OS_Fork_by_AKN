@@ -29,7 +29,7 @@ exports.tests=({run,read,image,dir,root,report})=>{
     function fixture(mib,pad=0) {
         const entries=JSON.parse(read('boot-manifest.json')).files.map(f=>({
             path:'/boot/'+f.name.toLowerCase(),data:Buffer.from(f.payload,'base64'),mode:f.name.endsWith('.SNX')?0o755:0o644}));
-        entries.push({path:'/home/user',directory:true},{path:'/boot/hapad',data:Buffer.alloc(pad*MiB,65)},
+        entries.push({path:'/apps',directory:true},{path:'/home/user',directory:true},{path:'/boot/hapad',data:Buffer.alloc(pad*MiB,65)},
             {path:'/boot/hbtail',data:Buffer.from('tail-marker-9387\n')},
             {path:'/boot/hello.snx',data:read('hello.snx'),mode:0o755});
         const output=path.join(root,'payload-'+mib+'.ext2');

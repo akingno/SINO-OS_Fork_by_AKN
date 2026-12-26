@@ -46,7 +46,7 @@ int filesys_boot_execute(Handle* owner) {
 int filesys_workspace(Handle* owner) {
   return filesys_root_directory(owner,"/home/user",FS_RIGHTS & ~FS_EXECUTE);
 }
-int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd) {
+int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd, bool start_home) {
   using namespace vfs;
   Object* object = &objects[index]; // RunData holds the already delegated directory.
   RequestBinding binding;
@@ -55,14 +55,14 @@ int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd) {
   auto status = open_file_binding(*(OpenFile*)object->value, rights, object, binding);
   if (status == Status::Ok) { status = authority_context(*binding.directory, rights, authority); }
   if (status == Status::Ok) { status = authority_resolve(authority, {".",1}, FS_LOOKUP, root); }
-  if (status == Status::Ok) { status = pin_directory(root, {".",1}, cwd); }
+  if (status == Status::Ok) { status = pin_directory(root, start_home ? PathView{"home/user",9} : PathView{".",1}, cwd); }
   release(root);
   return (int)status;
 }
 
 // Select the logical root for absolute paths. VFS handles relative paths
 // directly from the pinned cwd, including all intermediate components.
-static vfs::Status default_path(char* path, u32& length, bool& boot) {
+static vfs::Status legacy_path(char* path, u32& length, bool& boot) {
   using vfs::Status;
   if (!length) { return Status::Invalid; }
   if (path[0] == '/') {
@@ -84,7 +84,7 @@ static vfs::Status default_path(char* path, u32& length, bool& boot) {
   return Status::Ok;
 }
 
-int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address) {
+int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address, bool legacy) {
   if (!cwd) { return S_NOTFOUND; }
   auto* path = static_cast<char*>(kmalloc(vfs::PathBytes));
   if (!path) { return S_NOMEM; }
@@ -94,10 +94,10 @@ int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address) {
   if (!status) {
     bool boot = false;
     u32 length = strlen(path);
-    const bool relative = path[0] != '/';
-    status = (int)default_path(path, length, boot);
+    const bool from_cwd = !legacy || path[0] != '/';
+    if (legacy) status = (int)legacy_path(path, length, boot);
     if (boot) { status = S_DENIED; }
-    if (!status) { status = (int)vfs::pin_directory(vfs::cwd_root(base), {path,length,relative ? base : nullptr}, next); }
+    if (!status) { status = (int)vfs::pin_directory(vfs::cwd_root(base), {path,length,from_cwd ? base : nullptr}, next); }
   }
   kfree(path);
   if (!status) {
@@ -117,7 +117,7 @@ struct Context {
   Handle* owner; u32* pd; const RenameSpec* rename;
   vfs::WorkingDirectory* cwd = nullptr;
   u32 root = 0, boot = 0, paths[2]{}, copied = 0, bound = 0;
-  bool relative[2]{};
+  bool use_cwd[2]{};
   ~Context() { vfs::drop_cwd(cwd); }
 };
 Status prepare(void* opaque, vfs::UserRegion region, vfs::UserAccess access, void*& out) {
@@ -141,8 +141,8 @@ Status copy_path(void* opaque, u32 address, char* out, u32 capacity, u32& length
         if (!c.cwd) { return Status::Ok; }
         bool boot = false;
         if (c.copied >= 2) { return Status::Invalid; }
-        c.relative[c.copied] = out[0] != '/';
-        auto result = default_path(out, length, boot);
+        c.use_cwd[c.copied] = !c.boot || out[0] != '/';
+        auto result = c.boot ? legacy_path(out, length, boot) : Status::Ok;
         c.paths[c.copied++] = boot ? c.boot : c.root;
         return result;
       }
@@ -162,7 +162,7 @@ void encode(void*, vfs::RequestKind kind, const vfs::RequestOutcome& result, voi
 Status acquire(void* opaque, u32 handle, vfs::RequestBinding& out) {
   auto& c = *static_cast<Context*>(opaque);
   const bool fromCwd = handle == FS_AT_CWD && c.cwd && c.bound < c.copied;
-  const bool relative = fromCwd && c.relative[c.bound];
+  const bool use_cwd = fromCwd && c.use_cwd[c.bound];
   if (fromCwd) {
     handle = c.paths[c.bound++];
   }
@@ -171,7 +171,7 @@ Status acquire(void* opaque, u32 handle, vfs::RequestBinding& out) {
   Status status = vfs::open_file_binding(*(vfs::OpenFile*)object->value,
       c.owner[(handle & 255)-1].rights, object, out);
   if (status == Status::Ok) {
-    if (relative) { out.cwd = c.cwd; }
+    if (use_cwd) { out.cwd = c.cwd; }
     ++object->refs;
   }
   return status;
@@ -230,7 +230,7 @@ int filesys_root_directory(Handle* owner, const char* path, u32 rights) {
   }
   u32 handle = reserved.handle; filesys_adapter::publish(&context, reserved); return (int)handle;
 }
-int filesys_image_node(Handle* owner,u32 h,const char* relative,vfs::NodeRef& out) {
+int filesys_image_node(Handle* owner,u32 h,const char* relative,vfs::NodeRef& out,vfs::WorkingDirectory* cwd) {
   using namespace vfs;
   Object* object=handle_get(owner,h,ObjType::DIRECTORY,FS_LOOKUP|FS_EXECUTE);
   if(!object){return S_BADHANDLE;}
@@ -238,7 +238,9 @@ int filesys_image_node(Handle* owner,u32 h,const char* relative,vfs::NodeRef& ou
   RequestBinding binding; AuthorityContext authority; PathRef file;
   Status s=open_file_binding(*(OpenFile*)object->value,owner[(h&255)-1].rights,object,binding);
   if(s==Status::Ok){s=authority_context(*binding.directory,binding.rights,authority);}
-  if(s==Status::Ok){s=authority_resolve(authority,{relative,strlen(relative)},FS_EXECUTE,file);}
+  auto* snapshot = share_cwd(cwd);
+  if(s==Status::Ok){s=authority_resolve(authority,{relative,strlen(relative),snapshot},FS_EXECUTE,file);}
+  drop_cwd(snapshot);
   NodeStat stat{};if(s==Status::Ok){s=vfs::stat(file.node,stat);}
   if(s==Status::Ok&&stat.kind!=NodeKind::Regular){s=stat.kind==NodeKind::Directory?Status::IsDirectory:Status::NotSupported;}
   if(s==Status::Ok){s=retain(file.node,out);}
@@ -275,7 +277,7 @@ int filesys_call(Handle* owner, vfs::WorkingDirectory* cwd, u32 root, u32 boot, 
     if(!result){result=grant_directory(owner,caps,path,b);}kfree(path);return result;
   }
   filesys_adapter::Context context{owner, user_pd, nullptr};
-  if (call == SYS_RENAME_AT || ((call == SYS_OPEN_AT || call == SYS_REMOVE_AT) && a == FS_AT_CWD)) {
+  if (call == SYS_RENAME_AT || ((call == SYS_OPEN_AT || call == SYS_REMOVE_AT || call == SYS_FILE_STAGE) && a == FS_AT_CWD)) {
     context.cwd = vfs::share_cwd(cwd);
     context.root = root; context.boot = boot;
   }

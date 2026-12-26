@@ -8,9 +8,36 @@
 
 `Open(path, rights, flags)`, `Remove(path, directory)` and `Rename(from, to)` use the reserved FS_AT_CWD selector (0x7fffffff). Both rename paths use one snapshot. Mixing this selector with a real handle in a rename is invalid. Real directory handles retain their original OpenAtV2 boundary. Use OPEN_DIRECTORY with FS_ENUM for listing, OPEN_CREATE for creation, and CommitWorkspace for explicit volume durability. Keep the startup handles open while using these helpers or creating descendants.
 
+## Single-root process setup (11.3 phase 0-4)
+
+The trusted console host can request the namespace root with
+`SYS_WORKSPACE(WORKSPACE_NAMESPACE, 0, 0)`. Only this bootstrap caller
+can obtain that grant. To create the initial shell, pass the handle as the
+image directory and process directory, use the relative image name
+`boot/gsh.snx`, pass FS_RIGHTS and omit the separate boot grant. The
+controlled shell starts in /home/user. The ordinary console still uses
+the previous startup convention until phase 0-5.
+
+A strict child receiving only a directory with FS_LOOKUP starts at the
+root of that grant. INHERIT_FS shares the parent's pinned snapshot until
+either process changes directory. FS_AT_CWD works for open, remove,
+rename, FileStageV2 and ProcessCreateSpec.image_directory. The image
+is resolved using the creator's authority before the child receives its
+own root. Absolute paths start at the granted root. Relative paths start
+at the pinned cwd. Attempting to walk above the grant returns S_DENIED.
+For directory commit, open a directory on the modified volume with
+FS_COMMIT. The namespace root itself is on the read-only system volume.
+
+Mounts default to no execution. The system mount explicitly permits it
+and remains read-only. Data stays non-executable even when the directory
+grant includes FS_EXECUTE. The final resolved file determines mount
+policy. Only direct kernel launches in the private ShellBridge build
+may load data images. User process creation still checks the captured
+node in that build.
+
 ## Authority
 
-A feature bit grants no authority. Strict callers receive directory handles through explicit grants or INHERIT_FS. FS_READ=1, WRITE=2, LOOKUP=4, ENUM=8, CREATE=16, REMOVE=32, COMMIT=64, DELEGATE=128 and EXECUTE=256 are independent. Delegation requires DELEGATE and can only reduce rights. Workspace startup grants omit EXECUTE; the immutable `/boot` grant permits execution and reading, never writing. The trusted console host obtains `/home/user` through SYS_WORKSPACE. GrantDirectory remains an ambient compatibility entry guarded by policy; strict programs cannot use it to obtain authority.
+A feature bit grants no authority. Strict callers receive directory handles through explicit grants or INHERIT_FS. FS_READ=1, WRITE=2, LOOKUP=4, ENUM=8, CREATE=16, REMOVE=32, COMMIT=64, DELEGATE=128 and EXECUTE=256 are independent. Delegation requires DELEGATE and can only reduce rights. Legacy workspace startup grants omit EXECUTE; the immutable `/boot` grant permits execution and reading, never writing. The trusted console host obtains `/home/user` through SYS_WORKSPACE. GrantDirectory remains an ambient compatibility entry guarded by policy; strict programs cannot use it to obtain authority.
 
 StartDirectory returns the handed-in handle, not a new duplicate. Closing it does not recreate authority. OpenAt resolves a relative raw path beneath its anchor, with no global cwd. Names are case sensitive, at most 255 bytes; paths including NUL fit 4096 bytes. `..` cannot escape the anchor. Symlinks and unsupported special inodes are reported as unsupported. Trailing slashes require a directory.
 

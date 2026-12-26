@@ -360,7 +360,8 @@ struct StartupInfo {
 };
 static_assert(sizeof(StartupInfo) == 40, "startup descriptor");
 #define INHERIT_FS 2u
-#define FS_AT_CWD 0x7fffffffu // impossible slot 255, only for default path operations
+#define FS_AT_CWD 0x7fffffffu // default paths and process-relative image lookup
+#define WORKSPACE_NAMESPACE 1u // trusted console only, SYS_WORKSPACE argument
 #define PROCESS_NEW_JOB 1u
 enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1 };
 
