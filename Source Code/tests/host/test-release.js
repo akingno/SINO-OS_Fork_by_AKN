@@ -29,9 +29,9 @@ async function main(){
     if(!q){try{q=await new QMP(port).connect();}catch{q=null;await sleep(100);continue;}}
     const target=path.join(data,'screen.bin');await q.hmp('pmemsave 0xb8000 4000 screen.bin');
     const bytes=fs.readFileSync(target);screen=Array.from({length:2000},(_,i)=>String.fromCharCode(bytes[i*2])).join('');
-    if(screen.includes('/ = /home/user (read-write)'))break;await sleep(100);
+    if(screen.includes('~ = /home/user (read-write)'))break;await sleep(100);
    }
-   assert(screen.includes('/ = /home/user (read-write)'), 'writable workspace banner');
+   assert(screen.includes('~ = /home/user (read-write)'), 'writable workspace banner');
    report.profile=await vm.verify(q);const blocks=await q.call('query-block');fs.writeFileSync(path.join(folder,'query-block.json'),JSON.stringify(blocks,null,2));
    assert.equal(hash(path.join(folder,'SINO.img')),build.bootImageSha256);
    const boot=blocks.find(b=>b.device==='sino-volume-2');

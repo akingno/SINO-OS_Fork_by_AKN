@@ -85,7 +85,7 @@ module.exports=async function(args,boot,demand=false) {
             const stats=(await q.call('query-blockstats')).find(b=>b.device==='sino-volume-2');
             result={ms:Date.now()-start,pages:Number(log().match(/PAGE watermarks total=(0x[0-9a-f]+)/i)[1]),bytes:stats?.stats.rd_bytes};
             result.adjusted=result.pages-available;
-            await until(async()=>{const text=await screen();return text.includes('gsh:/ $')&&text.includes(expect);},'missing screen text '+expect);
+            await until(async()=>{const text=await screen();return text.includes('gsh:~ $')&&text.includes(expect);},'missing screen text '+expect);
             if(label==='unplug'){
                 await q.call('device_del',{id:'stick'});
                 await until(async()=>!(await q.hmp('info qtree')).includes('id "stick"'),'USB device retained');
@@ -99,7 +99,7 @@ module.exports=async function(args,boot,demand=false) {
             }
             async function execute(input,output){
                 await type(input);
-                await until(async()=>{const s=await screen();return s.includes(output)&&s.trimEnd().endsWith('gsh:/ $');},'program result '+output);
+                await until(async()=>{const s=await screen();return s.includes(output)&&s.trimEnd().endsWith('gsh:~ $');},'program result '+output);
             }
             if(command) await execute(...command);
             if(options.observe) await options.observe({q,log,until,screen,execute,type,memory});
@@ -141,7 +141,7 @@ module.exports=async function(args,boot,demand=false) {
             const other=require('../support/boot-fixture')(image,dir,root,{'ABOUT.TXT':Buffer.from('different build')});
             const foreign=read('empty-data.ext2');foreign.write('ELSE',1144);
             const data=read('empty-data.ext2');
-            await run('mixed','ide',[[0,other],[1,foreign],[3,data,true]],'read-write',['touch marker','gsh:/ $ touch marker']);
+            await run('mixed','ide',[[0,other],[1,foreign],[3,data,true]],'read-write',['touch marker','gsh:~ $ touch marker']);
             await run('ambiguous','ide',[[0,data],[3,data]],'Multiple SINO data volumes IDE0 IDE3');
         },
         async label(){

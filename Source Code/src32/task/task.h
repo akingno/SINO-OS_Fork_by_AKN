@@ -26,7 +26,7 @@ void process_pipe_wake(const Object*);
 int process_run_result(Handle *, u32, RunResult *);
 int process_run_read(Handle *, u32, u32, u32, void *, u32);
 int process_cancel_owned(Handle *, u32);
-int process_run_start(Handle*, const RunSpec*, u32, u32, u32, u32);
+int process_run_start(Handle*, const RunSpec*, u32, u32);
 void process_run_limits(RunLimits *);
 int process_list(ProcessSnapshot *, u32);
 int process_alive(u32);

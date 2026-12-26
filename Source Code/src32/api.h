@@ -346,7 +346,7 @@ struct ProcessCreateSpec {
   u32 size, version, image_directory, path;
   u32 argc, argv_bytes, argv, offsets;
   u32 in, out, err, directory, directory_rights;
-  u32 policy, control, request_id, boot_directory, boot_rights; // request_id is reserved, must be zero.
+  u32 policy, control, request_id, reserved[2]; // request_id and reserved must be zero.
   u32 job; // zero inherits the group; one reserves a stopped job for the session Shell.
   u32 startup_flags;
   u32 envc, env_bytes, env_offsets;
@@ -361,7 +361,6 @@ struct StartupInfo {
 static_assert(sizeof(StartupInfo) == 40, "startup descriptor");
 #define INHERIT_FS 2u
 #define FS_AT_CWD 0x7fffffffu // default paths and process-relative image lookup
-#define WORKSPACE_NAMESPACE 1u // trusted console only, SYS_WORKSPACE argument
 #define PROCESS_NEW_JOB 1u
 enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1 };
 

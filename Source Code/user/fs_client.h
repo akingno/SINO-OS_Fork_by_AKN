@@ -250,7 +250,7 @@ public:
     status = scan_open(client, directory, visit);
     int closed = client.close(directory); return status == S_OK ? closed : status;
   }
-  template<typename Client> int complete(Client& client, const char* parent, const char* prefix, Completion& out, int explicit_root = 0) {
+  template<typename Client> int complete(Client& client, const char* parent, const char* prefix, Completion& out) {
     completion_ready_ = false;
     u32 prefix_bytes = 0; int status = path_length(prefix, prefix_bytes);
     if (status != S_OK) { return status; }
@@ -275,12 +275,7 @@ public:
       }
       return S_OK;
     };
-    if(explicit_root) {
-      int directory=client.open(explicit_root,parent,FS_ENUM,OPEN_DIRECTORY);
-      if(directory<=0){return directory<0?directory:S_CORRUPT;}
-      status=scan_open(client,directory,visit);
-      int closed=client.close(directory);if(status==S_OK){status=closed;}
-    }else {status = scan(client, parent, visit);}
+    status = scan(client, parent, visit);
     if (status != S_OK) { return status; }
     result.more = result.matches > result.stored; completion_ = result;
     completion_ready_ = true; out = result; return S_OK;

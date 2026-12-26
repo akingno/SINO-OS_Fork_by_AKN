@@ -185,7 +185,6 @@ struct Process {
   enum class TerminationSource : u8 { None, Input, Session, Reclaim, Manager };
   TerminationSource terminationSource;
   u32 directory;
-  u32 boot_directory;
   vfs::WorkingDirectory* cwd;
   u32 parentPid, sessionManager, sessionId, startedTick;
   CalendarTime started;
@@ -296,7 +295,7 @@ void completionRelease(int a0);
 void streamRelease(int a0);
 void pipeWake(const Object* a0);
 int runResult(Handle * a0, u32 a1, RunResult * a2);
-int runStart(Handle*, const RunSpec*, u32, u32, u32, u32);
+int runStart(Handle*, const RunSpec*, u32, u32);
 int runRead(Handle * a0, u32 a1, u32 a2, u32 a3, void * a4, u32 a5);
 int cancelOwned(Handle * a0, u32 a1);
 void runLimits(RunLimits * a0);

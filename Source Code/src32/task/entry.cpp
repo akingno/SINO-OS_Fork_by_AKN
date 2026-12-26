@@ -16,7 +16,7 @@ extern "C" {
   int process_run_result(Handle * a0, u32 a1, RunResult * a2) { return task::runResult(a0, a1, a2); }
   int process_run_read(Handle * a0, u32 a1, u32 a2, u32 a3, void * a4, u32 a5) { return task::runRead(a0, a1, a2, a3, a4, a5); }
   int process_cancel_owned(Handle * a0, u32 a1) { return task::cancelOwned(a0, a1); }
-  int process_run_start(Handle* owner, const RunSpec* spec, u32 dir, u32 rights, u32 boot, u32 bootRights) { return task::runStart(owner, spec, dir, rights, boot, bootRights); }
+  int process_run_start(Handle* owner, const RunSpec* spec, u32 dir, u32 rights) { return task::runStart(owner, spec, dir, rights); }
   void process_run_limits(RunLimits * a0) { task::runLimits(a0); }
   int process_list(ProcessSnapshot * a0, u32 a1) { return task::list(a0, a1); }
   int process_alive(u32 a0) { return task::alive(a0); }

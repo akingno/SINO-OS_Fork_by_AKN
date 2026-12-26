@@ -114,7 +114,7 @@ namespace task {
     void* session;
     void* childTerminal;
     u32 terminalRoles;
-    u32 sessionId, manager, parent, pending_boot, boot_rights;
+    u32 sessionId, manager, parent;
     char path[128];
     vfs::WorkingDirectory* cwd;
     vfs::NodeRef image;
@@ -132,7 +132,6 @@ namespace task {
     run->startup.release();
     vfs::drop_cwd(run->cwd);
     vfs::release(run->image);
-    if (run->pending_boot) { object_unref((int)run->pending_boot - 1); }
     if (run->pending_directory) {
       object_unref((int)run->pending_directory - 1);
     }
@@ -1099,26 +1098,18 @@ namespace task {
       else if (streq(probe_mode, "oom-stack-publish")) { mmtest::arm(p->space.pd, mmtest::Stage::ThreadPublish, 1); }
     }
 #endif
-    if (console) {
-      int boot = filesys_boot_execute(p->handles);
-      if (boot < 0) { abortBuild(*p); return boot; }
-      p->boot_directory = (u32)boot;
-    }
 #ifdef SINO_SHELL_BRIDGE
-    // Read-only test programs receive an explicit bootstrap image grant.
+    // Direct packaged probes receive one root. Only home-capable harnesses
+    // may delegate writes. A program launched from data gets no such grant.
     if (!console && !run && LOADED_PACKAGED) {
-      int boot = filesys_boot_execute(p->handles);
-      if (boot < 0) { abortBuild(*p); return boot; }
-      p->boot_directory = (u32)boot;
+      const u32 rights = caps & CAP_HOME ? FS_RIGHTS : FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
+      int root = filesys_root_directory(p->handles, "/", rights);
+      if (root < 0) { abortBuild(*p); return root; }
+      p->directory = (u32)root;
     }
 #endif
     if (run) {
       p->cwd = run->cwd; run->cwd = nullptr;
-      if (run->pending_boot) {
-        int boot = handle_open(p->handles, (int)run->pending_boot - 1, run->boot_rights);
-        if (boot < 0) { abortBuild(*p); return boot; }
-        p->boot_directory = (u32)boot; run->pending_boot = 0;
-      }
       if (run->pending_directory) {
         int h = handle_open(p->handles, (int)run->pending_directory - 1, run->directory_rights);
         if (h < 0) { abortBuild(*p); return h; }
@@ -1263,15 +1254,14 @@ namespace task {
       RUN_BYTES,         RUN_BYTES, RUN_BYTES, RUN_IO_MAX, RUN_TIMEOUT_MAX};
   }
   // Captured runs retain RUN_COUNT quota and bounded input/output buffers.
-  int runStart(Handle* owner, const RunSpec* spec, u32 directory, u32 rights,
-    u32 boot, u32 bootRights) {
+  int runStart(Handle* owner, const RunSpec* spec, u32 directory, u32 rights) {
     if (spec->size != sizeof(RunSpec) || spec->version != 1 || spec->flags ||
       spec->reserved || spec->argc > RUN_ARGC || spec->argv_bytes > RUN_ARGS ||
       spec->input_bytes > RUN_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
       (!spec->argc && spec->argv_bytes)) {
       return S_INVALID;
     }
-    if ((!directory && rights) || (directory && !rights) || (!boot != !bootRights)) {
+    if ((!directory && rights) || (directory && !rights)) {
       return S_INVALID;
     }
     if (run_count >= RUN_COUNT) {
@@ -1324,11 +1314,8 @@ namespace task {
       if (object < 0) { run_free(run); return object; }
       run->pending_directory = (u32)object + 1;
       run->directory_rights = rights;
-    }
-    if (boot) {
-      int object = filesys_acquire_directory(owner, boot, bootRights);
-      if (object < 0) { run_free(run); return object; }
-      run->pending_boot = (u32)object + 1; run->boot_rights = bootRights;
+      int status = filesys_pin_root(object, rights, run->cwd, false);
+      if (status < 0) { run_free(run); return status; }
     }
     return tracked_launch(owner, run->path, "", run);
   }
@@ -1364,13 +1351,8 @@ namespace task {
       if (!current->cwd) { return S_NOTFOUND; }
       // Use the original cookies, never a recycled slot or a caller-selected directory.
       spec.directory = current->directory;
-      spec.boot_directory = current->boot_directory;
       if (!handle_get(current->handles, spec.directory, ObjType::DIRECTORY, FS_DELEGATE)) { return S_BADHANDLE; }
       spec.directory_rights = current->handles[(spec.directory & 255)-1].rights;
-      if (spec.boot_directory) {
-        if (!handle_get(current->handles, spec.boot_directory, ObjType::DIRECTORY, FS_DELEGATE)) { return S_BADHANDLE; }
-        spec.boot_rights = current->handles[(spec.boot_directory & 255)-1].rights;
-      }
     }
     auto* data = static_cast<RunData*>(kpage_alloc());
     if (!data) { return S_NOMEM; }
@@ -1396,21 +1378,16 @@ namespace task {
       status = terminal::prepareCreate(current->handles, current->pid, spec,
         data->session, data->sessionId, data->manager);
     }
-    if (!status && ((!spec.directory != !spec.directory_rights) || (!spec.boot_directory != !spec.boot_rights))) { status = S_INVALID; }
+    if (!status && (!spec.directory != !spec.directory_rights)) { status = S_INVALID; }
     if (!status && !data->startup.info.size && !validArguments(data->cli)) { status = S_INVALID; }
     if (!status && spec.directory) {
       int grant = filesys_acquire_directory(current->handles, spec.directory, spec.directory_rights);
       if (grant < 0) { status = grant; } else { data->pending_directory = grant + 1; data->directory_rights = spec.directory_rights; }
     }
-    if (!status && spec.boot_directory) {
-      int grant = filesys_acquire_directory(current->handles, spec.boot_directory, spec.boot_rights);
-      if (grant < 0) { status = grant; } else { data->pending_boot = grant + 1; data->boot_rights = spec.boot_rights; }
-    }
     if (!status && (spec.startup_flags & INHERIT_FS)) {
       data->cwd = vfs::share_cwd(current->cwd);
-    } else if (!status && ((spec.control && (spec.directory_rights & FS_DELEGATE)) ||
-                           (!spec.boot_directory && (spec.directory_rights & FS_LOOKUP)))) {
-      const bool home = spec.control && current->workspace_frontend && !spec.boot_directory;
+    } else if (!status && (spec.directory_rights & FS_LOOKUP)) {
+      const bool home = spec.control && current->workspace_frontend;
       status = filesys_pin_root(data->pending_directory - 1, data->directory_rights, data->cwd, home);
     }
     if (!status) {
@@ -1850,7 +1827,7 @@ namespace task {
       return S_DENIED;
     }
     if ((f->eax >= SYS_DIR_GRANT && f->eax <= SYS_FILE_COMMIT && f->eax != SYS_START_DIRECTORY) || f->eax==SYS_DIRECTORY_COMMIT) {
-      return filesys_call(current->handles, current->cwd, current->directory, current->boot_directory, current->caps, f->eax, a, b, c,
+      return filesys_call(current->handles, current->cwd, current->directory, current->caps, f->eax, a, b, c,
         user_pd);
     }
     threads[currentThread]->deferMemory =
@@ -1954,11 +1931,10 @@ namespace task {
       }
       return S_INVALID;
     case SYS_WORKSPACE:
-      if(!current->workspace_frontend || a > WORKSPACE_NAMESPACE || b || c){
+      if(!current->workspace_frontend || a || b || c){
         return S_DENIED;
       }
-      if (a == WORKSPACE_NAMESPACE) return filesys_root_directory(current->handles,"/",FS_RIGHTS);
-      return filesys_workspace(current->handles);
+      return filesys_root_directory(current->handles,"/",FS_RIGHTS);
     case SYS_TERMINAL: {
         if (b!=sizeof(TerminalRequest) || c) {
           return S_INVALID;
@@ -2051,12 +2027,12 @@ namespace task {
     case SYS_CHDIR:
       if (b || c) { return S_INVALID; }
       if (current->cwd && !handle_get(current->handles,current->directory,ObjType::DIRECTORY,FS_LOOKUP)) return S_BADHANDLE;
-      return filesys_chdir(current->cwd, user_pd, a, current->boot_directory != 0);
+      return filesys_chdir(current->cwd, user_pd, a);
     case SYS_START_DIRECTORY: {
-        if (a > 1 || b || c) {
+        if (a || b || c) {
           return S_INVALID;
         }
-        u32 directory = a ? current->boot_directory : current->directory;
+        u32 directory = current->directory;
         if (!directory) {
           return S_NOTFOUND;
         }
@@ -2118,9 +2094,8 @@ namespace task {
       UACCESS_TRY(uaccess_prepare(user_pd, a, b, UserAccess::READ));
       memcpy(&spec, (const void*)a, b < sizeof(spec) ? b : sizeof(spec));
       if (spec.size != b || spec.job > PROCESS_NEW_JOB || spec.request_id || (spec.job && spec.control)) { return S_INVALID; }
-      if ((spec.startup_flags & ~(INHERIT_FS | STARTUP_VECTOR)) ||
-          ((spec.startup_flags & INHERIT_FS) && (spec.control || spec.directory || spec.directory_rights ||
-                                  spec.boot_directory || spec.boot_rights))) { return S_INVALID; }
+      if (spec.reserved[0] || spec.reserved[1] || (spec.startup_flags & ~(INHERIT_FS | STARTUP_VECTOR)) ||
+          ((spec.startup_flags & INHERIT_FS) && (spec.control || spec.directory || spec.directory_rights))) { return S_INVALID; }
       for (u32 i = sizeof(spec); i < b; ++i) {
         if (reinterpret_cast<const u8*>(a)[i]) { return S_INVALID; }
       }

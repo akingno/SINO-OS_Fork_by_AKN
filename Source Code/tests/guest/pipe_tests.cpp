@@ -286,7 +286,7 @@ int main(void) {
   for (u32 i = 0; i < 22; i++) require(Close(held[i]) == 0, "release handle pressure");
   require(make(257, &pair) == 0, "pipeline capacity");
   ProcessCreateSpec invalid{}; invalid.size = sizeof(invalid); invalid.version = 2;
-  invalid.policy = PROCESS_STRICT; invalid.path = (u32)"pipetest.snx"; invalid.image_directory = StartBootDirectory();
+  invalid.policy = PROCESS_STRICT; invalid.path = (u32)"boot/pipetest.snx"; invalid.image_directory = StartDirectory();
   u32 ignored = 0;
   require(CreateProcess(&invalid, &ignored) == S_INVALID, "create version selector required");
   invalid.version = 1; invalid.policy = PROCESS_COMPAT;

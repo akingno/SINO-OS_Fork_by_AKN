@@ -29,7 +29,7 @@ static int entries(int dir) {
 }
 static int child_run(int dir, u32 rights, const char* mode, const char* path) {
   const u32 offset = 0;
-  return TestCreate(path, 1, strlen(mode) + 1, mode, &offset, dir, rights);
+  return TestCreate(path, 1, strlen(mode) + 1, mode, &offset, dir, rights, 0, 0, 0, false);
 }
 static void result(int h, u32 reason) {
   require(h > 0, "child created with explicit grant");

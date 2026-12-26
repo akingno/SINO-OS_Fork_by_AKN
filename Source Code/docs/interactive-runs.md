@@ -1,6 +1,6 @@
 # Shell 如何创建前台作业
 
-conhost 持有设备权限和终端控制句柄。它用 `CreateProcess` 启动根 gsh，传入 control、工作区和只读启动目录。内核在发布首线程前安装终端主客户端、三个标准流和目录句柄。gsh 退出时，conhost 关闭会话并启动新会话。
+conhost 持有设备权限和终端控制句柄。它用 `CreateProcess` 启动根 gsh，传入 control 和单一根目录。内核在发布首线程前安装终端主客户端、三个标准流和目录句柄。gsh 退出时，conhost 关闭会话并启动新会话。
 
 ## 从输入到下一次提示符
 
@@ -102,7 +102,7 @@ flowchart TB
 
 ## 授权与退役接口
 
-只有会话根 Shell 能发起新前台作业。它用启动目录的 LOOKUP 和 EXECUTE 解析相对映像路径，用 DELEGATE 下授命令所需的目录权限。显式执行 `/boot/hello.snx one two` 时，程序获得终端和两个参数，并继承工作区、当前目录和只读启动卷。当前没有 PATH 搜索、环境继承、管道语法或后台作业。
+只有会话根 Shell 能发起新前台作业。它通过 FS_AT_CWD 解析映像，用 DELEGATE 下授命令所需的目录权限。外部程序继承根目录、当前目录快照与环境。含斜杠的路径直接执行，裸名按 PATH 搜索，默认先查 `/boot` 再查 `/apps`。
 
 终端操作 12–16 永久返回 `S_INVALID`，SDK 已删除相关结构与封装。创建结构保留原位置的 request_id，所有调用必须填零。功能检测沿用 `FEATURE_FOREGROUND_JOB`，旧代理没有独立功能位。ConsoleWait 保留 24 字节布局，详见[文字控制台](text-console.md)。
 

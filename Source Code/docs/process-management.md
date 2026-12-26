@@ -1,12 +1,12 @@
 # 进程创建、管理与记账
 
-## 目录继承（11.1 D）
+## 目录继承（11.3）
 
-单用户系统没有 UID/GID 或应用等级。根 Shell 通过 control 和带 LOOKUP、DELEGATE 的工作区建立初始目录上下文。逻辑根 `/` 对应工作区 `/home/user`，启动卷 `/boot` 独立只读。普通程序可按父进程既有权利操作工作区并启动下级程序。设备归属、作业创建资格和只读卷约束不随目录传递。
+单用户系统没有 UID/GID 或应用等级。根 Shell 获得单一的目录根 `/`，当前目录从 `/home/user` 开始。系统卷只读，挂在 `/home` 的数据卷禁执行。普通程序可按父进程既有权利操作工作区并启动下级程序。设备归属、作业创建资格和只读卷约束不随目录传递。
 
-`ProcessCreateSpec.startup_flags` 位于偏移 76，`INHERIT_FS=2` 可与 STARTUP_VECTOR 和 job 同用。SDK `CreateChild` 检测功能位并设置该标志。原始 `CreateProcess` 的零标志和旧布局继续显式传递目录。不能同时提供 control、directory、boot_directory 或相应权利。未知位返回 S_INVALID，缺少父进程目录上下文返回 S_NOTFOUND，已关闭或不可委派的目录句柄返回 S_BADHANDLE。映像目录、标准流仍需单独指定。
+`ProcessCreateSpec.startup_flags` 位于偏移 76，`INHERIT_FS=2` 可与 STARTUP_VECTOR 和 job 同用。SDK `CreateChild` 检测功能位并设置该标志。原始 `CreateProcess` 的零标志和旧布局继续显式传递目录。继承时不能同时提供 control、directory 或相应权利。原启动卷的两个字段保留，必须为零。未知位返回 S_INVALID，缺少父进程目录上下文返回 S_NOTFOUND，已关闭或不可委派的目录句柄返回 S_BADHANDLE。映像目录、标准流仍需单独指定。
 
-内核在装载前按原句柄和权利保存工作区及可用的启动卷对象，另持有 cwd 快照。目录引用在构建回滚或进程清理时释放。停放和放行之间改变父 cwd 不影响子进程。线程共享所在进程的 cwd，子进程可独立切换。完整路径规则见 [VFS](vfs-core.md)，应用接口见 [文件对象](file-objects.md)。
+内核在装载前按原句柄和权利保存根目录对象，另持有 cwd 快照。目录引用在构建回滚或进程清理时释放。停放和放行之间改变父 cwd 不影响子进程。线程共享所在进程的 cwd，子进程可独立切换。完整路径规则见 [VFS](vfs-core.md)，应用接口见 [文件对象](file-objects.md)。
 
 ## 启动向量与环境（11.1 E）
 
@@ -14,15 +14,15 @@
 
 内核按 64 位算术检查 `4*(argc+envc+2)+argv_bytes+env_bytes <= 131072`，超出返回 S_LIMIT。空参数合法。环境项按首个等号分隔，名称非空，值可为空。新程序用 `int main(int argc, char** argv, char** envp)`，两张表都以空指针结尾。StartupVector() 提供只读描述和标准流。QueryCliInfo 只在 argv 可完整表示时返回旧格式，超出返回 S_LIMIT。旧 ShellBridge RunSpec 与 SCS2 保持旧边界。
 
-SDK 示例（调用者已有启动卷与工作区授权，hello.snx 由测试镜像提供）
+SDK 示例（调用者已有根目录和当前目录，hello.snx 由测试镜像提供）
 
 ```cpp
 ProcessCreateSpec s{};
 s.size = sizeof(s);
 s.version = 1;
 s.policy = PROCESS_STRICT;
-s.image_directory = StartBootDirectory();
-s.path = (u32)"hello.snx";
+s.image_directory = FS_AT_CWD;
+s.path = (u32)"/boot/hello.snx";
 s.startup_flags = INHERIT_FS;
 const auto* io = StartupVector();
 if (io) { s.in = io->in; s.out = io->out; s.err = io->err; }
@@ -40,9 +40,9 @@ CreateProcessVector 检查功能位，不补 argv[0]。省略第五参或传 nul
 
 ## 创建与授权
 
-`SYS_PROCESS_CREATE` / SDK `CreateProcess` 接收 92 字节、version=1（兼容 72、76、80 字节前缀）的 `ProcessCreateSpec`，成功返回 WAIT 完成句柄，并写入 EDX 指定的 u32 输出地址返回完整 PID。映像为 `image_directory` 加目录内相对路径；VFS 要求 LOOKUP|EXECUTE。FS_EXECUTE=256，FS_RIGHTS=511；工作区默认 FS_WORKSPACE_RIGHTS=255，不能通过 CAP_HOME、收缩或转授补出执行权。执行不检查后缀或 Unix x 位。可信 conhost 的设备权限仍独立核对。
+`SYS_PROCESS_CREATE` / SDK `CreateProcess` 接收 92 字节、version=1（兼容 72、76、80 字节前缀）的 `ProcessCreateSpec`，成功返回 WAIT 完成句柄，并写入 EDX 指定的 u32 输出地址返回完整 PID。显式 `image_directory` 使用其下相对路径，FS_AT_CWD 接受绝对或相对路径；VFS 要求 LOOKUP|EXECUTE。FS_EXECUTE=256，FS_RIGHTS=511；工作区默认 FS_WORKSPACE_RIGHTS=255，不能通过 CAP_HOME、收缩或转授补出执行权。执行不检查后缀或 Unix x 位。可信 conhost 的设备权限仍独立核对。
 
-规格显式提供 argv、标准流、目录及启动卷授权；仅支持 PROCESS_STRICT，caps=0。旧布局的 argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
+规格显式提供 argv、标准流、根目录授权；仅支持 PROCESS_STRICT，caps=0。旧布局的 argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
 
 conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 直接选择映像和授权，父进程为 gsh。所有创建的 request_id 都必须为零。
 

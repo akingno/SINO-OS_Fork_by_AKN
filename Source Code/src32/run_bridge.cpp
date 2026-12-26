@@ -21,14 +21,12 @@ static void run_bridge_launch_thread() {
   const u32* header=(const u32*)launch_body;
   RunSpec spec={sizeof(RunSpec),1,0,(u32)(launch_body+16),header[1],header[2],
     (u32)(launch_body+208),(u32)(launch_body+144),header[3],(u32)(launch_body+208+header[2]),header[0],0};
-  int directory=0,boot=0,result=S_OK;
+  int directory=0,result=S_OK;
   if(launch_rights){
-    directory=filesys_root_directory(temporary,"/",FS_WORKSPACE_RIGHTS);
+    directory=filesys_root_directory(temporary,"/",FS_RIGHTS);
     if(directory<0){result=directory;}
-    if(result==S_OK){boot=filesys_boot_execute(temporary);if(boot<0){result=boot;}}
   }
-  if(result==S_OK){result=process_run_start(temporary,&spec,directory>0?(u32)directory:0,launch_rights,
-    boot>0?(u32)boot:0,boot>0?FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE:0);}
+  if(result==S_OK){result=process_run_start(temporary,&spec,directory>0?(u32)directory:0,launch_rights);}
   bool current=active&&nonce[0]==launch_nonce[0]&&nonce[1]==launch_nonce[1];
   if(current&&result>0){
     Object* object=handle_get(temporary,result,ObjType::PROCESS,0);
@@ -97,7 +95,7 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
   if (!id || id <= last_id) return 8;
   last_id = id;
   if (op == 2) {
-    const u32 rights=FS_WORKSPACE_RIGHTS;
+    const u32 rights=FS_RIGHTS;
     if (length < 208) return 8;
     const u32* header = (const u32*)body;
     u32 argc = header[1], argv_bytes = header[2], input_bytes = header[3];

@@ -31,9 +31,9 @@ static void absent(u32 pid) {
 static int session(int control, const char* mode) {
   ProcessCreateSpec spec{}; u32 pid = 0, offset = 0;
   spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-  spec.image_directory = StartBootDirectory(); spec.path = (u32)"probe.snx";
+  spec.image_directory = StartDirectory(); spec.path = (u32)"boot/probe.snx";
   spec.control = control;
-  spec.boot_directory = spec.image_directory; spec.boot_rights = FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE;
+  spec.directory = spec.image_directory; spec.directory_rights = FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE;
   { spec.argc = 1; spec.argv_bytes = strlen(mode) + 1; spec.argv = (u32)mode; spec.offsets = (u32)&offset; }
   int handle = CreateProcess(&spec, &pid); require(handle > 0, "session create"); return TestRemember(handle, pid);
 }
@@ -95,10 +95,10 @@ static int run(const char* mode) {
     require(QueryCliInfo(&cli) == S_OK, "job Shell streams");
     ProcessCreateSpec spec{};
     spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-    spec.job = PROCESS_NEW_JOB; spec.image_directory = StartBootDirectory();
-    spec.path = (u32)"missing.snx"; u32 pid = 0;
+    spec.job = PROCESS_NEW_JOB; spec.image_directory = StartDirectory();
+    spec.path = (u32)"boot/missing.snx"; u32 pid = 0;
     require(CreateProcess(&spec, &pid) == S_NOTFOUND && !pid, "release failed job reservation");
-    spec.path = (u32)"hello.snx";
+    spec.path = (u32)"boot/hello.snx";
     PipePair pipe{};
     require(PipeCreate(64, &pipe) == S_OK, "job pipe");
     spec.in = pipe.write; spec.out = cli.out; spec.err = cli.err;
@@ -169,7 +169,7 @@ static int run(const char* mode) {
     for (u32 i=offsets[1]; i<3071; ++i) bytes[i]='X';
     ProcessCreateSpec s{};
     s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT; s.job=PROCESS_NEW_JOB;
-    s.path=(u32)"probe.snx"; s.image_directory=StartBootDirectory();
+    s.path=(u32)"boot/probe.snx"; s.image_directory=StartDirectory();
     s.argc=2; s.argv_bytes=sizeof(bytes); s.argv=(u32)bytes; s.offsets=(u32)offsets;
     u32 pid=0; int h=CreateProcess(&s,&pid);
     ProcessCompletion result{};
@@ -241,10 +241,10 @@ static int run(const char* mode) {
     require(details(pidOf(target)).cpu_us > 40000, "subtick activations counted in active info");
     auto result = done(target); require(result.cpu_us > 100000, "subtick total retained");
   } else if (streq(mode, "/p16-execute")) {
-    int image = StartBootDirectory(); int attenuated = api(SYS_DUP, image, FS_READ | FS_LOOKUP | FS_DELEGATE, 0);
+    int image = StartDirectory(); int attenuated = api(SYS_DUP, image, FS_READ | FS_LOOKUP | FS_DELEGATE, 0);
     require(attenuated > 0, "attenuated image directory");
     ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-    spec.image_directory = attenuated; spec.path = (u32)"hello.snx"; u32 pid = 0;
+    spec.image_directory = attenuated; spec.path = (u32)"boot/hello.snx"; u32 pid = 0;
     require(CreateProcess(&spec, &pid) == S_BADHANDLE && api(SYS_DUP, attenuated, FS_READ | FS_LOOKUP | FS_EXECUTE, 0) == S_BADHANDLE,
       "execute cannot be invented or bypassed");
     require(GrantDirectory("/home/user", FS_LOOKUP | FS_EXECUTE) == S_DENIED &&
@@ -255,11 +255,11 @@ static int run(const char* mode) {
     int hello = CreateProcess(&spec, &pid);
     require(hello > 0 && pid && done(hello).code == 42, "hello without inherited directories");
     pid = 0;
-    spec.boot_directory = execute; spec.boot_rights = FS_LOOKUP;
+    spec.directory = execute; spec.directory_rights = FS_LOOKUP;
     require(CreateProcess(&spec, &pid) == S_BADHANDLE && !pid, "delegation requires DELEGATE");
-    spec.boot_directory = attenuated; spec.boot_rights = FS_LOOKUP | FS_EXECUTE;
+    spec.directory = attenuated; spec.directory_rights = FS_LOOKUP | FS_EXECUTE;
     require(CreateProcess(&spec, &pid) == S_BADHANDLE && !pid, "delegation cannot add EXECUTE");
-    spec.boot_rights = FS_LOOKUP | FS_READ;
+    spec.directory_rights = FS_LOOKUP | FS_READ;
     hello = CreateProcess(&spec, &pid);
     require(hello > 0 && pid && done(hello).code == 43, "hello receives only delegated subset");
     Close(execute); Close(attenuated);
@@ -278,8 +278,8 @@ static int run(const char* mode) {
   } else if (streq(mode, "/p16-foreground")) {
     struct Extended { ProcessCreateSpec spec; u32 tail; } ext{};
     auto& s = ext.spec;
-    s.version = 1; s.policy = PROCESS_STRICT; s.image_directory = StartBootDirectory();
-    s.path = (u32)"hello.snx"; u32 pid = 0;
+    s.version = 1; s.policy = PROCESS_STRICT; s.image_directory = StartDirectory();
+    s.path = (u32)"boot/hello.snx"; u32 pid = 0;
     const u32 prefixes[]={72,76,80,sizeof(s)};
     for (u32 size : prefixes) {
       s.size=size;

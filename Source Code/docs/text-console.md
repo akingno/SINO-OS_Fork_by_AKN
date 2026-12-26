@@ -1,8 +1,8 @@
 # 开机文字 Shell
 
 普通镜像使用 BIOS VGA mode 3（80×25），内核启动唯一受信任的 `conhost.snx`。
-conhost 创建文本会话、取得 `/home/user` 工作区授权并启动 PROCESS_STRICT、caps=0 的 `gsh.snx`。
-gsh 直接创建 gcmd 或指定的 /boot 映像。整组成员清理完成后内核恢复 Shell 前台。
+conhost 创建文本会话、取得 `/` 根目录授权并启动 PROCESS_STRICT、caps=0 的 `gsh.snx`。
+gsh 在 `/home/user` 启动，直接创建 gcmd 或显式路径、PATH 搜索选出的程序。整组成员清理完成后内核恢复 Shell 前台。
 退出或 Ctrl+D 结束 Shell 时，conhost 关闭旧会话、清理观察句柄，再启动新会话。
 内核init线程等待conhost完整清理后重新启动；存活不足100 tick或启动失败时，先阻塞100 tick。正常存活期间不轮询、不周期唤醒。
 

@@ -6,15 +6,13 @@ static TerminalModel model;
 static TerminalEditView view;
 static TerminalEdit edit;
 static ConsoleFrame frame;
-static int control, directory, shell, images;
+static int control, directory, shell;
 static int startShell() {
   const char arguments[] = "shell-write"; const u32 offset = 0; u32 pid = 0;
   ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-  spec.image_directory = images; spec.path = (u32)"gsh.snx"; spec.control = control;
-  spec.directory = directory; spec.directory_rights = FS_WORKSPACE_RIGHTS;
+  spec.image_directory = directory; spec.path = (u32)"boot/gsh.snx"; spec.control = control;
+  spec.directory = directory; spec.directory_rights = FS_RIGHTS;
   spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset;
-  spec.boot_directory = images;
-  spec.boot_rights = FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE;
   return CreateProcess(&spec, &pid);
 }
 
@@ -34,8 +32,6 @@ static int start(void) {
   control = TerminalCreate(CONSOLE_COLUMNS, CONSOLE_ROWS);
   directory = WorkspaceDirectory();
   if (control < 0 || directory < 0) return 1;
-  images = StartBootDirectory();
-  if (images < 0) { return 1; }
   int diskStatus=api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceStatus,0,0);
   if(diskStatus<0){
     const char* why=diskStatus==S_BADLABEL?"No SINO data label. Offline: e2label <ext2-device> SINO":

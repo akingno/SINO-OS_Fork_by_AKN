@@ -40,12 +40,6 @@ int filesys_acquire_directory(Handle* owner, u32 h, u32 rights) {
   return (int)(o - objects);
 }
 
-int filesys_boot_execute(Handle* owner) {
-  return filesys_root_directory(owner,"/boot",FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE);
-}
-int filesys_workspace(Handle* owner) {
-  return filesys_root_directory(owner,"/home/user",FS_RIGHTS & ~FS_EXECUTE);
-}
 int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd, bool start_home) {
   using namespace vfs;
   Object* object = &objects[index]; // RunData holds the already delegated directory.
@@ -60,31 +54,7 @@ int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd, bool st
   return (int)status;
 }
 
-// Select the logical root for absolute paths. VFS handles relative paths
-// directly from the pinned cwd, including all intermediate components.
-static vfs::Status legacy_path(char* path, u32& length, bool& boot) {
-  using vfs::Status;
-  if (!length) { return Status::Invalid; }
-  if (path[0] == '/') {
-    u32 start = 1;
-    while (path[start] == '/') { ++start; }
-    auto prefix = [&](const char* name) {
-      u32 i = 0;
-      while (name[i] && path[start+i] == name[i]) { ++i; }
-      return !name[i] && (!path[start+i] || path[start+i] == '/');
-    };
-    boot = prefix("boot");
-    if (boot) { start += 4; }
-    else if (prefix("home/user")) { start += 9; }
-    while (path[start] == '/') { ++start; }
-    length -= start;
-    for (u32 i = 0; i <= length; ++i) { path[i] = path[start+i]; }
-    if (!length) { path[0] = '.'; path[1] = 0; length = 1; }
-  }
-  return Status::Ok;
-}
-
-int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address, bool legacy) {
+int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address) {
   if (!cwd) { return S_NOTFOUND; }
   auto* path = static_cast<char*>(kmalloc(vfs::PathBytes));
   if (!path) { return S_NOMEM; }
@@ -92,12 +62,7 @@ int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address, bool legacy
   auto* base = vfs::share_cwd(cwd);
   vfs::WorkingDirectory* next = nullptr;
   if (!status) {
-    bool boot = false;
-    u32 length = strlen(path);
-    const bool from_cwd = !legacy || path[0] != '/';
-    if (legacy) status = (int)legacy_path(path, length, boot);
-    if (boot) { status = S_DENIED; }
-    if (!status) { status = (int)vfs::pin_directory(vfs::cwd_root(base), {path,length,from_cwd ? base : nullptr}, next); }
+    status = (int)vfs::pin_directory(vfs::cwd_root(base), {path,strlen(path),base}, next);
   }
   kfree(path);
   if (!status) {
@@ -116,8 +81,7 @@ using vfs::Status;
 struct Context {
   Handle* owner; u32* pd; const RenameSpec* rename;
   vfs::WorkingDirectory* cwd = nullptr;
-  u32 root = 0, boot = 0, paths[2]{}, copied = 0, bound = 0;
-  bool use_cwd[2]{};
+  u32 root = 0;
   ~Context() { vfs::drop_cwd(cwd); }
 };
 Status prepare(void* opaque, vfs::UserRegion region, vfs::UserAccess access, void*& out) {
@@ -138,13 +102,7 @@ Status copy_path(void* opaque, u32 address, char* out, u32 capacity, u32& length
       char ch = ((const char*)address)[i]; out[length++] = ch;
       if (!ch) {
         --length;
-        if (!c.cwd) { return Status::Ok; }
-        bool boot = false;
-        if (c.copied >= 2) { return Status::Invalid; }
-        c.use_cwd[c.copied] = !c.boot || out[0] != '/';
-        auto result = c.boot ? legacy_path(out, length, boot) : Status::Ok;
-        c.paths[c.copied++] = boot ? c.boot : c.root;
-        return result;
+        return Status::Ok;
       }
     }
     if (address > ~0u - span) { return Status::Invalid; }
@@ -161,11 +119,8 @@ void encode(void*, vfs::RequestKind kind, const vfs::RequestOutcome& result, voi
 }
 Status acquire(void* opaque, u32 handle, vfs::RequestBinding& out) {
   auto& c = *static_cast<Context*>(opaque);
-  const bool fromCwd = handle == FS_AT_CWD && c.cwd && c.bound < c.copied;
-  const bool use_cwd = fromCwd && c.use_cwd[c.bound];
-  if (fromCwd) {
-    handle = c.paths[c.bound++];
-  }
+  const bool use_cwd = handle == FS_AT_CWD && c.cwd;
+  if (use_cwd) { handle = c.root; }
   Object* object = file_object(c.owner, handle);
   if (!object) { return Status::BadHandle; }
   Status status = vfs::open_file_binding(*(vfs::OpenFile*)object->value,
@@ -269,7 +224,7 @@ static int grant_directory(Handle* owner,u32 caps,const char* path,u32 rights) {
   if(s!=Status::Ok){if(reserved.token){filesys_adapter::cancel(&context,reserved);}return (int)s;}
   u32 handle=reserved.handle;filesys_adapter::publish(&context,reserved);return (int)handle;
 }
-int filesys_call(Handle* owner, vfs::WorkingDirectory* cwd, u32 root, u32 boot, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
+int filesys_call(Handle* owner, vfs::WorkingDirectory* cwd, u32 root, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
   if (call == SYS_DIR_GRANT) {
     if(c){return S_INVALID;}
     char* path=(char*)kmalloc(vfs::PathBytes);if(!path){return S_NOMEM;}
@@ -279,7 +234,7 @@ int filesys_call(Handle* owner, vfs::WorkingDirectory* cwd, u32 root, u32 boot, 
   filesys_adapter::Context context{owner, user_pd, nullptr};
   if (call == SYS_RENAME_AT || ((call == SYS_OPEN_AT || call == SYS_REMOVE_AT || call == SYS_FILE_STAGE) && a == FS_AT_CWD)) {
     context.cwd = vfs::share_cwd(cwd);
-    context.root = root; context.boot = boot;
+    context.root = root;
   }
   RenameSpec rename{};
   u32 handle = a;

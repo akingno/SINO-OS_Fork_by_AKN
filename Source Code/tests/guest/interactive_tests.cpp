@@ -15,7 +15,7 @@ static void require(int yes, const char* why) {
 }
 static u32 rootPid;
 static int startRoot(int control,int directory,const char* arg) {
-  return TestSpawnRoot(control,directory,FS_READ|FS_LOOKUP|FS_DELEGATE,"brokerqa.snx",arg,&rootPid);
+  return TestSpawnRoot(control,directory,FS_READ|FS_LOOKUP|FS_DELEGATE|FS_EXECUTE,"boot/brokerqa.snx",arg,&rootPid);
 }
 static void output(CliInfo* c, const char* text) {
   u32 n;
@@ -42,7 +42,8 @@ static int gsh_smoke(int scenario) {
     int sub = OpenAtV2(dir,"cwd-test",FS_LOOKUP,OPEN_CREATE|OPEN_DIRECTORY|OPEN_EXCLUSIVE);
     require(sub>0 && !Close(sub),"working directory fixture");
   }
-  int shell = TestSpawnRoot(term,dir,rights|FS_DELEGATE,"gsh.snx","shell");
+  if (scenario == GSH_REJECT_START) require(TestWrite("/home/user/x","x",1)==0,"noexec fixture");
+  int shell = TestSpawnRoot(term,StartDirectory(),rights|FS_DELEGATE|FS_EXECUTE,"boot/gsh.snx","shell");
   require(term > 0 && dir > 0 && shell > 0, "headless gsh launch");
   TerminalInfo initial{};
   require(TerminalGetInfo(term,&initial)==S_OK && initial.foreground,"root foreground");
@@ -79,7 +80,7 @@ static int gsh_smoke(int scenario) {
               "headless edit acknowledgement");
       ready = 1;
       if (edit.action == 1 && sent == command_bytes) finished = 1;
-      prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, scenario==GSH_HELLO && step<3 ? "gsh:/cwd-test $ " : "gsh:/ $ ");
+      prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, scenario==GSH_HELLO && step<3 ? "gsh:~/cwd-test $ " : "gsh:~ $ ");
       if (prompt_after && scenario == GSH_HELLO) {
         ++step;
         if (step==1) next("/boot/hello.snx one two\n","hello one two\n");
@@ -123,6 +124,7 @@ static int gsh_smoke(int scenario) {
     }
     Yield(1);
   }
+  if (scenario==GSH_REJECT_START) require(TestRemove("/home/user/x",0)==0,"remove noexec fixture");
   if (scenario==GSH_HELLO) require(step==4 && !RemoveAt(dir,"cwd-test",true),"released working directory");
   require(hangup_observed || prompt_after, "gsh reaches the expected final state");
   require(Close(term) == S_OK && Close(shell) == S_OK && Close(dir) == S_OK,
@@ -260,7 +262,7 @@ int main(void) {
       u32 offsets[]={0,argEnd,argEnd+1}; bytes[argEnd]=0; copy(bytes+argEnd+1,"你好");
       ProcessCreateSpec s{};
       s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT; s.job=PROCESS_NEW_JOB;
-      s.path=(u32)"brokerqa.snx"; s.image_directory=StartBootDirectory();
+      s.path=(u32)"boot/brokerqa.snx"; s.image_directory=StartDirectory();
       s.directory=grant; s.directory_rights=FS_LOOKUP|FS_READ;
       s.argc=3; s.argv=(u32)bytes; s.argv_bytes=argEnd+8; s.offsets=(u32)offsets;
       s.in=cli.in; s.out=cli.out; s.err=cli.err;
@@ -268,8 +270,9 @@ int main(void) {
       TerminalInfo before{},after{};
       require(TerminalGetInfo(t,&before)==S_OK,"before launch");
       if (streq(cli.bytes,"auto-fail")) {
+        // The controller loads 62 images from IDE before releasing this gate.
         char gate;
-        require(StreamReadBlocking(cli.in,&gate,1,500)==1 && gate=='X',"wait for table saturation");
+        require(StreamReadBlocking(cli.in,&gate,1,2000)==1 && gate=='X',"wait for table saturation");
       }
       if (streq(cli.bytes,"auto-handles")) {
         int event=api(SYS_EVENT_CREATE,0,0,0);
@@ -300,8 +303,7 @@ int main(void) {
   }
   int a = TerminalCreate(80, 25), b = TerminalCreate(80, 25);
   require(a > 0 && b > 0, "two controls");
-  int dir =
-      GrantDirectory("/boot", FS_READ | FS_LOOKUP | FS_ENUM | FS_DELEGATE);
+  int dir = StartDirectory();
   require(dir > 0, "directory grant");
   int shell[2] = {startRoot(a,dir,"auto"),startRoot(b,dir,"auto")};
   require(shell[0]>0 && shell[1]>0,"two independent roots");

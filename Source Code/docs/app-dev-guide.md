@@ -30,7 +30,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 - 用户主栈 16 KiB；工作栈默认 16 KiB，可选 4 KiB–1 MiB 并按需填页。两者下方均有 16 KiB 无映射保护区；工作栈由内核选址
 - `sino::thread::create` 启动的线程可以直接返回退出码，或通过 `sino::thread::exit` 提交退出码
 - 文件访问使用 File/Dir v2；读写先返回已确认字节数，零进展错误返回统一负数状态。旧整文件 Read/Write 已退役
-- 目录句柄权限只能收缩，工作区授权不含执行权；系统卷只读，文件授权不允许访问内核内存
+- 目录句柄权限只能收缩，数据卷禁执行；系统卷只读，文件授权不允许访问内核内存
 
 ## 文字控制台
 
@@ -113,8 +113,8 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 ### 写工作区
 
-- `SYS_WORKSPACE`：由内核启动的可信 conhost 获取工作区授权后，按交互协议委托给 Shell 和写工具
-- `SYS_DIRECTORY_COMMIT`：提交整代 home 快照
+- `SYS_WORKSPACE`：由内核启动的可信 conhost 取得单一根目录并委托给 Shell，Shell 按需收缩工具权限
+- `SYS_DIRECTORY_COMMIT`：提交该目录所在的卷。写入数据盘后可用 CommitWorkspace 提交 /home/user 所在卷
 
 ### 行编辑
 

@@ -7,12 +7,10 @@ extern "C" {
 #endif
 /* Policy is checked before dispatch. The caller's address space stays active. */
 int filesys_pin_root(u32, u32, vfs::WorkingDirectory*&, bool start_home);
-int filesys_chdir(vfs::WorkingDirectory*&, u32*, u32, bool legacy);
-int filesys_call(Handle*, vfs::WorkingDirectory*, u32, u32, u32, u32, u32, u32, u32, u32* user_pd);
+int filesys_chdir(vfs::WorkingDirectory*&, u32*, u32);
+int filesys_call(Handle*, vfs::WorkingDirectory*, u32, u32, u32, u32, u32, u32, u32* user_pd);
 int filesys_acquire_directory(Handle*, u32, u32);
-int filesys_boot_execute(Handle*);
 void filesys_close(int);
-int filesys_workspace(Handle*);
 /* Trusted kernel entry; path is absolute in the mounted new namespace. */
 int filesys_root_directory(Handle*, const char* path, u32 rights);
 int filesys_image_node(Handle*, u32 directory, const char*, vfs::NodeRef&, vfs::WorkingDirectory*);

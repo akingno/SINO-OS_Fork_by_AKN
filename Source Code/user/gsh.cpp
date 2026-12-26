@@ -16,7 +16,8 @@ static CliInfo cli;
 static ShellWords words;
 static const char* args[SHELL_WORDS];
 static char* expanded;
-static int terminal, root, writable;
+static int path_prefix(const char*, const char*);
+static int terminal, root, writable, homeDirectory;
 static const char* shellMode;
 static char cwd[SHELL_PATH_BYTES];
 static char (*history)[SHELL_LINE];
@@ -63,8 +64,9 @@ static void edit_failure(const char *stage, int error) {
 static void render_edit(u32 action) {
   static TerminalEdit frame;
   memset(&frame, 0, sizeof(frame));
-  copy(frame.text, "gsh:/");
-  const char* display=cwd;u32 bytes=strlen(cwd);
+  const bool home = path_prefix(cwd,"home/user");
+  copy(frame.text, home ? "gsh:~" : "gsh:/");
+  const char* display=home ? cwd+9 : cwd;u32 bytes=strlen(display);
   if(bytes>80){display+=bytes-80;while(((u8)*display&0xc0)==0x80){++display;}copy(frame.text+strlen(frame.text),"...");}
   copy(frame.text + strlen(frame.text), display);
   copy(frame.text + strlen(frame.text), " $ ");
@@ -107,7 +109,7 @@ static void start_error(int error) {
   put("\n");
   status(error == S_NOTFOUND ? 127 : 126, 0, error);
 }
-// The executable handle fixes the search root. PATH never selects a grant.
+// Resolve every PATH candidate through the same process root and mount policy.
 static int searchPath(ProcessCreateSpec& spec,u32& pid) {
   const char* name=args[0];
   if (!*name) return S_NOTFOUND;
@@ -120,43 +122,31 @@ static int searchPath(ProcessCreateSpec& spec,u32& pid) {
     u32 len=path-dir;
     if (*path) ++path;
     if (!len) continue;
-    if (len<5 || dir[0]!='/' || dir[1]!='b' || dir[2]!='o' || dir[3]!='o' ||
-        dir[4]!='t' || (len>5 && dir[5]!='/')) { denied=true; continue; }
-    while (len>5 && dir[len-1]=='/') --len;
-    static char relative[SHELL_PATH_BYTES];
-    u32 prefix=len>5 ? len-6 : 0;
-    if (prefix+strlen(name)+2>sizeof(relative)) return S_LIMIT;
-    if (prefix) {
-      if (dir[6]=='/') { denied=true; continue; }
-      memcpy(relative,dir+6,prefix);
-      relative[prefix++]='/';
-    }
-    copy(relative+prefix,name);
-    spec.path=(u32)relative;
+    static char candidate[SHELL_PATH_BYTES];
+    if (len+strlen(name)+2>sizeof(candidate)) return S_NAMETOOLONG;
+    memcpy(candidate,dir,len);
+    if (candidate[len-1]!='/') candidate[len++]='/';
+    copy(candidate+len,name);
+    spec.path=(u32)candidate;
     int h=CreateProcessVector(&spec,&pid,words.argc,args);
-    if (h!=S_NOTFOUND) return h;
+    if (h==S_DENIED) denied=true; else if (h!=S_NOTFOUND) return h;
   }
   return denied ? S_DENIED : S_NOTFOUND;
 }
-static void external(u32 rights, bool boot = false, const char* image = nullptr, bool search=false) {
+static void external(u32 rights, const char* image = nullptr, bool search=false) {
   ProcessCreateSpec spec{};
   spec.size = sizeof(spec);
   spec.version = 1;
   spec.policy = PROCESS_STRICT;
   spec.job = PROCESS_NEW_JOB;
-  spec.image_directory = StartBootDirectory();
-  spec.path = (u32)(image ? image : "gcmd.snx");
+  spec.image_directory = FS_AT_CWD;
+  spec.path = (u32)(image ? image : "/boot/gcmd.snx");
   spec.in = cli.in;
   spec.out = cli.out;
   spec.err = cli.err;
   if (rights) {
     spec.directory = root;
     spec.directory_rights = rights;
-  }
-  if (boot) {
-    spec.boot_directory = spec.image_directory;
-    spec.boot_rights = FS_LOOKUP | FS_READ;
-    if (streq(args[0], "ls-boot")) spec.boot_rights |= FS_ENUM;
   }
   u32 pid=0;
   if (image) spec.startup_flags=INHERIT_FS;
@@ -191,7 +181,7 @@ static void external(u32 rights, bool boot = false, const char* image = nullptr,
     if (streq(shellMode, "shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
 #endif
     CommitInfoV2 saved;
-    int save = DirectoryCommitV2(root, &saved);
+    int save = DirectoryCommitV2(homeDirectory, &saved);
     if (save < 0) {
       put("save failed "); integer(save);
       put("; published changes are not confirmed durable\n");
@@ -207,14 +197,17 @@ static int path_prefix(const char *path, const char *prefix) {
       return 0;
   return !*path || *path == '/';
 }
-static int home_path(const char *path, char out[SHELL_PATH_BYTES]) {
-  if (path_prefix(path, "/home/user"))
-    path = path[10] ? path + 10 : "/";
-  else if (path_prefix(path, "~"))
-    path = path[1] ? path + 1 : "/";
-  else if (path_prefix(path, "/boot"))
-    return -1;
-  return raw_path(cwd, path, out);
+static const char* expand_home(const char* path) {
+  if (!path_prefix(path,"~")) return path;
+  static char expanded_home[SHELL_PATH_BYTES];
+  if (strlen(path)+9 >= sizeof(expanded_home)) return nullptr;
+  copy(expanded_home,"/home/user");
+  copy(expanded_home+10,path+1);
+  return expanded_home;
+}
+static int shell_path(const char *path, char out[SHELL_PATH_BYTES]) {
+  path=expand_home(path);
+  return path ? raw_path(cwd, path, out) : S_NAMETOOLONG;
 }
 static const char *argument(u32 index) {
   return args[index];
@@ -239,7 +232,7 @@ static void redirect_echo(u32 op_pos) {
   }
   if (!writable_session())
     return;
-  if (home_path(target.bytes, path) || !*path) {
+  if (shell_path(target.bytes, path) || !*path) {
     put("path outside grant or invalid output file\n");
     status(1, PROCESS_EXITED, 0);
     return;
@@ -270,7 +263,7 @@ static void help_catalog(void) {
   }
   put("echo text > path / >> path: replace / append to a file.\n");
   put("Aliases: DIR/dir/LS=ls TYPE/type/CAT=cat VER=ver cls=clear\n");
-  put("         md=mkdir del=rm copy=cp ren=mv; / = /home/user\n");
+  put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
 }
 static void execute(void) {
@@ -298,13 +291,14 @@ static void execute(void) {
     return;
   const ShellCommand *entry = shell_command(words.bytes + words.offsets[0]);
   const char *command = entry ? entry->name : words.bytes + words.offsets[0];
-  if (!entry && path_prefix(command, "/boot")) {
-    if (!command[5] || !command[6] || command[6] == '/') start_error(S_DENIED);
-    else external(0, false, command + 6);
+  if (!entry) {
+    const char* image=expand_home(command);
+    if (!image) { start_error(S_NAMETOOLONG); return; }
+    const char* p=image;
+    while (*p && *p!='/') ++p;
+    external(0,image,!*p);
     return;
   }
-  if (!entry && command[0] == '/') { start_error(S_DENIED); return; }
-  if (!entry) { external(0,false,command,true); return; }
   args[0]=command;
   if (streq(command,"env")) {
     if (usage(1,1)) return;
@@ -382,8 +376,8 @@ static void execute(void) {
   } else if (streq(command, "cd")) {
     if (usage(1, 2))
       return;
-    const char* target=words.argc==1?"/":argument(1);
-    if(path_prefix(target,"~")){target=target[1]?target+1:"/";}
+    const char* target=expand_home(words.argc==1?"~":argument(1));
+    if (!target) { start_error(S_NAMETOOLONG); return; }
     if (streq(target,"-")) {
       static char previous[SHELL_PATH_BYTES];
       previous[0]='/'; copy(previous+1,filesystem.previous_cwd());
@@ -418,17 +412,12 @@ static void execute(void) {
       status(2, PROCESS_EXITED, 0);
       return;
     }
-    int boot_copy = streq(command, "cp") && path_prefix(argument(1), "/boot");
     static char paths[2][SHELL_PATH_BYTES];
     for (u32 i=0;i<words.argc;++i) {
       const char* value=argument(i);
       char* path=paths[i==2];
-      if (boot_copy && i == 0)
-        value = "cp-boot";
       if (i == 1 || (dual && i == 2)) {
-        int boot_source = boot_copy && i == 1;
-        if (boot_source ? raw_path("", value[5] ? value + 5 : "/", path)
-                        : home_path(value, path)) {
+        if (shell_path(value, path)) {
           put("path outside grant or too long\n");
           status(1, PROCESS_EXITED, 0);
           return;
@@ -450,7 +439,7 @@ static void execute(void) {
       rights |= FS_REMOVE | FS_CREATE;
     else
       rights |= FS_READ | FS_WRITE | FS_CREATE;
-    external(rights, boot_copy);
+    external(rights);
     return;
   } else if (entry && entry->kind == 2) {
     int ls = streq(command, "ls");
@@ -475,21 +464,18 @@ static void execute(void) {
     }
     static char path[SHELL_PATH_BYTES];
     const char *target = index == words.argc ? "." : argument(index);
-    int boot = path_prefix(target, "/boot");
-    if (boot ? raw_path("", target[5] ? target + 5 : "/", path)
-             : home_path(target, path)) {
+    if (shell_path(target, path)) {
       put("path outside grant or too long\n");
       status(1, PROCESS_EXITED, 0);
       return;
     }
     if (!*path)
       copy(path, ".");
-    /* Replace the path with a normalized grant-relative argument, preserving
+    /* Replace the path with a raw grant-relative argument, preserving
      * command/options. No ambient cwd or global path enters the worker. */
     args[index]=path;
     words.argc=index+1;
-    if (boot) args[0]=ls?"ls-boot":"cat-boot";
-    external(boot ? 0 : FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0), boot);
+    external(FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0));
     return;
   } else {
     put("unknown command: ");
@@ -523,12 +509,10 @@ static void complete_input(void) {
     copy(spelling,word.prefix);u32 prefix=0;
     for(u32 i=0;spelling[i];++i){if(spelling[i]=='/'){prefix=i+1;}}
     memcpy(parent,spelling,prefix);parent[prefix]=0;
-    const char* search=prefix?parent:".";int searchRoot=0;
-    if(path_prefix(search,"/boot")){searchRoot=StartBootDirectory();if(searchRoot<=0){return;}search=search[5]&&search[6]?search+6:".";}
-    else if(path_prefix(search,"/home/user")){search=search[10]?search+10:"/";}
-    else if(path_prefix(search,"~")){search=search[1]?search+1:"/";}
+    const char* search=expand_home(prefix?parent:".");
+    if (!search) return;
     sino::fs_client::Completion result;
-    if(filesystem.complete(files,search,word.prefix+prefix,result,searchRoot)<0||!result.matches){return;}
+    if(filesystem.complete(files,search,word.prefix+prefix,result)<0||!result.matches){return;}
     if(strlen(result.common)>strlen(word.prefix+prefix)||result.matches==1){
       spelling[prefix]=0;
       if(filesystem.apply_completion(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,spelling)<0){return;}
@@ -583,11 +567,11 @@ int main(int argc,char** argv) {
   sino::fs_client::Memory memory{nullptr,
     [](void*,u32 bytes)->void*{u32 p=AnonMap(bytes);return AnonMapStatus(p)==S_OK?(void*)p:nullptr;},
     [](void*,void* p){AnonUnmap(p);}};
-  if(filesystem.initialize(root,memory)<0 || GetCwd(cwd,sizeof(cwd))<0){return 1;}
+  if(filesystem.initialize(root,memory)<0 || Chdir("/home/user")<0 || GetCwd(cwd,sizeof(cwd))<0){return 1;}
   // Two lazy ranges, one for the command and one for the redirection target.
   expanded=(char*)AnonMap(2*STARTUP_MAX);
   if (AnonMapStatus((u32)expanded) || setenv("HOME","/home/user",0) ||
-      setenv("PATH","/boot",0) || setenv("PWD",cwd,1)) return 1;
+      setenv("PATH","/boot:/apps",0) || setenv("PWD",cwd,1)) return 1;
   filesystem.sync_cwd(cwd);
   copy(cwd,filesystem.cwd());
   u32 historyAddress=AnonMap(16*SHELL_LINE);
@@ -609,17 +593,19 @@ int main(int argc,char** argv) {
   shellMode=startup ? (argc==1?argv[0]:"") : (cli.argc==1?cli.bytes:"");
   writable = streq(shellMode,"shell-write");
   FileStatV2 workspace{};
-  if(FileGetStatV2(root,&workspace)<0){return 1;}
 #ifdef SINO_SHELL_BRIDGE
   writable = writable || streq(shellMode, "shell-commit-test");
 #endif
+  homeDirectory=Open("/home/user",FS_LOOKUP | (writable ? FS_COMMIT : 0),OPEN_DIRECTORY);
+  if(homeDirectory<0 || FileGetStatV2(homeDirectory,&workspace)<0){return 1;}
+
   writable=writable&&!workspace.readonly;
   put("SINO user Shell\nSINO 0.10 | ");
   integer((i32)columns);
   put(" x ");
   integer((i32)rows);
-  put(writable ? "\n/ = /home/user (read-write)\n"
-               : "\n/ = /home/user (read-only)\n");
+  put(writable ? "\n~ = /home/user (read-write)\n"
+               : "\n~ = /home/user (read-only)\n");
   put("Type help for commands.\n");
   prompt();
   char utf[4];

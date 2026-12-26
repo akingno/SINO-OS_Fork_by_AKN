@@ -13,7 +13,7 @@ static int submit_replacement(void*) {
   Yield(8); // Reader/writer must enter its blocking operation first.
   ProcessCreateSpec spec{};
   spec.size=sizeof(spec); spec.version=1; spec.policy=PROCESS_STRICT;
-  spec.image_directory=StartBootDirectory(); spec.path=(u32)"spin.snx"; spec.job=PROCESS_NEW_JOB;
+  spec.image_directory=StartDirectory(); spec.path=(u32)"boot/spin.snx"; spec.job=PROCESS_NEW_JOB;
   int h=CreateProcess(&spec,&leader);
   check(h>0 && ContinueJob(leader,PROCESS_FOREGROUND)==S_OK,"replace foreground");
   __atomic_store_n(&replacement,h,__ATOMIC_RELEASE);

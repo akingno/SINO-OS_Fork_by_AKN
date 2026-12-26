@@ -3,7 +3,7 @@
 static void checkStartupLayout() {
   ProcessCreateSpec v{};
   v.size=sizeof(v); v.version=1; v.policy=PROCESS_STRICT;
-  v.image_directory=StartBootDirectory(); v.path=(u32)"probe.snx";
+  v.image_directory=StartDirectory(); v.path=(u32)"boot/probe.snx";
   v.startup_flags=STARTUP_VECTOR;
   u32 pid=0, zero=0;
   static char block[STARTUP_MAX];
@@ -14,7 +14,7 @@ static void checkStartupLayout() {
   block[v.argv_bytes]='X'; block[v.argv_bytes+1]='=';
   for (u32 i=v.argv_bytes+2;i<STARTUP_MAX-17;i++) block[i]='a';
   require(CreateProcess(&v,&pid)==S_NOMEM && !pid,"partial startup rollback");
-  v.path=(u32)"hello.snx";
+  v.path=(u32)"boot/hello.snx";
   ++v.env_bytes;
   require(CreateProcess(&v,&pid)==S_LIMIT && !pid,"combined overflow");
   --v.env_bytes; v.env_offsets=1;
@@ -35,7 +35,7 @@ static void checkStartupLayout() {
 static void checkEnvironment() {
   ProcessCreateSpec v{};
   v.size=sizeof(v); v.version=1; v.policy=PROCESS_STRICT;
-  v.image_directory=StartBootDirectory(); v.path=(u32)"hello.snx";
+  v.image_directory=StartDirectory(); v.path=(u32)"boot/hello.snx";
   u32 pid=0;
   static const char* many[1100];
   static char value[5001];
@@ -43,11 +43,11 @@ static void checkEnvironment() {
   many[0]="wide";
   memset(value,'z',5000);
   require(!setenv("LONG",value,1) && !setenv("A","parent",1),"environment setup");
-  v.boot_directory=v.image_directory;
-  v.boot_rights=FS_LOOKUP|FS_EXECUTE;
+  v.directory=v.image_directory;
+  v.directory_rights=FS_LOOKUP|FS_EXECUTE;
   require(done(CreateProcessVector(&v,&pid,1100,many)).code==46 &&
           streq(getenv("A"),"parent"),"large vector and grandchild isolation");
-  v.boot_directory=v.boot_rights=0;
+  v.directory=v.directory_rights=0;
   const char* custom[]={"A=first","A==x",nullptr};
   const char* single[]={"replacement"};
   require(done(CreateProcessVector(&v,&pid,1,single,custom)).code==48,"replacement last wins");

@@ -11,16 +11,16 @@ static ProcessCompletion done(int h) { ProcessCompletion r{}; require(WaitProces
 static int start(int control, const char* mode, bool job, int directory) {
   ProcessCreateSpec s{}; u32 pid=0, offset=0;
   s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
-  s.image_directory=StartBootDirectory(); s.path=(u32)"probe.snx";
-  s.boot_directory=s.image_directory; s.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
-  s.control=control; s.directory=directory; s.directory_rights=directory?FS_WORKSPACE_RIGHTS:0;
+  s.image_directory=StartDirectory(); s.path=(u32)"boot/probe.snx";
+  s.control=control; s.directory=StartDirectory();
+  s.directory_rights=directory ? FS_RIGHTS : FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
   if(job) { s.job=PROCESS_NEW_JOB; s.in=cli.in; s.out=cli.out; s.err=cli.err; }
   s.argc=1; s.argv_bytes=strlen(mode)+1; s.argv=(u32)mode; s.offsets=(u32)&offset;
   int h=CreateProcess(&s,&pid); require(h>0,"bound creation"); return TestRemember(h,pid);
 }
 static int child(const char* mode, int directory=0) {
   u32 offset=0; int h=TestCreate("/boot/probe.snx",1,strlen(mode)+1,mode,&offset,
-    directory,directory?FS_WORKSPACE_RIGHTS:0,cli.in,cli.out,cli.err);
+    directory,directory?FS_RIGHTS:0,cli.in,cli.out,cli.err);
   require(h>0,"explicit terminal stream delegation"); return h;
 }
 static void checkpoint(char value) { require(StreamWrite(cli.out,&value,1)==1,"checkpoint output"); }
@@ -32,9 +32,9 @@ static void directJob(int terminal) {
   u32 offset = 0, pid = 0;
   const char mode[] = "/j17-direct";
   s.size = sizeof(s); s.version = 1; s.policy = PROCESS_STRICT; s.job = PROCESS_NEW_JOB;
-  s.image_directory = s.boot_directory = StartBootDirectory();
-  s.boot_rights = FS_LOOKUP | FS_EXECUTE | FS_DELEGATE | FS_READ | FS_ENUM;
-  s.path = (u32)"probe.snx"; s.argc = 1; s.argv = (u32)mode;
+  s.image_directory = s.directory = StartDirectory();
+  s.directory_rights = FS_LOOKUP | FS_EXECUTE | FS_DELEGATE | FS_READ | FS_ENUM;
+  s.path = (u32)"boot/probe.snx"; s.argc = 1; s.argv = (u32)mode;
   s.argv_bytes = sizeof(mode); s.offsets = (u32)&offset;
   s.in = pipe.read; s.out = cli.out; s.err = cli.err;
   int h = CreateProcess(&s, &pid);
@@ -60,7 +60,7 @@ static int run(const char* mode) {
     if(streq(mode,"/j17-hangup") || streq(mode,"/j17-oom")) {
       ProcessCreateSpec s{};
       s.size = sizeof(s); s.version = 1; s.policy = PROCESS_STRICT; s.job = PROCESS_NEW_JOB;
-      s.image_directory = StartBootDirectory(); s.path = (u32)"hello.snx";
+      s.image_directory = StartDirectory(); s.path = (u32)"boot/hello.snx";
       u32 pid = 0;
       int h = CreateProcess(&s, &pid);
       require(h > 0, "parked leader");
@@ -89,14 +89,14 @@ static int run(const char* mode) {
     if(streq(mode,"/j17-pipe")) { require(t == S_NOTFOUND, "no primary"); readByte(); return 0; }
     if(streq(mode,"/j17-read")) { require(t==S_NOTFOUND,"stream delegation does not grant primary control"); checkpoint('W'); readByte(); return 0; }
     if(streq(mode,"/j17-save")) {
-      checkpoint('W'); TestCommitInfo result{}; TestDirectoryCommit(StartDirectory(),&result);
+      checkpoint('W'); TestCommitInfo result{}; CommitWorkspace(&result);
       require(false,"canceled storage member returned to user"); return 1;
     }
     if(mode[5]=='r' && mode[6]==':') {
       if (streq(mode+7, "linger")) { directJob(t); }
       char name[40]; copy(name,"/j17-l:"); copy(name+7,mode+7);
       require(TerminalMode(t,TERM_LINE|TERM_ECHO|TERM_PROCESSED)==S_OK,"prepare job");
-      int h=start(0,name,1,StartDirectory()>0?StartDirectory():0);
+      int h=start(0,name,1,streq(mode+7,"storage"));
       require(ContinueJob(pidOf(h),PROCESS_FOREGROUND)==S_OK,"start job");
       ProcessCompletion result{};
       if (streq(mode+7,"linger")) {
@@ -122,7 +122,7 @@ static int run(const char* mode) {
     }
     if(streq(kind,"storage")) {
       child("/j17-save",StartDirectory()); checkpoint('D');
-      TestCommitInfo result{}; TestDirectoryCommit(StartDirectory(),&result);
+      TestCommitInfo result{}; CommitWorkspace(&result);
       require(false,"canceled lock owner returned to user"); return 1;
     }
     int one=child("/j17-read"),two=child("/j17-read");
@@ -153,7 +153,7 @@ static int run(const char* mode) {
             "hangup with unobserved parked leader");
   }
   const bool storage=streq(kind,"storage");
-  int directory=storage?GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS):0;
+  int directory=storage?StartDirectory():0;
   require(!storage||directory>0,"storage grant");
   if(storage){Log("JOB STORAGE READY\n");}
   int control=TerminalCreate(80,25); require(control>0,"session control");

@@ -9,14 +9,11 @@ through [root creation](interactive-runs.md). The Shell opens a
 ## Authority and paths
 
 The console host uses compatibility policy with caps=0 and holds a kernel-issued
-workspace grant. The Shell and external tools use PROCESS_STRICT with caps=0.
-The Shell receives an explicit grant for `/home/user`. In the Shell, `/` means
-that grant's root, not the global filesystem root. `pwd` and the prompt show
-this logical path. Threads share the process cwd. Children inherit a snapshot and can change their own cwd independently.
-
-A path argument beginning with `/boot` selects the read-only boot volume
-instead. The read-only file commands, the `cp` source accept it; `cd`
-and all other path arguments reject it. `~` and `/home/user` name the grant root.
+single root grant. The Shell and external tools run with PROCESS_STRICT and caps=0.
+The system root contains /boot, /apps and the /home mount point. The Shell starts
+in /home/user and abbreviates this directory as ~ in the prompt. pwd prints the
+absolute path. Threads share cwd. Children can change their snapshot independently.
+The system volume is read-only. The data volume does not allow program execution.
 
 `cd` resolves raw `.`, repeated separators and `..`; traversal above the grant
 root is rejected. Absolute paths restart at the grant root. Paths including NUL
@@ -24,13 +21,13 @@ fit 4096 bytes. Failed Chdir preserves the old cwd. Active cwd and ancestor dire
 
 gsh selects `gcmd.snx` for the tools in [shell-tools.md](shell-tools.md).
 The tool name remains argv[0]. Each worker gets only its required directory rights.
-External programs inherit the workspace, cwd and boot grants through INHERIT_FS.
+External programs inherit the root and cwd through INHERIT_FS.
 In a test image, `/boot/hello.snx one two` gets three arguments including the
 original program name. Builtins and gcmd tools have priority. A bare filename
-is looked up exactly in colon-separated PATH directories under /boot, without
+is looked up exactly in colon-separated PATH directories, without
 adding a suffix. Empty entries are skipped. Explicit paths bypass PATH.
 Missing programs give 127. Denied execution and load failures give 126.
-The initial HOME is /home/user and PATH defaults to /boot. PWD tracks the
+The initial HOME is /home/user and PATH defaults to /boot:/apps. PWD tracks the
 logical absolute cwd returned by GetCwd. Changing these strings grants no rights.
 
 ## Commands and syntax
@@ -42,7 +39,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `unset NAME` | Remove a variable |
 | `env` | Print the current exported environment |
 | `pwd` | Print logical cwd |
-| `cd [path]` | Change cwd; omitted path selects grant root |
+| `cd [path]` | Change cwd; omitted path or ~ selects /home/user, - selects the previous cwd |
 | `clear` | Clear the console scrollback and redraw the prompt |
 | `history` | Print the last 16 submitted nonempty lines, including itself |
 | `status` | Print retained signed code, completion reason and startup status |

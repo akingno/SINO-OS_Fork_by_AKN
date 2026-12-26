@@ -104,19 +104,18 @@ inline int list(const CommandView& cli,int root) {
 }
 inline int execute(const CommandView& cli) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
-  bool cp=streq(cmd,"cp")||streq(cmd,"cp-boot"),mv=streq(cmd,"mv");
+  bool cp=streq(cmd,"cp"),mv=streq(cmd,"mv");
   bool echo=streq(cmd,"echo>")||streq(cmd,"echo>>");
-  bool recognized=cp||mv||echo||streq(cmd,"ls")||streq(cmd,"ls-boot")||streq(cmd,"cat")||streq(cmd,"cat-boot")||streq(cmd,"touch")||streq(cmd,"mkdir")||streq(cmd,"rm")||streq(cmd,"rmdir");
+  bool recognized=cp||mv||echo||streq(cmd,"ls")||streq(cmd,"cat")||streq(cmd,"touch")||streq(cmd,"mkdir")||streq(cmd,"rm")||streq(cmd,"rmdir");
   if(!recognized){return NotAFileCommand;}
-  if(streq(cmd,"ls-boot")||streq(cmd,"cat-boot")) root=StartBootDirectory();
   if(root<=0){return root<0?root:S_BADHANDLE;}
-  if(streq(cmd,"ls")||streq(cmd,"ls-boot")){return list(cli,root);}
+  if(streq(cmd,"ls")){return list(cli,root);}
   if((echo&&cli.argc<2)||(!echo&&cli.argc!=(cp||mv?3u:2u))){return S_INVALID;}
   const char* path=arg(cli,1);
   if(cp||mv) {
     int s=destination(root,path,arg(cli,2));if(s<0){return s;}
     if(mv){return RenameAt(root,path,root,target);}
-    Handle source(OpenAtV2(streq(cmd,"cp-boot")?StartBootDirectory():root,path,FS_READ));
+    Handle source(OpenAtV2(root,path,FS_READ));
     return source.value<0?source.value:replace(root,target,source.value,nullptr,0);
   }
   if(echo) {

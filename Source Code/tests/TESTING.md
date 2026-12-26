@@ -16,6 +16,8 @@ C 选测：文件对象/旧入口删除用 files 2、persistence 4、policy 2；
 
 这是 AI 日常选测入口。先匹配本次修改的模块及符号，只读对应行；完整目录见 [test-catalog.md](../docs/test-catalog.md)，环境和操作说明见 [testing.md](../docs/testing.md)。不为查找命令逐个阅读测试实现。
 
+单根目录 Shell 用 `node "Source Code/tests/host/test-console.js" <普通 BuildOnly 目录> --namespace`，先用 `--list --namespace`，4 项。覆盖导航与提示符、跨挂载点补全、PATH 优先级及带 SINO 卷标的已有数据冷启动。
+
 单根目录内核专项用 `node "Source Code/tests/host/test-console.js" <普通 BuildOnly 目录> --root`，先以 --list 替换目录，4 项。普通镜像私有探针验证数据盘禁执行、子目录根隔离、系统只读和跨挂载点路径。
 
 按需引导专项用 `node "Source Code/tests/host/test-boot.js" --demand <普通 BuildOnly 目录>`，先以 --list 替换目录，8 项，可追加 --case=名称。含 WSL Debian 私有镜像分区、升级和 QEMU 64 MiB 启动。

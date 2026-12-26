@@ -77,7 +77,7 @@ exports.tests=({run,read,image,dir,root,report})=>{
         },
         async channel(){
             const disk=fixture(4,2);
-            await run('channel','ide',[[3,data(),true]],'read-write',['cp /boot/hbtail copy','gsh:/ $ cp'],disk,{
+            await run('channel','ide',[[3,data(),true]],'read-write',['cp /boot/hbtail copy','gsh:~ $ cp'],disk,{
                 async observe({q,log,until,execute,type,screen,memory}){
                     await execute('cat copy','tail-marker-9387');
                     const symbols=execFileSync(require('../../tools/host-tools').tool('nm'),['-n',path.join(dir,'kernel-normal.exe')],{encoding:'utf8',windowsHide:true});
@@ -91,7 +91,7 @@ exports.tests=({run,read,image,dir,root,report})=>{
                     await until(async()=> (await q.call('query-blockstats')).some(b=>b.device!=='sino-volume-2'&&b.stats.wr_bytes>65536),'copy issued data writes');
                     const start=Date.now();
                     await q.call('send-key',{keys:['ctrl','c'].map(data=>({type:'qcode',data})),'hold-time':15});
-                    await until(async()=> (await screen()).trimEnd().endsWith('gsh:/ $'),'copy canceled');
+                    await until(async()=> (await screen()).trimEnd().endsWith('gsh:~ $'),'copy canceled');
                     assert(Date.now()-start<2000);
                     await until(async()=>await value('ext2_inode_pins')===pins && await value('ext2_temporary_buffers')===0,'copy resources released');
                     await execute('cat /boot/hbtail','tail-marker-9387');
@@ -108,7 +108,7 @@ printf '2048,2095104,83,*\\n2097152,,83\\n' | sfdisk --wipe never --wipe-partiti
 mke2fs -F -t ext2 -L SINO -b 4096 -E offset=1073741824 combined.img 4096`);
             assert.equal(slice(source,458,4).readUInt32LE(),2095104);
             const system=slice(source,0,image.length);
-            await run('install','ide',[],'read-write',['cp /boot/about.txt saved','gsh:/ $ cp'],image,{source});
+            await run('install','ide',[],'read-write',['cp /boot/about.txt saved','gsh:~ $ cp'],image,{source});
             assert(slice(source,0,image.length).equals(system));
             const mbr=slice(source,440,72),home=slice(source,boundary,16*MiB);
             linux(root,`dd if=upgrade.img of=combined.img bs=440 count=1 conv=notrunc

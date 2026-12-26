@@ -175,9 +175,6 @@ static inline int WorkspaceDirectory(void){return api(SYS_WORKSPACE,0,0,0);}
 static inline int StartDirectory(void) {
   return api(SYS_START_DIRECTORY, 0, 0, 0);
 }
-static inline int StartBootDirectory(void) {
-  return api(SYS_START_DIRECTORY, 1, 0, 0);
-}
 static inline int OpenAt(int directory, const char *path, u32 rights, u32 flags) {
   OpenRequest request = {(u32)path, rights, flags};
   return api(SYS_OPEN_AT, (u32)directory, (u32)&request, sizeof(request));
@@ -311,8 +308,11 @@ static inline int Rename(const char* from, const char* to) {
   return RenameAt(FS_AT_CWD, from, FS_AT_CWD, to);
 }
 static inline int CommitWorkspace(CommitInfoV2* result) {
-  int root = StartDirectory();
-  return root < 0 ? root : DirectoryCommitV2(root, result);
+  int home = Open("/home/user", FS_LOOKUP | FS_COMMIT, OPEN_DIRECTORY);
+  if (home < 0) return home;
+  int status = DirectoryCommitV2(home, result);
+  Close(home);
+  return status;
 }
 
 namespace sino::event {

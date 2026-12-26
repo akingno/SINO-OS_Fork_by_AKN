@@ -5,8 +5,7 @@ static int TestSpawnRoot(int control, int directory, u32 rights, const char* ima
                          const char* arg, u32* rootPid=nullptr) {
   ProcessCreateSpec spec{};
   spec.size=sizeof(spec); spec.version=1; spec.policy=PROCESS_STRICT;
-  spec.image_directory=spec.boot_directory=StartBootDirectory();
-  spec.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
+  spec.image_directory=StartDirectory();
   spec.path=(u32)image; spec.control=control;
   spec.directory=directory; spec.directory_rights=rights;
   u32 offset=0,pid=0;

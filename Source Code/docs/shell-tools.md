@@ -4,7 +4,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 
 | Commands | Behavior |
 | --- | --- |
-| ls, cat | List entries and stream safe text; support workspace and read-only /boot sources. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
+| ls, cat | List entries and stream safe text; resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, replacement `>` and append `>>`. |
 | touch, mkdir, rmdir, rm | Create without truncating, create one directory, remove an empty directory, remove one non-directory entry. No recursive operations. |
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |

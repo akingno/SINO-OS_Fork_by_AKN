@@ -40,8 +40,10 @@ static void checkShellEnvironment(Command& command,int directory) {
   command("echo a b c d e f g h i j k l m n o p q r\n","a b c d e f g h i j k l m n o p q r\n");
   command("export MSG='a | b=x'\n",nullptr);
   command("env\n","MSG=a | b=x\n");
+  command("cp /boot/hello.snx hello.snx\n",nullptr);
   command("export PATH=/home/user\n",nullptr);
   command("hello.snx check-env \"$MSG\"\n","execution denied");
+  command("rm hello.snx\n",nullptr);
   command("export PATH=:/boot/missing::/boot\n",nullptr);
   command("hello.snx check-env \"$MSG\"\n","env received\n");
   command("echo '$MSG' \\$MSG ${MSG}\n","$MSG $MSG a | b=x\n");
@@ -52,14 +54,14 @@ static void checkShellEnvironment(Command& command,int directory) {
   command("echo $X$X$X$X > overflow\n","argument limit");
   require(OpenAtV2(directory,"overflow",FS_READ)==S_NOTFOUND,"over-budget command has no side effects");
   command("unset X\n",nullptr);
-  command("export PATH=/boot\n",nullptr);
+  command("export PATH=/boot:/apps\n",nullptr);
 }
 
 static int ext2_shell(const char* mode="ext2-shell") {
   bool performance=streq(mode,"ext2-perf"),cold=streq(mode,"ext2-cold")||streq(mode,"ext2-perf-cold");
   int control=TerminalCreate(120,25);
   int directory=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);
-  int shell=TestSpawnRoot(control,directory,FS_WORKSPACE_RIGHTS,"gsh.snx",
+  int shell=TestSpawnRoot(control,StartDirectory(),FS_RIGHTS,"boot/gsh.snx",
       streq(mode,"ext2-commit-failure")?"shell-commit-test":"shell-write");
   require(control>0&&directory>0&&shell>0,"ext2 shell startup");
   TerminalInfo initial{};
@@ -174,14 +176,14 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("mv lab/copy lab/moved\n",nullptr);
   command("ls -l lab\n","moved");
   command("cd lab\n",nullptr);
-  command("pwd\n","/lab\n");
-  command("echo $HOME $PWD\n","/home/user /lab\n");
+  command("pwd\n","/home/user/lab\n");
+  command("echo $HOME $PWD\n","/home/user /home/user/lab\n");
   command("/boot/hello.snx persist\n","cwd saved");
   command("cd missing/..\n","cd failed");
-  command("pwd\n","/lab\n");
+  command("pwd\n","/home/user/lab\n");
   command("cd /\n",nullptr);
-  command("cd -\n",nullptr);command("pwd\n","/lab\n");command("cd /\n",nullptr);
-  command("cd lab/input/..\n","cd failed");command("pwd\n","/\n");
+  command("cd -\n",nullptr);command("pwd\n","/home/user/lab\n");command("cd ~\n",nullptr);
+  command("cd lab/input/..\n","cd failed");command("pwd\n","/home/user\n");
   command("cp /boot/readme.txt lab\n",nullptr);command("rm lab/readme.txt\n",nullptr);
   command("sleep 0\n","unknown command");command("sync\n","unknown command");
   command("cp /boot/readme.txt bootcopy\n",nullptr);

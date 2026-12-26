@@ -34,15 +34,14 @@ static void completed(int h,int code) {
 }
 
 int main() {
-  if (StartBootDirectory()>0) {
-    int root=api(SYS_WORKSPACE,WORKSPACE_NAMESPACE,0,0);
+  if (int root=WorkspaceDirectory(); root>0) {
     int control=TerminalCreate(CONSOLE_COLUMNS,CONSOLE_ROWS);
     require(root>0 && control>0,"namespace grant");
     completed(launch("boot/gsh.snx",root,control),42);
     Log("ROOT done\n");
     for (;;) Yield(100);
   }
-  require(StartBootDirectory()==S_NOTFOUND && StartDirectory()>0,"only one directory");
+  require(api(SYS_START_DIRECTORY,1,0,0)==S_INVALID && StartDirectory()>0,"only one directory");
   if (at("/apps")) {
     require(!Chdir("../home/user") && at("/home/user"),"inherited root");
     readable("published");
@@ -55,7 +54,7 @@ int main() {
             Open("../program.snx",FS_READ)==S_DENIED,"confined open");
     require(launch("/boot/gsh.snx")==S_NOTFOUND && launch("../../boot/gsh.snx")==S_DENIED,
             "confined image");
-    require(api(SYS_WORKSPACE,WORKSPACE_NAMESPACE,0,0)==S_DENIED,"no ambient grant");
+    require(WorkspaceDirectory()==S_DENIED,"no ambient grant");
     return 37;
   }
 

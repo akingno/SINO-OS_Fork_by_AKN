@@ -70,7 +70,7 @@ async function main(arg) {
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
     async function type(text){const codes={' ':'spc','\n':'ret','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash'};
         for(const c of text){if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
-    async function command(text,expected){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith('gsh:/ $');},text);}
+    async function command(text,expected){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith('gsh:~ $');},text);}
     async function check(id,fn){const item={id,result:'FAIL'};report.cases.push(item);await fn();item.result='PASS';console.log('PASS '+id);}
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
@@ -79,7 +79,7 @@ async function main(arg) {
         report.privateImageSha256=createHash('sha256').update(bootDisk).digest('hex');
         await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
         await check(cases[0],async()=> {
-          await until(async()=>(await screen()).endsWith('gsh:/ $'),'prompt');
+          await until(async()=>(await screen()).endsWith('gsh:~ $'),'prompt');
           await type('echo load\n'); await until(async()=>(await screen()).includes('LOAD READY'),'63 compute threads ready');
           const latencies=[];
           for(let i=0;i<5;++i) {
@@ -90,7 +90,7 @@ async function main(arg) {
           report.latencyMs=latencies;
           if(!baseline) assert.match(log(),/PROCESS trusted scheduling class=0x00000001/, 'trusted system class');
           if(!baseline) assert(Math.max(...latencies)<=500,'system-class echo within 500 ms host/QMP bound');
-          await key('ctrl','c'); await until(async()=>(await screen()).endsWith('gsh:/ $'),'whole job canceled');
+          await key('ctrl','c'); await until(async()=>(await screen()).endsWith('gsh:~ $'),'whole job canceled');
         });
         if(!baseline) assert.equal(sources().sha256,build.sourceSha256,'source unchanged during tests');report.result='PASS';
     } catch(e){report.error=e.stack;throw e;}

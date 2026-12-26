@@ -191,7 +191,7 @@ int buffers(const char* mode) {
   } else if (streq(mode, "wait-buffers-run")) {
     static ProcessCreateSpec spec;
     spec = {}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-    spec.image_directory = StartBootDirectory(); spec.path = (u32)"reclaim.snx";
+    spec.image_directory = StartDirectory(); spec.path = (u32)"boot/reclaim.snx";
     spec.argc = 1; spec.argv_bytes = 1; spec.offsets = (u32)first; spec.argv = (u32)second;
     start(0, 0, &spec, 5);
   } else {
