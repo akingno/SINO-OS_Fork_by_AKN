@@ -202,7 +202,8 @@ typedef struct { u32 size, version, tid; i32 code; } ThreadResult;
 static_assert(sizeof(ThreadCreateSpec) == 28, "thread create ABI");
 static_assert(sizeof(ThreadResult) == 16, "thread result ABI");
 #define FEATURE_PROCESS_FS 33554432u
-#define SYSTEM_FEATURES (FEATURE_PROCESS_FS | FEATURE_FOREGROUND_JOB | FEATURE_SYSTEM_INFO | FEATURE_STRICT_POLICY | FEATURE_START_INFO | FEATURE_COMPLETION | FEATURE_PROCESS_CREATE | FEATURE_FILE_OBJECTS | FEATURE_PIPES | FEATURE_TERMINALS | FEATURE_CALENDAR | FEATURE_WORKSPACE | FEATURE_LINE_EDIT | FEATURE_ANON_MEMORY | FEATURE_ANON_LAZY | FEATURE_SNX_V2 | FEATURE_THREAD_WAIT | FEATURE_EVENT_WAIT | FEATURE_THREAD_JOIN | FEATURE_RECLAIM | FEATURE_PROCESS_GROUP | FEATURE_PURGEABLE | FEATURE_MPROTECT | FEATURE_MPROTECT_RANGE | FEATURE_ANON_UNMAP_RANGE)
+#define FEATURE_STARTUP_VECTOR 67108864u
+#define SYSTEM_FEATURES (FEATURE_STARTUP_VECTOR | FEATURE_PROCESS_FS | FEATURE_FOREGROUND_JOB | FEATURE_SYSTEM_INFO | FEATURE_STRICT_POLICY | FEATURE_START_INFO | FEATURE_COMPLETION | FEATURE_PROCESS_CREATE | FEATURE_FILE_OBJECTS | FEATURE_PIPES | FEATURE_TERMINALS | FEATURE_CALENDAR | FEATURE_WORKSPACE | FEATURE_LINE_EDIT | FEATURE_ANON_MEMORY | FEATURE_ANON_LAZY | FEATURE_SNX_V2 | FEATURE_THREAD_WAIT | FEATURE_EVENT_WAIT | FEATURE_THREAD_JOIN | FEATURE_RECLAIM | FEATURE_PROCESS_GROUP | FEATURE_PURGEABLE | FEATURE_MPROTECT | FEATURE_MPROTECT_RANGE | FEATURE_ANON_UNMAP_RANGE)
 enum { TERM_CREATE=1, TERM_CURRENT, TERM_RETIRED_FOREGROUND, TERM_FEED, TERM_INFO,
        TERM_MODE, TERM_READ, TERM_WRITE, TERM_DRAIN, TERM_EVENT, TERM_READY };
 enum { TERM_TEXT=1, TERM_KEY, TERM_EOF, TERM_HANGUP, TERM_CANCEL, TERM_RESIZE };
@@ -345,8 +346,16 @@ struct ProcessCreateSpec {
   u32 policy, control, request_id, boot_directory, boot_rights; // request_id is reserved, must be zero.
   u32 job; // zero inherits the group; one reserves a stopped job for the session Shell.
   u32 startup_flags;
+  u32 envc, env_bytes, env_offsets;
 };
-static_assert(__builtin_offsetof(ProcessCreateSpec, job) == 72 && __builtin_offsetof(ProcessCreateSpec, startup_flags) == 76 && sizeof(ProcessCreateSpec) == 80, "process create prefix");
+static_assert(__builtin_offsetof(ProcessCreateSpec, job) == 72 && __builtin_offsetof(ProcessCreateSpec, startup_flags) == 76 && sizeof(ProcessCreateSpec) == 92, "process create prefix");
+#define STARTUP_VECTOR 1u
+#define STARTUP_MAX 131072u
+#define STARTUP_INFO_OFFSET 384u
+struct StartupInfo {
+  u32 size, version, argc, envc, argv, envp, in, out, err, bytes;
+};
+static_assert(sizeof(StartupInfo) == 40, "startup descriptor");
 #define INHERIT_FS 2u
 #define FS_AT_CWD 0x7fffffffu // impossible slot 255, only for default path operations
 #define PROCESS_NEW_JOB 1u

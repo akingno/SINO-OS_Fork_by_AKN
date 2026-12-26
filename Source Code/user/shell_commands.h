@@ -11,6 +11,9 @@ typedef struct {
   const char *details;
 } ShellCommand;
 static const ShellCommand shell_commands[] = {
+{"export", 0, "export NAME=value", "Set an environment variable for this Shell and future children."},
+{"unset", 0, "unset NAME", "Remove an exported variable."},
+{"env", 0, "env", "Print the exported environment. Expand $NAME or ${NAME} outside single quotes."},
 {"ps", 1, "ps", "List processes in this session, including CPU time and resident memory."},
 {"clear", 0, "clear",
      "Clear the display history and redraw the prompt.\n  No arguments. Shortcut: Ctrl+L."},

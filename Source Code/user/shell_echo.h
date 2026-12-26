@@ -6,12 +6,12 @@ extern "C" {
 #endif
 
 /* Format completely before writing to a stream or publishing a file. */
-static int shell_echo(const char* args, const u32* offsets, u32 count,
+static int shell_echo(char* const* argv, u32 count,
                       char* output, u32 capacity) {
     u32 first = 0, used = 0;
     int newline = 1, escapes = 0;
     while (first < count) {
-        const char* arg = args + offsets[first];
+        const char* arg = argv[first];
         if (shell_equal(arg, "-n"))
             newline = 0;
         else if (shell_equal(arg, "-e"))
@@ -25,7 +25,7 @@ static int shell_echo(const char* args, const u32* offsets, u32 count,
             if (used == capacity) return -1;
             output[used++] = ' ';
         }
-        for (const char* p = args + offsets[i]; *p; p++) {
+        for (const char* p = argv[i]; *p; p++) {
             char c = *p;
             if (escapes && c == '\\') {
                 c = *++p;

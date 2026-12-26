@@ -35,6 +35,26 @@ static int ext2_loader_change(){
   int d=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(d>0,"loader mutation authority");int file=OpenAtV2(d,"changing.snx",FS_WRITE);require(file>0,"loader mutation handle");
   Log("EXT2 LOADER CHANGE READY\n");Yield(20);require(FileWriteAtV2(file,8u*1024*1024-1,"M",1)==1,"mutate loading image");Close(file);Close(d);Log("EXT2 LOADER CHANGE PASS\n");return 0;
 }
+template<class Command>
+static void checkShellEnvironment(Command& command,int directory) {
+  command("echo a b c d e f g h i j k l m n o p q r\n","a b c d e f g h i j k l m n o p q r\n");
+  command("export MSG='a | b=x'\n",nullptr);
+  command("env\n","MSG=a | b=x\n");
+  command("export PATH=/home/user\n",nullptr);
+  command("hello.snx check-env \"$MSG\"\n","execution denied");
+  command("export PATH=:/boot/missing::/boot\n",nullptr);
+  command("hello.snx check-env \"$MSG\"\n","env received\n");
+  command("echo '$MSG' \\$MSG ${MSG}\n","$MSG $MSG a | b=x\n");
+  command("unset MSG\n",nullptr);
+  command("echo A \"$MSG\" B\n","A  B\n");
+  command("export X=1234567890\n",nullptr);
+  for(int i=0;i<4;++i) command("export X=$X$X$X$X$X$X$X$X\n",nullptr);
+  command("echo $X$X$X$X > overflow\n","argument limit");
+  require(OpenAtV2(directory,"overflow",FS_READ)==S_NOTFOUND,"over-budget command has no side effects");
+  command("unset X\n",nullptr);
+  command("export PATH=/boot\n",nullptr);
+}
+
 static int ext2_shell(const char* mode="ext2-shell") {
   bool performance=streq(mode,"ext2-perf"),cold=streq(mode,"ext2-cold")||streq(mode,"ext2-perf-cold");
   int control=TerminalCreate(120,25);
@@ -114,6 +134,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("echo many/com\t\t\n","... more matches");
   command("echo redirected>space\\ na\t\n",nullptr);
   command("cat 'space name'\n","redirected\n");
+  checkShellEnvironment(command,directory);
   command("mkdir lab\n",nullptr);
   static char first[260],second[260],line[1024];
   copy(first,"lab/");copy(second,"lab/");
@@ -138,6 +159,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("ls -l lab\n","moved");
   command("cd lab\n",nullptr);
   command("pwd\n","/lab\n");
+  command("echo $HOME $PWD\n","/home/user /lab\n");
   command("/boot/hello.snx persist\n","cwd saved");
   command("cd missing/..\n","cd failed");
   command("pwd\n","/lab\n");

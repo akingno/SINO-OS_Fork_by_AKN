@@ -48,6 +48,7 @@ static int compute(void*) {
   while (StreamTicks() - begin < 20) { for (u32 i = 0; i < 50000; ++i) { value = value * 1664525u + 1013904223u; } }
   return (int)(value & 0);
 }
+#include "startup_probe.h"
 static int run(const char* mode) {
   if (streq(mode,"/p16-sched-busy") || streq(mode,"/p16-sched-yield") || streq(mode,"/p16-sched-sleep")) {
     const u32 begin=StreamTicks(); const u64 first=clock(); Yield(4);
@@ -263,15 +264,9 @@ static int run(const char* mode) {
     require(hello > 0 && pid && done(hello).code == 43, "hello receives only delegated subset");
     Close(execute); Close(attenuated);
   } else if (streq(mode, "/p16-arguments")) {
-    static char arguments[3073]; copy(arguments, "/p16-args"); u32 offsets[2] = {0, strlen(arguments) + 1};
-    for (u32 i = offsets[1]; i < 3071; ++i) { arguments[i] = 'X'; }
-    int target = TestCreate("/boot/probe.snx", 2, 3072, arguments, offsets);
-    require(target > 0 && !done(target).code, "3072 byte direct create");
-    require(TestCreate("/boot/probe.snx", 2, 3073, arguments, offsets) == S_INVALID, "3073 bytes rejected");
-    int control = TerminalCreate(80, 25); int root = session(control, "/p16-submit");
-    require(TestCreate("/boot/probe.snx",0,0,nullptr,nullptr,0,0,0,0,0,false,control,1)==S_INVALID,
-            "retired request id rejected");
-    require(!done(root).code, "long command delivered once"); Close(control);
+    checkStartupLayout();
+    checkEnvironment();
+    checkLegacyArguments();
   } else if (streq(mode, "/p16-buffers")) {
     int control = TerminalCreate(80, 25); int root = session(control, "/p16-buffer");
     const u32 begin = StreamTicks(); int count;
@@ -285,21 +280,23 @@ static int run(const char* mode) {
     auto& s = ext.spec;
     s.version = 1; s.policy = PROCESS_STRICT; s.image_directory = StartBootDirectory();
     s.path = (u32)"hello.snx"; u32 pid = 0;
-    s.size = 72;
-    int h = CreateProcess(&s, &pid);
-    require(h > 0 && done(h).code == 42, "legacy create prefix");
-    s.size = 76;
-    h = CreateProcess(&s, &pid);
-    require(h > 0 && done(h).code == 42, "job prefix remains explicit");
-    s.size = sizeof(s); s.startup_flags = 1; pid = 0;
-    require(CreateProcess(&s,&pid)==S_INVALID && !pid,"reserved startup bit");
+    const u32 prefixes[]={72,76,80,sizeof(s)};
+    for (u32 size : prefixes) {
+      s.size=size;
+      int h=CreateProcess(&s,&pid);
+      require(h>0 && done(h).code==42,"compatible create prefix");
+    }
+    s.size=80;
+    s.startup_flags = STARTUP_VECTOR; pid = 0;
+    require(CreateProcess(&s,&pid)==S_INVALID && !pid,"short vector prefix");
+    s.size = sizeof(s);
     s.startup_flags = INHERIT_FS;
     require(CreateProcess(&s,&pid)==S_NOTFOUND && !pid,"no ambient context");
     s.directory=1;
     require(CreateProcess(&s,&pid)==S_INVALID && !pid,"explicit and inherited roots conflict");
     s.directory=0; s.startup_flags=0;
     s.size = sizeof(ext);
-    h = CreateProcess(&s, &pid);
+    int h = CreateProcess(&s, &pid);
     require(h > 0 && done(h).code == 42, "zero extension");
     pid = 0; ext.tail = 1;
     require(CreateProcess(&s, &pid) == S_INVALID && !pid, "reject nonzero extension");

@@ -4,21 +4,51 @@
 
 单用户系统没有 UID/GID 或应用等级。根 Shell 通过 control 和带 LOOKUP、DELEGATE 的工作区建立初始目录上下文。逻辑根 `/` 对应工作区 `/home/user`，启动卷 `/boot` 独立只读。普通程序可按父进程既有权利操作工作区并启动下级程序。设备归属、作业创建资格和只读卷约束不随目录传递。
 
-`ProcessCreateSpec.startup_flags` 位于偏移 76，`INHERIT_FS=2` 是当前唯一标志，可与 job 同用。SDK `CreateChild` 检测功能位并设置该标志。原始 `CreateProcess` 的零标志和旧布局继续显式传递目录。不能同时提供 control、directory、boot_directory 或相应权利。未知位返回 S_INVALID，缺少父进程目录上下文返回 S_NOTFOUND，已关闭或不可委派的目录句柄返回 S_BADHANDLE。映像目录、标准流仍需单独指定。
+`ProcessCreateSpec.startup_flags` 位于偏移 76，`INHERIT_FS=2` 可与 STARTUP_VECTOR 和 job 同用。SDK `CreateChild` 检测功能位并设置该标志。原始 `CreateProcess` 的零标志和旧布局继续显式传递目录。不能同时提供 control、directory、boot_directory 或相应权利。未知位返回 S_INVALID，缺少父进程目录上下文返回 S_NOTFOUND，已关闭或不可委派的目录句柄返回 S_BADHANDLE。映像目录、标准流仍需单独指定。
 
 内核在装载前按原句柄和权利保存工作区及可用的启动卷对象，另持有 cwd 快照。目录引用在构建回滚或进程清理时释放。停放和放行之间改变父 cwd 不影响子进程。线程共享所在进程的 cwd，子进程可独立切换。完整路径规则见 [VFS](vfs-core.md)，应用接口见 [文件对象](file-objects.md)。
 
+## 启动向量与环境（11.1 E）
+
+设置 STARTUP_VECTOR=1 时至少传 92 字节。偏移 80、84、88 分别为 envc、env_bytes、env_offsets。未设置时这三项必须为零。argv 指向连续的参数和环境字符串块，offsets 与 env_offsets 分别从各自字符串区起点计数。每项 NUL 结尾，偏移紧密连续。空向量的计数、长度、表地址为零，均空时共享块地址也为零。
+
+内核按 64 位算术检查 `4*(argc+envc+2)+argv_bytes+env_bytes <= 131072`，超出返回 S_LIMIT。空参数合法。环境项按首个等号分隔，名称非空，值可为空。新程序用 `int main(int argc, char** argv, char** envp)`，两张表都以空指针结尾。StartupVector() 提供只读描述和标准流。QueryCliInfo 只在 argv 可完整表示时返回旧格式，超出返回 S_LIMIT。旧 ShellBridge RunSpec 与 SCS2 保持旧边界。
+
+SDK 示例（调用者已有启动卷与工作区授权，hello.snx 由测试镜像提供）
+
+```cpp
+ProcessCreateSpec s{};
+s.size = sizeof(s);
+s.version = 1;
+s.policy = PROCESS_STRICT;
+s.image_directory = StartBootDirectory();
+s.path = (u32)"hello.snx";
+s.startup_flags = INHERIT_FS;
+const auto* io = StartupVector();
+if (io) { s.in = io->in; s.out = io->out; s.err = io->err; }
+const char* args[] = {"hello.snx", "one", "two"};
+u32 pid = 0;
+int wait = CreateProcessVector(&s, &pid, 3, args);
+if (wait > 0) {
+  ProcessCompletion result{};
+  WaitProcess(wait, &result, 0);
+  Close(wait);
+}
+```
+
+CreateProcessVector 检查功能位，不补 argv[0]。省略第五参或传 nullptr 使用当前导出快照，传以空指针结束的表可替换环境，仅含 nullptr 时清空。初始 envp 与运行库的环境副本独立。名称区分大小写，同名取最后值。setenv、unsetenv 与 ExportEnvironment 在进程内串行化，创建前释放环境锁。getenv 返回借用指针，有效至下次成功修改环境。并发读者使用 `char** env=nullptr` 和 `ExportEnvironment(&env)`，用完只调用一次 `free(env)`。
+
 ## 创建与授权
 
-`SYS_PROCESS_CREATE` / SDK `CreateProcess` 接收 80 字节、version=1（保留 72、76 字节前缀） 的 `ProcessCreateSpec`，成功返回 WAIT 完成句柄，并写入 EDX 指定的 u32 输出地址返回完整 PID。映像为 `image_directory` 加目录内相对路径；VFS 要求 LOOKUP|EXECUTE。FS_EXECUTE=256，FS_RIGHTS=511；工作区默认 FS_WORKSPACE_RIGHTS=255，不能通过 CAP_HOME、收缩或转授补出执行权。执行不检查后缀或 Unix x 位。可信 conhost 的设备权限仍独立核对。
+`SYS_PROCESS_CREATE` / SDK `CreateProcess` 接收 92 字节、version=1（兼容 72、76、80 字节前缀）的 `ProcessCreateSpec`，成功返回 WAIT 完成句柄，并写入 EDX 指定的 u32 输出地址返回完整 PID。映像为 `image_directory` 加目录内相对路径；VFS 要求 LOOKUP|EXECUTE。FS_EXECUTE=256，FS_RIGHTS=511；工作区默认 FS_WORKSPACE_RIGHTS=255，不能通过 CAP_HOME、收缩或转授补出执行权。执行不检查后缀或 Unix x 位。可信 conhost 的设备权限仍独立核对。
 
-规格显式提供 argv、标准流、目录及启动卷授权；仅支持 PROCESS_STRICT，caps=0。argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
+规格显式提供 argv、标准流、目录及启动卷授权；仅支持 PROCESS_STRICT，caps=0。旧布局的 argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
 
 conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 直接选择映像和授权，父进程为 gsh。所有创建的 request_id 都必须为零。
 
-普通完成记录独立于 RUN_COUNT；仅 ShellBridge 有限捕获占用 8 个捕获槽。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，FEATURE_PROCESS_FS=33554432，总掩码67108847。
+普通完成记录独立于 RUN_COUNT；仅 ShellBridge 有限捕获占用 8 个捕获槽。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，FEATURE_PROCESS_FS=33554432，FEATURE_STARTUP_VECTOR=67108864，总掩码134217711。
 
-创建规格的 size 必须等于系统调用长度，按 4 字节对齐，范围 72–4096。缺省 job 为 0，超过 80 字节的尾部必须全零。job=1 只接受会话根 Shell，control 和 request_id 必须为零。其他 job 值拒绝。加载后复查 PID 输出，成功前 WAIT 句柄保持预留。详见[前台作业](job-control.md)。
+创建规格的 size 必须等于系统调用长度，按 4 字节对齐，范围 72–4096。缺省 job 为 0，超过 92 字节的尾部必须全零。job=1 只接受会话根 Shell，control 和 request_id 必须为零。其他 job 值拒绝。加载后复查 PID 输出，成功前 WAIT 句柄保持预留。详见[前台作业](job-control.md)。
 
 ## 管理、会话与完成
 

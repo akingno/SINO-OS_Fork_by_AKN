@@ -30,12 +30,52 @@ static int exercise() {
 }
 
 // No ambient directory authority comes with the executable itself.
-int main(void) {
+int main(int argc,char** argv,char** envp) {
+  if (StartupVector()) {
+    if (!argv || !envp || argv[argc] || envp[StartupVector()->envc]) return 31;
+    if (argc==1100 && streq(argv[0],"wide")) {
+      static CliInfo old;
+      if (QueryCliInfo(&old)!=S_LIMIT || *argv[1099] || !getenv("LONG") ||
+          strlen(getenv("LONG"))!=5000 || !getenv("A") || !streq(getenv("A"),"parent")) return 32;
+      if (setenv("A","child",1)) return 33;
+      ProcessCreateSpec s{};
+      s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
+      s.image_directory=StartBootDirectory(); s.path=(u32)"hello.snx";
+      const char* args[]={"grandchild"};
+      u32 pid=0;
+      int h=CreateProcessVector(&s,&pid,1,args);
+      ProcessCompletion result{};
+      return h>0 && !WaitProcess(h,&result,1000) && !Close(h) && result.code==47 ? 46 : 34;
+    }
+    if (argc==1 && streq(argv[0],"grandchild"))
+      return getenv("A") && streq(getenv("A"),"child") ? 47 : 35;
+    if (argc==1 && streq(argv[0],"replacement"))
+      return StartupVector()->envc==1 && getenv("A") && streq(getenv("A"),"=x") ? 48 : 36;
+    if (!argc && *envp) return 37;
+  }
+  auto* startup = (const StartupInfo*)(USER_ARGUMENTS+STARTUP_INFO_OFFSET);
+  if (startup->bytes==STARTUP_MAX && startup->argc==1 && startup->envc==1) {
+    auto** a=(char**)startup->argv;
+    auto** e=(char**)startup->envp;
+    if (a[1] || e[1] || !streq(a[0],"/oom-startup") || e[0][0]!='X' ||
+        strlen(e[0])+strlen(a[0])+18!=STARTUP_MAX) return 30;
+    e[0][4096]='!';
+    return 45;
+  }
   if (StartDirectory() > 0) {
+    if (argc==3 && streq(argv[0],"hello.snx") && streq(argv[1],"check-env") &&
+        streq(argv[2],"a | b=x") && getenv("MSG") && streq(getenv("MSG"),argv[2]) &&
+        !setenv("MSG","child",1)) {
+      return StreamWrite(StartupVector()->out,"env received\n",13)==13 ? 42 : 39;
+    }
     static CliInfo info;
     char cwd[64];
     if (GetCwd(cwd,sizeof(cwd)) || QueryCliInfo(&info)) return 5;
-    if (info.argc==1 && streq(info.bytes,"persist")) {
+    if (StartupVector() && argc>0) {
+      if (!streq(argv[0],"/boot/hello.snx") && !streq(argv[0],"hello.snx")) return 38;
+      --argc; ++argv;
+    }
+    if (argc==1 && streq(argv[0],"persist")) {
       ProcessCreateSpec spawn{};
       const char mode[] = "after-parent";
       u32 offset=0,pid=0;
@@ -66,7 +106,10 @@ int main(void) {
       if (f<=0 || FileReadAtV2(f,0,&byte,1)!=1 || byte!='A' || Close(f)) return 7;
       return 44;
     }
-    if (info.argc!=2 || !streq(info.bytes,"one") || !streq(info.bytes+info.offsets[1],"two")) return 8;
+    if (StartupVector() && (!getenv("HOME") || !streq(getenv("HOME"),"/home/user") ||
+        !getenv("PWD") || !streq(getenv("PWD"),cwd) || !StartupVector()->in ||
+        !StartupVector()->out || !StartupVector()->err)) return 40;
+    if (argc!=2 || !streq(argv[0],"one") || !streq(argv[1],"two")) return 8;
     if (streq(cwd,"/cwd-test")) {
       if (int error = exercise()) return error;
     } else if (!streq(cwd,"/")) return 9;

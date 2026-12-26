@@ -31,9 +31,8 @@ const bridge = [
  ['memv2', 'tests/guest/memory_v2_test.cpp', 0]
 ];
 // Additional development programs: [basename, source relative to Source Code/, MODE].
-const development = [
- ['hello', 'tests/guest/hello.cpp', 0]
-];
+const hello = ['hello', 'tests/guest/hello.cpp', 0];
+const development = [hello];
 
 function programs(shellBridge, extras = development) {
   const names = new Set(['entry', 'runtime', 'file-io-probe', 'nettest-netlib',
@@ -46,6 +45,6 @@ function programs(shellBridge, extras = development) {
     names.add(name);
   }
   const images = shellBridge ? [...system, ...bridge, ...extras] : system;
-  return {images, compile: [...system, ...fixtures, ...bridge, ...(shellBridge ? extras : [])]};
+  return {images, compile: [...system, ...fixtures, ...bridge, ...(shellBridge ? extras : [hello])]};
 }
 module.exports = {programs};

@@ -68,7 +68,7 @@ e2fsck -fn input.img > input-fsck.txt 2>&1
   input=path.join(folder,'input.img');report.sourceSha256=fs.readFileSync(path.join(folder,'source.sha256'),'utf8').trim();report.input=folder;report.inputSha256=hash(input);
   input=await vm('copy',input,'ext2-perf',5400000);
  }else{
-  const previous=JSON.parse(fs.readFileSync(path.join(directory,'ext2-candidate-report.json')));assert.equal(previous.result,'PASS');assert.equal(previous.buildId,build.buildId);input=path.join(path.dirname(previous.vmReport),'volume-1.img');
+  input=require('./shell-disk')(directory,build).disk;
  }
  const cold=await vm('cold',input,mode==='performance'?'ext2-perf-cold':'ext2-cold',60000),folder=path.dirname(cold);
  linux(folder,`e2fsck -fn volume-1.img > cold-fsck.txt 2>&1

@@ -17,7 +17,7 @@ int main(void) {
   assert(shell_parse("echo '*|$'", 10, &w) == 0);
   assert(shell_parse("a\0b", 3, &w) < 0);
   assert(shell_parse(" \t ", 3, &w) == 0 && w.argc == 0);
-  assert(shell_parse("a a a a a a a a a a a a a a a a a", 33, &w) < 0);
+  assert(shell_parse("a a a a a a a a a a a a a a a a a", 33, &w) == 0 && w.argc==17);
   assert(shell_parse("echo a\"b\"c", 10, &w) == 0);
   assert(!strcmp(w.bytes + w.offsets[1], "abc"));
   char cwd[128];

@@ -41,10 +41,11 @@
 
 ## 独立系统专项（QEMU）
 
-进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072 字节直接参数与前台作业、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一95项。
+进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、旧 3072 字节与新 128 KiB 共享边界、动态参数与环境、前台作业、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一95项。
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
+| `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello.snx，验证 PATH、argv、HOME、PWD、标准流和返回码 |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | ISO 身份、El Torito、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
@@ -156,6 +157,6 @@ VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence
 
 可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 19 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 95 项；不替代正式调用者和 PIO 时序验收。
 
-10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（已加入 shell-commands）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 7、recovery 2。除 shell-commands 外不加入统一 95 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
+10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（与 shell-commands 二选一，linux 和 lifecycle cold 均复用本轮已停止的 VM 磁盘）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 7、recovery 2。除 shell-commands 外不加入统一 95 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
 
 发行启动器专项：`node "Source Code/tests/host/test-release.js" <本轮普通 BuildOnly 目录>`，2 项，先 `--list`。直接运行发行 launch.ps1 的无窗口测试模式，覆盖新目录实际盘映射、中文路径非清洁盘修复及可写屏幕；使用私有目录和独立 QMP 端口。该入口必须运行真实启动器，不能由 specialty.js 的 ShellBridge VM 启动替代。

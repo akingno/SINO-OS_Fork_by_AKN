@@ -41,8 +41,74 @@ namespace task {
 #endif
 
   ObjectCleanup* objectCleanupOwner() { return inThread() ? &current->cleanup.objects : nullptr; }
+  // Indexed by byte offset. No user addresses survive the copy.
+  struct StartupSnapshot {
+    u8* pages[STARTUP_MAX / PAGE_SIZE];
+    StartupInfo info;
+    u32& word(u32 index) {
+      return reinterpret_cast<u32*>(pages[index / 1024])[index % 1024];
+    }
+    u8 byte(u32 offset) const { return pages[offset / PAGE_SIZE][offset % PAGE_SIZE]; }
+    void copy(u32 offset, u32 source, u32 bytes) {
+      while (bytes) {
+        u32 chunk = PAGE_SIZE - offset % PAGE_SIZE;
+        if (chunk > bytes) chunk = bytes;
+        memcpy(pages[offset / PAGE_SIZE] + offset % PAGE_SIZE, (const void*)source, chunk);
+        source += chunk; offset += chunk; bytes -= chunk;
+      }
+    }
+    bool valid(u32 table, u32 count, u32 base, u32 bytes, bool environment) {
+      u32 pos = 0;
+      for (u32 i = 0; i < count; ++i) {
+        if (word(table + i) != pos) return false;
+        bool separator = false;
+        while (pos < bytes && byte(base + pos)) {
+          if (byte(base + pos) == '=' && pos != word(table + i)) separator = true;
+          ++pos;
+        }
+        if (pos == bytes || (environment && (!separator || byte(base + word(table + i)) == '='))) return false;
+        ++pos;
+      }
+      return pos == bytes;
+    }
+    void release() {
+      for (auto& page : pages) if (page) { kpage_free(page); page = nullptr; }
+    }
+  };
+  static int vectorSize(const ProcessCreateSpec& s) {
+    if (!(s.startup_flags & STARTUP_VECTOR))
+      return s.envc || s.env_bytes || s.env_offsets || s.argc > RUN_ARGC || s.argv_bytes > RUN_ARGS ? S_INVALID : S_OK;
+    if (s.size < sizeof(s)) return S_INVALID;
+    if (4 * (u64(s.argc) + s.envc + 2) + s.argv_bytes + s.env_bytes > STARTUP_MAX) return S_LIMIT;
+    if ((!s.argc != !s.argv_bytes) || (!s.argc != !s.offsets) ||
+        (!s.envc != !s.env_bytes) || (!s.envc != !s.env_offsets) ||
+        ((!s.argc && !s.envc) != !s.argv)) return S_INVALID;
+    return S_OK;
+  }
+  static int snapshot(StartupSnapshot& v, CliInfo& cli, const ProcessCreateSpec& s) {
+    const u32 env = s.argc + 1, strings = 4 * (env + s.envc + 1);
+    const u32 total = strings + s.argv_bytes + s.env_bytes;
+    v.info = {sizeof(StartupInfo), 1, s.argc, s.envc, 0, 0, 0, 0, 0, total};
+    for (u32 offset = 0; offset < total; offset += PAGE_SIZE) {
+      auto& page = v.pages[offset / PAGE_SIZE];
+      page = static_cast<u8*>(kpage_alloc()); // zeroed, including sentinels and padding
+      if (!page) return S_NOMEM;
+    }
+    v.copy(0, s.offsets, s.argc * 4);
+    v.copy(env * 4, s.env_offsets, s.envc * 4);
+    v.copy(strings, s.argv, s.argv_bytes + s.env_bytes);
+    if (!v.valid(0, s.argc, strings, s.argv_bytes, false) ||
+        !v.valid(env, s.envc, strings + s.argv_bytes, s.env_bytes, true)) return S_INVALID;
+    cli.argc = s.argc; cli.argv_bytes = s.argv_bytes;
+    if (s.argc <= RUN_ARGC && s.argv_bytes <= RUN_ARGS) {
+      for (u32 i = 0; i < s.argc; ++i) cli.offsets[i] = v.word(i);
+      for (u32 i = 0; i < s.argv_bytes; ++i) cli.bytes[i] = v.byte(strings + i);
+    }
+    return S_OK;
+  }
   typedef struct {
     CliInfo cli;
+    StartupSnapshot startup;
     bool capture, newGroup, directJob;
     u32 pidOutput;
     void* session;
@@ -63,6 +129,7 @@ namespace task {
     if (!run) {
       return;
     }
+    run->startup.release();
     vfs::drop_cwd(run->cwd);
     vfs::release(run->image);
     if (run->pending_boot) { object_unref((int)run->pending_boot - 1); }
@@ -651,6 +718,30 @@ namespace task {
     }
     return S_OK;
   }
+  static int mapStartup(Process* p, StartupSnapshot& v, u32 argBytes) {
+    auto& d = v.info;
+    const u32 count = (d.bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    u32 first;
+    if (!mm::vma_find_gap(p->space.vma_root, USER_BASE / PAGE_SIZE, USER_ARGUMENTS / PAGE_SIZE, count, first))
+      return S_NOMEM;
+    d.argv = first * PAGE_SIZE;
+    d.envp = d.argv + 4 * (d.argc + 1);
+    const u32 strings = d.envp + 4 * (d.envc + 1);
+    for (u32 i = 0; i < d.argc; ++i) v.word(i) += strings;
+    for (u32 i = 0; i < d.envc; ++i) v.word(d.argc + 1 + i) += strings + argBytes;
+    int status = register_mapping(p, d.argv, count * PAGE_SIZE, VmaType::Startup, true);
+    if (status) return status;
+    for (u32 i = 0; i < count; ++i) {
+      auto page = allocateStartupPage(p, d.argv + i * PAGE_SIZE, 1).page;
+      if (!page) return S_NOMEM;
+      void* target = kmap(page);
+      memcpy(target, v.pages[i], PAGE_SIZE);
+      kunmap(target);
+      kpage_free(v.pages[i]);
+      v.pages[i] = nullptr;
+    }
+    return S_OK;
+  }
   static void remove_stack_vma(Process* p, u32 base, VmaType type) {
     VmaNode* node = mm::vma_find_exact(p->space.vma_root, base / PAGE_SIZE);
     if (!node || node->type != type || !removeRegion(p, node)) {
@@ -903,6 +994,12 @@ namespace task {
     memset(params + 256, 0, 128); // reserved parameter area
     kunmap(params);
     status = alloc_user_stack(p, USER_MAIN_STACK_TOP);
+#ifdef SINO_SHELL_BRIDGE
+    if (!status && run && run->startup.info.bytes > PAGE_SIZE && LOADED_BOOT("/boot/probe.snx") &&
+        streq(probe_mode, "/oom-startup")) mmtest::arm(p->space.pd, mmtest::Stage::Image, 1);
+#endif
+    if (!status && run && run->startup.info.size)
+      status = mapStartup(p, run->startup, run->cli.argv_bytes);
     if (status != S_OK) {
       abortBuild(*p);
       return status;
@@ -1066,6 +1163,13 @@ namespace task {
       if (run->session || terminal::isForeground(run->childTerminal, parent ? parent->group_id : prospective)) {
         p->reclaimScore = (i16)ReclaimClass::Foreground;
       }
+    }
+    if (run && run->startup.info.size) {
+      auto& d = run->startup.info;
+      d.in = run->cli.in; d.out = run->cli.out; d.err = run->cli.err;
+      auto* target = static_cast<u8*>(kmap(params_page));
+      memcpy(target + STARTUP_INFO_OFFSET, &d, sizeof(d));
+      kunmap(target);
     }
     // 提交之后不再执行会失败的资源分配；完整 PID 先绑定完成记录，再进入就绪队列。
     p->pid = processIds.commit((u32)reserved);
@@ -1255,8 +1359,7 @@ namespace task {
   }
   static void information(const Process&, ProcessInfoV2&, bool);
   static int createProcess(ProcessCreateSpec& spec, const char* relative, u32& pid, u32 output) {
-    if (spec.version != 1 || spec.policy != PROCESS_STRICT ||
-        spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
+    if (spec.version != 1 || spec.policy != PROCESS_STRICT) return S_INVALID;
     if (spec.startup_flags & INHERIT_FS) {
       if (!current->cwd) { return S_NOTFOUND; }
       // Use the original cookies, never a recycled slot or a caller-selected directory.
@@ -1274,6 +1377,14 @@ namespace task {
     int status = S_OK;
     data->cli.size = sizeof(CliInfo); data->cli.version = CLI_INFO_VERSION;
     data->pidOutput = output;
+    if (spec.startup_flags & STARTUP_VECTOR) {
+      status = snapshot(data->startup, data->cli, spec);
+      if (status) { run_free(data); return status; }
+    } else {
+      data->cli.argc = spec.argc; data->cli.argv_bytes = spec.argv_bytes;
+      if (spec.argc) { memcpy(data->cli.offsets, (const void*)spec.offsets, spec.argc * 4); }
+      if (spec.argv_bytes) { memcpy(data->cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
+    }
     void* reservation = nullptr;
     if (spec.job) {
       status = terminal::reserveJob(current->sessionId, current->pid, reservation);
@@ -1285,13 +1396,8 @@ namespace task {
       status = terminal::prepareCreate(current->handles, current->pid, spec,
         data->session, data->sessionId, data->manager);
     }
-    if (!status) {
-      data->cli.argc = spec.argc; data->cli.argv_bytes = spec.argv_bytes;
-      if (spec.argc) { memcpy(data->cli.offsets, (const void*)spec.offsets, spec.argc * 4); }
-      if (spec.argv_bytes) { memcpy(data->cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
-    }
     if (!status && ((!spec.directory != !spec.directory_rights) || (!spec.boot_directory != !spec.boot_rights))) { status = S_INVALID; }
-    if (!status && !validArguments(data->cli)) { status = S_INVALID; }
+    if (!status && !data->startup.info.size && !validArguments(data->cli)) { status = S_INVALID; }
     if (!status && spec.directory) {
       int grant = filesys_acquire_directory(current->handles, spec.directory, spec.directory_rights);
       if (grant < 0) { status = grant; } else { data->pending_directory = grant + 1; data->directory_rights = spec.directory_rights; }
@@ -2001,13 +2107,13 @@ namespace task {
       UACCESS_TRY(uaccess_prepare(user_pd, a, b, UserAccess::READ));
       memcpy(&spec, (const void*)a, b < sizeof(spec) ? b : sizeof(spec));
       if (spec.size != b || spec.job > PROCESS_NEW_JOB || spec.request_id || (spec.job && spec.control)) { return S_INVALID; }
-      if ((spec.startup_flags & ~INHERIT_FS) ||
-          (spec.startup_flags && (spec.control || spec.directory || spec.directory_rights ||
+      if ((spec.startup_flags & ~(INHERIT_FS | STARTUP_VECTOR)) ||
+          ((spec.startup_flags & INHERIT_FS) && (spec.control || spec.directory || spec.directory_rights ||
                                   spec.boot_directory || spec.boot_rights))) { return S_INVALID; }
       for (u32 i = sizeof(spec); i < b; ++i) {
         if (reinterpret_cast<const u8*>(a)[i]) { return S_INVALID; }
       }
-      if (spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
+      if (int error = vectorSize(spec)) return error;
       struct ImagePath {
         char* text = static_cast<char*>(kmalloc(4096));
         ~ImagePath() { kfree(text); }
@@ -2018,7 +2124,8 @@ namespace task {
         const u32 epoch = userAccessEpoch();
         UACCESS_TRY(uaccess_prepare(user_pd, c, sizeof(u32), UserAccess::WRITE));
         if (spec.argc) { UACCESS_TRY(uaccess_prepare(user_pd, spec.offsets, spec.argc * 4, UserAccess::READ)); }
-        if (spec.argv_bytes) { UACCESS_TRY(uaccess_prepare(user_pd, spec.argv, spec.argv_bytes, UserAccess::READ)); }
+        if (spec.envc) { UACCESS_TRY(uaccess_prepare(user_pd, spec.env_offsets, spec.envc * 4, UserAccess::READ)); }
+        if (spec.argv_bytes || spec.env_bytes) { UACCESS_TRY(uaccess_prepare(user_pd, spec.argv, spec.argv_bytes + spec.env_bytes, UserAccess::READ)); }
         if (epoch == userAccessEpoch()) { break; }
       }
       u32 pid = 0;
@@ -2038,6 +2145,7 @@ namespace task {
         if (!run) {
           return S_NOTFOUND;
         }
+        if (run->cli.argc > RUN_ARGC || run->cli.argv_bytes > RUN_ARGS) return S_LIMIT;
         memcpy((void*)a, &run->cli, sizeof(CliInfo)); return 0;
       }
     case SYS_STREAM_READ:

@@ -2,7 +2,19 @@
 #define SINO_FILE_COMMANDS_H
 #include "fs_client.h"
 // Strict command worker: all authority arrives through explicit startup handles.
+struct CommandView { u32 argc, out; char** argv; };
 namespace file_commands {
+struct EchoText {
+  char* data;
+  u32 capacity;
+  int render(char** args, u32 count) {
+    capacity=1;
+    for (u32 i=0;i<count;++i) capacity+=strlen(args[i])+1;
+    data=(char*)malloc(capacity);
+    return data ? shell_echo(args,count,data,capacity) : S_NOMEM;
+  }
+  ~EchoText() { free(data); }
+};
 static constexpr int NotAFileCommand = 1;
 struct Handle {
   int value;
@@ -11,7 +23,7 @@ struct Handle {
 };
 static u8 buffer[65536];
 static char target[FILE_V2_PATH_BYTES];
-inline const char* arg(const CliInfo& cli,u32 i) { return cli.bytes+cli.offsets[i]; }
+inline const char* arg(const CommandView& cli,u32 i) { return cli.argv[i]; }
 inline bool unchanged(const FileStatV2& a,const FileStatV2& b) {
   return sino::file_v2::same_file(a,b)&&a.change==b.change&&a.length==b.length;
 }
@@ -52,11 +64,11 @@ inline int replace(int root,const char* path,int source,const char* text,u32 byt
   Handle stage(FileStageV2(root,path,old.value>0?old.value:0,previous.change,old.value>0?0:FILE_STAGE_EXPECT_ABSENT));
   if(stage.value<0){return stage.value;}
   if(source>0){s=transfer(source,stage.value,version);}
-  else {u32 at=0;while(at<bytes){int n=FileWriteAtV2(stage.value,at,text+at,bytes-at);if(n<=0){return n<0?n:S_IO;}at+=(u32)n;}}
+  else {u32 at=0;while(at<bytes){int n=FileWriteAtV2(stage.value,at,text+at,bytes-at>65536?65536:bytes-at);if(n<=0){return n<0?n:S_IO;}at+=(u32)n;}}
   if(s<0){return s;}
   CommitInfoV2 result{};return FilePublishV2(stage.value,&result);
 }
-inline int list(const CliInfo& cli,int root) {
+inline int list(const CommandView& cli,int root) {
   bool all=false,longForm=false;u32 index=1;
   if(index<cli.argc&&arg(cli,index)[0]=='-') {
     const char* opt=arg(cli,index++);
@@ -90,7 +102,7 @@ inline int list(const CliInfo& cli,int root) {
     if(entries.status()<0){return entries.status();}if(page.done){return S_OK;}
   }
 }
-inline int execute(const CliInfo& cli) {
+inline int execute(const CommandView& cli) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
   bool cp=streq(cmd,"cp")||streq(cmd,"cp-boot"),mv=streq(cmd,"mv");
   bool echo=streq(cmd,"echo>")||streq(cmd,"echo>>");
@@ -108,10 +120,10 @@ inline int execute(const CliInfo& cli) {
     return source.value<0?source.value:replace(root,target,source.value,nullptr,0);
   }
   if(echo) {
-    static char text[3072];int bytes=shell_echo(cli.bytes,cli.offsets+2,cli.argc-2,text,sizeof(text));if(bytes<0){return bytes;}
+    EchoText output{};int bytes=output.render(cli.argv+2,cli.argc-2);char* text=output.data;if(bytes<0){return bytes;}
     if(streq(cmd,"echo>")){return replace(root,path,0,text,(u32)bytes);}
     Handle file(OpenAtV2(root,path,FS_WRITE,OPEN_CREATE));if(file.value<0){return file.value;}
-    u32 done=0;while(done<(u32)bytes){int n=FileAppendV2(file.value,text+done,(u32)bytes-done);if(n<=0){return n<0?n:S_IO;}done+=(u32)n;}return S_OK;
+    u32 done=0;while(done<(u32)bytes){int n=FileAppendV2(file.value,text+done,(u32)bytes-done>65536?65536:(u32)bytes-done);if(n<=0){return n<0?n:S_IO;}done+=(u32)n;}return S_OK;
   }
   if(streq(cmd,"rm")||streq(cmd,"rmdir")){return RemoveAt(root,path,streq(cmd,"rmdir"));}
   if(streq(cmd,"touch")||streq(cmd,"mkdir")) {

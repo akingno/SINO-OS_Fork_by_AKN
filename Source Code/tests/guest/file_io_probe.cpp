@@ -77,7 +77,7 @@ int file_io_probe() {
   check(argc > 0, "arguments"); root = StartDirectory(); check(root > 0, "start directory");
   if(streq(argv[0],"fixture")){
     for(u32 i=1;i<cli.argc;++i)cli.offsets[i-1]=cli.offsets[i];--cli.argc;
-    int result=cli.argc&&streq(cli.bytes+cli.offsets[0],"sync")?S_OK:file_commands::execute(cli);
+    int result=cli.argc&&streq(cli.bytes+cli.offsets[0],"sync")?S_OK:file_commands::execute({cli.argc,cli.out,argv+1});
     if(result==S_OK&&cli.argc&&streq(cli.bytes+cli.offsets[0],"sync")){
       int home=OpenAtV2(root,"home/user",FS_COMMIT,OPEN_DIRECTORY);CommitInfoV2 saved{};result=home<0?home:DirectoryCommitV2(home,&saved);if(home>0)Close(home);if(result==0)put("Home data saved\n");
     }

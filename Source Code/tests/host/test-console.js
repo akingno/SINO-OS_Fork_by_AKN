@@ -15,7 +15,8 @@ const fallback=process.argv.includes('--fallback');
 const oomLarge = process.argv.includes('--oom-large-shell');
 const oom = oomLarge || process.argv.includes('--oom');
 const memoryMiB = oom ? 1012 : vm.memoryMiB;
-const cases = fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
+const startup=process.argv.includes('--startup');
+const cases = startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
     'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -37,7 +38,11 @@ async function main(arg) {
         ticksAddress = Number.parseInt(symbols.match(/^([0-9a-f]+) \w _ticks\s*$/m)?.[1],16);
         assert(Number.isInteger(scheduleStats) && Number.isInteger(ticksAddress),'scheduler inspection symbols');
     }
-    if (audit || oom) {
+    if (startup) {
+        const hello=fs.readFileSync(path.join(buildDir,'hello.snx'));
+        assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures.hello);
+        require('../support/boot-fixture')(iso,buildDir,directory,{},hello);
+    } else if (audit || oom) {
         const replacements=oom ? [['GCMD','outaudit'],...(oomLarge ? [['GSH','shlaudit']] : [])] : [['CONHOST','conaudit'],['GCMD','outaudit']];
         {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.SNX']=bytes;}require('../support/boot-fixture')(iso,buildDir,directory,changed);}
     }
@@ -103,7 +108,16 @@ async function main(arg) {
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
         report.profile = await vm.verify(q,memoryMiB);
-        if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('/ = /home/user (read-only)')&&s.endsWith('gsh:/ $');},'visible fallback reason');await command('pwd','/');});
+        if(startup) {
+            await check(cases[0],async()=>{
+                await until(()=>log().includes('CONSOLE SHELL ready'),'startup console');
+                assert(log().includes(`SINO BUILD ID: ${build.buildId}`));
+                assert(!log().includes('SINO SHELL BRIDGE'));
+                await until(async()=> (await screen()).endsWith('gsh:/ $'),'startup shell');
+                await command('hello.snx one two','\nhello one two\n');
+                await command('status','status code=42 ');
+            });
+        } else if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('/ = /home/user (read-only)')&&s.endsWith('gsh:/ $');},'visible fallback reason');await command('pwd','/');});
         }else if (oom) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
             await until(async()=>(await screen()).endsWith('gsh:/ $'),'initial prompt');

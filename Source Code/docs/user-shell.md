@@ -24,17 +24,23 @@ fit 4096 bytes. Failed Chdir preserves the old cwd. Active cwd and ancestor dire
 
 gsh selects `gcmd.snx` for the tools in [shell-tools.md](shell-tools.md).
 The tool name remains argv[0]. Each worker gets only its required directory rights.
-Explicit `/boot/` programs inherit the workspace, cwd and boot grants through CreateChild.
-For example, `/boot/hello.snx one two` passes two strings in the verification image.
-The Shell strips only the exact prefix and lets VFS resolve the remainder.
-Unknown names and missing images give 127. Denied execution and load errors give 126.
-There is no PATH search yet.
+External programs inherit the workspace, cwd and boot grants through INHERIT_FS.
+In a test image, `/boot/hello.snx one two` gets three arguments including the
+original program name. Builtins and gcmd tools have priority. A bare filename
+is looked up exactly in colon-separated PATH directories under /boot, without
+adding a suffix. Empty entries are skipped. Explicit paths bypass PATH.
+Missing programs give 127. Denied execution and load failures give 126.
+The initial HOME is /home/user and PATH defaults to /boot. PWD tracks the
+logical absolute cwd returned by GetCwd. Changing these strings grants no rights.
 
 ## Commands and syntax
 
 | Command | Behavior |
 | --- | --- |
 | `help` | List builtins and tools |
+| `export NAME=value` | Set a variable for this Shell and future children |
+| `unset NAME` | Remove a variable |
+| `env` | Print the current exported environment |
 | `pwd` | Print logical cwd |
 | `cd [path]` | Change cwd; omitted path selects grant root |
 | `clear` | Clear the console scrollback and redraw the prompt |
@@ -45,13 +51,17 @@ There is no PATH search yet.
 | `ls [-a\|-l\|-la\|-al] [path]` | List cwd or another granted directory |
 | `cat path` | Display a file as safe text, without pagination |
 
-Lines contain at most 1023 bytes, up to 16 arguments and a 3072-byte argv block.
+Input lines contain at most 1023 bytes. Expanded arguments and environment
+share the [128 KiB startup budget](process-management.md).
 Single/double quotes preserve spaces and empty arguments; adjacent quoted and
 unquoted fragments concatenate. Backslash escapes the next byte except inside
 single quotes. UTF-8 argument bytes are preserved. Unterminated quotes, trailing
 escapes, embedded NUL and unsupported control bytes are syntax errors.
 The Shell accepts one unquoted `>` or `>>` for echo in a writable session.
-Other unquoted shell operators and variable expansions remain unsupported.
+Expand $NAME or ${NAME} outside single quotes, including inside double quotes.
+Use ASCII letters or underscore for the first character and allow digits thereafter.
+An escaped dollar sign is literal. Missing variables expand to empty strings.
+Values are never split into words or parsed as shell operators.
 For example, `args "" "a b"` passes two arguments after
 the command name, one empty and one containing a space.
 

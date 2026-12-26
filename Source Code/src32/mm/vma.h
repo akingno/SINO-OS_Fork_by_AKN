@@ -7,7 +7,7 @@ namespace mm {
 struct VmAllocation;
 enum class MappingSharing : u8 { Private, Shared };
 
-enum class VmaType : u8 { Anonymous, Stack, Image, Params, Probe, Guard };
+enum class VmaType : u8 { Anonymous, Stack, Image, Params, Startup, Probe, Guard };
 
 struct VmaNode {
   enum class Flag : u8 { Read = 1, Write = 2, Execute = 4, Purgeable = 8, Purged = 16, LazyStack = 32 };

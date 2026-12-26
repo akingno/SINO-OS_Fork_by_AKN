@@ -16,6 +16,19 @@ void free(void *pointer);
 void *calloc(u32 count, u32 bytes);
 void *realloc(void *pointer, u32 bytes);
 u32 malloc_size(const void *pointer);
+// Borrowed until the next environment mutation. Concurrent readers should
+// use ExportEnvironment and free the returned vector once.
+char* getenv(const char* key);
+int setenv(const char* key, const char* value, int overwrite);
+int unsetenv(const char* key);
+int ExportEnvironment(char*** out);
+static inline const StartupInfo* StartupVector() {
+  const auto* d = (const StartupInfo*)(USER_ARGUMENTS+STARTUP_INFO_OFFSET);
+  return d->size==sizeof(*d) && d->version==1 ? d : nullptr;
+}
+// nullptr inherits the current environment. {nullptr} requests an empty one.
+int CreateProcessVector(const ProcessCreateSpec*, u32* pid, u32 argc,
+                        const char* const* argv, const char* const* envp=nullptr);
 static inline u32 api_raw(u32 n, u32 a, u32 b, u32 c) {
   __asm__ volatile("int $0x80"
                    : "+a"(n)

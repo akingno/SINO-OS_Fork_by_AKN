@@ -111,7 +111,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 有限 CLI / 标准输入输出 | `.\regression.ps1 -Suite cli`；1 项 | SCS2 帧、租约、取消、捕获或宿主协议变化加 `managed-cli`；12 项 |
 | Shell / SDK 阻塞等待 | `.\regression.ps1 -Suite shell-waits`；4 项 | 影响具体管道或终端等待 API 时追加对应等待专项；纯命令语法另按其解析器/命令选择，按 shell-commands 2 项选择 |
 | `sleep` 时限及取消 | `shell-waits` 4 项覆盖零时长、分段到期与阻塞观测 | 实际键盘取消或前台恢复变化选普通控制台 9 项 |
-| 进程目录继承与路径接口 | test-vfs.js path 4、prepare 3、authority 3、concurrency 12，先 --list | 布局变更加 test-process.js create 4。真实提示符、线程与孙进程选 shell-waits 4。先运行 ext2-system/vm.js 2 再用同一镜像 lifecycle.js cold 2 核对父先退出和跨重启提交。控制台与保存按下表分步选测 |
+| 进程目录继承与路径接口 | test-vfs.js path 4、prepare 3、authority 3、concurrency 12，先 --list | 布局变更加 test-process.js create 4。真实提示符、线程与孙进程选 shell-waits 4。优先用 shell-commands 2 的本轮目录执行 lifecycle.js cold 2 核对父先退出和跨重启提交。独立 ext2-system/vm.js 2 是同一组用例，两者只选一个。控制台与保存按下表分步选测 |
 | 根 Shell 直接创建 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
 | 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
 | RTC 采样、解码、缓存 | `.\regression.ps1 -Suite rtc-driver`；1 项 | 仅追加实际受影响的时间接口 |
@@ -175,6 +175,7 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 | 全局线程、动态栈与Join | thread-waits原8个ID覆盖64进程记录/1024全局槽、同值句柄/TID碰撞、栈复用及失败恢复；identifiers核对缩小范围的耗尽边界，pids核对实际身份消耗 | 创建/栈：thread-waits8、images7、anonymous7、heap7、memory-waits13、kernel-sleep3、disk-waits4，共49。身份/准入：pids8、identifiers6、process8、policy2、vma2、boot1，共27；按本次实际范围选一组合 |
 | 门禁安全点、实际周期扣账、慢设备回收 | `test-task-liveness.js` 5项：保存/门禁取消12轮、无关保存、八线程公平、大快照调度、慢设备宽限 | thread-waits8、kernel-sleep3、disk-waits4、memory-waits13、ranges2、maintenance4、process8、boot1、liveness5，共48；性能相关用例独占运行 |
 | 工作栈按需驻留与回收 | `test-stack-memory.js` 4项：63个最大虚拟栈、实际触页、低水位准入、触页OOM与实际驻留评分 | images7、anonymous7、vma2、reclaim9、pools5、vm-config4、thread-waits8、stack-memory4、boot1，共47 |
+| 动态参数、环境与 Shell 启动 | `test-process.js create` 4 项覆盖新旧布局、回滚、跨页向量和并发环境。普通构建另用 `node 'Source Code/tests/host/test-console.js' '<普通目录>' --startup` 1 项，先用 `--list --startup`，私有 ISO 加入 hello | 仅调整参数校验或环境探针时选 create4，仅调整变量展开时选 shell-commands2，普通镜像启动夹具选 --startup 1。跨层变动分步选测，同一构建去重。内核布局选 create4、process8、images7、vma2、anonymous7、cleanup4、managed-cli12、interactive1、boot1，共46。SDK 入口选 create4、heap7、process8、images7、cli1、managed-cli12、shell-waits4、completion5、boot1，共49。Shell 选 shell-commands2、shell-waits4、interactive1、policy2、console9、console --startup 1、boot1，共20 |
 | 通用创建、管理、执行授权与会话缓冲 | `test-process.js management` 9项、`create`4项；捕获仍由managed-cli验证，guest cli验证显式管道/完成记录 | 管理/记账：process8、interactive1、shell-waits4、console9、reclaim9、boot1、stack-memory4、management9，共45。创建/授权：files2、VFS authority3、terminal1、terminal-waits11、interactive1、shell-waits4、console9、boot1、create4，共36 |
 | 作业组、输入模式与整组取消（含直接作业停放、挂断和整组等待，创建结构边界及取消另见 create） | `test-jobs.js` 5项：取消、原始Ctrl+C、组长先退、多成员输入、慢磁盘/卷锁解栈 | process8、shell-waits4、console9、terminal-waits11、interactive1、reclaim9、boot1、jobs5，共48；模式ABI变化加terminal1，共49 |
 | 反馈级别、参数布局和唤醒延迟 | `test-scheduling.js` 2项：字段/旧前缀/累计降级，以及1/8/63线程下的Event和定时唤醒；`--latency`仅选后者1项 | 公共就绪/到期边界：process8、completion-waits6、pipe-waits9、terminal-waits11、shell-waits4、task-queues6、boot1，共45；反馈时序变化再加scheduling --latency1，共46 |

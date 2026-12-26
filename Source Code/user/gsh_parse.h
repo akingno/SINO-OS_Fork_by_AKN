@@ -5,18 +5,27 @@
 extern "C" {
 #endif
 #define SHELL_LINE 1024u
-#define SHELL_ARG_BYTES 3072u
-typedef struct {
-  u32 argc, used, offsets[16];
-  char bytes[SHELL_ARG_BYTES];
-} ShellWords;
+// Even the shortest two adjacent words require an intervening separator.
+#define SHELL_WORDS (SHELL_LINE / 2 + 1)
+struct ShellWords {
+  u32 argc, used, offsets[SHELL_WORDS];
+  char* bytes;
+  char literal[SHELL_LINE]; // unexpanded host/editor input
+};
+static inline bool shell_name_char(char c, bool first) {
+  return (c>='a' && c<='z') || (c>='A' && c<='Z') || c=='_' || (!first && c>='0' && c<='9');
+}
 /* Explicit input length rejects embedded NUL. Quotes concatenate, and an empty
  * quoted word still has an argv slot. Failed parses never execute a prefix. */
 /* 【简化实现：Shell 命令组合】这里只解析单命令 argv，主动拒绝未引用的管道
  * 等运算符；内核已有管道并不意味着当前 Shell 能执行 a | b | c。
  * 替换方向：在 argv 解析之上增加保留引用语义的分词与管线结构，配合启动代理
  * 绑定各段标准流、先启动后等待，并统一处理取消/失败回滚；不能仅取消字符拒绝。 */
-static int shell_parse(const char *input, u32 length, ShellWords *words) {
+static int shell_parse(const char *input, u32 length, ShellWords *words,
+                       char* storage=nullptr, u32 capacity=SHELL_LINE,
+                       char* (*lookup)(const char*)=nullptr) {
+  words->bytes = storage ? storage : words->literal;
+  if (!storage) capacity=SHELL_LINE;
   words->argc = words->used = 0;
   if (length >= SHELL_LINE)
     return -1;
@@ -26,7 +35,7 @@ static int shell_parse(const char *input, u32 length, ShellWords *words) {
       pos++;
     if (pos == length)
       break;
-    if (words->argc == 16)
+    if (words->argc == SHELL_WORDS)
       return -1;
     words->offsets[words->argc++] = words->used;
     char quote = 0;
@@ -51,16 +60,31 @@ static int shell_parse(const char *input, u32 length, ShellWords *words) {
           quote = 0;
           continue;
         }
+      } else if (c=='$' && quote!='\'' && lookup) {
+        bool braced=pos<length && input[pos]=='{';
+        if (braced) ++pos;
+        u32 start=pos;
+        while (pos<length && shell_name_char(input[pos],pos==start)) ++pos;
+        if (pos==start) return -1;
+        char name[SHELL_LINE];
+        for (u32 i=start;i<pos;++i) name[i-start]=input[i];
+        name[pos-start]=0;
+        if (braced && (pos==length || input[pos++]!='}')) return -1;
+        for (auto* value=lookup(name);value && *value;++value) {
+          if (words->used+1>=capacity) return -2;
+          words->bytes[words->used++]=*value;
+        }
+        continue;
       } else if (!quote &&
                  (c == '|' || c == '&' || c == ';' || c == '<' || c == '>' ||
                   c == '$' || c == '`' || c == '*' || c == '?'))
         return -1;
-      if (words->used >= sizeof(words->bytes) - 1)
-        return -1;
+      if (words->used+1>=capacity) return -2;
       words->bytes[words->used++] = c;
     }
     if (quote)
       return -1;
+    if (words->used>=capacity) return -2;
     words->bytes[words->used++] = 0;
   }
   return 0;

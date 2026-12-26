@@ -171,13 +171,13 @@ int main(void) {
   if (start.policy == PROCESS_STRICT) {
     CliInfo cli;
     require(QueryCliInfo(&cli) == 0, "atomic cli before first instruction");
-    if (cli.argc==1 && streq(cli.bytes,"probe-hold")) {
+    if (cli.argc==2 && streq(cli.bytes,"/boot/brokerqa.snx") && streq(cli.bytes+cli.offsets[1],"probe-hold")) {
       Log("SHELL WAIT HOLD\n"); Yield(110); Log("SHELL WAIT RELEASE\n");
       output(&cli,"shell-ok\n"); return 0;
     }
-    if(cli.argc==2&&streq(cli.bytes,"echo")&&(streq(cli.bytes+cli.offsets[1],"probe-wait-zero")||streq(cli.bytes+cli.offsets[1],"probe-wait-11"))){
+    if(cli.argc==3&&streq(cli.bytes,"/boot/brokerqa.snx")&&streq(cli.bytes+cli.offsets[1],"echo")&&(streq(cli.bytes+cli.offsets[2],"probe-wait-zero")||streq(cli.bytes+cli.offsets[2],"probe-wait-11"))){
       SystemInfo clock{};require(QuerySystemInfo(&clock)==S_OK&&clock.ticks_hz,"test worker clock");
-      u32 duration=streq(cli.bytes+cli.offsets[1],"probe-wait-zero")?0:11*clock.ticks_hz,begin=StreamTicks();
+      u32 duration=streq(cli.bytes+cli.offsets[2],"probe-wait-zero")?0:11*clock.ticks_hz,begin=StreamTicks();
       if (duration) Log("SHELL SLEEP WAIT\n");
       for(;;){u32 elapsed=StreamTicks()-begin;if(elapsed>=duration){break;}u32 remaining=duration-elapsed;Yield(remaining>1000?1000:remaining);}
       require(StreamTicks()-begin >= duration && StreamTicks()-begin < duration+clock.ticks_hz,"sleep deadline");
