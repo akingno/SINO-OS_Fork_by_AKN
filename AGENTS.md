@@ -2,6 +2,10 @@
 
 适用范围：本仓库。先确定任务所属区域，读下表列出的入口与对应测试；接口或证据不足时再沿调用链扩大范围。无需先扫描全仓。
 
+## Linux 1.0 离线参考
+
+需要参考 Linux 1.0 时，优先读本地 [中文索引](akn_learning/reference/Linux1.0/README.md)，再查 `akn_learning/reference/Linux1.0/linux/` 下的原版源码与随包文档。该目录被 Git 忽略，搜索示例为 `rg --no-ignore -n 'do_execve' 'akn_learning/reference/Linux1.0/linux'`。缺少解压目录时先查同级 `archive/` 的原包。仅在本地资料缺失、无法解答或用户明确要求联网时再上网查找，避免重复下载。
+
 ## 仓库结构
 
 | 目录 | 说明 |

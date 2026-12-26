@@ -31,7 +31,7 @@ foreach ($source in $bootSources) {
 # COFF relocations are resolved by the linker below.
 & $nasmPath -f win32 -Wall -Werror -w-reloc-abs-dword -w-reloc-rel-dword (Join-Path $sourcePath 'entry.asm') -o (Join-Path $buildPath 'entry.o')
 if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
-& node (Join-Path $taskRoot 'tools/build-user.js')
+& node (Join-Path $taskRoot 'tools/build-user.js') $ShellBridge.IsPresent
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }

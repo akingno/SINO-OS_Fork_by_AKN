@@ -213,12 +213,25 @@ static int run(const char* mode) {
     int image = StartBootDirectory(); int attenuated = api(SYS_DUP, image, FS_READ | FS_LOOKUP | FS_DELEGATE, 0);
     require(attenuated > 0, "attenuated image directory");
     ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-    spec.image_directory = attenuated; spec.path = (u32)"probe.snx"; u32 pid = 0;
+    spec.image_directory = attenuated; spec.path = (u32)"hello.snx"; u32 pid = 0;
     require(CreateProcess(&spec, &pid) == S_BADHANDLE && api(SYS_DUP, attenuated, FS_READ | FS_LOOKUP | FS_EXECUTE, 0) == S_BADHANDLE,
       "execute cannot be invented or bypassed");
     require(GrantDirectory("/home/user", FS_LOOKUP | FS_EXECUTE) == S_DENIED &&
       GrantDirectory("/boot", FS_LOOKUP | FS_EXECUTE) == S_DENIED, "ambient grant cannot manufacture execute");
-    Close(attenuated);
+    int execute = api(SYS_DUP, image, FS_LOOKUP | FS_EXECUTE, 0);
+    require(execute > 0, "execute-only image source");
+    spec.image_directory = execute;
+    int hello = CreateProcess(&spec, &pid);
+    require(hello > 0 && pid && done(hello).code == 42, "hello without inherited directories");
+    pid = 0;
+    spec.boot_directory = execute; spec.boot_rights = FS_LOOKUP;
+    require(CreateProcess(&spec, &pid) == S_BADHANDLE && !pid, "delegation requires DELEGATE");
+    spec.boot_directory = attenuated; spec.boot_rights = FS_LOOKUP | FS_EXECUTE;
+    require(CreateProcess(&spec, &pid) == S_BADHANDLE && !pid, "delegation cannot add EXECUTE");
+    spec.boot_rights = FS_LOOKUP | FS_READ;
+    hello = CreateProcess(&spec, &pid);
+    require(hello > 0 && pid && done(hello).code == 43, "hello receives only delegated subset");
+    Close(execute); Close(attenuated);
   } else if (streq(mode, "/p16-arguments")) {
     static char arguments[3073]; copy(arguments, "/p16-args"); u32 offsets[2] = {0, strlen(arguments) + 1};
     for (u32 i = offsets[1]; i < 3071; ++i) { arguments[i] = 'X'; }

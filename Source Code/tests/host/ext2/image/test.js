@@ -30,6 +30,9 @@ try {
   const catalog=iso.readUInt32LE(17*2048+71),sector=iso.readUInt32LE(catalog*2048+40);
   const boot=iso.subarray(sector*2048,sector*2048+layout.BOOT_SECTORS*512);
   assert.equal(hash(boot),manifest.sha256,'stale build manifest');
+  const snx=manifest.files.map(f=>f.name).filter(name=>name.endsWith('.SNX'));
+  if(!snx.includes('PROBE.SNX'))assert.deepEqual(snx,['CONHOST.SNX','GSH.SNX','GCMD.SNX']);
+  else assert(snx.includes('HELLO.SNX'));
   const entries=[{path:'/home/user',directory:true},...manifest.files.map(f=>{
     const data=Buffer.from(f.payload,'base64');
     assert.equal(data.length,f.bytes);if(f.sha256)assert.equal(hash(data),f.sha256);
@@ -47,6 +50,10 @@ try {
   assert.equal(hash(fs.readFileSync(path.join(dir,'repeat.img'))),hash(fs.readFileSync(path.join(dir,'system.img'))));checks.uuid(dir);pass('deterministic');
   const failed=path.join(dir,'overflow.img');assert.throws(()=>generate({output:failed,capacityBytes:64*1024,entries:[{path:'/big',data:Buffer.alloc(64*1024)}]}),/capacity/);assert(!fs.existsSync(failed));
   assert.throws(()=>generate({output:failed,capacityBytes:8194*1024}),/metadata/);assert(!fs.existsSync(failed));pass('overflow');
+  const {programs}=require('../../../../tools/user-programs');
+  for(const name of ['gsh','probe','runtime','../bad','a'.repeat(28),'con'])
+    assert.throws(()=>programs(true,[[name]]),/SNX name/);
+  assert.throws(()=>programs(true,[['extra'],['extra']]),/SNX name/);
   for(const bad of [[{path:'/../bad',data:Buffer.alloc(0)}],[{path:'/a',data:Buffer.alloc(0)},{path:'/a',directory:true}],[{path:'/file',data:Buffer.alloc(0)},{path:'/file/child',directory:true}],[{path:'/a',directory:true,data:Buffer.alloc(0)}]])assert.throws(()=>generate({output:failed,capacityBytes:64*1024,entries:bad}));
   fs.writeFileSync(failed,'keep');assert.throws(()=>generate({output:failed,capacityBytes:64*1024}));assert.equal(fs.readFileSync(failed,'utf8'),'keep');fs.unlinkSync(failed);checks.inputs(dir,saved,report.sourceSha256);pass('invalid');
   const sources=['fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/block_device','fs/memory_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)].map(n=>path.join(root,'Source Code/src32',n+'.cpp'));

@@ -18,17 +18,15 @@ const bridge = (process.argv[3] || '').toLowerCase() === 'true';
 const entries=['README.TXT','ABOUT.TXT','KERNEL.TXT','SOURCES.TXT'].map(name=>[name,fs.readFileSync(path.join(root,'disk32',name))]);
 // Keep the full project copyright and MIT terms with bootable distributions.
 entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
-for(const name of ['conhost','gsh','gcmd'])entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
-if(bridge)for(const name of ['termtest','pipetest','fstest','clitest','comptest','poltest','probe','fault','iofault','spin','udfault','nettest','brokerqa','heaptest','memv2','reclaim'])entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
+for(const [name] of require('./tools/user-programs').programs(bridge).images)
+    entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
 const manifest=[],systemEntries=[{path:'/home/user',directory:true}];
 for(let i=0;i<entries.length;i++){
     let [name,data]=entries[i];if(name.endsWith('.TXT'))data=Buffer.from(data.toString().replace(/\r?\n/g,'\r\n'),'utf8');
     systemEntries.push({path:'/boot/'+name.toLowerCase(),data,mode:name.endsWith('.SNX')?0o755:0o644});
     manifest.push({name,bytes:data.length,sha256:crypto.createHash('sha256').update(data).digest('hex'),payload: data.toString('base64')});
 }
-const filename=variant==='test'?'sino32-test.img':'sino.img';fs.writeFileSync(path.join(root,filename),image);
-fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
-console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, ext2 system image`);
+// Publish the boot image and manifest only after ext2 capacity checks succeed.
 // Exact system image and blank ext2 data template accompany each build.
 const {generate}=require('./tools/ext2-image');
 for(const [name,capacityBytes,files] of [
@@ -40,11 +38,7 @@ for(const [name,capacityBytes,files] of [
     console.log(`Built ext2 sidecar ${name}: ${capacityBytes} bytes`);
 }
 
-{
-    fs.readFileSync(path.join(build,`system-${variant}.ext2`)).copy(image,layout.BOOT_SYSTEM_START_SECTOR*512);
-    fs.writeFileSync(path.join(root,filename),image);
-    const manifestFile=path.join(build,`manifest-${variant}.json`),candidate=JSON.parse(fs.readFileSync(manifestFile));
-    candidate.ext2System=true;candidate.sha256=crypto.createHash('sha256').update(image).digest('hex');
-    fs.writeFileSync(manifestFile,JSON.stringify(candidate,null,2)+'\n');
-    console.log('Ext2 system region installed');
-}
+fs.readFileSync(path.join(build,`system-${variant}.ext2`)).copy(image,layout.BOOT_SYSTEM_START_SECTOR*512);
+const filename=variant==='test'?'sino32-test.img':'sino.img';fs.writeFileSync(path.join(root,filename),image);
+fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({ext2System:true,name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
+console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, ext2 system image`);
