@@ -1,5 +1,6 @@
 #include "page_internal.h"
 #include "addr.h"
+#include "../boot-ramdisk.h"
 #include "e820.h"
 #include "kmap.h"
 #include "paging.h"
@@ -23,6 +24,7 @@ static_assert(mm::MaxContiguousAllocPages <= (1u << mm::BuddyZone::MaxOrder) &&
 
 BootRange ranges[E820Max];
 u32 range_count;
+u32 system_first, system_end;
 mm::PageFrame* page_frames;
 u32 metadata_pfn, metadata_pages, published_pages;
 mm::BuddyZone low, high;
@@ -67,6 +69,20 @@ static void publish_pages(mm::BuddyZone& zone, u32 first);
 */
 void page_init(void) {
   read_boot_memory_map();
+  const auto& boot = boot_handoff();
+  if (boot.slot == 0xffffffffu) {
+    if (boot.address < BOOT_POOL_START || boot.address >= BOOT_DIRECT_END ||
+        !boot.bytes || ((boot.address | boot.bytes) & (PAGE_SIZE - 1)) ||
+        boot.bytes > BOOT_DIRECT_END - boot.address)
+      panic("Invalid BIOS system memory",boot.address,boot.bytes);
+    system_first = boot.address / PAGE_SIZE;
+    system_end = system_first + boot.bytes / PAGE_SIZE;
+    for (u32 pfn = system_first; pfn < system_end; ++pfn)
+      if (!e820_page_usable(ranges,range_count,pfn))
+        panic("BIOS system outside usable RAM",pfn,0);
+  } else if (boot.slot >= 4 || boot.address) {
+    panic("Invalid ATA boot handoff",boot.slot,boot.address);
+  }
   metadata_pages =
       (phys_pfn_end * sizeof(mm::PageFrame) + PAGE_SIZE - 1) / PAGE_SIZE;
   const u32 boot_end = phys_pfn_end < BootEnd ? phys_pfn_end : BootEnd;
@@ -114,7 +130,7 @@ static void read_boot_memory_map() {
 static u32 find_boot_metadata(u32 boot_end) {
   u32 consecutive_pages = 0;
   for (u32 pfn = LowStart; pfn < boot_end; ++pfn) {
-    if (!e820_page_usable(ranges, range_count, pfn)) {
+    if ((pfn >= system_first && pfn < system_end) || !e820_page_usable(ranges, range_count, pfn)) {
       consecutive_pages = 0;
     } else if (++consecutive_pages == metadata_pages) {
       return pfn + 1 - consecutive_pages;
@@ -126,7 +142,8 @@ static u32 find_boot_metadata(u32 boot_end) {
 }
 
 static bool is_pool_page(u32 pfn) {
-  return (pfn < metadata_pfn || pfn >= metadata_pfn + metadata_pages) &&
+  return (pfn < system_first || pfn >= system_end) &&
+         (pfn < metadata_pfn || pfn >= metadata_pfn + metadata_pages) &&
          e820_page_usable(ranges, range_count, pfn);
 }
 

@@ -24,7 +24,7 @@ function Get-SystemId {
             [BitConverter]::ToUInt32($mbr,454) -ne [BitConverter]::ToUInt32($mbr,400)) { throw 'Invalid SINO boot partition' }
         $offset=512L*[BitConverter]::ToUInt32($mbr,454)
         $length=[BitConverter]::ToUInt32($mbr,404)
-        if ($offset -ne 1MB -or $length -lt 4096 -or $length -gt 50MB -or $length % 4096 -or
+        if ($offset -ne 1MB -or $length -lt 4096 -or $length % 4096 -or
             $length -gt 512L*[BitConverter]::ToUInt32($mbr,458) -or $offset+$length -gt (Get-Item -LiteralPath $file).Length) {
             throw 'Invalid system range'
         }
@@ -35,6 +35,7 @@ function Get-SystemId {
         (Get-VolumeLabel $sb) -cne 'SINO-SYSTEM' -or $id -eq [BitConverter]::ToString((New-Object byte[] 16))) {
         throw 'Missing or invalid SINO-SYSTEM identity'
     }
+    if ($mbr -and ([BitConverter]::ToUInt32($sb,24) -ne 2 -or 4096L*[BitConverter]::ToUInt32($sb,4) -ne $length)) { throw "System ext2 size mismatch" }
     if ($mbr -and $id -ne [BitConverter]::ToString($mbr,408,16)) { throw "Boot UUID mismatch" }
     return $id
 }

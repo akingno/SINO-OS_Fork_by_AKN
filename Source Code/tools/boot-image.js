@@ -1,13 +1,16 @@
 'use strict';
 const fs=require('node:fs'),layout=require('./boot-layout');
 const start=layout.BOOT_SYSTEM_START_SECTOR, params=layout.BOOT_PARAMS+8;
+const maxSystem=layout.BOOT_DATA_OFFSET-start*512;
 function capacity(entries) {
     // Round payload up by file, with room for inode tables, directories and indirect blocks.
     const blocks=entries.reduce((sum,e)=>sum+Math.ceil((e.data?.length||0)/4096)+1,0);
-    return Math.min(layout.BOOT_SYSTEM_LIMIT, Math.ceil((blocks+64+Math.ceil(blocks/64))/64)*262144);
+    const bytes=Math.ceil((blocks+64+Math.ceil(blocks/64))/64)*262144;
+    if(bytes>maxSystem) throw Error('System image would cross 1 GiB data boundary');
+    return bytes;
 }
 function putSystem(image,system) {
-    if (!system.length || system.length%4096 || system.length>layout.BOOT_SYSTEM_LIMIT ||
+    if (!system.length || system.length%4096 || system.length>maxSystem ||
         system.length+start*512!==image.length || system.readUInt16LE(1080)!==0xef53 ||
         system.readUInt32LE(1048)!==2 || system.readUInt32LE(1028)*4096!==system.length ||
         system.toString('ascii',1144,1155)!=='SINO-SYSTEM') throw Error('Invalid system volume');

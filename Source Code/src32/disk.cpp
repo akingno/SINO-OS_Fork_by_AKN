@@ -67,7 +67,8 @@ void quarantine(int d) {
 bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
   auto& ch = channels[d / 2];
 #ifdef SINO_SHELL_BRIDGE
-  if (testDelay) {
+  // Delay the private data disk only. Program loads now issue real ATA reads.
+  if (testDelay && d == 0) {
     const u32 delayUntil = ticks + testDelay; testDelay = 0;
     task::WaitQueue delayed{};
     pr_debug("ATA test delayed wait\n");

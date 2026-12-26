@@ -19,7 +19,7 @@ Status release_startup(volume::Claims&, Startup&);
 void initialize_startup();
 int workspace_status();
 u32 workspace_candidates();
-bool system_node(const NodeRef&);
-bool trusted_program(const NodeRef&, const char* absolute);
+bool system_node(const NodeStat&);
+bool trusted_program(const NodeStat&, const char* absolute);
 }
 #endif

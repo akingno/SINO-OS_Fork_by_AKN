@@ -68,8 +68,6 @@ start:
     jz failure
     test eax, 4095
     jnz failure
-    cmp eax, BOOT_SYSTEM_LIMIT
-    ja failure
     mov ebx, [es:PARAM+8]
     cmp ebx, BOOT_SYSTEM_START_SECTOR
     jne failure
@@ -79,39 +77,85 @@ start:
     shr ecx, 9
     cmp ecx, [es:0x7c00+458]
     ja failure
-    ; Require an E820 usable span covering the destination.
-    mov edx, 0x200000
-    mov ecx, eax
-    add ecx, edx
-    mov di, 0x5000
-    mov bp, [es:0x4f00]
-.range:
-    cmp dword [es:di+16], 1
-    jne .next
-    cmp dword [es:di+4], 0
-    jne .next
-    cmp [es:di], edx
-    ja .next
-    cmp dword [es:di+12], 0
-    jne .fits
-    mov esi, [es:di]
-    add esi, [es:di+8]
-    jc .fits
-    cmp esi, ecx
-    jae .fits
-.next:
-    add di, 24
-    dec bp
-    jnz .range
-    jmp failure
-.fits:
-    mov [es:BOOT_HANDOFF], edx
     mov [es:BOOT_HANDOFF+4], eax
     mov si, PARAM+16
     mov di, BOOT_HANDOFF+8
     mov cx, 8
     es rep movsw
+    mov dword [es:BOOT_HANDOFF], 0
+    mov dword [es:BOOT_HANDOFF+24], -1
+
+    ; Poll only legacy ATA ports. Multiple matching clones are ambiguous.
+    xor bp, bp
+.scan:
+    call match_ata
+    jc .next_drive
+    cmp dword [es:BOOT_HANDOFF+24], -1
+    jne .fallback
+    mov [es:BOOT_HANDOFF+24], bp
+    mov word [es:BOOT_HANDOFF+26], 0
+.next_drive:
+    inc bp
+    cmp bp, 4
+    jb .scan
+    cmp dword [es:BOOT_HANDOFF+24], -1
+    jne .ready
+.fallback:
+    mov dword [es:BOOT_HANDOFF+24], -1
+    ; Search downwards for a page-aligned usable range, respecting
+    ; overlapping reserved E820 entries even when the table is unsorted.
+    mov ebx, BOOT_DIRECT_END
+.retry_range:
+    xor edx, edx
+    mov di, 0x5000
+    mov bp, [es:0x4f00]
+.range:
+    test byte [es:di+20], 1
+    jz .next
+    cmp dword [es:di+16], 1
+    jne .next
+    call clipped_end
+    and eax, -4096
+    sub eax, [es:BOOT_HANDOFF+4]
+    jc .next
+    cmp eax, BOOT_POOL_BASE
+    jb .next
+    cmp eax, [es:di]
+    jb .next
+    cmp eax, edx
+    jbe .next
+    mov edx, eax
+.next:
+    add di, 24
+    dec bp
+    jnz .range
+    test edx, edx
+    jz no_memory
+    mov ebx, edx
+    add ebx, [es:BOOT_HANDOFF+4]
+    mov di, 0x5000
+    mov bp, [es:0x4f00]
+.check:
+    test byte [es:di+20], 1
+    jz .advance
+    cmp dword [es:di+16], 1
+    je .advance
+    cmp [es:di], ebx
+    jae .advance
+    call clipped_end
+    cmp eax, edx
+    jbe .advance
+    mov ebx, [es:di]
+    jmp .retry_range
+.advance:
+    add di, 24
+    dec bp
+    jnz .check
+    mov [es:BOOT_HANDOFF], edx
+    mov eax, [es:BOOT_HANDOFF+4]
+    mov ebx, [es:PARAM+8]
     call load
+.ready:
     ; The native console uses standard 80x25 VGA text, with US keyboard input.
     mov ax, 0x0003
     int 0x10
@@ -126,6 +170,122 @@ start:
     or eax, 1
     mov cr0, eax
     jmp dword 0x08:0x11000
+clipped_end:
+    xor eax, eax
+    cmp dword [es:di+4], 0
+    jne .done
+    mov eax, ebx
+    cmp dword [es:di+12], 0
+    jne .done
+    mov eax, [es:di]
+    add eax, [es:di+8]
+    jc .clip
+    cmp eax, ebx
+    jbe .done
+.clip:
+    mov eax, ebx
+.done:
+    ret
+
+; BP = IDE index. Compare all 512 bytes without changing the BIOS MBR.
+; Use IDENTIFY before READ so ATAPI and non-512-byte media fall back.
+match_ata:
+    mov bx, 0x1f0
+    test bp, 2
+    jz .bus
+    mov bx, 0x170
+.bus:
+    mov dx, bx
+    add dx, 0x206
+    mov al, 2
+    out dx, al
+    mov dx, bx
+    add dx, 6
+    mov ax, bp
+    and al, 1
+    shl al, 4
+    or al, 0xe0
+    out dx, al
+    inc dx
+    in al, dx
+    in al, dx
+    in al, dx
+    in al, dx
+    test al, 0x88
+    jnz .miss
+    mov al, 0xec
+    call .issue
+    jc .miss
+    mov ax, [es:0x6000+212]
+    and ax, 0xd000
+    cmp ax, 0x5000
+    je .miss
+    mov dx, bx
+    add dx, 2
+    mov al, 1
+    out dx, al
+    xor al, al
+    inc dx
+    out dx, al
+    inc dx
+    out dx, al
+    inc dx
+    out dx, al
+    mov al, 0x20
+    call .issue
+    jc .miss
+    mov si, 0x6000
+    mov di, 0x7c00
+    mov cx, 256
+    es repe cmpsw
+    jne .miss
+    clc
+    jmp .restore
+.miss:
+    stc
+.restore:
+    pushf
+    mov dx, bx
+    add dx, 0x206
+    xor al, al
+    out dx, al
+    popf
+    ret
+.issue:
+    mov dx, bx
+    add dx, 7
+    out dx, al
+    mov ecx, 0x10000
+.poll:
+    in al, dx
+    test al, al
+    jz .error
+    cmp al, 0xff
+    je .error
+    test al, 0x80
+    jnz .wait
+    test al, 0x21
+    jnz .error
+    test al, 8
+    jnz .read
+.wait:
+    dec ecx
+    jnz .poll
+.error:
+    stc
+    ret
+.read:
+    mov dx, bx
+    mov di, 0x6000
+    mov cx, 256
+    rep insw
+    add dx, 7
+    in al, dx
+    test al, 0x21
+    jnz .error
+    clc
+    ret
+
 ; EBX = first sector, EAX = byte length, EDX = destination.
 ; Stage up to 64 sectors below 1 MiB and use the BIOS block move service.
 load:
@@ -185,10 +345,14 @@ load:
     jmp .more
 .done:
     ret
+no_memory:
+    mov si, exhausted
+    jmp stop_boot
 failure:
     push cs
     pop ds
     mov si, failed
+stop_boot:
     call print
     cli
 .halt:
@@ -220,7 +384,7 @@ move_table:
     dw 0xffff, 0
     db 7, 0x93, 0, 0       ; source 00070000
     dw 0xffff, 0
-    db 0x20, 0x93, 0, 0    ; destination 00200000, advanced per batch
+    db 0x20, 0x93, 0, 0    ; destination set at runtime, advanced per batch
     dq 0, 0
 drive db 0
 retries db 0
@@ -228,6 +392,7 @@ chunk dw 0
 remaining dd 0
 destination dd 0
 message db 'Loading SINO 0.10 32-bit kernel and SINO SH...', 13, 10, 0
+exhausted db 'SINO loader failed: insufficient direct memory for system volume.', 13, 10, 0
 failed db 'SINO loader failed: disk read or memory range error.', 13, 10, 0
 align 4
 dap db 16,0

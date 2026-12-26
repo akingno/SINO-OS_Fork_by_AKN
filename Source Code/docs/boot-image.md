@@ -26,11 +26,62 @@ from the file manifest. Its size determines the end of the image.
 
 The loader uses BIOS EDD reads of at most 32 KiB via 0x70000, with up to
 three attempts per read. A failed read stops boot with a visible error.
-It checks the E820 range and loads the entire system partition at 2 MiB.
-The 50 MiB limit keeps it below the page allocator at 52 MiB. The handoff
-at 0x4f20 gives the kernel the physical base, byte length and UUID.
+The MBR remains intact at 0x7c00. The loader compares all 512 bytes with
+sector zero of each legacy IDE position using bounded polling. The handoff
+at 0x4f20 contains the physical base, ext2 byte length, 16-byte UUID and a
+32-bit IDE index. For a unique match, the base is zero. The kernel checks
+the MBR layout on that device and opens partition 1 read-only. The expected
+start, type, ext2 size, label and UUID must match before mounting the root.
+A read error propagates to the caller through the ordinary ATA path.
 
-QEMU exposes a writable IDE device. The kernel mounts the memory copy
-read-only and excludes the system UUID and SINO-SYSTEM label from data
-selection. See [volume selection](volume-selection.md). Disk boot tests
-compare the backing image after shutdown and exercise USB removal.
+No match or multiple matches select the BIOS copy (index 0xffffffff). The
+loader places only the file system contents in the highest page-aligned
+usable E820 span below the kernel stack window at 1012 MiB. Frame metadata
+and both buddy pools exclude that range while keeping the direct mapping.
+The allocator starts at 4 MiB, reclaiming 48 MiB on IDE boots.
+
+**Clone limitation.** Neither an MBR nor a UUID authenticates the contents.
+A USB boot with one identical IDE clone may use that clone. Disconnect
+clones before boot if the exact physical source matters. Multiple matches
+force the BIOS copy. QEMU exposes writable devices, so the kernel excludes
+the system UUID and SINO-SYSTEM label from [data selection](volume-selection.md).
+
+## One disk with separate system and data partitions
+
+Use Linux with a stopped, unmounted target. Verify the whole device and
+partition names with `lsblk`. The examples assume 512-byte sectors, legacy
+BIOS, a disk larger than 1 GiB and a regular SINO.img from this build.
+The first partition spans [1 MiB, 1 GiB), leaving 1023 MiB for ext2. The
+builder rejects images crossing the data boundary. The kernel allows
+larger partitions and checks actual device and filesystem bounds.
+
+**Initial installation erases the entire target.** Replace /dev/sdX with
+the verified device. Check the partition table before formatting partition 2.
+
+```sh
+dd if=SINO.img of=/dev/sdX bs=1M conv=fsync
+printf '2048,2095104,83,*\n2097152,,83\n' | sfdisk --wipe never --wipe-partitions never /dev/sdX
+sfdisk -l /dev/sdX
+mke2fs -t ext2 -L SINO /dev/sdX2
+```
+
+**Upgrade only an existing installation with this exact layout.** Verify
+the first partition starts at 2048 and the second at 2097152. Stop on any
+error. Preserve bytes 440–511 (disk ID and partition table) and all data
+from 1 GiB onward. The update is not atomic. Keep a separate copy of
+important data before modifying physical media.
+
+```sh
+(
+  set -e
+  test "$(stat -c %s SINO.img)" -le 1073741824
+  dd if=SINO.img of=/dev/sdX bs=440 count=1 conv=notrunc,fsync
+  dd if=SINO.img of=/dev/sdX bs=512 skip=1 seek=1 count=2047 conv=notrunc,fsync
+  dd if=SINO.img of=/dev/sdX bs=1M skip=1 seek=1 conv=notrunc,fsync
+)
+```
+
+The demand boot test uses a private regular file under WSL Debian. It uses
+the same partition geometry and writes, adding conv=notrunc to the initial
+copy and formatting via mke2fs offset because there is no partition device.
+Development and release launchers continue to use separate image files.

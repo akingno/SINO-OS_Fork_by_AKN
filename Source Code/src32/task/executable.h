@@ -26,8 +26,8 @@ public:
     buffer=(u8*)kmalloc(4096);return buffer?S_OK:S_NOMEM;
   }
   u32 size()const{return (u32)version_.size;}
-  bool packaged()const{return fs::ext2::system_node(file_);}
-  bool trusted(const char* path)const{return fs::ext2::trusted_program(file_,path);}
+  bool packaged()const{return fs::ext2::system_node(version_);}
+  bool trusted(const char* path)const{return fs::ext2::trusted_program(version_,path);}
   __attribute__((noinline)) int unchanged() const {
     vfs::NodeStat now{}; auto s=vfs::stat(file_,now);
     if(s!=vfs::Status::Ok){return (int)s;}

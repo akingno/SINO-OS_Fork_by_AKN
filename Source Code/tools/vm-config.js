@@ -2,12 +2,12 @@ const assert = require('node:assert/strict');
 
 const memoryMiB = 4096;
 const cpuCount = 1;
-function args(memory = memoryMiB) {
-    assert([1012, 1024, 2048, 4096].includes(memory), 'Unsupported test VM memory size.');
+function args(memory = memoryMiB, smallBoot = false) {
+    assert((smallBoot && memory === 64) || [1012, 1024, 2048, 4096].includes(memory), 'Unsupported test VM memory size.');
     return ['-smp', String(cpuCount), '-m', `${memory}M`];
 }
-async function verify(qmp, memory = memoryMiB) {
-    args(memory);
+async function verify(qmp, memory = memoryMiB, smallBoot = false) {
+    args(memory,smallBoot);
     const size = await qmp.call('query-memory-size-summary');
     const cpus = await qmp.call('query-cpus-fast');
     assert.equal(size['base-memory'], memory * 1024 * 1024, 'QMP RAM identity');

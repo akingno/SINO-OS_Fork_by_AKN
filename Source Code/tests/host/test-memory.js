@@ -113,7 +113,7 @@ async function geometry(qmp, directory, log, baseline) {
     const actualPublished = Number(log.match(/PAGE extended pages=(0x[0-9a-f]+)/i)?.[1]);
     assert.equal(actualEnd, endPFN, 'physical limit follows E820 below 4 GiB');
     assert.equal(actualPublished, extendedPages, 'reserved overlaps and MMIO holes stay unpublished');
-    const bootStart = 52 * 1024 * 1024 / 4096, bootEnd = 64 * 1024 * 1024 / 4096;
+    const bootStart = 4 * 1024 * 1024 / 4096, bootEnd = 64 * 1024 * 1024 / 4096;
     const metadataPages = Math.ceil(endPFN * 8 / 4096);
     const metadata = log.match(/PAGE metadata base=(0x[0-9a-f]+) pages=(0x[0-9a-f]+)/i);
     assert(metadata, 'boot metadata placement');

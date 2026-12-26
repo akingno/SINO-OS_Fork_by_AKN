@@ -18,10 +18,12 @@ async function until(fn,what) {
     const stop=Date.now()+8000;
     while(!await fn()){assert(Date.now()<stop,what);await sleep(70);}
 }
-module.exports=async function(args,boot) {
-    const selected=names.filter(n=>args.length===1 || args[1]==='--case='+n);
+module.exports=async function(args,boot,demand=false) {
+    const group=demand?"demand":"disk";
+    const extra=require("./boot-demand");
+    const selected=(demand?extra.names:names).filter(n=>args.length===1 || args[1]==='--case='+n);
     assert(selected.length && args.length<=2);
-    if(args[0]==='--list'){console.log(selected.map(n=>'boot.disk.'+n).join('\n')+'\n'+selected.length+' cases');return;}
+    if(args[0]==='--list'){console.log(selected.map(n=>'boot.'+group+'.'+n).join('\n')+'\n'+selected.length+' cases');return;}
     const dir=path.resolve(args[0]),read=name=>fs.readFileSync(path.join(dir,name));
     const build=JSON.parse(read('build.json')),image=read('SINO.img'),system=read('system.ext2');
     assert.equal(build.sourceSha256,sources().sha256);
@@ -30,18 +32,24 @@ module.exports=async function(args,boot) {
     const root=fs.mkdtempSync(path.join(dir,'disk-boot-'));
     const report={result:'FAIL',buildId:build.buildId,cases:[]};
     const file=path.join(root,'boot-disk-report.json');
-    async function run(label,kind='ide',extras=[],expect='',command=null,disk=image) {
+    async function run(label,kind='ide',extras=[],expect='',command=null,disk=image,options={}) {
         const folder=path.join(root,label);
         fs.mkdirSync(folder);
-        fs.writeFileSync(path.join(folder,'SINO.img'),disk);
+        const target=path.join(folder,'SINO.img');
+        if(options.source) fs.linkSync(options.source,target);
+        else fs.writeFileSync(target,disk);
+        if(options.prepare) options.prepare(folder);
         const drives=[];
         for(const [index,bytes] of extras){
             const name='slot'+index+'.img';
             fs.writeFileSync(path.join(folder,name),bytes);
             drives.push(...drive(name,index));
         }
-        const failure=disk!==image;
-        await boot(qemuPath(),folder,build.buildId,{transport:transport(kind),drives,failure,async observe(q){
+        const failure=!!options.error || label.startsWith('short-');
+        const panic=options.panic || label==='short-system';
+        const start=Date.now();
+        let result;
+        await boot(qemuPath(),folder,build.buildId,{transport:options.transport||transport(kind),drives,failure,panic,memory:options.memory,async observe(q){
             async function memory(addr,size,name) {
                 await q.hmp('pmemsave '+addr+' '+size+' '+name);
                 return fs.readFileSync(path.join(folder,name));
@@ -50,30 +58,60 @@ module.exports=async function(args,boot) {
                 const v=await memory('0xb8000',4000,'screen.bin');
                 return Array.from({length:2000},(_,i)=>String.fromCharCode(v[i*2])).join('');
             }
-            if(failure){assert.match(await screen(),/SINO loader failed/);return;}
-            assert((await memory('0x200000',system.length,'loaded.ext2')).equals(system),'BIOS copy differs');
+            if(failure){
+                await until(async()=> (await screen()).includes(options.error || (panic?'System partition missing':'SINO loader failed')),'expected diagnostic');
+                return;
+            }
+            const h=await memory('0x4f20',28,'handoff.bin');
+            const address=h.readUInt32LE(),size=h.readUInt32LE(4);
+            assert.equal(size,disk.readUInt32LE(404));
+            assert.equal(h.readUInt32LE(24),kind==='ide'?2:0xffffffff);
+            if(kind==='ide') assert.equal(address,0);
+            else {
+                assert(address>=4194304 && address+size<=1061158912);
+                assert((await memory('0x'+address.toString(16),size,'loaded.ext2')).equals(disk.subarray(1048576,1048576+size)),'BIOS copy differs');
+            }
+            const log=()=>fs.readFileSync(path.join(folder,'kernel.log'),'utf8');
+            assert(log().includes(kind==='ide'?'EXT2 ATA demand root':'EXT2 BIOS memory root'));
+            // USB firmware may reserve an additional page. Account for the
+            // actual E820 map independently before comparing pool sizes.
+            const map=await memory('0x4f00',1024,'map.bin'),usable=new Uint8Array(1048576);
+            for(const pass of [1,0]) for(let i=0;i<map.readUInt16LE();i++){
+                const at=256+i*24,base=map.readBigUInt64LE(at),end=base+map.readBigUInt64LE(at+8);
+                if(!(map.readUInt32LE(at+20)&1) || (map.readUInt32LE(at+16)===1)!==!!pass) continue;
+                usable.fill(pass,Number((base+(pass?4095n:0n))/4096n),Number((end+(pass?0n:4095n))/4096n));
+            }
+            const available=usable.subarray(1024).reduce((a,b)=>a+b,0);
+            const stats=(await q.call('query-blockstats')).find(b=>b.device==='sino-volume-2');
+            result={ms:Date.now()-start,pages:Number(log().match(/PAGE watermarks total=(0x[0-9a-f]+)/i)[1]),bytes:stats?.stats.rd_bytes};
+            result.adjusted=result.pages-available;
             await until(async()=>{const text=await screen();return text.includes('gsh:/ $')&&text.includes(expect);},'missing screen text '+expect);
             if(label==='unplug'){
                 await q.call('device_del',{id:'stick'});
                 await until(async()=>!(await q.hmp('info qtree')).includes('id "stick"'),'USB device retained');
             }
-            if(command){
-                const [input,output]=command;
+            async function type(input){
                 for(const c of input+'\n'){
                     const data=({' ':'spc','\n':'ret','.':'dot','/':'slash'})[c]||c;
                     await q.call('send-key',{keys:[{type:'qcode',data}],'hold-time':15});
                     await sleep(65);
                 }
+            }
+            async function execute(input,output){
+                await type(input);
                 await until(async()=>{const s=await screen();return s.includes(output)&&s.trimEnd().endsWith('gsh:/ $');},'program result '+output);
             }
+            if(command) await execute(...command);
+            if(options.observe) await options.observe({q,log,until,screen,execute,type,memory});
         }});
-        assert(fs.readFileSync(path.join(folder,'SINO.img')).equals(disk),'boot disk changed');
+        if(!options.source) assert(fs.readFileSync(target).equals(disk),'boot disk changed');
         for(const [index,bytes,writable] of extras) {
             const changed=!fs.readFileSync(path.join(folder,'slot'+index+'.img')).equals(bytes);
             assert.equal(changed,!!writable,'unexpected write state of IDE '+index);
         }
+        return result;
     }
-    const tests={
+    const tests=demand?extra.tests({run,read,image,dir,root,report}):{
         layout(){
             assert.equal(stage.length,512);assert.equal(image.readUInt16LE(510),0xaa55);
             assert.equal(stage.toString('ascii',384,392),'SINOHD01');
@@ -124,7 +162,7 @@ module.exports=async function(args,boot) {
     };
     try {
         for(const name of selected){
-            const item={id:'boot.disk.'+name,result:'FAIL'};
+            const item={id:'boot.'+group+'.'+name,result:'FAIL'};
             report.cases.push(item);
             await tests[name]();
             item.result='PASS';

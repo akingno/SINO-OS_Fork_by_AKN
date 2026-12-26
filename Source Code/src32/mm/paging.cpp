@@ -58,7 +58,7 @@ void paging_bootstrap(void) {
   init_identity_table(pd, 0, pt, PAGE_PRESENT | PAGE_WRITE);
   for (u32 i = BOOT_POOL_START / TABLE_BYTES;
        i < BOOT_IDENTITY_BYTES / TABLE_BYTES;
-       i++) {  // i from 52/4 = 13; i < 64/4; i++
+       i++) {
     pt += TABLE_ENTRIES;
     init_identity_table(pd, i, pt, PAGE_PRESENT | PAGE_WRITE);
   }

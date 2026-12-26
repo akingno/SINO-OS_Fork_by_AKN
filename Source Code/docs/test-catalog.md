@@ -55,6 +55,7 @@
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | SINO.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
+| `test-boot.js --demand <普通 BuildOnly 目录>` | 8 | 大卷按需读取、USB 预载与选盘、故障、同通道取消、单盘升级和小内存 |
 | `test-boot.js --disk <普通 BuildOnly 目录>` | 8 | MBR 布局、可重复构建、IDE/USB/SATA 启动、拔盘、卷选择和截断故障 |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |
 | `test-thread-waits.js <ShellBridge 目录>` | 8 | SNX v2 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、28 字节 v2 创建参数、64/1024 配额耗尽及恢复、动态栈回退/复用、精确句柄/TID 碰撞、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |

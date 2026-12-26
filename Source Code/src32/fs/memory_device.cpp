@@ -20,7 +20,7 @@ IoResult MemoryDevice::read_sector(void* context, u64 lba, u32 count, u8* out) {
   return {Status::Ok, count * 512};
 }
 Status boot_system_volume(const Device& device, Volume& out) {
-  if (!device.readonly || !device.sectors || device.sectors > BOOT_SYSTEM_LIMIT / 512 || device.sectors % 8 || device.sector_bytes != 512) { return Status::Invalid; }
+  if (!device.readonly || !device.sectors || device.sectors % 8 || device.sector_bytes != 512) { return Status::Invalid; }
   return Volume::create(device, 0, device.sectors,
                         true, VolumePurpose::Filesystem, out);
 }

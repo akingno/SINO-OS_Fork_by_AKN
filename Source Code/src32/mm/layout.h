@@ -1,6 +1,7 @@
 #ifndef SINO_MM_LAYOUT_H
 #define SINO_MM_LAYOUT_H
 #include "../types.h"
+#include "../boot-layout.h"
 #include "../task/limits.h"
 #ifdef __cplusplus
 extern "C" {
@@ -22,11 +23,11 @@ extern "C" {
  * | bss end    - 0x001E0000     | .bss growth room (limit 0x1D0000) |
  * | 0x001E0000 - 0x001F0000     | Bootstrap page tables (up to 16)  |
  * | 0x001F0000 - 0x00200000     | Unused, 64 KiB                    |
- * | 0x00200000 - 0x03400000     | BIOS ext2 volume reserve         |
- * | 0x03400000 - usable         | Page allocator pool               |
+ * | 0x00200000 - 0x00400000     | Padding to first full page table  |
+ * | 0x00400000 - usable         | Page allocator pool               |
  *
  * kernel end and bss end change with every build (boot-manifest.json:
- * kernelBytes, bssEnd).  The boot image reserves 156 KiB for the kernel, and
+ * kernelBytes, bssEnd).  The boot image reserves 380 KiB for the kernel, and
  * build-image32.js requires bss end < 0x1D0000 so that .bss stays clear of
  * the bootstrap page tables.
  *
@@ -45,9 +46,7 @@ extern "C" {
 #define BOOT_PT \
   (static_cast<phys_t>(0x1e0000u))  // 启动页表（64kb，每个4kb，共16个page table）
 // Bootloader 使用这些页表，建立覆盖64Mib的恒等映射
-#define RAMDISK_BASE \
-  (static_cast<phys_t>(0x200000u))  // BIOS-loaded ext2 system volume
-#define BOOT_POOL_START (static_cast<phys_t>(0x3400000u))  // 物理页分配开始的地方，往上分
+#define BOOT_POOL_START (static_cast<phys_t>(BOOT_POOL_BASE))  // 物理页分配开始的地方，往上分
 #define BOOT_IDENTITY_BYTES 0x4000000u        // 64Mib
 
 /* ── Kernel virtual address layout ──

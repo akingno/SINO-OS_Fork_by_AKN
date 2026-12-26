@@ -1857,13 +1857,13 @@ namespace task {
         if (!current->workspace_frontend) {
           return S_DENIED;
         }
-        if (a == (u32)ConsoleOp::WorkspaceStatus) {
-          if(b || c){return S_INVALID;}
-          return fs::ext2::workspace_status();
         if (a == (u32)ConsoleOp::WorkspaceCandidates) {
           if (b || c) return S_INVALID;
           return (int)fs::ext2::workspace_candidates();
         }
+        if (a == (u32)ConsoleOp::WorkspaceStatus) {
+          if(b || c){return S_INVALID;}
+          return fs::ext2::workspace_status();
         }
         if (a == (u32)ConsoleOp::ReadKey) {
           return b || c ? S_INVALID : key_read();

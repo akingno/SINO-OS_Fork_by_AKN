@@ -26,7 +26,7 @@ async function boot(executable, directory, buildId, options = {}) {
     let child;
     try {
         child = spawn(executable, [
-            '-L', firmware, '-machine', 'pc,vmport=on', '-accel', 'tcg', ...vm.args(),
+            '-L', firmware, '-machine', 'pc,vmport=on', '-accel', 'tcg', ...vm.args(options.memory,true),
             '-vga', 'std', '-nic', 'none', '-display', 'none', '-monitor', 'none',
             '-serial', 'none', '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
             ...(options.transport || require('../../tools/vm-volumes').bootArgs('SINO.img')),
@@ -44,13 +44,13 @@ async function boot(executable, directory, buildId, options = {}) {
         while (true) {
             if (spawnError) throw spawnError;
             const log = fs.existsSync(kernelLog) ? fs.readFileSync(kernelLog, 'utf8') : '';
-            assert(!log.includes('KERNEL PANIC'), 'Kernel panic during boot');
+            assert(options.panic || !log.includes('KERNEL PANIC'), 'Kernel panic during boot');
             assert(child.exitCode === null && child.signalCode === null, 'QEMU exited during boot');
-            if (options.failure && log.includes('SINO loader failed')) {
+            if (options.failure && log.includes(options.panic?'KERNEL PANIC':'SINO loader failed')) {
                 qmp = await new QMP(port).connect();
-                await vm.verify(qmp);
+                await vm.verify(qmp,options.memory,true);
                 await sleep(150);
-                assert(!fs.readFileSync(kernelLog,'utf8').includes('SINO BUILD ID'));
+                if(!options.panic) assert(!fs.readFileSync(kernelLog,'utf8').includes('SINO BUILD ID'));
                 return await options.observe(qmp);
             }
             if (log.includes('SINO CLI ready\n') && log.includes('CONSOLE SHELL ready\n')) {
@@ -76,7 +76,7 @@ async function boot(executable, directory, buildId, options = {}) {
                 assert.match(log, /PROCESS start conhost\.snx pid=0x[0-9A-F]{8} reclaim=0xFFFFFCE0\n/);
                 assert.match(log, /PROCESS start gsh\.snx pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
                 qmp = await new QMP(port).connect();
-                const profile = await vm.verify(qmp);
+                const profile = await vm.verify(qmp,options.memory,true);
                 if (options.observe) await options.observe(qmp);
                 return profile;
             }
@@ -91,6 +91,7 @@ async function boot(executable, directory, buildId, options = {}) {
 }
 
 async function main(args) {
+    if (args[0] === '--demand') return require('./boot-disk')(args.slice(1),boot,true);
     if (args[0] === '--disk') return require('./boot-disk')(args.slice(1),boot);
     if (args.length === 1 && args[0] === '--list') { console.log('boot.ordinary  boot image identity, ext2 system, timer and ordinary boot (1 case)'); return; }
     assert(args.length === 1, 'Usage: node tests/host/test-boot.js <BuildOnly run directory>');

@@ -82,20 +82,44 @@ Startup running;
 block::MemoryDevice boot_memory;
 u32 candidates;
 SystemSource trusted;
-struct TrustedProgram { const char* path; NodeRef node; };
+struct TrustedProgram { const char* path; NodeRef node; FileIdentity identity{}; };
 TrustedProgram programs[] = {{"/boot/conhost.snx",{}},{"/boot/probe.snx",{}},{"/boot/memv2.snx",{}},{"/boot/fstest.snx",{}},{"/boot/reclaim.snx",{}},{"/boot/poltest.snx",{}}};
 }
+// Limit resolution to the disk whose complete MBR matched the BIOS copy.
+// discover validates every partition before either mount can become writable.
+static Status boot_volume(block::Volume& system) {
+  const auto& boot = boot_handoff();
+  block::Device device;
+  if (boot.slot == 0xffffffffu) {
+    pr_debug("EXT2 BIOS memory root\n");
+    Status s = boot_memory.initialize(reinterpret_cast<const u8*>(boot.address),
+                                      boot.bytes,0x53595354454dull,device);
+    return s == Status::Ok ? block::boot_system_volume(device,system) : s;
+  }
+  pr_debug("EXT2 ATA demand root slot="); pr_debug_hex(boot.slot); pr_debug("\n");
+  Status s = block::ata_device(boot.slot,device);
+  if (s != Status::Ok) return s;
+  volume::Layout layout;
+  s = volume::discover(device,false,layout);
+  if (s != Status::Ok) return s;
+  for (u32 i=0; i<layout.count; ++i) {
+    const auto& p = layout.partitions[i];
+    if (p.index == 1 && p.start == BOOT_SYSTEM_START_SECTOR && p.type == 0x83)
+      return block::Volume::create(device,p.start,p.sectors,true,block::VolumePurpose::Filesystem,system);
+  }
+  return Status::NotFound;
+}
 void initialize_startup() {
-  block::Device device; block::Volume system;
-  const auto& handoff = boot_handoff();
-  if (handoff.address != RAMDISK_BASE || handoff.bytes < 4096 ||
-      handoff.bytes > BOOT_SYSTEM_LIMIT || (handoff.bytes & 4095))
-    panic("Invalid boot volume range",handoff.address,handoff.bytes);
-  const u8* bytes = reinterpret_cast<const u8*>(handoff.address);
+  block::Volume system;
+  Status s = boot_volume(system);
+  const auto& boot_info = boot_handoff();
+  BootVolumes identity;
+  volume::ProbeInfo info;
+  if (s == Status::Ok) s = inspect(&identity,system,info);
+  if (s != Status::Ok || !info.has_uuid || info.format_bytes != boot_info.bytes)
+    panic("System partition missing or invalid",(u32)s,boot_info.slot);
   for (u32 i=0; i<16; ++i)
-    if (bytes[1024+104+i] != handoff.uuid[i]) panic("System UUID mismatch",i,0);
-  Status s = boot_memory.initialize(bytes,handoff.bytes,0x53595354454dull,device);
-  if (s == Status::Ok) { s = block::boot_system_volume(device,system); }
+    if (info.uuid.bytes[i] != boot_info.uuid[i]) panic("System UUID mismatch",i,boot_info.slot);
   volume::Policy policy; policy.candidate_mask = &candidates; policy.allow_raw = true; policy.readonly = false;
 #ifdef SINO_EXT2_READONLY
   policy.readonly = true;
@@ -117,6 +141,12 @@ void initialize_startup() {
     PathRef resolved; const char* name = program.path + 6;
     s = resolve_system_program(trusted,{name,strlen(name)},streq(name,"conhost.snx")?SystemProgram::ConsoleHost:SystemProgram::Program,resolved);
     if (s == Status::Ok) { s = retain(resolved.node,program.node); }
+    if (s == Status::Ok) {
+      NodeStat st{};
+      s = stat(program.node,st);
+      if (s != Status::Ok) panic("EXT2 trusted program stat",(u32)s,0);
+      program.identity = st.identity;
+    }
     release(resolved);
     if (s != Status::Ok && s != Status::NotFound) { panic("EXT2 program identity",(u32)s,0); }
   }
@@ -125,13 +155,15 @@ void initialize_startup() {
 }
 u32 workspace_candidates() { return candidates; }
 int workspace_status(){return (int)running.data_status;}
-bool system_node(const NodeRef& file) { NodeStat st{};return stat(file,st)==Status::Ok&&st.readonly&&st.identity.mount_id==mount_identity(running.system_mount); }
-bool trusted_program(const NodeRef& file,const char* absolute) {
+// The executable source pins the node and obtained this snapshot at open.
+// Never call stat here: the caller may already have published a live child.
+bool system_node(const NodeStat& file) {
+  return file.readonly && file.identity.mount_id == mount_identity(running.system_mount);
+}
+bool trusted_program(const NodeStat& file,const char* absolute) {
   for (const auto& program : programs) {
-    if (!streq(absolute,program.path) || !program.node.valid()) { continue; }
-    NodeStat a{},b{};
-    return stat(file,a)==Status::Ok && stat(program.node,b)==Status::Ok &&
-      a.identity.mount_id==b.identity.mount_id && a.identity.object_key==b.identity.object_key;
+    if (program.node.valid() && streq(absolute,program.path))
+      return file.readonly && file.identity == program.identity;
   }
   return false;
 }
