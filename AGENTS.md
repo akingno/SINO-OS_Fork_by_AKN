@@ -56,8 +56,8 @@
 | --- | --- | --- |
 | 确认基线 | `git status -sb`、`git log -1 --oneline` | 编辑前先看；保留已有改动 |
 | 运行系统 | `.\启动开发版.cmd` | 重新构建并打开可见 QEMU；先关闭旧开发窗口 |
-| 只编译 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly` | 生成 ISO，不启动 VM |
-| 无界面启动检查 | `node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建编号>'` | 使用 BuildOnly 目录，核对 ISO 和启动日志 |
+| 只编译 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly` | 生成 启动镜像，不启动 VM |
+| 无界面启动检查 | `node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建编号>'` | 使用 BuildOnly 目录，核对 启动镜像 和启动日志 |
 | 编译并验证 Ring 3 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -VerifyOnly` | 转入 process 无界面专项，8 项，使用私有盘 |
 | 执行客户机命令 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -Command 'uptime'` | 在私有无窗口 VM 中执行 |
 | Shell 通道自测 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full` | 验证文本、文件、管道、状态及协议 |
@@ -69,9 +69,9 @@
 
 日常启动检查先执行 `-BuildOnly`，再把该次输出目录传给 `tests/host/test-boot.js`。独立系统专项显式接收本次构建目录。GCC/Binutils 和 QEMU 路径不在环境中时，设置 `SINO_TOOLCHAIN` 与 `SINO_QEMU_DIR`，见 [环境说明](Source Code/docs/testing.md#环境要求)。
 
-`node 'Source Code/verify-system.js'` 只运行 1 个宿主键盘逻辑检查，不需要 ISO；系统功能验收使用 regression.ps1。注册表变更运行 tests/host/test-regression-plan.js（12 项），报告选择变更运行 tests/host/test-report-summary.js --group selections（4 项）；路径相对 Source Code/。
+`node 'Source Code/verify-system.js'` 只运行 1 个宿主键盘逻辑检查，不需要 启动镜像；系统功能验收使用 regression.ps1。注册表变更运行 tests/host/test-regression-plan.js（12 项），报告选择变更运行 tests/host/test-report-summary.js --group selections（4 项）；路径相对 Source Code/。
 
-发行启动文件在 `Source Code/release/`：将 `SINO.iso`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1`、`new-data.ps1` 放在同一目录，从 ISO 启动，个人文件写入 `Data/data-ext2.img`。
+发行启动文件在 `Source Code/release/`：将 `SINO.img`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1`、`new-data.ps1` 放在同一目录，从 启动镜像 启动，个人文件写入 `Data/data-ext2.img`。
 
 Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutSeconds 5` 设置超时。报告在 `Build Output/dev/runs/shell-.../`。通道仅在 `-ShellBridge` 构建中启用。
 
@@ -79,7 +79,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 
 32 位 x86 BIOS，单体内核，纯文字控制台。退役 GUI 调用、旧线程调用和 SYS_LEASE 保留编号，两种策略下均返回 `S_INVALID`。普通镜像通过 VGA 80×25 文字控制台自动进入 Ring 3 gsh；gsh 直接创建 gcmd 或 /boot 范围内的程序（显式路径或 PATH 查找），conhost 只启动并监督根 Shell。ShellBridge 镜像提供独立测试通道，并打包无界面 Shell / 会话探针 brokerqa。普通镜像自动启动 conhost.snx 和 gsh.snx，日志依次确认 `SINO CLI ready` 与 `CONSOLE SHELL ready`；US 键盘直接输入，文字屏幕仅显示 ASCII，UTF-8 文件数据保留。主循环依次推进 RTC、ShellBridge（启用时）、网络、用户线程。SYS_CONSOLE=0x150 仅授予内核启动的 conhost；普通或严格启动的相同程序也不能取得设备权限。
 
-启动镜像固定 2.88 MB。开发、发行和验收默认 4096 MiB RAM、1 个虚拟 CPU；启动阶段的 64 MiB 临时映射保留。测试报告用 QMP 核对实际内存与 CPU；32 位非 PAE 仅管理 E820 在 4 GiB 以下的可用页，不保证安装 RAM 全部可用。
+SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发行和验收默认 4096 MiB RAM、1 个虚拟 CPU；启动阶段的 64 MiB 临时映射保留。测试报告用 QMP 核对实际内存与 CPU；32 位非 PAE 仅管理 E820 在 4 GiB 以下的可用页，不保证安装 RAM 全部可用。
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
@@ -170,7 +170,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - 原地睡眠及终止解栈专项 `test-kernel-sleep.js <ShellBridge 目录>` 3 项，先 `--list`。Terminating 允许内核解栈但禁止返回 Ring 3；最后一个内核调用栈退出后才进入 Cleaning。系统调用保存现场后开 IRQ，内核不可抢占。详见 TESTING.md。
 - task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 4 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 26 + shell-waits 4 + 普通启动 1 + test-task-queues.js 6（--list），合计 45。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
 - 所有修改命令在成功提示符前执行 DirectoryCommitV2；发布与持久化分别报告。没有手动 sync 命令；/boot 只读。非清洁盘由停止 VM 后的宿主 check-data.ps1 / Debian e2fsck 检查，失败阻止启动，不自动 -y。
-- 启动镜像 2.88 MB，布局入口 `src32/boot-layout.h`；769 个保留扇区，4 KiB loader 后内核最多 380 KiB，止于 loader 的 0x70000 bounce buffer；NASM 和镜像构造器共同核对加载边界，容量从共享布局推导
+- 启动布局见 `src32/boot-layout.h`。MBR 后为 4 KiB loader 和最多 380 KiB 内核。BIOS EDD 通过 0x70000 缓冲区分批加载，4 KiB 块的 ext2 系统分区预载到 2 MiB，最大 50 MiB。硬盘与 USB 启动专项用 `test-boot.js --disk`，8 项，先加 --list。
 - Feature 掩码 134217711（26 个已实现机制，含 FEATURE_STARTUP_VECTOR=67108864、 FEATURE_PROCESS_FS=33554432、 FEATURE_FOREGROUND_JOB=16777216，退役BOUNDED_RUN并新增PROCESS_CREATE，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_SCORE=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.snx 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。
 - 回收优先级独立于 CPU 调度。可信启动 conhost 为 −800，兼容进程默认 200，独立严格进程默认 400，带交互 CliInfo 的进程按终端前后台在 0 与 200 间切换。兼容且至少有一项能力的进程可查询自身评分，并在 0–400 内调高。
 - 独立启动、宿主 managed run 和新终端会话根进程以自身完整 PID 为组号。`SYS_PROCESS_CREATE` 创建的普通子进程继承调用者的组及评分加 100，评分限于 0–400。交互命令各自建立以完整PID为号的作业组，普通后代继承；Shell单独一组。`SYS_PROCESS_GROUP` 已退役；进程组由内核维护、宿主观察验证。

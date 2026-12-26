@@ -55,6 +55,6 @@ Shift+PageUp / Shift+PageDown 每次移动 23 行（历史区域为 24 行，保
 
 conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消整组或交付原始按键。gsh 持有组长观察句柄并用 WaitJob 等待整组清理，conhost 只观察根 Shell 完成。见[job-control.md](job-control.md)。
 
-审计补充入口：`test-console.js <普通目录> --audit`共5项，使用hash登记的私有conaudit/outaudit替换；仅私有conhost将Ctrl+R映射为退出。`--oom`和`--oom-large-shell`各1项，1012 MiB私有VM，后一项Shell先驻留750 MiB；验证OOM提示、原会话与后续命令。预览使用`--list`加相同选项，原ISO和正式启动盘不改写。
+审计补充入口：`test-console.js <普通目录> --audit`共5项，使用hash登记的私有conaudit/outaudit替换；仅私有conhost将Ctrl+R映射为退出。`--oom`和`--oom-large-shell`各1项，1012 MiB私有VM，后一项Shell先驻留750 MiB；验证OOM提示、原会话与后续命令。预览使用`--list`加相同选项，原始启动镜像和正式数据盘不改写。
 
 10.2 C 正式：ConsoleOp::WorkspaceStatus=3 仅允许既有可信 conhost，两个参数必须为零，返回数据挂载状态。不改普通进程权限。控制台显示只读回退原因并说明文件未被擦除；输入 S_NOMEM 拒绝当前键并记录日志，保持会话存活。

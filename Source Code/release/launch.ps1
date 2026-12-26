@@ -29,13 +29,13 @@ try {
     $oldQemuExe=Join-Path $qemuRoot 'qemu-system-i386.exe'
     $qemuShare=Join-Path $qemuRoot 'share'
     if(Test-Path -LiteralPath (Join-Path $qemuShare 'qemu\bios-256k.bin')){$qemuShare=Join-Path $qemuShare 'qemu'}
-    $iso = Join-Path $packageRoot 'SINO.iso'
+    $bootDisk = Join-Path $packageRoot 'SINO.img'
     $baseData = Join-Path $packageRoot 'Data'
     $port=$QmpPort
     $vmName='SINO Desktop'
     $dataRoot=$baseData
     if (-not (Test-Path -LiteralPath $qemuExe)) { throw 'QEMU is missing. Keep the QEMU folder beside this launcher.' }
-    if (-not (Test-Path -LiteralPath $iso)) { throw 'SINO.iso is missing. Keep the ISO beside this launcher.' }
+    if (-not (Test-Path -LiteralPath $bootDisk)) { throw 'SINO.img is missing. Keep the boot image beside this launcher.' }
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -117,13 +117,13 @@ public static class SinoWindow {
     }
     $dataBytes = (Get-Item -LiteralPath $dataDisk).Length
     if ($dataBytes -le 0 -or $dataBytes % 512 -ne 0 -or $dataBytes -gt 9007199254740991) { throw 'Data image exceeds sector/safe integer bounds.' }
-    & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -SystemImage $iso -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:SINO_WSL_DISTRO){$env:SINO_WSL_DISTRO}else{'Debian'})
+    & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -SystemImage $bootDisk -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:SINO_WSL_DISTRO){$env:SINO_WSL_DISTRO}else{'Debian'})
     # Standalone release has no Node dependency. Record the same explicit mapping
     # as the development/shared VM helper; this is attachment evidence, not UUID.
-    $isoPath = Join-Path $packageRoot 'SINO.iso'
+    $bootDisk = Join-Path $packageRoot 'SINO.img'
     $volumeMap = @(
         @{file=[IO.Path]::GetFullPath($dataDisk);ideIndex=0;readonly=$false;purpose='data';bytes=$dataBytes;id='sino-volume-0'},
-        @{file=[IO.Path]::GetFullPath($isoPath);ideIndex=2;readonly=$true;purpose='boot';bytes=(Get-Item -LiteralPath $isoPath).Length;id='sino-volume-2'}
+        @{file=[IO.Path]::GetFullPath($bootDisk);ideIndex=2;readonly=$false;purpose='boot';bytes=(Get-Item -LiteralPath $bootDisk).Length;id='sino-volume-2'}
     )
     $volumeMap | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dataRoot 'volume-map.json') -Encoding UTF8
     # QEMU receives ASCII relative paths, so spaces in the release path remain safe.
@@ -133,8 +133,8 @@ public static class SinoWindow {
     $arguments = @('-L',('"'+$sharePath+'"'),'-name',('"'+$vmName+'"'),
         '-machine','pc,vmport=on','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga','std','-nic','none',
         '-drive','file=data-ext2.img,format=raw,if=ide,index=0,id=sino-volume-0',
-        '-drive','file=../SINO.iso,format=raw,media=cdrom,if=ide,index=2,id=sino-volume-2,readonly=on')
-    $arguments+=@('-boot','order=d','-rtc','base=localtime','-display',$(if($HeadlessTest){'none'}else{'gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off'}),
+        '-drive','file=../SINO.img,format=raw,if=none,id=sino-volume-2','-device','ide-hd,drive=sino-volume-2,bus=ide.1,unit=0,bootindex=1')
+    $arguments+=@('-rtc','base=localtime','-display',$(if($HeadlessTest){'none'}else{'gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off'}),
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
         '-qmp',('tcp:127.0.0.1:'+$port+',server=on,wait=off'))
     # The official GUI executable needs no console. Hidden also hides its display.

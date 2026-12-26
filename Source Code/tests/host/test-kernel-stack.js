@@ -15,8 +15,8 @@ async function main(args) {
     const source = path.resolve(args[0]);
     const build = JSON.parse(fs.readFileSync(path.join(source, 'build.json'), 'utf8'));
     const directory = fs.mkdtempSync(path.join(source, 'kernel-stack-'));
-    build.iso = path.join(directory, 'SINO.iso');
-    fs.copyFileSync(path.join(source, 'SINO.iso'), build.iso, fs.constants.COPYFILE_EXCL);
+    build.bootDisk = path.join(directory, 'SINO.img');
+    fs.copyFileSync(path.join(source, 'SINO.img'), build.bootDisk, fs.constants.COPYFILE_EXCL);
     fs.writeFileSync(path.join(directory, 'build.json'), JSON.stringify(build));
     fs.writeFileSync(path.join(directory, 'shell-job.json'), JSON.stringify({timeoutMs:5000}));
     return run(directory, {execute: async ({channel, guestLog, qmp, report}) => {

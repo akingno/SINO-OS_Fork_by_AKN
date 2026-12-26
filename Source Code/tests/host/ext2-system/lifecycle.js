@@ -7,7 +7,7 @@ const names=mode==='cold'?['cold','linux']:['copy','cold','linux'];
 if(process.argv[3]==='--list'){for(const n of names)console.log('ext2.'+mode+'.'+n);console.log(names.length+' cases');process.exit(0);}
 const build=JSON.parse(fs.readFileSync(path.join(directory,'build.json'))),report={result:'FAIL',buildId:build.buildId,cases:[]};
 const output=path.join(directory,'ext2-'+mode+'-report.json');
-report.buildSourceSha256=build.sourceSha256;report.isoSha256=build.isoSha256;fs.writeFileSync(output,JSON.stringify(report,null,2));
+report.buildSourceSha256=build.sourceSha256;report.bootImageSha256=build.bootImageSha256;fs.writeFileSync(output,JSON.stringify(report,null,2));
 const os=require('node:os');
 report.environment={hostOS:os.platform()+' '+os.release(),hostCpu:os.cpus()[0].model,hostMemoryBytes:os.totalmem(),node:process.version,qemu:spawnSync(require('../../../tools/dev-run').qemuPath(),['--version'],{encoding:'utf8',windowsHide:true}).stdout.trim(),acceleration:'tcg',guestCpus:1,guestMemoryMiB:mode==='performance'?1024:4096,cache:'QEMU raw default cache; host cache not flushed',layout:'debugfs sequential non-sparse source, absent destination',transferBytes:65536};
 const quote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
@@ -81,6 +81,6 @@ sha256sum source.bin copied.bin > hashes.txt
  const source=path.join(folder,'source.bin'),copied=path.join(folder,'copied.bin');assert.equal(hash(source),hash(copied));
  assert.equal(fs.statSync(copied).size,mode==='performance'?1280*1024*1024:21*1024*1024+137);
  if(mode==='performance')assert.equal(hash(copied),report.sourceSha256);
- assert.equal(require('../../../tools/dev-run').sources().sha256,build.sourceSha256,'source identity after offline validation');assert.equal(hash(build.iso),build.isoSha256,'ISO identity after offline validation');
+ assert.equal(require('../../../tools/dev-run').sources().sha256,build.sourceSha256,'source identity after offline validation');assert.equal(hash(build.bootDisk),build.bootImageSha256,'boot image identity after offline validation');
  report.cases.push({id:'ext2.'+mode+'.linux',result:'PASS',bytes:fs.statSync(copied).size,sha256:hash(copied),evidence:folder});report.result='PASS';
 }catch(e){report.error=e.stack;process.exitCode=1;}finally{fs.writeFileSync(output,JSON.stringify(report,null,2));console.log(report.result+' '+mode+'\nReport: '+output);}})();

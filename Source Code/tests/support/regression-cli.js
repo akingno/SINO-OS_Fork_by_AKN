@@ -8,11 +8,11 @@ async function existing(suite, args = process.argv.slice(2)) {
         const source = path.resolve(args[0]);
         const build = JSON.parse(fs.readFileSync(path.join(source, 'build.json'), 'utf8'));
         const directory = fs.mkdtempSync(path.join(path.dirname(source), 'regression-check-'));
-        const iso = path.join(directory, 'SINO.iso');
-        fs.copyFileSync(build.iso, iso, fs.constants.COPYFILE_EXCL);
+        const bootDisk = path.join(directory, 'SINO.img');
+        fs.copyFileSync(build.bootDisk, bootDisk, fs.constants.COPYFILE_EXCL);
         fs.copyFileSync(path.join(source, 'kernel-normal.exe'), path.join(directory, 'kernel-normal.exe'));
         fs.copyFileSync(path.join(source,'empty-data.ext2'),path.join(directory,'empty-data.ext2'));
-        fs.writeFileSync(path.join(directory, 'build.json'), JSON.stringify({...build, iso}));
+        fs.writeFileSync(path.join(directory, 'build.json'), JSON.stringify({...build, bootDisk}));
         process.exitCode = await runner.run(directory, suite);
     } catch (error) {console.error(error.message); process.exitCode = 1;}
 }

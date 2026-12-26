@@ -1,6 +1,6 @@
 'use strict';
 
-// One registry for compiler outputs and /boot. Fixtures are built for private ISO substitutions only.
+// One registry for compiler outputs and /boot. Fixtures are built for private boot image substitutions only.
 const system = [
  ['conhost', 'user/console_host.cpp', 0],
  ['gsh', 'user/gsh.cpp', 0],

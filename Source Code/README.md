@@ -16,7 +16,7 @@ src32/                内核（C++17 + x86 汇编）
   sync/               单核短临界区与同步接口边界
   panic.cpp           panic 与停机处理
   api.h               系统调用编号与用户态共享结构
-  boot-layout.h       2.88 MB 启动镜像布局（NASM/C/JS 共用）
+  boot-layout.h       MBR 硬盘启动布局（NASM/C/JS 共用）
 user/                 Ring 3 用户态程序
   console_host.cpp    VGA 文字控制台前端（conhost.snx）
   gsh.cpp             SI-SHELL 主程序
@@ -49,7 +49,7 @@ docs/                 技术契约文档
 
 ## 构建
 
-日常开发使用仓库根目录的 `启动开发版.cmd`，它调用 `dev.ps1` 完成编译、生成 ISO 并启动 QEMU。
+日常开发使用仓库根目录的 `启动开发版.cmd`，它调用 `dev.ps1` 完成编译、生成 SINO.img 并启动 QEMU。
 
 只编译不启动：
 

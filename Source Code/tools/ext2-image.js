@@ -1,8 +1,9 @@
 'use strict';
 // Deterministic revision-1 ext2 writer. No mount, WSL or external formatter.
 const fs = require('node:fs'), path = require('node:path');
-const BLOCK = 1024, PER_GROUP = 8192;
 function generate({output, capacityBytes, entries = [], system = false}) {
+  const BLOCK = system ? 4096 : 1024, PER_GROUP = BLOCK * 8;
+  const first = system ? 0 : 1, perBlock = BLOCK / 128;
   if (!Number.isSafeInteger(capacityBytes) || capacityBytes % BLOCK || capacityBytes < 64 * BLOCK || capacityBytes / BLOCK > 0xffffffff) throw Error('Invalid ext2 capacity');
   if (fs.existsSync(output)) throw Error('Output already exists');
   const nodes = new Map();
@@ -41,12 +42,12 @@ function generate({output, capacityBytes, entries = [], system = false}) {
       node.parent.children.push(node);
     }
   }
-  const blocks = capacityBytes / BLOCK, count = Math.ceil((blocks - 1) / PER_GROUP), gdtBlocks = Math.ceil(count * 32 / BLOCK);
-  const ipg = Math.max(32, Math.ceil(Math.max(nextInode - 1, Math.ceil(blocks / 8)) / count / 8) * 8);
-  if (ipg > 8192) throw Error('Too many inodes');
-  const tableBlocks = ipg / 8, groups = [];
+  const blocks = capacityBytes / BLOCK, count = Math.ceil((blocks - first) / PER_GROUP), gdtBlocks = Math.ceil(count * 32 / BLOCK);
+  const ipg = Math.max(32, Math.ceil(Math.max(nextInode - 1, Math.ceil(blocks / 8)) / count / perBlock) * perBlock);
+  if (ipg > PER_GROUP) throw Error('Too many inodes');
+  const tableBlocks = ipg / perBlock, groups = [];
   for (let g = 0; g < count; ++g) {
-    const start = 1 + g * PER_GROUP, length = Math.min(PER_GROUP, blocks - start), used = 1 + gdtBlocks + 2 + tableBlocks;
+    const start = first + g * PER_GROUP, length = Math.min(PER_GROUP, blocks - start), used = 1 + gdtBlocks + 2 + tableBlocks;
     if (length <= used) throw Error('Capacity cannot hold final group metadata');
     const bitmap = Buffer.alloc(BLOCK, 255), imap = Buffer.alloc(BLOCK, 255);
     for (let i = used; i < length; ++i) bitmap[i >> 3] &= ~(1 << (i & 7));
@@ -95,17 +96,17 @@ function generate({output, capacityBytes, entries = [], system = false}) {
     function dataBlock() { const data = node.data.subarray(position,position+BLOCK); position += data.length; ++allocated; return allocate(data); }
     function indirect(level) {
       const pointers = Buffer.alloc(BLOCK); ++allocated; const key = allocate(pointers);
-      for (let i = 0; i < 256 && position < node.data.length; ++i) pointers.writeUInt32LE(level === 1 ? dataBlock() : indirect(level-1),i*4);
+      for (let i = 0; i < BLOCK / 4 && position < node.data.length; ++i) pointers.writeUInt32LE(level === 1 ? dataBlock() : indirect(level-1),i*4);
       return key;
     }
     for (let i = 0; i < 12 && position < node.data.length; ++i) inode.writeUInt32LE(dataBlock(),40+i*4);
     for (let level = 1; level <= 3 && position < node.data.length; ++level) inode.writeUInt32LE(indirect(level),84+level*4);
-    inode.writeUInt32LE(allocated*2,28);
+    inode.writeUInt32LE(allocated*(BLOCK/512),28);
   }
   const sb = Buffer.alloc(BLOCK), gdt = Buffer.alloc(gdtBlocks*BLOCK);
   sb.writeUInt32LE(ipg*count,0); sb.writeUInt32LE(blocks,4);
   sb.writeUInt32LE(groups.reduce((n,g)=>n+g.free,0),12); sb.writeUInt32LE(groups.reduce((n,g)=>n+g.ifree,0),16);
-  sb.writeUInt32LE(1,20); sb.writeUInt32LE(PER_GROUP,32); sb.writeUInt32LE(PER_GROUP,36); sb.writeUInt32LE(ipg,40);
+  sb.writeUInt32LE(first,20); sb.writeUInt32LE(system?2:0,24); sb.writeUInt32LE(system?2:0,28); sb.writeUInt32LE(PER_GROUP,32); sb.writeUInt32LE(PER_GROUP,36); sb.writeUInt32LE(ipg,40);
   sb.writeUInt16LE(0xffff,54); sb.writeUInt16LE(0xef53,56); sb.writeUInt16LE(1,58); sb.writeUInt16LE(1,60);
   sb.writeUInt32LE(1,76); sb.writeUInt32LE(11,84); sb.writeUInt16LE(128,88); sb.writeUInt32LE(2,96);
   // Content-derived UUID and fixed zero timestamps make host paths/mtime irrelevant.
@@ -123,7 +124,7 @@ function generate({output, capacityBytes, entries = [], system = false}) {
     fd = fs.openSync(temporary,'wx'); fs.ftruncateSync(fd,capacityBytes);
     function write(block,data) { let done=0; while(done<data.length) { const n=fs.writeSync(fd,data,done,data.length-done,block*BLOCK+done); if(!n) throw Error('Short image write'); done+=n; } }
     for (const [block,data] of writes) write(block,data);
-    groups.forEach((g,i)=>{ sb.writeUInt16LE(i,90); write(g.start,sb); write(g.start+1,gdt); write(g.start+1+gdtBlocks,g.bitmap); write(g.start+2+gdtBlocks,g.imap); write(g.start+3+gdtBlocks,g.table); });
+    groups.forEach((g,i)=>{ sb.writeUInt16LE(i,90); write(g.start,system && !i ? Buffer.concat([Buffer.alloc(1024),sb.subarray(0,1024)]) : sb); write(g.start+1,gdt); write(g.start+1+gdtBlocks,g.bitmap); write(g.start+2+gdtBlocks,g.imap); write(g.start+3+gdtBlocks,g.table); });
     fs.fsyncSync(fd); fs.closeSync(fd); fd=undefined;
     // Atomic no-clobber publication, including a competing output creator.
     fs.linkSync(temporary,output);

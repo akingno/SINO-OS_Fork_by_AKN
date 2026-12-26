@@ -104,8 +104,8 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
     const guestLog = () => fs.existsSync(kernelLog) ? fs.readFileSync(kernelLog, 'utf8') : '';
     try {
         vm.args(memoryMiB);
-        if (sources().sha256 !== build.sourceSha256 || hash(build.iso) !== build.isoSha256 ||
-            path.resolve(build.iso) !== path.join(directory, 'SINO.iso')) throw Error('Build inputs or ISO identity changed.');
+        if (sources().sha256 !== build.sourceSha256 || hash(build.bootDisk) !== build.bootImageSha256 ||
+            path.resolve(build.bootDisk) !== path.join(directory, 'SINO.img')) throw Error('Build inputs or boot image identity changed.');
         if (seedDisk) {
             if (!fs.statSync(seedDisk).isFile() || fs.statSync(seedDisk).size % 512 !== 0 || fs.statSync(seedDisk).size > volumes.maxBytes)
                 throw Error('Unexpected private seed disk.');
@@ -128,7 +128,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
             } else fs.copyFileSync(fixture.file, file, fs.constants.COPYFILE_EXCL);
             return {...fixture, file};
         });
-        const volumeMap = volumes.plan(build.iso, fs.existsSync(dataFile)?dataFile:null, {profile:volumeProfile, fixtures});
+        const volumeMap = volumes.plan(build.bootDisk, fs.existsSync(dataFile)?dataFile:null, {profile:volumeProfile, fixtures});
         report.volumeMap = volumeMap;
         report.stage = 'boot';
         let accept;
@@ -149,7 +149,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         const args = ['-L', firmware, '-name', 'SINO Shell '+build.buildId,
             '-machine','pc,vmport=on','-accel','tcg',...vm.args(memoryMiB),'-vga','std','-nic','none',
             '-display','none','-monitor','none','-rtc','base=localtime',
-            ...volumes.args(volumeMap, directory),'-boot','order=d',
+            ...volumes.args(volumeMap, directory),
             '-serial',`tcp:127.0.0.1:${serialPort}`,
             '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9'];
         // QMP uses a second short-lived loopback listener to reserve its port.
@@ -181,7 +181,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         report.volumeMap = volumes.verify(attached, volumeMap, directory);
         const blocks = attached.filter(b => b.inserted).map(b => ({
             file:path.resolve(directory,b.inserted.file), readonly:b.inserted.ro}));
-        if (blocks.length !== volumeMap.length || !blocks.some(b => b.file === build.iso && b.readonly) ||
+        if (blocks.length !== volumeMap.length || !blocks.some(b => b.file === build.bootDisk && !b.readonly) ||
             (fs.existsSync(dataFile) && !blocks.some(b => b.file === dataFile && !b.readonly))) throw Error('Unexpected test disk attachments.');
         report.mounted = blocks;
         report.stage = 'commands';
@@ -213,8 +213,8 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         }
         if (guestLog().includes('KERNEL PANIC')) throw Error('Guest kernel panic.');
         if (!report.cases.length) throw Error('No test cases executed.');
-        if (sources().sha256 !== build.sourceSha256 || hash(build.iso) !== build.isoSha256)
-            throw Error('Build inputs or ISO changed during the test.');
+        if (sources().sha256 !== build.sourceSha256 || hash(build.bootDisk) !== build.bootImageSha256)
+            throw Error('Build inputs or boot image changed during the test.');
         report.result = report.cases.every(item => item.result === 'PASS') ? 'PASS' : 'FAIL';
         report.stage = 'complete';
     } catch (error) {

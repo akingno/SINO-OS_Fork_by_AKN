@@ -29,14 +29,14 @@ From the repository root in PowerShell:
 ```
 
 clitest.snx is a development fixture; real programs use the same SDK. The entry
-builds a fresh explicit-bridge ISO, holds the build lock, and uses a private disk
+builds a fresh explicit-bridge boot image, holds the build lock, and uses a private disk
 and headless VM. It does not attach the daily disk.
 TimeoutSeconds defaults to 5, range 1..600. InputFile is read as at most 4096 raw
 bytes; arguments are checked before building. It is not an interactive stdin pipe.
 
 The printed cli-... directory contains stdout.out/stderr.out as raw byte files,
 cli-report.json with actual typed status/counts, and shell-report.json with
-source/ISO/mount/VM-cleanup evidence. Exit 0 means a normal, complete program exit
+source/boot image/mount/VM-cleanup evidence. Exit 0 means a normal, complete program exit
 matching ExpectedExitCode; all faults, limits, guest timeouts, unexpected codes,
 launch/transport/cleanup failures return 1. A fault's code=0 is not normal success.
 Fault/limit output is saved before the expectation fails. Transport timeout is

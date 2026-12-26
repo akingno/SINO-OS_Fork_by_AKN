@@ -21,9 +21,9 @@ const cases = [
 ];
 async function diskless(directory, normal) {
   const build = JSON.parse(fs.readFileSync(path.join(normal, 'build.json'), 'utf8'));
-  assert.equal(build.sourceSha256, sources().sha256); assert.equal(hash(build.iso), build.isoSha256);
+  assert.equal(build.sourceSha256, sources().sha256); assert.equal(hash(build.bootDisk), build.bootImageSha256);
   const folder = fs.mkdtempSync(path.join(directory, 'diskless-'));
-  fs.copyFileSync(build.iso, path.join(folder, 'SINO.iso'));
+  fs.copyFileSync(build.bootDisk, path.join(folder, 'SINO.img'));
   const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port; await new Promise(resolve => server.close(resolve));
   const exe = qemuPath(); let firmware = path.join(path.dirname(exe), 'share');
@@ -31,7 +31,7 @@ async function diskless(directory, normal) {
   const stderr = fs.openSync(path.join(folder, 'stderr.log'), 'wx');
   const child = spawn(exe, ['-L',firmware,'-machine','pc,vmport=on','-accel','tcg',...vm.args(),
     '-display','none','-monitor','none','-serial','none','-nic','none','-no-reboot',
-    '-drive','file=SINO.iso,format=raw,media=cdrom,if=ide,index=2,readonly=on','-boot','order=d',
+    ...require('../../tools/vm-volumes').bootArgs('SINO.img'),
     '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
     '-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`], {cwd:folder,windowsHide:true,stdio:['ignore','ignore',stderr]});
   fs.closeSync(stderr); let error; child.on('error', e => error=e);
@@ -46,7 +46,7 @@ async function diskless(directory, normal) {
     assert(log().includes('EXT2 system root ready; data status=0xFFFFFFFC'));
     assert(log().includes('SINO CLI ready\n'));
     q = await new QMP(port).connect(); await vm.verify(q);
-    assert.equal((await q.call('query-block')).filter(b=>b.inserted).length,1,'only CD-ROM attached');
+    assert.equal((await q.call('query-block')).filter(b=>b.inserted).length,1,'only boot disk attached');
     for (const key of ['t','o','u','c','h','spc','x','ret']) {
       await q.call('send-key',{keys:[{type:'qcode',data:key}],'hold-time':15}); await sleep(65);
     }
@@ -57,7 +57,7 @@ async function diskless(directory, normal) {
       return /error|failed|read-only session/i.test(screen);
     });
     return {folder,screen,buildId:build.buildId};
-  } finally { if(q)q.close(); if(child.exitCode===null)child.kill(); await stopped; }
+  } finally { if(q)q.close(); if(child.exitCode===null)child.kill(); await stopped; assert.equal(hash(path.join(folder,"SINO.img")),build.bootImageSha256); }
 }
 async function main(args) {
   const choice = args.find(a=>a.startsWith('--case='))?.slice(7);
@@ -66,7 +66,7 @@ async function main(args) {
   assert.equal(args.length,2,'test-disk-waits.js <ShellBridge directory> <ordinary directory>');
   const directory=path.resolve(args[0]), normal=path.resolve(args[1]);
   const build=JSON.parse(fs.readFileSync(path.join(directory,'build.json'),'utf8'));
-  assert.equal(sources().sha256,build.sourceSha256); assert.equal(hash(build.iso),build.isoSha256);
+  assert.equal(sources().sha256,build.sourceSha256); assert.equal(hash(build.bootDisk),build.bootImageSha256);
   const symbols=path.join(directory,'kernel-normal.exe');
   const binary=path.join(directory,'disk-waits-kernel.bin');
   execFileSync(tool('objcopy'),['-O','binary',symbols,binary],{windowsHide:true});

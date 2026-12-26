@@ -48,7 +48,7 @@ async function main(args) {
     const directory = path.resolve(args[0]);
     const build = JSON.parse(fs.readFileSync(path.join(directory, 'build.json'), 'utf8').replace(/^\uFEFF/, ''));
     assert.equal(sources().sha256, build.sourceSha256, 'source identity before memory performance tests');
-    assert.equal(hash(build.iso), build.isoSha256, 'ISO identity');
+    assert.equal(hash(build.bootDisk), build.bootImageSha256, 'boot image identity');
     const symbols = path.join(directory, 'kernel-normal.exe');
     const name = 'memory-performance-' + crypto.randomBytes(4).toString('hex');
     const binary = path.join(directory, name + '-kernel.bin');
@@ -58,7 +58,7 @@ async function main(args) {
     const result = await runVM({directory, build, name,
         definition:{run, cases, checks:cases.length}, seeds:new Map()});
     assert.equal(sources().sha256, build.sourceSha256, 'source identity after memory performance tests');
-    assert.equal(hash(build.iso), build.isoSha256, 'ISO unchanged');
+    assert.equal(hash(build.bootDisk), build.bootImageSha256, 'boot image unchanged');
     const report = path.join(directory, cleanup ? 'memory-performance-cleanup-report.json' : 'memory-performance-report.json');
     fs.writeFileSync(report, JSON.stringify({result:'PASS', checks:result.checks, buildId:build.buildId,
         cases:cases.map(item => ({...item, result:'PASS'})), vmReport:result.report}, null, 2));

@@ -112,6 +112,7 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
       (policy.mode != SelectionMode::UniqueValidFilesystem && policy.mode != SelectionMode::MatchUuid) ||
       (policy.mode == SelectionMode::MatchUuid && !valid_uuid(policy.expected))) { return Status::Invalid; }
   if (!probe.inspect) { return Status::NotSupported; }
+  if (policy.candidate_mask) *policy.candidate_mask = 0;
   const bool by_uuid = policy.mode == SelectionMode::MatchUuid;
   Selected chosen;
   u32 matches = 0, ids = 0;
@@ -151,6 +152,8 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
         skip(slot, status); continue;
       }
       if (by_uuid && (!info.has_uuid || !equal_uuid(info.uuid, policy.expected))) { continue; }
+      // Five bits per IDE slot: whole device, then MBR partitions 1..4.
+      if (policy.candidate_mask) *policy.candidate_mask |= 1u << (slot*5 + partition.index);
       ++matches; chosen.view = view; chosen.filesystem = info;
     }
   }

@@ -23,8 +23,8 @@ async function main(arg) {
     assert(arg, 'Pass an ordinary BuildOnly directory');
     const buildDir = path.resolve(arg), build = JSON.parse(fs.readFileSync(path.join(buildDir,'build.json')));
     assert.equal(sources().sha256, build.sourceSha256, 'current source identity');
-    const iso = fs.readFileSync(path.join(buildDir,'SINO.iso'));
-    assert.equal(createHash('sha256').update(iso).digest('hex'), build.isoSha256);
+    let bootDisk = fs.readFileSync(path.join(buildDir,'SINO.img'));
+    assert.equal(createHash('sha256').update(bootDisk).digest('hex'), build.bootImageSha256);
     const directory = fs.mkdtempSync(path.join(buildDir,'console-'));
     let scheduleStats, ticksAddress;
     if (!persistence) {
@@ -41,12 +41,12 @@ async function main(arg) {
     if (startup) {
         const hello=fs.readFileSync(path.join(buildDir,'hello.snx'));
         assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures.hello);
-        require('../support/boot-fixture')(iso,buildDir,directory,{},hello);
+        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},hello);
     } else if (audit || oom) {
         const replacements=oom ? [['GCMD','outaudit'],...(oomLarge ? [['GSH','shlaudit']] : [])] : [['CONHOST','conaudit'],['GCMD','outaudit']];
-        {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.SNX']=bytes;}require('../support/boot-fixture')(iso,buildDir,directory,changed);}
+        {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.SNX']=bytes;}bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,changed);}
     }
-    fs.writeFileSync(path.join(directory,'SINO.iso'), iso);
+    fs.writeFileSync(path.join(directory,'SINO.img'), bootDisk);
     {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:64*1024*1024,entries:[{path:'/user/slow.bin',data:Buffer.alloc(4*1024*1024,0x5a)},{path:'/lost+found',directory:true,reserveBytes:12288,mode:0o700}]});}
     if(fallback){assert(build.ext2System);const disk=path.join(directory,'data.img'),bytes=fs.readFileSync(disk);bytes.writeUInt16LE(0,1082);fs.writeFileSync(disk,bytes);}
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -59,8 +59,8 @@ async function main(arg) {
     const stderr = fs.openSync(path.join(directory,'qemu-stderr.log'),'a');
     child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(memoryMiB),'-vga','std',
         '-nic','none','-display','none','-serial','none','-monitor','none','-no-reboot',
-        '-drive','file=SINO.iso,format=raw,media=cdrom,if=ide,index=2,readonly=on',
-        '-drive','file=data.img,format=raw,if=ide,index=0','-boot','order=d',
+        ...require('../../tools/vm-volumes').bootArgs('SINO.img'),
+        '-drive','file=data.img,format=raw,if=ide,index=0',
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
         '-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`],{cwd:directory,windowsHide:true,stdio:['ignore','ignore',stderr]});
     fs.closeSync(stderr);
@@ -260,6 +260,7 @@ async function main(arg) {
         assert.equal(sources().sha256,build.sourceSha256,'source unchanged during tests');report.result='PASS';
     } catch(e){report.error=e.stack;throw e;}
     finally{await stop();
+        assert(fs.readFileSync(path.join(directory,"SINO.img")).equals(bootDisk),"boot disk changed");
         fs.writeFileSync(path.join(directory,'console-report.json'),JSON.stringify(report,null,2));console.log('Report: '+directory);}
 }
 main(process.argv[2]).catch(e=>{console.error(e);process.exitCode=1;});

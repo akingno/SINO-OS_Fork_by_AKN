@@ -15,7 +15,7 @@ public:
   // Initialize once. Failure leaves both this object and out unchanged.
   Status initialize(const void*, u32 bytes, u64 identity, Device& out);
 };
-// Future system root slice in the full boot RAM image; no mounting side effects.
+// The BIOS has copied only the ext2 system volume.
 Status boot_system_volume(const Device&, Volume&);
 }
 #endif

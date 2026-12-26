@@ -2,6 +2,9 @@
 bits 16
 org 0
 %define BASE 0x10000
+%if BOOT_KERNEL_LIMIT + 0x11000 > 0x70000
+    %error "Kernel exceeds bounce buffer boundary"
+%endif
 start:
     cli
     mov ax, cs
@@ -40,71 +43,75 @@ start:
 .map_done:
     cmp word [es:0x4f00], 0
     je failure
-    ; Load the full floppy into RAM at 2 MB. Each track is first read
-    ; into a low-memory bounce buffer, then copied using BIOS INT 15/87.
-    mov word [disk_lba], 0
-.track:
-    mov byte [retries], 3
-.retry:
-    mov ax, 0x7000
-    mov es, ax
-    xor bx, bx
-    cmp byte [drive], 0x80
-    jb .chs
-    ; Metadata lives in the first 64 KiB, not the bounce buffer segment.
+    ; Read the build parameters from the unmodified MBR.
     xor ax, ax
     mov es, ax
-    movzx eax, word [disk_lba]
-    add eax, [es:0x4f08]
-    mov [dap_lba], eax
-    mov si, dap
-    mov dl, [drive]
-    mov ah, 0x42
-    int 0x13
-    jmp .read_result
-.chs:
-    mov ax, [disk_lba]
-    xor dx, dx
-    mov cx, BOOT_TRACK_SECTORS
-    div cx
-    push dx
-    xor dx, dx
-    mov si, 2
-    div si
-    pop cx
-    inc cl
-    mov ch, al
-    mov dh, dl
-    mov dl, [drive]
-    mov ax, 0x0212
-    int 0x13
-.read_result:
-    jnc .copy
+    %define PARAM (0x7c00 + BOOT_PARAMS + 8)
+    cmp dword [es:PARAM-8], 'SINO'
+    jne failure
+    cmp dword [es:PARAM-4], 'HD01'
+    jne failure
+    mov eax, [es:PARAM+4]
+    test eax, eax
+    jz failure
+    cmp eax, BOOT_KERNEL_LIMIT
+    ja failure
+    mov ebx, [es:PARAM]
+    cmp ebx, 1+BOOT_LOADER_BYTES/512
+    jne failure
+    mov edx, 0x11000
+    call load
     xor ax, ax
-    mov dl, [drive]
-    int 0x13
-    dec byte [retries]
-    jnz .retry
+    mov es, ax
+    mov eax, [es:PARAM+12]
+    test eax, eax
+    jz failure
+    test eax, 4095
+    jnz failure
+    cmp eax, BOOT_SYSTEM_LIMIT
+    ja failure
+    mov ebx, [es:PARAM+8]
+    cmp ebx, BOOT_SYSTEM_START_SECTOR
+    jne failure
+    cmp ebx, [es:0x7c00+454]
+    jne failure
+    mov ecx, eax
+    shr ecx, 9
+    cmp ecx, [es:0x7c00+458]
+    ja failure
+    ; Require an E820 usable span covering the destination.
+    mov edx, 0x200000
+    mov ecx, eax
+    add ecx, edx
+    mov di, 0x5000
+    mov bp, [es:0x4f00]
+.range:
+    cmp dword [es:di+16], 1
+    jne .next
+    cmp dword [es:di+4], 0
+    jne .next
+    cmp [es:di], edx
+    ja .next
+    cmp dword [es:di+12], 0
+    jne .fits
+    mov esi, [es:di]
+    add esi, [es:di+8]
+    jc .fits
+    cmp esi, ecx
+    jae .fits
+.next:
+    add di, 24
+    dec bp
+    jnz .range
     jmp failure
-.copy:
-    movzx eax, word [disk_lba]
-    shl eax, 9
-    add eax, 0x200000
-    mov [move_table+24+2], ax
-    shr eax, 16
-    mov [move_table+24+4], al
-    push cs
-    pop es
-    mov si, move_table
-    mov cx, 4608
-    mov ax, 0x8700
-    int 0x15
-    jc failure
-    push cs
-    pop ds
-    add word [disk_lba], 18
-    cmp word [disk_lba], BOOT_SECTORS
-    jb .track
+.fits:
+    mov [es:BOOT_HANDOFF], edx
+    mov [es:BOOT_HANDOFF+4], eax
+    mov si, PARAM+16
+    mov di, BOOT_HANDOFF+8
+    mov cx, 8
+    es rep movsw
+    call load
     ; The native console uses standard 80x25 VGA text, with US keyboard input.
     mov ax, 0x0003
     int 0x10
@@ -119,6 +126,65 @@ start:
     or eax, 1
     mov cr0, eax
     jmp dword 0x08:0x11000
+; EBX = first sector, EAX = byte length, EDX = destination.
+; Stage up to 64 sectors below 1 MiB and use the BIOS block move service.
+load:
+    mov [dap_lba], ebx
+    mov [destination], edx
+    add eax, 511
+    shr eax, 9
+    mov [remaining], eax
+.more:
+    mov eax, [remaining]
+    cmp eax, 64
+    jbe .tail
+    mov ax, 64
+.tail:
+    mov [chunk], ax
+    mov byte [retries], 3
+.retry:
+    mov ax, [chunk]
+    mov [dap+2], ax
+    mov si, dap
+    mov dl, [drive]
+    mov ah, 0x42
+    int 0x13
+    jc .reset
+    mov ax, [chunk]
+    cmp [dap+2], ax
+    je .copy
+.reset:
+    xor ax, ax
+    mov dl, [drive]
+    int 0x13
+    dec byte [retries]
+    jnz .retry
+    jmp failure
+.copy:
+    mov eax, [destination]
+    mov [move_table+26], ax
+    shr eax, 16
+    mov [move_table+28], al
+    mov [move_table+31], ah
+    push cs
+    pop es
+    mov si, move_table
+    mov cx, [chunk]
+    shl cx, 8
+    mov ax, 0x8700
+    int 0x15
+    jc failure
+    push cs
+    pop ds
+    movzx eax, word [chunk]
+    add [dap_lba], eax
+    sub [remaining], eax
+    jz .done
+    shl eax, 9
+    add [destination], eax
+    jmp .more
+.done:
+    ret
 failure:
     push cs
     pop ds
@@ -154,15 +220,17 @@ move_table:
     dw 0xffff, 0
     db 7, 0x93, 0, 0       ; source 00070000
     dw 0xffff, 0
-    db 0x20, 0x93, 0, 0    ; destination 00200000, advanced per track
+    db 0x20, 0x93, 0, 0    ; destination 00200000, advanced per batch
     dq 0, 0
 drive db 0
 retries db 0
-disk_lba dw 0
+chunk dw 0
+remaining dd 0
+destination dd 0
 message db 'Loading SINO 0.10 32-bit kernel and SINO SH...', 13, 10, 0
-failed db 'SINO loader failed: disk or memory map unavailable.', 13, 10, 0
+failed db 'SINO loader failed: disk read or memory range error.', 13, 10, 0
 align 4
 dap db 16,0
-dw 18,0,0x7000
+dw 0,0,0x7000
 dap_lba dd 0,0
-times 4096-($-$$) db 0
+times BOOT_LOADER_BYTES-($-$$) db 0

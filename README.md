@@ -81,6 +81,8 @@ Documentation/        项目文档与许可
 
 ## 构建与验证
 
+启动文件为 BIOS/MBR 硬盘镜像 `SINO.img`。QEMU 从第三个 IDE 位置启动，系统分区只读。若用 Rufus 的 DD 模式或 `dd` 写入 U 盘，会覆盖整盘并丢失原有数据。详见 [引导布局](Source%20Code/docs/boot-image.md)。
+
 Windows 下运行 `启动开发版.cmd`，重新构建并启动 QEMU；仅构建使用：
 
 ```powershell

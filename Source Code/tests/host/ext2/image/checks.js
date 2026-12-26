@@ -4,13 +4,13 @@ const {generate}=require('../../../../tools/ext2-image');
 const artifacts=require('../../../../tools/ext2-artifacts');
 const sha=b=>crypto.createHash('sha256').update(b).digest();
 exports.metadata=bytes=>{
-  const sb=bytes.subarray(1024,2048),blocks=bytes.length/1024,groups=Math.ceil((blocks-1)/8192),length=Math.ceil(groups*32/1024)*1024;
-  assert.equal(sb.readUInt32LE(4),blocks);assert.equal(sb.readUInt32LE(32),8192);assert.equal(sb.readUInt16LE(88),128);
-  const table=bytes.subarray(2048,2048+length);
+  const sb=bytes.subarray(1024,2048),size=1024<<sb.readUInt32LE(24),first=size===1024?1:0,blocks=bytes.length/size,groups=Math.ceil((blocks-first)/(size*8)),length=Math.ceil(groups*32/size)*size;
+  assert.equal(sb.readUInt32LE(4),blocks);assert.equal(sb.readUInt32LE(32),size*8);assert.equal(sb.readUInt16LE(88),128);
+  const table=bytes.subarray((first+1)*size,(first+1)*size+length);
   for(let g=0;g<groups;++g){
-    const start=(1+g*8192)*1024,expected=Buffer.from(sb);expected.writeUInt16LE(g,90);
-    assert.deepEqual(bytes.subarray(start,start+1024),expected,'backup superblock '+g);
-    assert.deepEqual(bytes.subarray(start+1024,start+1024+length),table,'backup descriptor table '+g);
+    const start=(first+g*size*8)*size,expected=Buffer.from(sb);expected.writeUInt16LE(g,90);
+    assert.deepEqual(g===0?sb:bytes.subarray(start,start+1024),expected,'backup superblock '+g);
+    assert.deepEqual(bytes.subarray(start+size,start+size+length),table,'backup descriptor table '+g);
   }
 };
 exports.inputs=(dir,saved,sourceSha)=>{

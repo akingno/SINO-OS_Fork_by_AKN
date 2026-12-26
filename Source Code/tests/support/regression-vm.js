@@ -10,9 +10,9 @@ const hash = require('../../tools/hash-file');
 async function runVM({directory, build, name, definition, seeds}) {
     const folder = path.join(directory, name);
     fs.mkdirSync(folder);
-    const iso = path.join(folder, 'SINO.iso');
-    fs.copyFileSync(build.iso, iso, fs.constants.COPYFILE_EXCL);
-    fs.writeFileSync(path.join(folder, 'build.json'), JSON.stringify({...build, iso}));
+    const bootDisk = path.join(folder, 'SINO.img');
+    fs.copyFileSync(build.bootDisk, bootDisk, fs.constants.COPYFILE_EXCL);
+    fs.writeFileSync(path.join(folder, 'build.json'), JSON.stringify({...build, bootDisk}));
     fs.writeFileSync(path.join(folder, 'shell-job.json'), JSON.stringify({
         selfTest:true, timeoutMs:15000, suite:definition.shell, noCandidateData:!!definition.noCandidateData,
         casePlan:definition.cases

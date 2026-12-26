@@ -14,7 +14,7 @@ const fixture = (suite = 'core') => {
         ...(name === 'runner-rejects-failure' ? {expectedFailure:true} : {})}));
     const total = suites.reduce((n, item) => n + item.checks, 0);
     return {version:4, suite, plannedCases:total, result:'PASS', finishedAt:'2026-11-05T00:00:00Z',
-        build:{sourceSha256:'a'.repeat(64), isoSha256:'b'.repeat(64), kernelSha256:'c'.repeat(64)},
+        build:{sourceSha256:'a'.repeat(64), bootImageSha256:'b'.repeat(64), kernelSha256:'c'.repeat(64)},
         suites, summary:{passed:suites.length, failed:0, notRun:0, checks:total}};
 };
 let checks = 0;

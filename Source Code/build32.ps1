@@ -1,4 +1,4 @@
-param([switch]$TestImage,[string]$BuildId,[switch]$ShellBridge)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge)
 $ErrorActionPreference = 'Stop'
 if ($BuildId -and $BuildId -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'BuildId must contain 1-64 ASCII letters, digits, dots, underscores or hyphens.' }
 $taskRoot = $PSScriptRoot
@@ -17,13 +17,17 @@ $ld = Join-Path $toolRoot 'ld.exe'
 $objcopy = Join-Path $toolRoot 'objcopy.exe'
 $env:SINO_TOOLCHAIN = $toolRoot
 $buildPath = Join-Path $taskRoot 'build32'
+if (!$OutputDirectory) { $OutputDirectory = $buildPath }
+New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$target = Join-Path $OutputDirectory 'SINO.img'
+if (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target }
 New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
 if ($BuildId) {
     Set-Content -LiteralPath (Join-Path $buildPath 'build-id.h') -Encoding ASCII -Value ('#define SINO_BUILD_ID "' + $BuildId + '"')
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
-$bootSources = @('boot','loader','mbr')
+$bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
     & $nasmPath @bootDefines -f bin -Wall -Werror -w-reloc-abs-word -w-reloc-abs-dword (Join-Path $sourcePath "$source.asm") -o (Join-Path $buildPath "$source.bin") -l (Join-Path $buildPath "$source.lst")
     if ($LASTEXITCODE -ne 0) { throw "Assembly failed: $source" }
@@ -67,6 +71,6 @@ foreach ($variant in $variants) {
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
     & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")
     if ($LASTEXITCODE -ne 0) { throw 'Flat kernel extraction failed' }
-    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent
-    if ($LASTEXITCODE -ne 0) { throw '32-bit floppy image creation failed' }
+    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory
+    if ($LASTEXITCODE -ne 0) { throw '32-bit hard disk image creation failed' }
 }

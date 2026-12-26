@@ -41,6 +41,16 @@ static int start(void) {
     const char* why=diskStatus==S_BADLABEL?"No SINO data label. Offline: e2label <ext2-device> SINO":
                     diskStatus==S_EXISTS?"Multiple SINO data volumes":diskStatus==S_UNSUPPORTED_SECTOR?"Data disk requires 512-byte logical sectors":diskStatus==S_NOTFOUND?"Data disk missing":diskStatus==S_CORRUPT?"Data disk damaged or unclean":diskStatus==S_NOTSUPPORTED?"Data disk format unsupported":diskStatus==S_IO?"Data disk I/O failed":"Data disk unavailable";
     terminal_model_write(&model,(const u8*)why,strlen(why));
+    if (diskStatus == S_EXISTS) {
+      int mask = api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceCandidates,0,0);
+      for (int i=0; mask>0 && i<20; ++i) {
+        if (!(mask & (1<<i))) continue;
+        char slot[] = " IDE0p0";
+        slot[4] += i/5;
+        if (i%5) slot[6] += i%5; else slot[5] = 0;
+        terminal_model_write(&model,(const u8*)slot,strlen(slot));
+      }
+    }
     const char* note="; readonly fallback. Files were not erased.\nSee host disk-check report / kernel.log before recovery.\n";
     terminal_model_write(&model,(const u8*)note,strlen(note));
   }

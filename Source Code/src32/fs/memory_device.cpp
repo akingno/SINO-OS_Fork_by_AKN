@@ -1,10 +1,7 @@
 #include "memory_device.h"
 #include "../boot-layout.h"
 namespace fs::block {
-static_assert(BOOT_SYSTEM_START_SECTOR >= BOOT_RESERVED_SECTORS &&
-              BOOT_SYSTEM_START_SECTOR % 2 == 0 && BOOT_SYSTEM_SECTORS % 2 == 0 &&
-              BOOT_SYSTEM_START_SECTOR + BOOT_SYSTEM_SECTORS == BOOT_SECTORS,
-              "invalid boot ext2 region");
+
 Status MemoryDevice::initialize(const void* bytes, u32 size, u64 identity, Device& out) {
   if (bytes_ || !bytes || !size || (size & 511) || !identity) { return Status::Invalid; }
   // Reject pointer wrap before any sector pointer arithmetic (also on i386).
@@ -23,8 +20,8 @@ IoResult MemoryDevice::read_sector(void* context, u64 lba, u32 count, u8* out) {
   return {Status::Ok, count * 512};
 }
 Status boot_system_volume(const Device& device, Volume& out) {
-  if (!device.readonly || device.sectors != BOOT_SECTORS) { return Status::Invalid; }
-  return Volume::create(device, BOOT_SYSTEM_START_SECTOR, BOOT_SYSTEM_SECTORS,
+  if (!device.readonly || !device.sectors || device.sectors > BOOT_SYSTEM_LIMIT / 512 || device.sectors % 8 || device.sector_bytes != 512) { return Status::Invalid; }
+  return Volume::create(device, 0, device.sectors,
                         true, VolumePurpose::Filesystem, out);
 }
 }

@@ -6,17 +6,17 @@
 
 ## 日常开发
 
-仓库根目录运行 `启动开发版.cmd`（调用 `dev.ps1`），完成编译、生成 ISO 并启动 QEMU 可见窗口。
+仓库根目录运行 `启动开发版.cmd`（调用 `dev.ps1`），完成编译、生成 启动镜像 并启动 QEMU 可见窗口。
 
 | 意图 | 命令 | 说明 |
 | --- | --- | --- |
 | 编译并启动 | `.\启动开发版.cmd` | 重新构建并打开 QEMU 窗口；先关闭旧开发窗口 |
-| 只编译 | `dev.ps1 -BuildOnly` | 生成 ISO，不启动 VM |
+| 只编译 | `dev.ps1 -BuildOnly` | 生成 启动镜像，不启动 VM |
 | 编译并验证 Ring 3 | `dev.ps1 -VerifyOnly` | 转入 process 无界面专项（8 项），使用私有盘 |
 
 构建产物在 `Build Output/dev/runs/<构建编号>/`。QEMU 显示 80×25 文字控制台并自动进入 gsh，键盘使用 US 布局。启动和中断信息写入 `kernel.log`。文字控制台的 9 项基础检查和 3 项跨重启自动保存检查见 [text-console.md](text-console.md)。
 
-开发/发行/默认共享VM保持旧16MiB数据盘IDE0、只读ISO IDE2。开发verification.json及共享shell-report.json保存经QMP核对的volumeMap；发行Data/volume-map.json只记录启动映射。共享shell.run的显式isolated配置可将其他大小夹具复制到本轮私有目录并挂到IDE1/3，必须指定只读属性；默认入口不接受额外盘。此映射不作为UUID或文件系统证据，选择/隔离接口见 [volume-selection.md](volume-selection.md)，现有构建可复用而不按几何重编译。
+开发/发行/默认共享VM使用数据盘 IDE0、启动硬盘 IDE2（bootindex=1）。开发verification.json及共享shell-report.json保存经QMP核对的volumeMap；发行Data/volume-map.json只记录启动映射。共享shell.run的显式isolated配置可将其他大小夹具复制到本轮私有目录并挂到IDE1/3，必须指定只读属性；默认入口不接受额外盘。此映射不作为UUID或文件系统证据，选择/隔离接口见 [volume-selection.md](volume-selection.md)，现有构建可复用而不按几何重编译。
 
 ## 测试源码位置
 
@@ -33,12 +33,12 @@
 node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建编号>'
 ```
 
-检查该目录内 ISO 的哈希、El Torito 启动目录和内嵌启动镜像。随后从只读 CD 启动私有 VM，通过内核日志确认构建编号、ext2 系统卷挂载、计时器中断和启动完成。检查普通镜像的 ShellBridge 隔离。每次执行使用从模板复制的私有 ext2 数据盘，日志保存在构建目录下的 `boot-*`。此入口仅使用日志，无键鼠和截图操作。
+检查该目录内 SINO.img 的哈希、MBR 和 ext2 系统分区。随后从 IDE 硬盘启动私有 VM，通过内核日志确认构建编号、ext2 系统卷挂载、计时器中断和启动完成。检查普通镜像的 ShellBridge 隔离。每次执行使用从模板复制的私有 ext2 数据盘，日志保存在构建目录下的 `boot-*`。此入口仅使用日志，无键鼠和截图操作。
 
 ## 发行启动器
 
-`release/Start SINO.cmd`、`release/launch.ps1`、`release/check-data.ps1`、`release/new-data.ps1` 与 `SINO.iso` 放在同一目录。
-启动器从 ISO 启动，首次运行通过 new-data.ps1 创建默认 1 GiB 的稀疏 ext2 盘（4 KiB 块，首次启动前可设置 SINO_DATA_MIB，范围 16–524288 MiB），路径为 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
+`release/Start SINO.cmd`、`release/launch.ps1`、`release/check-data.ps1`、`release/new-data.ps1` 与 `SINO.img` 放在同一目录。
+启动器从 启动镜像 启动，首次运行通过 new-data.ps1 创建默认 1 GiB 的稀疏 ext2 盘（4 KiB 块，首次启动前可设置 SINO_DATA_MIB，范围 16–524288 MiB），路径为 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
 
 ## 环境要求
 
@@ -57,7 +57,7 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 ```
 
-构建带命令通道的专用 ISO，在私有无窗口 VM 中运行自测。参数：
+构建带命令通道的专用 启动镜像，在私有无窗口 VM 中运行自测。参数：
 
 - `-Command 'uptime'`：执行单条命令
 - `-SelfTest -Suite commands -Full`：3 项真实 Shell 命令集成检查
@@ -82,9 +82,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 .\regression.ps1 -Suite persistence
 ```
 
-共 4 项：通过无界面探针和命令通道提交二进制、文本数据，宿主核对 ext2 镜像中的精确字节，再用同一 ISO 和私有盘副本冷启动读取。
+共 4 项：通过无界面探针和命令通道提交二进制、文本数据，宿主核对 ext2 镜像中的精确字节，再用同一 启动镜像 和私有盘副本冷启动读取。
 
-两种选择都会构建带 ShellBridge 的新 ISO，保存同次构建的符号。报告位于 `Build Output/dev/runs/regression-.../regression-report.json`。
+两种选择都会构建带 ShellBridge 的新 启动镜像，保存同次构建的符号。报告位于 `Build Output/dev/runs/regression-.../regression-report.json`。
 
 ## 读取结果
 
@@ -103,7 +103,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 
 cleanup、maintenance、ranges、event-waits、thread-waits、memory-waits、pids、kernel-sleep 专项一开始就在构建目录写入状态为 FAIL 的 `<专项>-report.json`，全部通过才改为 PASS；失败时记录第一个失败原因和已执行用例的状态。process、jobs、scheduling、stack-memory、memory-performance、task-liveness 专项和 `test-memory.js` 各模式只在全部通过后写这个文件，失败时旧文件不会更新，应读取本次 `<专项目录>/shell-report.json` 和命令输出。
 
-成功只读取摘要；失败只查看列出的失败用例和对应日志片段。脚本不展开通过项的输出；最多展示三条失败用例详情，每条文本截断到 360 字符。不存在、损坏、空列表、重复 ID 或未完成/失败状态均返回非零。统一回归模式同时检查注册表选择、用例身份和报告中的构建标识；独立模式只核对已保存的状态与数量，不替代专项的计划或构建身份验证。两种模式都不重新验证当前源码/ISO；旧报告不能用作当前改动的验收证据。
+成功只读取摘要；失败只查看列出的失败用例和对应日志片段。脚本不展开通过项的输出；最多展示三条失败用例详情，每条文本截断到 360 字符。不存在、损坏、空列表、重复 ID 或未完成/失败状态均返回非零。统一回归模式同时检查注册表选择、用例身份和报告中的构建标识；独立模式只核对已保存的状态与数量，不替代专项的计划或构建身份验证。两种模式都不重新验证当前源码/启动镜像；旧报告不能用作当前改动的验收证据。
 
 ## 独立功能套件与组合
 
@@ -144,7 +144,7 @@ cleanup、maintenance、ranges、event-waits、thread-waits、memory-waits、pid
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Program /boot/clitest.snx -Arguments echo -InputFile .\input.bin
 ```
 
-构建新 ISO，在严格进程中运行单个程序，取得独立 stdout/stderr 和最终状态。输入 ≤ 4 KiB，详见 [bounded-cli.md](bounded-cli.md)。
+构建新 启动镜像，在严格进程中运行单个程序，取得独立 stdout/stderr 和最终状态。输入 ≤ 4 KiB，详见 [bounded-cli.md](bounded-cli.md)。
 
 ## 宿主键盘检查
 
@@ -166,7 +166,7 @@ node 'Source Code/tests/host/test-src32-refactor.js'
 
 独立系统专项的完整分类、命令、数量见 [测试目录](test-catalog.md#独立系统专项qemu)，选测条件见 [模块指南](../tests/TESTING.md)。它们使用显式指定的同次 ShellBridge 构建和私有盘，按提示记录本次报告路径。
 
-Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构建时先运行 `regression.ps1 -BuildOnly`，准备 ISO 和符号而不连带运行其他测试。此开关单独使用，不与 `-Suite`、`-List` 或 `-Full` 混用。普通启动仍使用 `dev.ps1 -BuildOnly` 的非桥接镜像。
+Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构建时先运行 `regression.ps1 -BuildOnly`，准备 启动镜像 和符号而不连带运行其他测试。此开关单独使用，不与 `-Suite`、`-List` 或 `-Full` 混用。普通启动仍使用 `dev.ps1 -BuildOnly` 的非桥接镜像。
 
 ## 测试约定
 
@@ -191,4 +191,4 @@ B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image
 
 正常镜像使用 e2fsck -fn，任何错误失败，不靠修复通过。stage/发布后旧引用两种中断单列修复前 -fn、-p 退出码和修复后 -fn，核对无关已提交字节。逐写/flush 故障专项验证后端隔离与资源交接，正常基线也做 fsck；不宣称它的每个错误镜像均经 Linux 修复。
 
-先从本次启动镜像取得系统 UUID，排除同 UUID 的卷及所有 SINO-SYSTEM 卷。仅当唯一的 SINO 数据卷非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`SINO_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录> <本轮 SINO.iso 或 system.ext2>`。开发默认使用 `Build Output/dev/data-ext2.img`，旧 data.img 保留且不自动迁移。
+先从本次启动镜像取得系统 UUID，排除同 UUID 的卷及所有 SINO-SYSTEM 卷。仅当唯一的 SINO 数据卷非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`SINO_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录> <本轮 SINO.img 或 system.ext2>`。开发默认使用 `Build Output/dev/data-ext2.img`，旧 data.img 保留且不自动迁移。

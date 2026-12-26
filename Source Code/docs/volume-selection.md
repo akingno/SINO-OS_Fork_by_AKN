@@ -47,7 +47,7 @@ Policy由启动/挂载调用者提供，包含UniqueValidFilesystem或MatchUuid�
 
 可选的 Probe.skipped 回调即时报告槽位与跳过原因，因此选卷失败、不发布 Selected 时也保留启动诊断；同一槽可报告多次，最终 skip_reason 仍按上述优先级归并。回调仅供诊断，不改变选择结果。
 
-启动时 ext2 从只读根卷读取非零 UUID，并要求卷标为 `SINO-SYSTEM`。数据卷探测和最终打开时都排除相同 UUID 和系统卷标，只有精确卷标 `SINO` 的候选才能进入数据挂载。多个候选拒绝使用。UUID 是卷身份，复制镜像和修改卷标都可能保留它，不能用它证明文件内容相同。
+启动时 ext2 从只读根卷读取非零 UUID，并要求卷标为 `SINO-SYSTEM`。数据卷探测和最终打开时都排除相同 UUID 和系统卷标，只有精确卷标 `SINO` 的候选才能进入数据挂载。多个候选拒绝使用，控制台列出候选所在的 IDE 槽位。UUID 是卷身份，复制镜像和修改卷标都可能保留它，不能用它证明文件内容相同。
 
 宿主 check-data.ps1 从当前启动镜像读取系统 UUID，扫描完目标盘的分区后才允许修复。系统卷、同 UUID 副本、无卷标和其他卷标的卷不进入修复。旧的无卷标 ext2 需先离线确认为个人数据盘，再用 e2label 设置 SINO。SINODSK1 需要提取文件后写入新 ext2，不能直接修改卷标。
 
@@ -63,7 +63,7 @@ Claims在当前单核非抢占的启动/挂载边界串行使用，不在IRQ中�
 
 ## 宿主镜像映射
 
-tools/vm-volumes.js由开发运行器和共享Shell VM使用。standard profile 接受可选的数据盘 IDE0 和只读 ISO IDE2，数据盘按 512 字节对齐及 JavaScript 安全整数上界检查；isolated必须显式选择，新夹具仅IDE1/3，可为其他512字节对齐、安全整数范围内大小，且须明确readonly。拒绝重复文件（含同一文件身份）、重复/保留槽位、错误大小/属性；不探测文件系统、不初始化新镜像。
+tools/vm-volumes.js由开发运行器和共享Shell VM使用。standard profile 接受可选的数据盘 IDE0 和启动硬盘 SINO.img（IDE2，bootindex=1，内核只读挂载系统卷），数据盘按 512 字节对齐及 JavaScript 安全整数上界检查；isolated必须显式选择，新夹具仅IDE1/3，可为其他512字节对齐、安全整数范围内大小，且须明确readonly。拒绝重复文件（含同一文件身份）、重复/保留槽位、错误大小/属性；不探测文件系统、不初始化新镜像。
 
 共享shell.run的volumeProfile/extraVolumes参数仅用于显式隔离入口；每个新夹具先COPYFILE_EXCL复制到本轮私有目录，之后才挂载，不直接将来源镜像交给可写VM。正常持久化套件保持原profile，同一构建可以用于不同大小/槽位的夹具。
 

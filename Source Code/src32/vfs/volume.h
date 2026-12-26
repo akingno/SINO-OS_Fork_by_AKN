@@ -43,7 +43,7 @@ constexpr u32 InventorySlots = 4;
 struct Inventory { void* context; Status (*get)(void*, u32 slot, Device&); u32 count; };
 Inventory ata_inventory();
 enum class SelectionMode : u32 { UniqueValidFilesystem = 1, MatchUuid = 2 };
-struct Policy { SelectionMode mode = SelectionMode::UniqueValidFilesystem; Uuid expected{}; bool allow_raw = false, readonly = true; };
+struct Policy { SelectionMode mode = SelectionMode::UniqueValidFilesystem; Uuid expected{}; bool allow_raw = false, readonly = true; u32* candidate_mask = nullptr; };
 struct Selected {
   Volume view;
   ProbeInfo filesystem;

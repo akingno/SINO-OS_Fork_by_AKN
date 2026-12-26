@@ -61,7 +61,7 @@ async function run(directory, suite = 'core', {full = false} = {}) {
     try {
         build = readJSON(path.join(directory, 'build.json'));
         assert.equal(sources().sha256, build.sourceSha256, 'source identity before tests');
-        assert.equal(hash(build.iso), build.isoSha256, 'ISO identity before tests');
+        assert.equal(hash(build.bootDisk), build.bootImageSha256, 'boot image identity before tests');
         const symbols = path.join(directory, 'kernel-normal.exe');
         const extracted = path.join(directory, 'kernel-symbol-check.bin');
         await command(host.tool('objcopy'), ['-O', 'binary', symbols, extracted], path.join(directory, 'symbol-check.log'));
@@ -91,8 +91,8 @@ async function run(directory, suite = 'core', {full = false} = {}) {
     } catch (error) { report.error = error.stack || String(error); console.error(report.error); }
     finally {
         try {
-            if (build && (sources().sha256 !== build.sourceSha256 || hash(build.iso) !== build.isoSha256))
-                throw Error('Source or ISO changed during verification.');
+            if (build && (sources().sha256 !== build.sourceSha256 || hash(build.bootDisk) !== build.bootImageSha256))
+                throw Error('Source or boot image changed during verification.');
             for (const [name, expected] of Object.entries(report.testHashes))
                 assert.equal(hash(path.join(repoRoot, name)), expected, 'test changed during run: ' + name);
         } catch (error) { report.result = 'FAIL'; report.identityError = error.message; }

@@ -25,9 +25,9 @@ function bootFile(directory, name) {
 
 async function boot(source, label, memoryMiB, verify) {
     const directory = fs.mkdtempSync(path.join(source, label + '-'));
-    const iso = path.join(directory, 'SINO.iso');
-    fs.copyFileSync(path.join(source, 'SINO.iso'), iso, fs.constants.COPYFILE_EXCL);
-    const build = {...readJSON(path.join(source, 'build.json')), iso};
+    const bootDisk = path.join(directory, 'SINO.img');
+    fs.copyFileSync(path.join(source, 'SINO.img'), bootDisk, fs.constants.COPYFILE_EXCL);
+    const build = {...readJSON(path.join(source, 'build.json')), bootDisk};
     fs.writeFileSync(path.join(directory, 'build.json'), JSON.stringify(build));
     fs.writeFileSync(path.join(directory, 'shell-job.json'), JSON.stringify({timeoutMs:5000}));
     const code = await run(directory, {memoryMiB, execute: async context => {

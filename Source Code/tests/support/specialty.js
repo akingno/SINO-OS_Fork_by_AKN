@@ -12,7 +12,7 @@ const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFE
 
 function checkIdentity(build, when) {
     assert.equal(sources().sha256, build.sourceSha256, 'source identity ' + when);
-    assert.equal(hash(build.iso), build.isoSha256, 'ISO identity ' + when);
+    assert.equal(hash(build.bootDisk), build.bootImageSha256, 'boot image identity ' + when);
 }
 async function execute({name, cases, run, volumes, noCandidateData, memoryMiB}, directory) {
     const build = readJSON(path.join(directory, 'build.json'));

@@ -1,8 +1,9 @@
 SINO32 KERNEL / SINO 0.10
 
-The BIOS loads a 2.88 MB boot image at physical address 2 MiB. Its ext2
-system volume mounts read-only, including /boot. The default QEMU profile
-is 4096 MiB and one CPU. The writable ext2 data volume mounts at /home.
+The MBR loader uses BIOS disk reads to copy the ext2 system partition
+(up to 50 MiB) to physical address 2 MiB. The kernel mounts this volume
+read-only, including /boot. QEMU defaults to 4096 MiB and one CPU.
+A unique eligible ext2 data volume labelled SINO mounts at /home.
 
 The non-PAE kernel manages usable E820 memory below 4 GiB. Direct mappings
 cover the low 1 GiB; the kernel maps high pages temporarily. Native SNX

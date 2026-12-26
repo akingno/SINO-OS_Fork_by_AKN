@@ -70,7 +70,7 @@ async function test(id, action) { await action(); passed++; console.log('PASS ' 
     await test('plan.report-identities', () => {
         const plan = createPlan('persistence');
         const fixture = {version:4, suite:'persistence', plannedCases:plan.count, result:'PASS', finishedAt:'2026-11-07',
-            build:{sourceSha256:'a'.repeat(64),isoSha256:'b'.repeat(64),kernelSha256:'c'.repeat(64)},
+            build:{sourceSha256:'a'.repeat(64),bootImageSha256:'b'.repeat(64),kernelSha256:'c'.repeat(64)},
             suites:plan.names.map(name => ({name,result:'PASS',checks:catalog[name].checks,
                 caseIds:catalog[name].cases.map(item => item.id)})),
             summary:{passed:plan.names.length,failed:0,notRun:0,checks:plan.count}};

@@ -45,7 +45,7 @@ function analyze(report) {
     if (report.identityError) errors.push('Identity: ' + compact(report.identityError));
     if (report.result === 'PASS') {
         if (!report.finishedAt) errors.push('Missing completion time');
-        for (const key of ['sourceSha256', 'isoSha256', 'kernelSha256'])
+        for (const key of ['sourceSha256', 'bootImageSha256', 'kernelSha256'])
             if (!/^[a-f0-9]{64}$/i.test(report.build?.[key] || '')) errors.push('Missing build identity: ' + key);
         if (names.includes('runner-rejects-failure') &&
             suites.find(s => s?.name === 'runner-rejects-failure')?.expectedFailure !== true)
@@ -86,7 +86,7 @@ function runFile(target) {
     for (const item of result.cases.filter(item => item?.result !== 'PASS' || item?.error).slice(0, 3))
         console.log('  CASE ' + compact(item?.id || item?.name) + ': ' + compact(item?.error || item?.detail || item?.result));
     console.log('Report: ' + file);
-    console.log('Saved case statuses only; does not recheck the specialty plan or current source/ISO identity.');
+    console.log('Saved case statuses only; does not recheck the specialty plan or current source/boot image identity.');
     return result.passed ? 0 : 1;
 }
 function run(directory) {
@@ -121,7 +121,7 @@ function run(directory) {
         } catch (error) { console.log('  DETAIL unavailable: ' + compact(error.message)); }
     }
     console.log('Report: ' + file);
-    console.log('Saved report summary; does not rerun tests or recheck current source/ISO identity.');
+    console.log('Saved report summary; does not rerun tests or recheck current source/boot image identity.');
     return result.passed ? 0 : 1;
 }
 function cli() {

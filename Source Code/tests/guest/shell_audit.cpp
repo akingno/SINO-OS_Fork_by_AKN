@@ -1,4 +1,4 @@
-// Private ISO only: Shell has more resident memory than its OOM command.
+// Private boot image only: Shell has more resident memory than its OOM command.
 #define main realShellMain
 #include "../../user/gsh.cpp"
 #undef main

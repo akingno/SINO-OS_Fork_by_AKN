@@ -1,3 +1,3 @@
-param([switch]$TestImage,[string]$BuildId,[switch]$ShellBridge)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge)
 $ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot 'build32.ps1') -TestImage:$TestImage -BuildId $BuildId -ShellBridge:$ShellBridge
+& (Join-Path $PSScriptRoot 'build32.ps1') -OutputDirectory $OutputDirectory -TestImage:$TestImage -BuildId $BuildId -ShellBridge:$ShellBridge

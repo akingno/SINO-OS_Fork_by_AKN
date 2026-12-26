@@ -1,8 +1,7 @@
 /Compiled Runtime/
 /Build Output/
-/SINO.iso
+/SINO.img
 /Source Code/build32/
-/Source Code/sino.img
 /Source Code/sino32-test.img
 *.log
 

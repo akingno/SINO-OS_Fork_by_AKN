@@ -20,7 +20,7 @@ module.exports = function shellDisk(directory, build) {
   const relative = path.relative(directory, file);
   assert(!path.isAbsolute(relative) && !relative.startsWith('..'), 'VM report outside requested build');
   const vm = read(file);
-  for (const key of ['buildId', 'sourceSha256', 'isoSha256']) assert.equal(vm.build[key], build[key]);
+  for (const key of ['buildId', 'sourceSha256', 'bootImageSha256']) assert.equal(vm.build[key], build[key]);
   assert.equal(vm.vmStopped, true);
   assert.equal(vm.result, 'PASS');
   assert.deepEqual(vm.cases.map(c => c.id), ['ext2.candidate.root', 'ext2.candidate.shell']);

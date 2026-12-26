@@ -25,10 +25,9 @@ function image(name,capacityBytes,entries) {
 try {
   const artifacts=require('../../../../tools/ext2-artifacts');
   const saved=artifacts.read(build,report.sourceSha256);report.buildId=saved.build.buildId;report.buildDirectory=build;
-  const manifest=JSON.parse(fs.readFileSync(path.join(build,'boot-manifest.json'))),iso=fs.readFileSync(path.join(build,'SINO.iso'));
-  assert.equal(hash(iso),saved.build.isoSha256,'ISO identity');
-  const catalog=iso.readUInt32LE(17*2048+71),sector=iso.readUInt32LE(catalog*2048+40);
-  const boot=iso.subarray(sector*2048,sector*2048+layout.BOOT_SECTORS*512);
+  const manifest=JSON.parse(fs.readFileSync(path.join(build,'boot-manifest.json'))),bootDisk=fs.readFileSync(path.join(build,'SINO.img'));
+  assert.equal(hash(bootDisk),saved.build.bootImageSha256,'boot image identity');
+  const boot=bootDisk;
   assert.equal(hash(boot),manifest.sha256,'stale build manifest');
   const snx=manifest.files.map(f=>f.name).filter(name=>name.endsWith('.SNX'));
   if(!snx.includes('PROBE.SNX'))assert.deepEqual(snx,['CONHOST.SNX','GSH.SNX','GCMD.SNX']);
@@ -40,14 +39,14 @@ try {
   })];
   if(manifest.ext2System)assert.equal(hash(boot.subarray(layout.BOOT_SYSTEM_START_SECTOR*512)),hash(saved.images['system.ext2']));
   assert.equal(saved.images['system.ext2'].toString('hex',1144,1160),Buffer.from('SINO-SYSTEM\0\0\0\0\0').toString('hex'));
-  image('system',layout.BOOT_SYSTEM_SECTORS*512,entries);image('data',16*1024**2,[{path:'/user',directory:true},{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12288}]);
+  image('system',saved.images['system.ext2'].length,entries);image('data',16*1024**2,[{path:'/user',directory:true},{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12288}]);
   assert.equal(hash(fs.readFileSync(path.join(dir,'system.img'))),hash(saved.images['system.ext2']));
   assert.equal(hash(fs.readFileSync(path.join(dir,'data.img'))),hash(saved.images['empty-data.ext2']));
   const large=Buffer.alloc(9*1024**2+137);for(let i=0;i<large.length;++i)large[i]=(i*37+(i>>>15))&255;
   const many=[{path:'/深目录/large.bin',data:large},{path:'/empty',data:Buffer.alloc(0)},{path:'/'+ 'x'.repeat(255),data:Buffer.from('long')}];
   for(let i=0;i<300;++i)many.push({path:'/many/f'+i,data:Buffer.from(String(i))});
   image('large',300*1024**2,many);
-  generate({output:path.join(dir,'repeat.img'),system:true,capacityBytes:layout.BOOT_SYSTEM_SECTORS*512,entries:[...entries].reverse()});
+  generate({output:path.join(dir,'repeat.img'),system:true,capacityBytes:saved.images['system.ext2'].length,entries:[...entries].reverse()});
   assert.equal(hash(fs.readFileSync(path.join(dir,'repeat.img'))),hash(fs.readFileSync(path.join(dir,'system.img'))));checks.uuid(dir);pass('deterministic');
   const failed=path.join(dir,'overflow.img');assert.throws(()=>generate({output:failed,capacityBytes:64*1024,entries:[{path:'/big',data:Buffer.alloc(64*1024)}]}),/capacity/);assert(!fs.existsSync(failed));
   assert.throws(()=>generate({output:failed,capacityBytes:8194*1024}),/metadata/);assert(!fs.existsSync(failed));pass('overflow');

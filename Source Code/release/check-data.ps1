@@ -17,13 +17,17 @@ function Get-VolumeLabel([byte[]]$sb) { return [Text.Encoding]::ASCII.GetString(
 function Get-SystemId {
     $file=[IO.Path]::GetFullPath($SystemImage)
     $offset=0L
-    if ([IO.Path]::GetExtension($file) -ieq '.iso') {
-        $record=Read-At (17*2048) 2048 $file
-        if ([Text.Encoding]::ASCII.GetString($record,7,23) -cne 'EL TORITO SPECIFICATION') { throw 'Invalid boot record' }
-        $catalog=Read-At (2048L*[BitConverter]::ToUInt32($record,71)) 64 $file
-        if ($catalog[32] -ne 0x88 -or $catalog[33] -ne 3) { throw 'Invalid boot entry' }
-        # BOOT_SYSTEM_START_SECTOR in src32/boot-layout.h
-        $offset=2048L*[BitConverter]::ToUInt32($catalog,40)+770L*512
+    if ([IO.Path]::GetExtension($file) -ine '.ext2') {
+        $mbr=Read-At 0 512 $file
+        if ([Text.Encoding]::ASCII.GetString($mbr,384,8) -cne 'SINOHD01' -or
+            [BitConverter]::ToUInt16($mbr,510) -ne 0xaa55 -or $mbr[446] -ne 128 -or $mbr[450] -ne 131 -or
+            [BitConverter]::ToUInt32($mbr,454) -ne [BitConverter]::ToUInt32($mbr,400)) { throw 'Invalid SINO boot partition' }
+        $offset=512L*[BitConverter]::ToUInt32($mbr,454)
+        $length=[BitConverter]::ToUInt32($mbr,404)
+        if ($offset -ne 1MB -or $length -lt 4096 -or $length -gt 50MB -or $length % 4096 -or
+            $length -gt 512L*[BitConverter]::ToUInt32($mbr,458) -or $offset+$length -gt (Get-Item -LiteralPath $file).Length) {
+            throw 'Invalid system range'
+        }
     }
     $sb=Read-At ($offset+1024) 1024 $file
     $id=Get-VolumeId $sb
@@ -31,6 +35,7 @@ function Get-SystemId {
         (Get-VolumeLabel $sb) -cne 'SINO-SYSTEM' -or $id -eq [BitConverter]::ToString((New-Object byte[] 16))) {
         throw 'Missing or invalid SINO-SYSTEM identity'
     }
+    if ($mbr -and $id -ne [BitConverter]::ToString($mbr,408,16)) { throw "Boot UUID mismatch" }
     return $id
 }
 try {

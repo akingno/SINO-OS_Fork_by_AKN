@@ -1,4 +1,4 @@
-// Private ISO only: exercise real conhost cleanup and init supervision.
+// Private boot image only: exercise real conhost cleanup and init supervision.
 #include "sdk.h"
 static int auditReadKey() {
   const int key = ConsoleReadKey();

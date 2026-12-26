@@ -1,5 +1,5 @@
 #include "stream.h"
-// Only installed into a private test ISO as gcmd.snx by the console specialty.
+// Only installed into a private test boot image as gcmd.snx by the console specialty.
 // Never packaged in a normal or release image.
 static CliInfo cli;
 static int worker(void*) { for (;;) { __asm__ volatile("" ::: "memory"); } }

@@ -39,7 +39,6 @@ static void named_node(const MountRef& mount,const std::string& name,NodeRef& ou
 }
 static void check_image(const std::string& dir,const char* name,bool boot) {
   Media medium=load(dir,(std::string(name)+".img").c_str());
-  if(boot) { std::vector<u8> full(BOOT_SECTORS*512,0xa5);std::copy(medium.bytes.begin(),medium.bytes.end(),full.begin()+BOOT_SYSTEM_START_SECTOR*512);medium.bytes.swap(full); }
   const auto original=medium.bytes;
   fs::block::MemoryDevice memory;fs::block::Device device;OK(memory.initialize(medium.bytes.data(),(u32)medium.bytes.size(),42,device));
   fs::block::Volume volume;
@@ -71,12 +70,12 @@ static void check_image(const std::string& dir,const char* name,bool boot) {
 }
 int main(int argc,char** argv) {
   assert(argc==2);std::string dir=argv[1];
-  fs::block::MemoryDevice memory;fs::block::Device device;std::vector<u8> bytes(BOOT_SECTORS*512);for(u32 i=0;i<bytes.size();++i)bytes[i]=(u8)i;
+  fs::block::MemoryDevice memory;fs::block::Device device;std::vector<u8> bytes(3*4096);for(u32 i=0;i<bytes.size();++i)bytes[i]=(u8)i;
   EQ(memory.initialize(nullptr,512,1,device),Status::Invalid);EQ(memory.initialize(bytes.data(),513,1,device),Status::Invalid);EQ(memory.initialize(bytes.data(),512,0,device),Status::Invalid);
   EQ(memory.initialize(reinterpret_cast<const void*>(~(__UINTPTR_TYPE__)0-255),512,1,device),Status::Invalid);assert(!device.identity);
   OK(memory.initialize(bytes.data(),(u32)bytes.size(),7,device));EQ(memory.initialize(bytes.data(),512,8,device),Status::Invalid);assert(device.identity==7&&device.readonly);
-  fs::block::Volume volume;OK(fs::block::boot_system_volume(device,volume));u8 out[1024];auto r=volume.read(511,out,1024);OK(r.status);assert(r.bytes==1024&&!std::memcmp(out,bytes.data()+BOOT_SYSTEM_START_SECTOR*512+511,1024));
-  EQ(volume.read(BOOT_SYSTEM_SECTORS*512-1,out,2).status,Status::Invalid);EQ(device.ops.read(device.context,device.sectors,1,out).status,Status::Invalid);
+  fs::block::Volume volume;OK(fs::block::boot_system_volume(device,volume));u8 out[1024];auto r=volume.read(511,out,1024);OK(r.status);assert(r.bytes==1024&&!std::memcmp(out,bytes.data()+511,1024));
+  EQ(volume.read(bytes.size()-1,out,2).status,Status::Invalid);EQ(device.ops.read(device.context,device.sectors,1,out).status,Status::Invalid);
   EQ(volume.write(0,out,512).status,Status::ReadOnly);EQ(volume.flush(),Status::ReadOnly);auto bad=device;--bad.sectors;EQ(fs::block::boot_system_volume(bad,volume),Status::Invalid);
   bad=device;bad.readonly=false;EQ(fs::block::boot_system_volume(bad,volume),Status::Invalid);
   std::puts("PASS ext2.image.memory");

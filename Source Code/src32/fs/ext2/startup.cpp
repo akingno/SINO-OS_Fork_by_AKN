@@ -80,15 +80,23 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
 namespace {
 Startup running;
 block::MemoryDevice boot_memory;
+u32 candidates;
 SystemSource trusted;
 struct TrustedProgram { const char* path; NodeRef node; };
 TrustedProgram programs[] = {{"/boot/conhost.snx",{}},{"/boot/probe.snx",{}},{"/boot/memv2.snx",{}},{"/boot/fstest.snx",{}},{"/boot/reclaim.snx",{}},{"/boot/poltest.snx",{}}};
 }
 void initialize_startup() {
   block::Device device; block::Volume system;
-  Status s = boot_memory.initialize(RAMDISK,RAMDISK_SIZE,0x53595354454dull,device);
+  const auto& handoff = boot_handoff();
+  if (handoff.address != RAMDISK_BASE || handoff.bytes < 4096 ||
+      handoff.bytes > BOOT_SYSTEM_LIMIT || (handoff.bytes & 4095))
+    panic("Invalid boot volume range",handoff.address,handoff.bytes);
+  const u8* bytes = reinterpret_cast<const u8*>(handoff.address);
+  for (u32 i=0; i<16; ++i)
+    if (bytes[1024+104+i] != handoff.uuid[i]) panic("System UUID mismatch",i,0);
+  Status s = boot_memory.initialize(bytes,handoff.bytes,0x53595354454dull,device);
   if (s == Status::Ok) { s = block::boot_system_volume(device,system); }
-  volume::Policy policy; policy.allow_raw = true; policy.readonly = false;
+  volume::Policy policy; policy.candidate_mask = &candidates; policy.allow_raw = true; policy.readonly = false;
 #ifdef SINO_EXT2_READONLY
   policy.readonly = true;
 #endif
@@ -115,6 +123,7 @@ void initialize_startup() {
   ext2_boot_status = (i32)running.data_status;
   pr_debug("EXT2 system root ready; data status=");pr_debug_hex((u32)running.data_status);pr_debug("\n");
 }
+u32 workspace_candidates() { return candidates; }
 int workspace_status(){return (int)running.data_status;}
 bool system_node(const NodeRef& file) { NodeStat st{};return stat(file,st)==Status::Ok&&st.readonly&&st.identity.mount_id==mount_identity(running.system_mount); }
 bool trusted_program(const NodeRef& file,const char* absolute) {

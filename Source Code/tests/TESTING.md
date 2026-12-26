@@ -21,6 +21,8 @@ C 选测：文件对象/旧入口删除用 files 2、persistence 4、policy 2；
 1. 根据改动行为选择下表命令。`task/process.cpp` 等共享文件按修改的函数/系统调用判断，不能因为文件相同就运行所有子系统测试。
 2. 运行前简述“修改模块、选择的套件及原因、预计用例数”。统一入口先加 `-List` 预览；数量以实际计划为准，表内数字只作参考。
 3. 只运行直接相关项。每步累计最多 50 项、每专项最多 20 项；不把上限当目标，不以拆批方式规避累计上限。通过后停止，只有新的修改、失败或明确的未验证影响才重跑/扩大范围。
+普通硬盘引导专项用 `node "Source Code/tests/host/test-boot.js" --disk <普通 BuildOnly 目录>`，先以 --list 替换目录。共 8 项，含镜像布局与容量、IDE/USB/SATA、拔盘、选卷、卷标和截断。可在预览和执行时追加相同的 --case=名称。使用普通启动器和私有盘，核对关机后的系统盘内容。普通启动另计 1 项。
+
 4. 只有“追加条件”成立才增加对应项。不能为求保险默认追加 core、测试器检查或压力；`-Full` 只供用户显式要求全量时使用。
 5. 同一轮组合共享一次构建；独立专项复用同次且身份仍匹配的构建。源码/测试身份改变后遵守现有重建检查，不修改记录来强行复用旧镜像。
 6. 成功只读取摘要；失败只读取失败用例对应的日志片段。统一回归用 `test-summary.ps1 -RunDirectory <本轮目录>`，独立专项用 `test-summary.ps1 -ReportFile <本次精确JSON路径>`，不自动选择旧报告。报告检查仅在修改报告或测试框架时运行。文档/目录说明修改只检查命令和链接，不自动启动系统回归。
@@ -125,7 +127,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
 | RTC 采样、解码、缓存 | `.\regression.ps1 -Suite rtc-driver`；1 项 | 仅追加实际受影响的时间接口 |
 | 测试计划、ID、去重或数量限制 | `node 'Source Code/tests/host/test-regression-plan.js'`；12 项 | 报告选择变化加 `test-report-summary.js --group selections`；4 项；报告文件读取变化加 `io` 组，12 项；报告契约变化选 `contracts` 组，18 项 |
-| 键盘扫描码解码 | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需 ISO；不启动 VM |
+| 键盘扫描码解码 | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需启动镜像；不启动 VM |
 
 `dev.ps1 -VerifyOnly` 运行 `process` 套件（8 项）。`verify-system.js` 运行宿主键盘检查。
 
@@ -184,11 +186,11 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 | 全局线程、动态栈与Join | thread-waits原8个ID覆盖64进程记录/1024全局槽、同值句柄/TID碰撞、栈复用及失败恢复；identifiers核对缩小范围的耗尽边界，pids核对实际身份消耗 | 创建/栈：thread-waits8、images7、anonymous7、heap7、memory-waits13、kernel-sleep3、disk-waits4，共49。身份/准入：pids8、identifiers6、process8、policy2、vma2、boot1，共27；按本次实际范围选一组合 |
 | 门禁安全点、实际周期扣账、慢设备回收 | `test-task-liveness.js` 5项：保存/门禁取消12轮、无关保存、八线程公平、大快照调度、慢设备宽限 | thread-waits8、kernel-sleep3、disk-waits4、memory-waits13、ranges2、maintenance4、process8、boot1、liveness5，共48；性能相关用例独占运行 |
 | 工作栈按需驻留与回收 | `test-stack-memory.js` 4项：63个最大虚拟栈、实际触页、低水位准入、触页OOM与实际驻留评分 | images7、anonymous7、vma2、reclaim9、pools5、vm-config4、thread-waits8、stack-memory4、boot1，共47 |
-| 动态参数、环境与 Shell 启动 | `test-process.js create` 4 项覆盖新旧布局、回滚、跨页向量和并发环境。普通构建另用 `node 'Source Code/tests/host/test-console.js' '<普通目录>' --startup` 1 项，先用 `--list --startup`，私有 ISO 加入 hello | 仅调整参数校验或环境探针时选 create4，仅调整变量展开时选 shell-commands2，普通镜像启动夹具选 --startup 1。跨层变动分步选测，同一构建去重。内核布局选 create4、process8、images7、vma2、anonymous7、cleanup4、managed-cli12、interactive1、boot1，共46。SDK 入口选 create4、heap7、process8、images7、cli1、managed-cli12、shell-waits4、completion5、boot1，共49。Shell 选 shell-commands2、shell-waits4、interactive1、policy2、console9、console --startup 1、boot1，共20 |
+| 动态参数、环境与 Shell 启动 | `test-process.js create` 4 项覆盖新旧布局、回滚、跨页向量和并发环境。普通构建另用 `node 'Source Code/tests/host/test-console.js' '<普通目录>' --startup` 1 项，先用 `--list --startup`，私有启动镜像加入 hello | 仅调整参数校验或环境探针时选 create4，仅调整变量展开时选 shell-commands2，普通镜像启动夹具选 --startup 1。跨层变动分步选测，同一构建去重。内核布局选 create4、process8、images7、vma2、anonymous7、cleanup4、managed-cli12、interactive1、boot1，共46。SDK 入口选 create4、heap7、process8、images7、cli1、managed-cli12、shell-waits4、completion5、boot1，共49。Shell 选 shell-commands2、shell-waits4、interactive1、policy2、console9、console --startup 1、boot1，共20 |
 | 通用创建、管理、执行授权与会话缓冲 | `test-process.js management` 9项、`create`4项；捕获仍由managed-cli验证，guest cli验证显式管道/完成记录 | 管理/记账：process8、interactive1、shell-waits4、console9、reclaim9、boot1、stack-memory4、management9，共45。创建/授权：files2、VFS authority3、terminal1、terminal-waits11、interactive1、shell-waits4、console9、boot1、create4，共36 |
 | 作业组、输入模式与整组取消（含直接作业停放、挂断和整组等待，创建结构边界及取消另见 create） | `test-jobs.js` 5项：取消、原始Ctrl+C、组长先退、多成员输入、慢磁盘/卷锁解栈 | process8、shell-waits4、console9、terminal-waits11、interactive1、reclaim9、boot1、jobs5，共48；模式ABI变化加terminal1，共49 |
 | 反馈级别、参数布局和唤醒延迟 | `test-scheduling.js` 2项：字段/旧前缀/累计降级，以及1/8/63线程下的Event和定时唤醒；`--latency`仅选后者1项 | 公共就绪/到期边界：process8、completion-waits6、pipe-waits9、terminal-waits11、shell-waits4、task-queues6、boot1，共45；反馈时序变化再加scheduling --latency1，共46 |
-| 真实控制台在计算负载下回显 | `test-scheduling-console.js` 普通镜像1项；私有ISO替换gcmd产生63个计算线程，仅PS/2输入及VGA读取 | 控制台/字段相关变化按上表及下方组合选；不因调度实现文件改变而自动全跑 |
+| 真实控制台在计算负载下回显 | `test-scheduling-console.js` 普通镜像1项；私有启动镜像替换gcmd产生63个计算线程，仅PS/2输入及VGA读取 | 控制台/字段相关变化按上表及下方组合选；不因调度实现文件改变而自动全跑 |
 
 调度探针职责互不重复：process的`/schedule`验证等待重试/期限/让出，kernel-sleep的`/schedule-irq`验证IRQ，scheduling的`/schedule-latency`独占长取样。共享scheduler_probe.cpp或其入口改动选择process8、kernel-sleep3、scheduling2，共13；三处等待上限均120秒，不以旧报告代替新镜像。延迟在63线程下先取4次冷启动样本，再取16次Event和16次定时样本；平均≤5tick、单次≤130tick仅为本机回归阈值，非普遍3tick承诺。
 

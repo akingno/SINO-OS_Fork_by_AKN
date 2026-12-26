@@ -1,6 +1,6 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const defaultDataBytes = 1024 ** 3, maxBytes = Number.MAX_SAFE_INTEGER;
-function plan(iso, data, {profile = 'standard', fixtures = []} = {}) {
+function plan(bootDisk, data, {profile = 'standard', fixtures = []} = {}) {
     assert(profile === 'standard' || profile === 'isolated', 'Unknown volume profile');
     assert(Array.isArray(fixtures) && fixtures.length <= 2, 'At most two fixture disks');
     assert(profile === 'isolated' || !fixtures.length, 'Fixtures require the explicit isolated profile');
@@ -18,7 +18,7 @@ function plan(iso, data, {profile = 'standard', fixtures = []} = {}) {
         }
         return {file, ideIndex, readonly, purpose, bytes:Number(stat.size), id:`sino-volume-${ideIndex}`};
     }
-    const result = [record(iso, 2, true, 'boot')];
+    const result = [record(bootDisk, 2, false, 'boot')];
     if(data)result.push(record(data,0,false,'data'));
     for (const fixture of fixtures) {
         assert(fixture && [1, 3].includes(fixture.ideIndex) && typeof fixture.readonly === 'boolean', 'Fixture needs IDE 1/3 and explicit readonly policy');
@@ -40,8 +40,16 @@ function transport(volume, directory) {
     const relative = file => path.relative(directory, file).replaceAll('\\', '/');
     return volume.faultConfig ? `blkdebug:${relative(volume.faultConfig)}:${relative(volume.file)}` : relative(volume.file);
 }
+function bootArgs(file) {
+    return ['-drive', 'file='+file.replaceAll(',', ',,')+',format=raw,if=none,id=sino-volume-2',
+            '-device','ide-hd,drive=sino-volume-2,bus=ide.1,unit=0,bootindex=1'];
+}
 function args(volumes, directory) {
-    return volumes.flatMap(volume => ['-drive', `file=${transport(volume, directory).replaceAll(',', ',,')},format=raw,if=ide,index=${volume.ideIndex},id=${volume.id}${volume.purpose === 'boot' ? ',media=cdrom' : ''},readonly=${volume.readonly ? 'on' : 'off'}`]);
+    return volumes.flatMap(volume => {
+        const file=transport(volume,directory);
+        if (volume.purpose==='boot') return bootArgs(file);
+        return ['-drive', `file=${file.replaceAll(',', ',,')},format=raw,if=ide,index=${volume.ideIndex},id=${volume.id},readonly=${volume.readonly ? 'on' : 'off'}`];
+    });
 }
 function verify(blocks, volumes, directory) {
     const inserted = blocks.filter(block => block.inserted);
@@ -61,4 +69,4 @@ function verify(blocks, volumes, directory) {
     }
     return volumes.map(volume => ({...volume, verified:true}));
 }
-module.exports = {defaultDataBytes, maxBytes, plan, args, verify};
+module.exports = {defaultDataBytes, maxBytes, plan, args, verify, bootArgs};

@@ -54,7 +54,8 @@
 | `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello.snx，验证 PATH、argv、HOME、PWD、标准流和返回码 |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
-| `test-boot.js <普通 BuildOnly 目录>` | 1 | ISO 身份、El Torito、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
+| `test-boot.js <普通 BuildOnly 目录>` | 1 | SINO.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
+| `test-boot.js --disk <普通 BuildOnly 目录>` | 8 | MBR 布局、可重复构建、IDE/USB/SATA 启动、拔盘、卷选择和截断故障 |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |
 | `test-thread-waits.js <ShellBridge 目录>` | 8 | SNX v2 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、28 字节 v2 创建参数、64/1024 配额耗尽及恢复、动态栈回退/复用、精确句柄/TID 碰撞、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |
 | `test-memory-waits.js <ShellBridge 目录>` | 13 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照、多缓冲区调用睡醒后重查；支持 --list，独立私有 VM，不自动加入 core |
@@ -143,7 +144,7 @@
 
 ## 查看已保存结果
 
-统一回归使用 `test-summary.ps1 -RunDirectory '<本轮回归目录>'`；独立专项使用 `test-summary.ps1 -ReportFile '<本次精确 JSON 路径>'`。成功只看摘要；失败再查看摘要列出的失败项及对应日志片段。详见 [操作说明](testing.md#读取结果)。摘要不会重跑，也不重新校验当前源码/ISO。独立报告模式只核对已记录状态、非空且不重复的 ID 和可用的执行数量，不替代专项自身的计划及构建身份校验。
+统一回归使用 `test-summary.ps1 -RunDirectory '<本轮回归目录>'`；独立专项使用 `test-summary.ps1 -ReportFile '<本次精确 JSON 路径>'`。成功只看摘要；失败再查看摘要列出的失败项及对应日志片段。详见 [操作说明](testing.md#读取结果)。摘要不会重跑，也不重新校验当前源码/启动镜像。独立报告模式只核对已记录状态、非空且不重复的 ID 和可用的执行数量，不替代专项自身的计划及构建身份校验。
 
 独立 `test-task-liveness.js <ShellBridge目录>`：5项，支持 --list；用户门禁/磁盘锁交错、公平性、实际运行周期和慢设备回收。保持统一入口的固定ID数量不变。
 

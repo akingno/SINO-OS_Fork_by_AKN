@@ -18,6 +18,7 @@ Status prepare_startup(const block::Volume& readonly_system, const volume::Inven
 Status release_startup(volume::Claims&, Startup&);
 void initialize_startup();
 int workspace_status();
+u32 workspace_candidates();
 bool system_node(const NodeRef&);
 bool trusted_program(const NodeRef&, const char* absolute);
 }

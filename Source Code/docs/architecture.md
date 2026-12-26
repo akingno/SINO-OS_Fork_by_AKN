@@ -6,7 +6,7 @@
 
 ## 硬件与引导
 
-32 位 x86 保护模式，BIOS 引导。2.88 MB 的 BIOS 启动镜像（内含 ext2 系统卷）以 El Torito 类型 3 软盘仿真启动，并预加载到物理地址 2 MiB。布局定义在 `src32/boot-layout.h`。E820 分配器管理 52 MiB 起、4 GiB 以下的可用物理页。内核直接映射到 1 GiB，高页通过 `kmap` 临时访问。
+32 位 x86 保护模式，BIOS 引导。BIOS 通过 EDD 读取 SINO.img，加载器将整个 ext2 系统分区预载到物理地址 2 MiB，最大 50 MiB。布局定义在 `src32/boot-layout.h`。E820 分配器管理 52 MiB 起、4 GiB 以下的可用物理页。内核直接映射到 1 GiB，高页通过 `kmap` 临时访问。
 
 系统 ext2 卷只读，数据 ext2 卷挂载到 `/home`；修改命令自动提交工作区。
 

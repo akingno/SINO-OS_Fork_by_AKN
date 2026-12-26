@@ -1,4 +1,4 @@
-/* Local development only: boot a newly built ISO with a separate data disk.
+/* Local development only: boot a newly built boot image with a separate data disk.
    No release disk updates, guest package upgrades, or physical disk access. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -72,18 +72,17 @@ function record(directory) {
     const prepared = readJSON(path.join(directory,'prepare.json'));
     const now = sources();
     if (now.sha256 !== prepared.source.sha256) throw Error('Source inputs changed during the build. Rebuild before booting.');
-    const image = fs.readFileSync(path.join(sourceRoot,'sino.img'));
-    const iso = fs.readFileSync(path.join(directory,'SINO.iso'));
+    const bootDisk = fs.readFileSync(path.join(directory,'SINO.img'));
     const manifest = readJSON(path.join(sourceRoot,'build32','manifest-normal.json'));
-    if (manifest.sha256 !== sha(image)) throw Error('Boot-image manifest mismatch.');
-    const catalog = iso.readUInt32LE(17*2048+71);
-    const bootSector = iso.readUInt32LE(catalog*2048+40);
-    if (!iso.subarray(bootSector*2048,bootSector*2048+image.length).equals(image)) throw Error('ISO does not contain the just-built boot image.');
+    if (manifest.sha256 !== sha(bootDisk)) throw Error('Boot-image manifest mismatch.');
+
     const header = fs.readFileSync(path.join(sourceRoot,'build32','build-id.h'),'ascii');
     if (!header.includes(`"${prepared.buildId}"`)) throw Error('Build ID header mismatch.');
+    if (!bootDisk.subarray(1048576).equals(fs.readFileSync(path.join(sourceRoot,'build32','system-normal.ext2'))))
+        throw Error('Boot system partition mismatch');
     const build = {
         buildId:prepared.buildId,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
-        iso:path.join(directory,'SINO.iso'),isoSha256:sha(iso),bootImageSha256:sha(image),
+        bootDisk:path.join(directory,'SINO.img'),bootImageSha256:sha(bootDisk),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
         ext2Uuid:(process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
@@ -91,6 +90,8 @@ function record(directory) {
         ext2Readonly:process.env.SINO_EXT2_READONLY==='1',
         createdAt:new Date().toISOString()
     };
+    for (const name of ['boot.bin','loader.bin','kernel-normal.bin'])
+        fs.copyFileSync(path.join(sourceRoot,'build32',name),path.join(directory,name));
     const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/schedload.snx'));
     fs.writeFileSync(path.join(directory,'schedload.snx'),fixture);
     build.schedulerFixtureSha256 = sha(fixture);
@@ -144,12 +145,12 @@ async function run(directory) {
     }
     if (!fs.statSync(dataFile).isFile()) throw Error('Expected an ext2 data image.');
     // Non-clean ext2 requires an explicit host e2fsck -p gate before QEMU opens it.
-    require('./check-data')(dataFile,path.join(directory,'disk-check'),build.iso);
-    const volumeMap = volumes.plan(build.iso, dataFile);
+    require('./check-data')(dataFile,path.join(directory,'disk-check'),build.bootDisk);
+    const volumeMap = volumes.plan(build.bootDisk, dataFile);
     const port = await availablePort();
     const name = `SINO Dev ${build.buildId}`;
     const args = ['-L',firmware,'-name',name,'-machine','pc,vmport=on','-accel','tcg',...vm.args(),'-vga','std','-nic','none',
-        ...volumes.args(volumeMap, directory),'-boot','order=d','-rtc','base=localtime',
+        ...volumes.args(volumeMap, directory),'-rtc','base=localtime',
         '-display','gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off',
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9','-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`];
     const logFile = path.join(directory,'kernel.log');
@@ -182,13 +183,13 @@ async function run(directory) {
         const blocks = await qmp.call('query-block');
         const verifiedVolumes = volumes.verify(blocks, volumeMap, directory);
         const mounted = blocks.filter(b=>b.inserted).map(b=>({file:path.resolve(directory,b.inserted.file),readonly:b.inserted.ro}));
-        if (!mounted.some(b=>b.file===build.iso&&b.readonly)) throw Error('The built ISO is not mounted read-only.');
+        if (!mounted.some(b=>b.file===build.bootDisk&&!b.readonly)) throw Error('The built boot image is not attached as an IDE disk.');
         if (mounted.length!==2 || !mounted.some(b=>b.file===dataFile)) throw Error('Unexpected VM disk attachment.');
-        if (sha(fs.readFileSync(build.iso))!==build.isoSha256) throw Error('ISO changed after build verification.');
-        const checks = ['source fingerprint unchanged during build','ISO embeds current boot image','guest reports matching build ID','CLI ready without kernel panic','QMP reports running','only development ISO and data disk attached'];
+        if (sha(fs.readFileSync(build.bootDisk))!==build.bootImageSha256) throw Error('boot image changed after build verification.');
+        const checks = ['source fingerprint unchanged during build','boot image matches manifest','guest reports matching build ID','CLI ready without kernel panic','QMP reports running','only development boot image and data disk attached'];
         const report = {...build,result:'PASS',verifiedAt:new Date().toISOString(),qemu:exe,qmpPort:port,pid:child.pid,profile,mounted,volumeMap:verifiedVolumes,checks};
         writeJSON(path.join(directory,'verification.json'),report);
-        console.log(`PASS ${build.buildId}\nISO: ${build.iso}\nSHA256: ${build.isoSha256}\nReport: ${path.join(directory,'verification.json')}\nDevelopment VM is running. Close its window before the next development launch.`);
+        console.log(`PASS ${build.buildId}\nBoot disk: ${build.bootDisk}\nSHA256: ${build.bootImageSha256}\nReport: ${path.join(directory,'verification.json')}\nDevelopment VM is running. Close its window before the next development launch.`);
     } catch (error) {
         child.kill();
         state.running=false;
