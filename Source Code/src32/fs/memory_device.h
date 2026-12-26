@@ -7,7 +7,7 @@ namespace fs::block {
 class MemoryDevice {
   const u8* bytes_ = nullptr;
   u32 size_ = 0;
-  static Status read_sector(void*, u32, u8*);
+  static IoResult read_sector(void*, u64, u32, u8*);
 public:
   MemoryDevice() = default;
   MemoryDevice(const MemoryDevice&) = delete;

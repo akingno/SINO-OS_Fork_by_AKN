@@ -113,12 +113,10 @@ public static class SinoWindow {
     New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
     $dataDisk = Join-Path $dataRoot 'data-ext2.img'
     if (-not (Test-Path -LiteralPath $dataDisk)) {
-        $template = Join-Path $packageRoot 'empty-data.ext2'
-        if (-not (Test-Path -LiteralPath $template)) { throw 'Missing empty-data.ext2 template; existing data.img is preserved.' }
-        [IO.File]::Copy($template,$dataDisk,$false)
+        & (Join-Path $PSScriptRoot 'new-data.ps1') -Image $dataDisk
     }
     $dataBytes = (Get-Item -LiteralPath $dataDisk).Length
-    if ($dataBytes -le 0 -or $dataBytes % 512 -ne 0 -or $dataBytes -gt 137438953472) { throw 'Data image exceeds sector/LBA28 bounds.' }
+    if ($dataBytes -le 0 -or $dataBytes % 512 -ne 0 -or $dataBytes -gt 9007199254740991) { throw 'Data image exceeds sector/safe integer bounds.' }
     & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:SINO_WSL_DISTRO){$env:SINO_WSL_DISTRO}else{'Debian'})
     # Standalone release has no Node dependency. Record the same explicit mapping
     # as the development/shared VM helper; this is attachment evidence, not UUID.

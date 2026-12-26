@@ -3,7 +3,7 @@
 const fs = require('node:fs'), path = require('node:path');
 const BLOCK = 1024, PER_GROUP = 8192;
 function generate({output, capacityBytes, entries = []}) {
-  if (!Number.isSafeInteger(capacityBytes) || capacityBytes % BLOCK || capacityBytes < 64 * BLOCK || capacityBytes > 128 * 1024 ** 3) throw Error('Invalid ext2 capacity');
+  if (!Number.isSafeInteger(capacityBytes) || capacityBytes % BLOCK || capacityBytes < 64 * BLOCK || capacityBytes / BLOCK > 0xffffffff) throw Error('Invalid ext2 capacity');
   if (fs.existsSync(output)) throw Error('Output already exists');
   const nodes = new Map();
   nodes.set('/', {path:'/', directory:true, children:[], mode:0o755});

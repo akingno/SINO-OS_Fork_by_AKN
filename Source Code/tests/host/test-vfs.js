@@ -13,7 +13,7 @@ const groups = {
     dirabi: ['layout', 'paging', 'mutations'],
     sdk: ['versions', 'names', 'ranges', 'identity', 'stage-token'],
     client: ['longnames', 'completion', 'failure'],
-    block: ['geometry', 'capability', 'errors'],
+    block: ['geometry', 'capability', 'errors', 'address', 'wide', 'logical'],
     selection: ['explicit', 'overlap', 'no-format', 'identity']
 };
 const group = process.argv[2];

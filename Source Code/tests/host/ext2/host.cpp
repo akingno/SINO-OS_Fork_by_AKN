@@ -1,3 +1,4 @@
+#include "../sector-fixture.h"
 #include "../../../src32/rtc.h"
 extern "C" int rtc_read(RtcDateTime* p) { *p={2026,12,25,12,0,0}; return 0; }
 #include <cassert>
@@ -26,14 +27,14 @@ extern "C" void* kmalloc(u32 n) {
 extern "C" void* kzalloc(u32 n) { void* p = kmalloc(n); if (p) { std::memset(p, 0, n); } return p; }
 extern "C" void kfree(void* p) { if (p) { assert(allocations); --allocations; std::free(p); } }
 Disk disks[4];
-int disk_read(int, u32, u8*) { return 0; }
-int disk_write(int, u32, const u8*) { ++writes; return 0; }
+u32 disk_read(int, u64, u32, u8*) { return 0; }
+u32 disk_write(int, u64, u32, const u8*) { ++writes; return 0; }
 int disk_flush(int) { ++flushes; return 0; }
 struct Media {
   std::vector<u8> bytes; std::map<u64,std::vector<u8>> segments; u64 capacity=0;
   u64 fail = ~0ull, fail_at = ~0ull; u32 reads = 0, fail_nth=0; std::map<u32,u32> hits;
   u64 size() const {return capacity?capacity:bytes.size();}
-  static Status read(void* p, u32 lba, u8* data) {
+  static Status read(void* p, u64 lba, u8* data) {
     auto& m = *static_cast<Media*>(p); ++m.reads; ++m.hits[lba];
     if(m.fail_nth&&m.reads==m.fail_nth)return Status::Io;
     if ((u64)lba * 512 >= m.fail || lba == m.fail_at) { return Status::Io; }
@@ -43,7 +44,7 @@ struct Media {
   }
   static Status write(void*, u32, const u8*) { ++writes; return Status::Io; }
   static Status flush(void*) { ++flushes; return Status::Io; }
-  fs::block::Device device(u64 identity=1) { return {identity, size()/512, 512, false, this, {read, write, flush}}; }
+  fs::block::Device device(u64 identity=1) { return {identity, size()/512, 512, false, this, fs::block::test_ops<read, write, flush>()}; }
 };
 static void expect(Status a, Status b, int line) {
   if (a != b) { std::fprintf(stderr, "line %d status %d expected %d\n", line, (int)a, (int)b); std::abort(); }

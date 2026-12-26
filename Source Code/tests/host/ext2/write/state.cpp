@@ -1,3 +1,4 @@
+#include "../../sector-fixture.h"
 #include "../../../../src32/rtc.h"
 extern "C" int rtc_read(RtcDateTime* p) { *p={2026,12,25,12,0,0}; return 0; }
 #include <cassert>
@@ -22,8 +23,8 @@ extern "C" void* kmalloc(u32 bytes) {
 extern "C" void* kzalloc(u32 bytes) { void* p = kmalloc(bytes); if (p) std::memset(p, 0, bytes); return p; }
 extern "C" void kfree(void* p) { if (p) { assert(allocations); --allocations; std::free(p); } }
 Disk disks[4];
-int disk_read(int,u32,u8*) { return 0; }
-int disk_write(int,u32,const u8*) { return 0; }
+u32 disk_read(int, u64, u32,u8*) { return 0; }
+u32 disk_write(int, u64, u32,const u8*) { return 0; }
 int disk_flush(int) { return 0; }
 static void check(Status actual, Status expected, int line) {
   if (actual != expected) { std::fprintf(stderr,"line %d: %d != %d\n",line,(int)actual,(int)expected); std::abort(); }
@@ -35,12 +36,12 @@ struct Media {
   std::ofstream* trace = nullptr;
   u32 writes = 0, flushes = 0, reads = 0, commands = 0, fail_command = 0, fail_read = 0;
   u32 watch_first = 0, watch_begin = ~0u, watch_end = 0;
-  static Status read(void* p,u32 lba,u8* out) {
+  static Status read(void* p,u64 lba,u8* out) {
     auto& m=*static_cast<Media*>(p); ++m.reads;
     if(m.reads==m.fail_read) { return Status::Io; }
     assert((u64)lba*512+512<=m.bytes.size()); std::memcpy(out,m.bytes.data()+(u64)lba*512,512); return Status::Ok;
   }
-  static Status write(void* p,u32 lba,const u8* in) {
+  static Status write(void* p,u64 lba,const u8* in) {
     auto& m=*static_cast<Media*>(p); ++m.writes;
     ++m.commands;
     if(m.trace) { m.trace->write((const char*)&lba,4); m.trace->write((const char*)in,512); }
@@ -54,7 +55,7 @@ struct Media {
     return ++m.commands==m.fail_command ? Status::Io : Status::Ok;
   }
   fs::block::Volume volume(bool readonly) {
-    fs::block::Device device{1,bytes.size()/512,512,false,this,{read,write,flush}};
+    fs::block::Device device{1,bytes.size()/512,512,false,this,fs::block::test_ops<read, write, flush>()};
     fs::block::Volume out; OK(fs::block::Volume::create(device,0,device.sectors,readonly,fs::block::VolumePurpose::Filesystem,out)); return out;
   }
 };

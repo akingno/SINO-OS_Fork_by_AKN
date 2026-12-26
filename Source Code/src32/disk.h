@@ -7,7 +7,8 @@ extern "C" {
 #endif
 typedef struct {
   int present;
-  u32 sectors;
+  u64 sectors;
+  bool extended, unsupported_sector;
   char model[41];
 } Disk;
 extern Disk disks[4];
@@ -16,8 +17,8 @@ void disk_irq(u32 irq);
 #ifdef SINO_SHELL_BRIDGE
 int disk_test(u32 mode, u32 duration);
 #endif
-int disk_read(int, u32, u8 *);
-int disk_write(int, u32, const u8 *);
+u32 disk_read(int, u64, u32, u8 *);
+u32 disk_write(int, u64, u32, const u8 *);
 int disk_flush(int);
 #ifdef __cplusplus
 }

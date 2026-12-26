@@ -13,7 +13,7 @@ async function main(){
  const root=fs.mkdtempSync(path.join(buildDir,'release-')),report={result:'FAIL',buildId:build.buildId,cases:[]};
  try{for(const [index,id] of cases.entries()){
   const folder=path.join(root,index?'中文发行包':'fresh'),data=path.join(folder,'Data');fs.mkdirSync(data,{recursive:true});
-  for(const name of ['SINO.iso','launch.ps1','check-data.ps1','empty-data.ext2'])fs.copyFileSync(path.join(buildDir,name),path.join(folder,name));
+  for(const name of ['SINO.iso','launch.ps1','check-data.ps1','new-data.ps1','empty-data.ext2'])fs.copyFileSync(path.join(buildDir,name),path.join(folder,name));
   const old=path.join(data,'data.img');fs.writeFileSync(old,Buffer.from('old disk must remain untouched'));const oldHash=hash(old);
   if(index){const image=fs.readFileSync(path.join(folder,'empty-data.ext2'));image.writeUInt16LE(0,1082);fs.writeFileSync(path.join(data,'data-ext2.img'),image);}
   const server=net.createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));

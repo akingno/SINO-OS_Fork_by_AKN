@@ -71,7 +71,7 @@
 
 `node 'Source Code/verify-system.js'` 只运行 1 个宿主键盘逻辑检查，不需要 ISO；系统功能验收使用 regression.ps1。注册表变更运行 tests/host/test-regression-plan.js（12 项），报告选择变更运行 tests/host/test-report-summary.js --group selections（4 项）；路径相对 Source Code/。
 
-发行启动文件在 `Source Code/release/`：将 `SINO.iso`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1`、`empty-data.ext2` 放在同一目录，从 ISO 启动，个人文件写入 `Data/data-ext2.img`。
+发行启动文件在 `Source Code/release/`：将 `SINO.iso`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1`、`new-data.ps1` 放在同一目录，从 ISO 启动，个人文件写入 `Data/data-ext2.img`。
 
 Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutSeconds 5` 设置超时。报告在 `Build Output/dev/runs/shell-.../`。通道仅在 `-ShellBridge` 构建中启用。
 
@@ -128,7 +128,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 行编辑与文本模型 | user/gsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
 | 文件持久化 | src32/filesys.cpp → vfs/io.cpp → fs/ext2/write* → block_device.cpp | files 2 / persistence 4，真实双卷和冷启动 |
 | 可写 ext2 后端（10.2 A） | src32/fs/ext2/write*.cpp、ext2.cpp、mount.cpp；契约 docs/ext2-write-order.md | 稳定 `test-ext2.js write` 19 项、`write-faults` 8 项、`write-order` 14 项，先 --list；含正式显式可写挂载、分配/文件/目录/属性/发布/回收、逐写故障及 WSL Debian fsck/往返。默认开机仍只读；不替代 B/C 的 Shell/PIO 集成。选测见 TESTING.md |
-| 有界块设备与卷视图 | src32/fs/block_device.h/cpp、disk_limits.h；契约 docs/block-device.md | `node 'Source Code/tests/host/test-vfs.js' block`，3 项，先加 --list；新增单元做 BuildOnly；实际初始化/旧卷筛选/提交变化才按 TESTING 追加启动/persistence；不代表真实ext2或实体PIO时序验收 |
+| 有界块设备与卷视图 | src32/fs/block_device.h/cpp、disk_limits.h；契约 docs/block-device.md | `node 'Source Code/tests/host/test-vfs.js' block`，6 项，大盘另选 ext2-system/large-disk.js 4 项，先加 --list；新增单元做 BuildOnly；实际初始化/旧卷筛选/提交变化才按 TESTING 追加启动/persistence；不代表真实ext2或实体PIO时序验收 |
 | 运行时卷发现与身份选择 | src32/vfs/volume.h/cpp、fs/ext2/startup.cpp、tools/vm-volumes.js；契约 docs/volume-selection.md | 同一稳定VFS入口 `selection` 4项，先加 --list；旧来源/适配变化加persistence4，VM映射/身份变化加vm-config4；新卷不自动初始化，脚本probe不代表真实ext2格式校验 |
 | 新 VFS 睡眠并发 | src32/vfs/node.cpp、io.cpp、path.cpp、synchronization.h；契约 docs/vfs-core.md | `test-vfs.js concurrency` 12 项（先 --list）；与 reference/path/range/prepare/cleanup/dirabi/sdk/client 共 45 项。构建两种镜像核对栈预算；非睡眠卸载影响夹具时另 isolation 4、普通 boot 1，共 50；正式 syscall/uaccess 已由10.1 B接入，故障注入留到C |
 | 新 VFS 节点、挂载与观察 | src32/vfs/vfs.h、backend.h、mount.cpp、node.cpp、observation.cpp | `node 'Source Code/tests/host/test-vfs.js' reference`，6 项，先 --list；新增编译单元做 BuildOnly，仅接入启动时加普通启动；契约 docs/vfs-core.md |
@@ -160,8 +160,8 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
 - 正式 VFS 为 ext2：活节点按需分配，16 个挂载，名称 255 字节、路径缓冲 4096（含 NUL）；长度/位置 u64，单次 I/O 64 KiB。Stage 替换 inode；目录提交要求 FS_COMMIT。旧 RAM 节点树、整文件 syscall、v1 结构/SDK 和 SINODSK1 快照已删除，旧编号拒绝。
-- 独立块设备卷视图按u64检查整个设备/卷/字节范围后才收窄为LBA28；首版512字节逻辑扇区、最大128 GiB可寻址容量，单次65536字节；读可不对齐，非对齐写入拒绝。只读不进入写/flush，部分错误保留已确认字节数，不自动重试或刷新。单扇区 PIO 按 READ/WRITE/FLUSH 阶段等待 IRQ，通道 Mutex 串行化；最多129次读或128次写，绝对期限与复位/停用见 docs/block-device.md。块 I/O 可睡眠，只允许 IF=1 的线程上下文。
-- vfs/volume 从运行时设备/MBR 主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持。系统 ext2 只读根，数据卷挂 /home；数据失败回退只读工作区并显示原因。开发/发行用独立 data-ext2.img，已有 data.img 原样保留；不自动格式化未知盘。容量按扇区及 LBA28 检查，不限定 16 MiB。
+- 独立块设备卷视图按 u64 检查设备、卷及字节范围，ATA 按请求选择 LBA28 或 LBA48，硬盘要求 512 字节逻辑扇区，单次65536字节；读可不对齐，非对齐写入拒绝。只读不进入写/flush，部分错误保留已确认字节数，不自动重试或刷新。单扇区 PIO 按 READ/WRITE/FLUSH 阶段等待 IRQ，通道 Mutex 串行化；最多129次读或128次写，绝对期限与复位/停用见 docs/block-device.md。块 I/O 可睡眠，只允许 IF=1 的线程上下文。
+- vfs/volume 从运行时设备/MBR 主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持。系统 ext2 只读根，数据卷挂 /home；数据失败回退只读工作区并显示原因。开发/发行用独立 data-ext2.img，已有 data.img 原样保留；不自动格式化未知盘。首次创建默认 1 GiB 稀疏盘（4 KiB 块，SINO_DATA_MIB 可指定），测试模板仍为 16 MiB。
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节。每页一次 `BackendOps.iterate`，由 `DirectorySink` 限制最多读取 64 KiB 目录数据；提交记录或跳过空槽的内部位置严格前进。页满、扫描额度不足或出错时先返回已验证的安全前缀。枚举无需逐项 stat/load，SDK 对 Again 最多自动重试两次。所有正式调用者只执行 v2。
 - 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。读写先返回已确认字节数，零进展时才返回原错误；按返回值续传，追加仍使用 offset=0。allocated_bytes 来自后端，commit 成功必须给出非零后端序号。Stage 的重复确认和 Changed 保留历史结果，目录每次提交所在卷。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit/DirectoryCommit 的整个头先准备为可读写，错误报告遵守 v2 契约。
 - gsh 使用进程级 Chdir/GetCwd，fs_client 同步显示及补全缓存。普通程序用 CreateChild 继承工作区、cwd 和启动卷。显式目录操作保留授权根边界。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。Shell 输入行最多 1023 字节，动态 argv 与 envp 合计 128 KiB（含两张指针表）；助手契约见docs/fs-client.md。

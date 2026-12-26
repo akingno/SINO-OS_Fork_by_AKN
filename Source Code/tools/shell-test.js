@@ -122,7 +122,10 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         const fixtures = extraVolumes.map(fixture => {
             if (![1, 3].includes(fixture.ideIndex) || typeof fixture.readonly !== 'boolean') { throw Error('Explicit fixture slot/readonly required'); }
             const file = path.join(directory, `volume-${fixture.ideIndex}.img`);
-            fs.copyFileSync(fixture.file, file, fs.constants.COPYFILE_EXCL);
+            if (fixture.createPrivate) {
+                if (fixture.file || fixture.verifyUnchanged || fs.existsSync(file)) throw Error('Expected a fresh private fixture');
+                fixture.createPrivate(file);
+            } else fs.copyFileSync(fixture.file, file, fs.constants.COPYFILE_EXCL);
             return {...fixture, file};
         });
         const volumeMap = volumes.plan(build.iso, fs.existsSync(dataFile)?dataFile:null, {profile:volumeProfile, fixtures});

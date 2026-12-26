@@ -2,17 +2,17 @@
 
 # 有界块设备与卷视图
 
-`src32/fs/block_device.h/cpp` 为文件系统提供独立于文件节点的设备描述与卷视图。`Device` 是单扇区读/写、设备 flush 的借用适配；`Volume` 固定其设备身份、起始扇区、扇区数、逻辑扇区大小、只读属性与用途。卷范围和容量为 u64；单次缓冲字节数为 u32，最多65536，不构成文件大小上限。仅复用 VFS 的 Status/IoResult 词汇，不持有 Node、Object 或文件引用。
+`src32/fs/block_device.h/cpp` 为文件系统提供独立于文件节点的设备描述与卷视图。`Device` 是按 u64 起点和 u32 扇区数读写、设备 flush 的借用适配；`Volume` 固定其设备身份、起始扇区、扇区数、逻辑扇区大小、只读属性与用途。卷范围和容量为 u64；单次缓冲字节数为 u32，最多65536，不构成文件大小上限。仅复用 VFS 的 Status/IoResult 词汇，不持有 Node、Object 或文件引用。
 
 ## 设计与接入
 
 参考 [Linux block_device](https://github.com/torvalds/linux/blob/master/include/linux/blk_types.h) 的设备/分区分离、起始扇区/扇区数量及只读策略。采用先建立明确物理边界、再换算设备地址的方式，不由文件系统自行绕过分区边界；不照搬 bio 的异步队列、页缓存、合并调度。当前单扇区 ATA PIO 使用原地睡眠的 IRQ 完成，不引入异步块请求 ABI。
 
-这是内核内部接口，不新增 syscall、磁盘格式或固定用户 ABI。VolumePurpose 只标明 Filesystem/LegacySnapshot/Fixture，用途本身不授权、不认领区间，也不构成格式证据。复制 Volume 只复制不可变视图，不增加设备所有权；回调 context 由设备适配器持有，必须保活到所有视图和调用结束。没有隐式动态初始化、堆分配、析构 I/O 或目录授权链。
+这是内核内部接口，不新增 syscall、磁盘格式或固定用户 ABI。VolumePurpose 只标明 Filesystem/Fixture，用途本身不授权、不认领区间，也不构成格式证据。复制 Volume 只复制不可变视图，不增加设备所有权；回调 context 由设备适配器持有，必须保活到所有视图和调用结束。视图创建无需堆分配。
 
-`ata_device(slot, out)` 是新路径读取 disks[] 的唯一适配点，供运行时卷发现使用；查询不执行端口 I/O。slot0–3 只在本次启动且 disk_init 完成后有效，identity=slot+1，不是 UUID，不保证重启/换盘后的身份。其容量是驱动可寻址容量，最多 0x10000000 个512字节扇区。没有热插拔/重新枚举支持；视图存活时不能重新 disk_init 或替换回调 context。未来若增加该机制，必须同时加入设备代数及视图失效检查。
+`ata_device(slot, out)` 是新路径读取 disks[] 的唯一适配点，供运行时卷发现使用；查询不执行端口 I/O。slot0–3 只在本次启动且 disk_init 完成后有效，identity=slot+1，不是 UUID，不保证重启/换盘后的身份。其容量是驱动可寻址容量，来自 IDENTIFY 的 60–61 或 100–103 字。没有热插拔/重新枚举支持；视图存活时不能重新 disk_init 或替换回调 context。未来若增加该机制，必须同时加入设备代数及视图失效检查。
 
-ATA适配的512字节取自现有驱动固定传输约定，并非新增了IDENTIFY的4Kn检测；不能据此将4Kn设备交给现有驱动。其他Device描述若明确报告非512字节逻辑扇区，本视图返回NotSupported。
+ATA 检查 IDENTIFY 字 106、117–118，接受 512 字节逻辑扇区（含 512e）。不支持的扇区大小在没有可选数据卷时报告 UnsupportedSector，控制台提示需要 512 字节逻辑扇区。
 
 运行时发现/选择器和 ext2 使用本视图，准入/归属契约见 [volume-selection.md](volume-selection.md)。新卷不自动初始化，后端不直接操作 disks[]；真实私有盘隔离由 matrix 和 cleanup 专项验证。
 
@@ -21,10 +21,9 @@ ATA适配的512字节取自现有驱动固定传输约定，并非新增了IDENT
 | 检查 | 行为/错误 |
 | --- | --- |
 | 无设备身份、设备/卷扇区数为0、未知用途 | Invalid；创建失败不修改输出视图 |
-| 逻辑扇区大小不是512 | NotSupported；首版不声称支持4Kn |
-| start+sectors 或 sectors×512 溢出 u64 | FileTooLarge；在任何设备调用前拒绝 |
+| 不属于 512 字节或只读 2048 字节设备 | NotSupported；首版不声称支持4Kn |
+| start+sectors 或 sectors×sector_bytes 溢出 u64 | FileTooLarge；在任何设备调用前拒绝 |
 | 卷首/尾超出设备容量 | Invalid；不裁剪卷边界 |
-| 卷尾超过 LBA28 可寻址范围 | Limit；即使设备描述更大也拒绝；不能把 u64 截为 u32 后访问低扇区 |
 | offset+bytes 溢出 | FileTooLarge |
 | 请求在卷外/跨卷尾 | Invalid；不按 EOF 短读或只执行合法前缀 |
 | 一次请求超过65536字节 | Limit；调用者分批，不能据此限制文件总长 |
@@ -34,11 +33,11 @@ ATA适配的512字节取自现有驱动固定传输约定，并非新增了IDENT
 | 写入 offset/bytes 不为扇区整数倍 | Invalid；不隐式读改写 |
 | 缺少所需的读/写/flush 回调 | NotSupported；不假报成功 |
 
-`Volume::create` 检查整个视图的首尾和乘法，成功后复制设备描述/回调并合并设备只读与请求只读属性。视图内部几何不再改变；read/write 对整次请求预检之后，才将已证明处于设备容量和 LBA28 范围内的地址转换为驱动的 u32 LBA。最后有效扇区为0x0fffffff，最大视图容量128 GiB；使用 u64 不等于支持 LBA48。
+`Volume::create` 检查整个视图的首尾和乘法，成功后复制设备描述/回调并合并设备只读与请求只读属性。视图内部几何不再改变；read/write 预检整个区间。ATA 对每个连续整扇区请求检查容量和地址宽度，末扇区小于 2²⁸ 时使用 READ/WRITE SECTORS，否则须支持 LBA48，先写高位寄存器再写低位，使用 READ/WRITE SECTORS EXT。每条 PIO 命令仍传输一个扇区。
 
-read 允许字节对齐之外的区间：边缘扇区使用一份512字节栈缓冲，仅复制请求内字节，完整扇区直接传入调用者缓冲。最大65536字节非对齐读取最多访问129扇区；写入最多128扇区。均从首个设备错误立即返回，不执行剩余扇区。
+read 允许字节对齐之外的区间：边缘扇区使用 512 字节栈缓冲或 2048 字节临时堆缓冲，仅复制请求内字节，完整扇区直接传入调用者缓冲。最大65536字节非对齐读取最多访问129扇区；写入最多128扇区。均从首个设备错误立即返回，不执行剩余扇区。
 
-IoResult.status 与 bytes 独立：bytes 只表示此前完整成功的扇区中属于请求的已确认前缀，可能不按512对齐。后续错误不折叠成成功或丢掉该前缀；失败扇区可能已经修改设备或读取缓冲，bytes 不承诺事务回滚/其后字节未变，禁止无条件重试写入。脚本/后续驱动可明确返回 Timeout/Corrupt/NoSpace/Again 等，原状态保留；当前 disk_read/write/flush 仅提供布尔成功，适配失败统一报告 Io，不能伪造底层未提供的超时细分。
+IoResult.status 与 bytes 独立：bytes 只表示此前完整成功的扇区中属于请求的已确认前缀，可能不按512对齐。后续错误不折叠成成功或丢掉该前缀；失败扇区可能已经修改设备或读取缓冲，bytes 不承诺事务回滚/其后字节未变，禁止无条件重试写入。脚本/后续驱动可明确返回 Timeout/Corrupt/NoSpace/Again 等，原状态保留；disk_read/write 返回已完成扇区数，flush 返回布尔成功，适配失败统一报告 Io，不能伪造底层未提供的超时细分。
 
 write 成功只表示各 PIO 请求确认，不自动 flush，不等于持久化确认。flush 针对该设备，不能物理限制为卷内范围，不修改卷几何；只读视图不调用它。缺少或失败的 flush 明确返回错误，不能用成功写入代替文件系统 commit 确认。
 
@@ -60,7 +59,7 @@ ShellBridge 独有 disktest 故障夹具用于延迟一次完成、丢失 IRQ、
 
 2026-12-22 的同步耗时对照使用同一私有快照，各采样 5 次；旧轮询驱动（独立构建 `62b6b21`）与 IRQ 驱动的中位数分别为 9.86 ms、10.49 ms。宿主计时含 UART 往返，此次小样本不显示耗时改善；改动验证的收益是设备等待时允许其他线程运行和 CPU 空闲。证据见仓库根目录 `Build Output/stage913-sync-performance.json`。
 
-按 [模块指南](../tests/TESTING.md) 运行 block 3项，详见 [专项说明](../tests/host/vfs/README.md)。宿主直接编译生产 block_device.cpp，验证非零卷起点/末扇区/空请求、u64换算/溢出、LBA28收窄、对齐/批次、只读及部分确认；ATA适配也链接同一实现，只替换底层单扇区端口驱动。新增内核单元通过 BuildOnly 验证 i386 编译/链接。ext2-system matrix/io 通过真实私有 VM 验证 PIO 访问与卷隔离，不代替实体硬件时序或ext2格式验收。
+按 [模块指南](../tests/TESTING.md) 运行 block 6项，详见 [专项说明](../tests/host/vfs/README.md)。宿主直接编译生产 block_device.cpp，验证非零卷起点/末扇区/空请求、u64换算/溢出、LBA28/48 选择及 4Kn 拒绝、对齐/批次、只读及部分确认；ATA适配也链接同一实现，只替换底层单扇区端口驱动。新增内核单元通过 BuildOnly 验证 i386 编译/链接。ext2-system matrix/io 通过真实私有 VM 验证 PIO 访问与卷隔离，不代替实体硬件时序或ext2格式验收。
 
 ### 命令期限与终止
 

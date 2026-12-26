@@ -123,7 +123,7 @@ int disk_test(u32 mode, u32 duration) {
   u8 sector[512];
   int device = 0;
   while (device < 3 && !disks[device].present) { ++device; }
-  const int result = disk_read(device, 0, sector);
+  const int result = disk_read(device, 0, 1, sector);
   testDrop = 0;
   return result ? 0 : S_IO;
 }
@@ -137,7 +137,7 @@ void disk_init(void) {
     sync::Lock lock(ch.mutex, false);
     if (!lock || ch.failed) continue;
     const u16 p = port(d);
-    disks[d].present = 0;
+    disks[d] = {};
     outb(p + 6, (u8)(0xa0 | ((d & 1) << 4))); delay(d);
     if (!inb(control(d)) || inb(control(d)) == 255) continue;
     outb(p + 2, 0); outb(p + 3, 0); outb(p + 4, 0); outb(p + 5, 0);
@@ -147,9 +147,8 @@ void disk_init(void) {
     __asm__ volatile("rep insw" : "+D"(to), "+c"(count) : "d"(p) : "memory");
     delay(d); ch.active = false;
     if (!shortWait(d, false, deadline)) { quarantine(d); continue; }
-    u32 sectors = words[60] | ((u32)words[61] << 16);
+    u64 sectors = ata::identify(words, disks[d].extended, disks[d].unsupported_sector);
     if (!sectors) continue;
-    if (sectors > ata::Lba28Sectors) sectors = ata::Lba28Sectors;
     disks[d].present = 1; disks[d].sectors = sectors;
     for (int i = 0; i < 20; ++i) {
       disks[d].model[i * 2] = (char)(words[27 + i] >> 8);
@@ -159,21 +158,26 @@ void disk_init(void) {
     for (int i = 39; i >= 0 && disks[d].model[i] == ' '; --i) disks[d].model[i] = 0;
   }
 }
-static int transfer(int d, u32 lba, u8* buffer, bool write) {
+static int transfer(int d, u64 lba, u8* buffer, bool write, bool ext) {
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];
   sync::Lock lock(ch.mutex, false);
   if (!lock || ch.failed || !disks[d].present || lba >= disks[d].sectors) return 0;
   ++disk_wait_stats[0];
   const u32 deadline = ticks + CommandTicks;
-  select(d, lba);
+  select(d, ext ? 0 : (u32)lba);
   if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
   const u16 p = port(d);
+  if (ext) {
+    // Write high bytes before the low register bank.
+    outb(p + 2, 0); outb(p + 3, (u8)(lba >> 24));
+    outb(p + 4, (u8)(lba >> 32)); outb(p + 5, (u8)(lba >> 40));
+  }
   outb(p + 2, 1); outb(p + 3, (u8)lba); outb(p + 4, (u8)(lba >> 8)); outb(p + 5, (u8)(lba >> 16));
 #ifdef SINO_SHELL_BRIDGE
   ++disk_io_counts[write?1:0];
 #endif
-  const u32 epoch = issue(d, write ? 0x30 : 0x20);
+  const u32 epoch = issue(d, ext ? (write ? 0x34 : 0x24) : (write ? 0x30 : 0x20));
   if (write ? !shortWait(d, true, deadline) : !waitIrq(d, epoch, true, deadline)) {
     quarantine(d); ++disk_wait_stats[3]; return 0;
   }
@@ -188,8 +192,17 @@ static int transfer(int d, u32 lba, u8* buffer, bool write) {
   if (!ok) { quarantine(d); ++disk_wait_stats[3]; return 0; }
   ++disk_wait_stats[2]; return 1;
 }
-int disk_read(int d, u32 lba, u8* to) { return transfer(d, lba, to, false); }
-int disk_write(int d, u32 lba, const u8* from) { return transfer(d, lba, (u8*)from, true); }
+static u32 request(int d, u64 first, u32 count, u8* data, bool write) {
+  if (d < 0 || d >= 4 || !data || !disks[d].present) return 0;
+  auto mode = ata::address(disks[d].sectors, disks[d].extended, first, count);
+  if (mode == ata::Address::Invalid) return 0;
+  u32 done = 0;
+  while (done < count && transfer(d, first + done, data + done * ata::SectorBytes,
+                                  write, mode == ata::Address::Extended)) ++done;
+  return done;
+}
+u32 disk_read(int d, u64 first, u32 count, u8* to) { return request(d, first, count, to, false); }
+u32 disk_write(int d, u64 first, u32 count, const u8* from) { return request(d, first, count, (u8*)from, true); }
 int disk_flush(int d) {
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];

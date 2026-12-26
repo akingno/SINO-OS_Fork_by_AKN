@@ -98,7 +98,7 @@
 | `test-user-heap.js` → `test-user-heap.cpp` | 20 | 编译同名 C++，验证大小类、对齐、复用、realloc、hot/cold 缓存、解除提交后的重建及调试涂抹 |
 | `test-mm-boundaries.js` → `test-mm-boundaries.cpp` | 10 | 编译同名 C++，验证地址溢出、E820、活动页目录、权限、准备先于分配、部分落页 OOM 和用户复制 |
 | `test-identifiers.js` → `test-identifiers.cpp` | 6 | 编译生产编号算法，验证缩小代数耗尽、预留撤销、陈旧/畸形标识、cookie 均衡与不回绕 |
-| `test-vfs.js reference / path / range / authority / prepare / cleanup / dirabi / sdk / client / block / selection / concurrency / reclaim` → `vfs/test-*.cpp` | 6 / 4 / 6 / 3 / 3 / 3 / 3 / 5 / 3 / 3 / 4 / 12 / 5 | 编译正式 VFS/SDK/文件助手及块设备/卷选择；共60项；dirabi/sdk/client另含 i386 编译；显式选组并支持 --list，不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
+| `test-vfs.js reference / path / range / authority / prepare / cleanup / dirabi / sdk / client / block / selection / concurrency / reclaim` → `vfs/test-*.cpp` | 6 / 4 / 6 / 3 / 3 / 3 / 3 / 5 / 3 / 6 / 4 / 12 / 5 | 编译正式 VFS/SDK/文件助手及块设备/卷选择；共63项；dirabi/sdk/client另含 i386 编译；显式选组并支持 --list，不加入统一 core，详见 [专项说明](../tests/host/vfs/README.md) |
 | `test-task-queues.js` → `test-task-queues.cpp` | 6 | 编译生产 FIFO/定时堆/反馈队列，验证96节点、撤销、容量、tick回绕、同期限次序、额度累计和代数提升后的选择/撤销/新线程竞争 |
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
@@ -164,5 +164,7 @@ VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence
 可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 19 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 95 项；不替代正式调用者和 PIO 时序验收。
 
 10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（与 shell-commands 二选一，linux 和 lifecycle cold 均复用本轮已停止的 VM 磁盘）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 7、recovery 2。除 shell-commands 外不加入统一 95 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
+
+大盘专项 `node "Source Code/tests/host/ext2-system/large-disk.js" <ShellBridge 目录>` 共 4 项，先 --list，使用私有稀疏镜像验证边界分区、512 GiB 整盘、首次建盘和旧盘扩容。
 
 发行启动器专项：`node "Source Code/tests/host/test-release.js" <本轮普通 BuildOnly 目录>`，2 项，先 `--list`。直接运行发行 launch.ps1 的无窗口测试模式，覆盖新目录实际盘映射、中文路径非清洁盘修复及可写屏幕；使用私有目录和独立 QMP 端口。该入口必须运行真实启动器，不能由 specialty.js 的 ShellBridge VM 启动替代。

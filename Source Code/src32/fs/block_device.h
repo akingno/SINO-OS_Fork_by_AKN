@@ -10,11 +10,10 @@ constexpr u32 MaxTransferBytes = 65536;
 constexpr u32 MaxReadSectors = MaxTransferBytes / ata::SectorBytes + 1;
 constexpr u32 MaxWriteSectors = MaxTransferBytes / ata::SectorBytes;
 
-// These callbacks transfer exactly one logical sector. A failed write may have
-// reached the medium; callers must not treat confirmed bytes as rollback data.
+// Return the confirmed byte prefix. Each request contains whole logical sectors.
 struct DeviceOps {
-  Status (*read_sector)(void*, u32 lba, u8*);
-  Status (*write_sector)(void*, u32 lba, const u8*);
+  IoResult (*read)(void*, u64 lba, u32 count, u8*);
+  IoResult (*write)(void*, u64 lba, u32 count, const u8*);
   Status (*flush)(void*);
 };
 struct Device {

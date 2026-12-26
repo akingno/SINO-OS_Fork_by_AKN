@@ -1,5 +1,6 @@
 #include "block_device.h"
 #include "../disk.h"
+#include "../mm/kmalloc.h"
 
 namespace fs::block {
 Status Volume::create(const Device& device, u64 start, u64 sectors, bool readonly,
@@ -8,15 +9,14 @@ Status Volume::create(const Device& device, u64 start, u64 sectors, bool readonl
       (purpose != VolumePurpose::Filesystem && purpose != VolumePurpose::Fixture)) {
     return Status::Invalid;
   }
-  // The current single-sector PIO driver has no 4Kn/LBA48 support.
-  if (device.sector_bytes != ata::SectorBytes) { return Status::NotSupported; }
-  if (sectors > ~0ull / ata::SectorBytes || sectors > ~0ull - start) { return Status::FileTooLarge; }
-  if (start >= device.sectors || sectors > device.sectors - start) { return Status::Invalid; }
-  // Check the final sector BEFORE narrowing either endpoint to driver u32 LBA.
-  if (start >= ata::Lba28Sectors || sectors > (u64)ata::Lba28Sectors - start) { return Status::Limit; }
+  if (device.sector_bytes != 512 && !(device.sector_bytes == 2048 && device.readonly))
+    return Status::NotSupported;
+  if (sectors > (~0ull >> (device.sector_bytes == 512 ? 9 : 11)) || sectors > ~0ull - start)
+    return Status::FileTooLarge;
+  if (start >= device.sectors || sectors > device.sectors - start) return Status::Invalid;
   Volume result;
   result.device_ = device; result.start_ = start; result.sectors_ = sectors;
-  result.bytes_ = sectors * ata::SectorBytes;
+  result.bytes_ = sectors * device.sector_bytes;
   result.readonly_ = readonly || device.readonly; result.purpose_ = purpose;
   out = result; return Status::Ok;
 }
@@ -30,43 +30,52 @@ Status Volume::preflight(u64 offset, u32 bytes, const void* buffer, bool write) 
   if (write) {
     if (readonly_) { return Status::ReadOnly; }
     if ((offset & (ata::SectorBytes - 1)) || (bytes & (ata::SectorBytes - 1))) { return Status::Invalid; }
-    if (!device_.ops.write_sector) { return Status::NotSupported; }
-  } else if (!device_.ops.read_sector) { return Status::NotSupported; }
+    if (!device_.ops.write) { return Status::NotSupported; }
+  } else if (!device_.ops.read) { return Status::NotSupported; }
   return Status::Ok;
+}
+namespace {
+// Keep the optical scratch buffer off the ATA call path.
+template<u32 Size>
+__attribute__((noinline)) IoResult partial(const Device& device, u64 lba, u32 within, u8* out, u32 bytes) {
+  u8 local[Size == 512 ? 512 : 1];
+  u8* sector = Size == 512 ? local : static_cast<u8*>(kmalloc(Size));
+  if (!sector) return {Status::NoMemory, 0};
+  auto r = device.ops.read(device.context, lba, 1, sector);
+  if (r.status == Status::Ok && r.bytes != Size) r.status = Status::Io;
+  if (r.status == Status::Ok) {
+    for (u32 i = 0; i < bytes; ++i) out[i] = sector[within + i];
+  }
+  if constexpr (Size != 512) kfree(sector);
+  return {r.status, r.status == Status::Ok ? bytes : 0};
+}
 }
 IoResult Volume::read(u64 offset, void* buffer, u32 bytes) const {
   Status status = preflight(offset, bytes, buffer, false);
-  if (status != Status::Ok || !bytes) { return {status, 0}; }
-  u8* destination = static_cast<u8*>(buffer);
-  u8 sector[ata::SectorBytes];
+  if (status != Status::Ok || !bytes) return {status, 0};
+  const u32 size = sector_bytes(), shift = size == 512 ? 9 : 11;
   u32 done = 0;
   while (done < bytes) {
-    u64 position = offset + done;
-    u32 within = (u32)(position & (ata::SectorBytes - 1));
-    u32 count = ata::SectorBytes - within;
-    if (count > bytes - done) { count = bytes - done; }
-    u8* target = within || count != ata::SectorBytes ? sector : destination + done;
-    u64 lba = start_ + position / ata::SectorBytes;
-    // Immutable view + full request preflight prove this conversion is exact.
-    status = device_.ops.read_sector(device_.context, (u32)lba, target);
-    if (status != Status::Ok) { return {status, done}; }
-    if (target == sector) {
-      for (u32 i = 0; i < count; ++i) { destination[done + i] = sector[within + i]; }
-    }
-    done += count;
+    u8* out = static_cast<u8*>(buffer) + done;
+    u64 lba = start_ + ((offset + done) >> shift);
+    u32 within = (u32)(offset + done) & (size - 1), left = bytes - done;
+    u32 n = within || left < size ? (left < size - within ? left : size - within)
+                                  : (left >> shift) << shift;
+    auto r = n >= size ? device_.ops.read(device_.context, lba, n >> shift, out)
+             : size == 512 ? partial<512>(device_, lba, within, out, n)
+                           : partial<2048>(device_, lba, within, out, n);
+    if (r.bytes > n) return {Status::Io, done};
+    done += r.bytes;
+    if (r.status != Status::Ok) return {r.status, done};
+    if (r.bytes != n) return {Status::Io, done};
   }
   return {Status::Ok, done};
 }
 IoResult Volume::write(u64 offset, const void* buffer, u32 bytes) const {
   Status status = preflight(offset, bytes, buffer, true);
-  if (status != Status::Ok || !bytes) { return {status, 0}; }
-  const u8* source = static_cast<const u8*>(buffer);
-  for (u32 done = 0; done < bytes; done += ata::SectorBytes) {
-    u64 lba = start_ + (offset + done) / ata::SectorBytes;
-    status = device_.ops.write_sector(device_.context, (u32)lba, source + done);
-    if (status != Status::Ok) { return {status, done}; }
-  }
-  return {Status::Ok, bytes};
+  if (status != Status::Ok || !bytes) return {status, 0};
+  return device_.ops.write(device_.context, start_ + offset / ata::SectorBytes,
+                           bytes / ata::SectorBytes, static_cast<const u8*>(buffer));
 }
 Status Volume::flush() const {
   if (!valid()) { return Status::Invalid; }
@@ -76,13 +85,13 @@ Status Volume::flush() const {
 }
 namespace {
 u32 ata_slot(void* context) { return (u32)(static_cast<Disk*>(context) - disks); }
-Status ata_read(void* context, u32 lba, u8* buffer) {
-  u32 slot = ata_slot(context);
-  return disk_read((int)slot, lba, buffer) ? Status::Ok : Status::Io;
+IoResult ata_read(void* context, u64 lba, u32 count, u8* buffer) {
+  u32 done = disk_read((int)ata_slot(context), lba, count, buffer);
+  return {done == count ? Status::Ok : Status::Io, done * ata::SectorBytes};
 }
-Status ata_write(void* context, u32 lba, const u8* buffer) {
-  u32 slot = ata_slot(context);
-  return disk_write((int)slot, lba, buffer) ? Status::Ok : Status::Io;
+IoResult ata_write(void* context, u64 lba, u32 count, const u8* buffer) {
+  u32 done = disk_write((int)ata_slot(context), lba, count, buffer);
+  return {done == count ? Status::Ok : Status::Io, done * ata::SectorBytes};
 }
 Status ata_flush(void* context) {
   return disk_flush((int)ata_slot(context)) ? Status::Ok : Status::Io;
@@ -91,9 +100,9 @@ Status ata_flush(void* context) {
 Status ata_device(u32 slot, Device& out) {
   if (slot >= 4) { return Status::Invalid; }
   const Disk& disk = disks[slot];
+  if (disk.unsupported_sector) return Status::UnsupportedSector;
   if (!disk.present || !disk.sectors) { return Status::NotFound; }
   u64 sectors = disk.sectors;
-  if (sectors > ata::Lba28Sectors) { sectors = ata::Lba28Sectors; }
   out = {slot + 1ull, sectors, ata::SectorBytes, false, &disks[slot], {ata_read, ata_write, ata_flush}};
   return Status::Ok;
 }

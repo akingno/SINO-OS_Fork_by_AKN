@@ -10,7 +10,7 @@ struct Writable {
     std::ifstream input(dir+"/"+name+".img",std::ios::binary); assert(input.good());
     media.bytes.assign(std::istreambuf_iterator<char>(input),{});
     volume::Inventory inventory{&media,[](void* p,u32,fs::block::Device& out) {
-      auto& m=*(Media*)p; out={1,m.bytes.size()/512,512,false,p,{Media::read,Media::write,Media::flush}}; return Status::Ok;
+      auto& m=*(Media*)p; out={1,m.bytes.size()/512,512,false,p,fs::block::test_ops<Media::read, Media::write, Media::flush>()}; return Status::Ok;
     },1};
     volume::Policy policy; policy.allow_raw=true; policy.readonly=false;
     OK(ext::mount(inventory,policy,claims,mounted)); OK(vfs::root(mount,root));

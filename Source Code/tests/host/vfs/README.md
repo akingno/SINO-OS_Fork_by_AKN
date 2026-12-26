@@ -15,7 +15,7 @@
 | dirabi | 3 | `vfs.dirabi.*`：40/24 字节及 i386 布局、安全解码、每页一次回调及 64 KiB 扫描预算、安全前缀与跨页续读。`test-dirabi.cpp` |
 | sdk | 5 | `vfs.sdk.*`：版本/大小、名称/路径、u64 范围、部分传输与续传、身份、Stage 发布和历史确认、目录整卷提交与错误结果。`test-sdk.cpp` |
 | client | 3 | `vfs.client.*`：原名与显示/引用、跨128项补全、缓冲复用、失败原子性和原始路径；test-client.cpp |
-| block | 3 | `vfs.block.*`：几何/字节范围、LBA28/对齐/批次、只读及部分传输；test-block.cpp，生产fs/block_device.cpp |
+| block | 6 | `vfs.block.*`：几何/字节范围、LBA28/48、逻辑扇区/对齐/批次、只读及部分传输；test-block.cpp，生产fs/block_device.cpp |
 | selection | 4 | `vfs.selection.*`：MBR 相邻/重叠主分区、裸卷、区间归属、旧槽位/格式拒绝、UUID 匹配与诊断、格式大小及宿主映射。`test-selection.cpp`、生产 `volume`/`block_device` 及 `volume-tool-checks.js` |
 
 目录坏头、记录损坏、扫描预算和Again重试边界集中在dirabi；sdk覆盖文件codec、原生SDK封装和目录调用链往返。ABI布局以生产头断言及对应i386编译探针检查，不在宿主行为用例重复断言结构大小。

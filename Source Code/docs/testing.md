@@ -38,7 +38,7 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 ## 发行启动器
 
 `release/Start SINO.cmd`、`release/launch.ps1`、`release/check-data.ps1` 与 `SINO.iso` 放在同一目录。
-启动器从 ISO 启动，首次运行从 empty-data.ext2 复制 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
+启动器从 ISO 启动，首次运行通过 new-data.ps1 创建默认 1 GiB 的稀疏 ext2 盘（4 KiB 块，首次启动前可设置 SINO_DATA_MIB，范围 16–524288 MiB），路径为 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
 
 ## 环境要求
 

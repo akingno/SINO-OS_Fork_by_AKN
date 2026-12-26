@@ -18,7 +18,7 @@ discover从完整只读设备视图读取LBA0，容量允许时读取LBA1的GPT�
 
 | 输入 | 结果 |
 | --- | --- |
-| 完整55aa签名及非空主分区表 | 验证boot标记0/80、非零type/start/count、设备/LBA28范围以及所有条目互不重叠；交付起点/数量和原条目编号 |
+| 完整55aa签名及非空主分区表 | 验证boot标记0/80、非零type/start/count、设备容量范围以及所有条目互不重叠；交付起点/数量和原条目编号 |
 | 损坏签名但分区条目区非零、半个签名、空的有签名表 | Corrupt；绝不回退裸盘 |
 | 主分区越界/重叠/无效条目 | Corrupt；即使前一项可用也不发布部分布局 |
 | 扩展分区05/0f/85、保护类型ee、LBA1为EFI PART | NotSupported；不尝试用主分区或裸盘绕过 |
@@ -59,7 +59,7 @@ Claims在当前单核非抢占的启动/挂载边界串行使用，不在IRQ中�
 
 ## 宿主镜像映射
 
-tools/vm-volumes.js由开发运行器和共享Shell VM使用。standard profile 接受可选的数据盘 IDE0 和只读 ISO IDE2，数据盘按 512 字节对齐及 LBA28 上界检查；isolated必须显式选择，新夹具仅IDE1/3，可为其他512字节对齐、LBA28范围内大小，且须明确readonly。拒绝重复文件（含同一文件身份）、重复/保留槽位、错误大小/属性；不探测文件系统、不初始化新镜像。
+tools/vm-volumes.js由开发运行器和共享Shell VM使用。standard profile 接受可选的数据盘 IDE0 和只读 ISO IDE2，数据盘按 512 字节对齐及 JavaScript 安全整数上界检查；isolated必须显式选择，新夹具仅IDE1/3，可为其他512字节对齐、安全整数范围内大小，且须明确readonly。拒绝重复文件（含同一文件身份）、重复/保留槽位、错误大小/属性；不探测文件系统、不初始化新镜像。
 
 共享shell.run的volumeProfile/extraVolumes参数仅用于显式隔离入口；每个新夹具先COPYFILE_EXCL复制到本轮私有目录，之后才挂载，不直接将来源镜像交给可写VM。正常持久化套件保持原profile，同一构建可以用于不同大小/槽位的夹具。
 

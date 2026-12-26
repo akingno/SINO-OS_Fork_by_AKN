@@ -34,10 +34,11 @@ async function runVM({directory, build, name, definition, seeds}) {
     // A specialty may prepare private input volumes; the common launcher still
     // owns cloning, attachment validation and teardown. Inputs remain immutable.
     const extraVolumes = definition.volumes ? await definition.volumes(folder) : [];
-    const originalHashes = extraVolumes.map(item => hash(item.file));
+    const originalHashes = extraVolumes.map(item => item.createPrivate ? null : hash(item.file));
     const code = await shell.run(folder, {execute, seedDisk:seed?.path, memoryMiB:definition.memoryMiB,
         volumeProfile:extraVolumes.length ? 'isolated' : 'standard', extraVolumes});
     for (let i = 0; i < extraVolumes.length; ++i) {
+        if (extraVolumes[i].createPrivate) continue; // Generated directly inside this private VM folder.
         assert.equal(hash(extraVolumes[i].file), originalHashes[i], 'specialty input unchanged');
         if (extraVolumes[i].verifyUnchanged) {
             assert.equal(hash(path.join(folder, `volume-${extraVolumes[i].ideIndex}.img`)), originalHashes[i],

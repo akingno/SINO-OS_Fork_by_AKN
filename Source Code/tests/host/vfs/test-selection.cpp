@@ -14,19 +14,21 @@ static void expect(Status actual, Status expected, int line) {
 }
 #define EXPECT(call, status) expect((call), (status), __LINE__)
 #define OK(call) EXPECT(call, Status::Ok)
+extern "C" void* kmalloc(u32 n) { return std::malloc(n); }
+extern "C" void kfree(void* p) { std::free(p); }
 Disk disks[4];
-struct Medium { std::map<u32, std::vector<u8>> sectors; u32 reads = 0, writes = 0, flushes = 0; bool fail = false; };
+struct Medium { std::map<u64, std::vector<u8>> sectors; u32 reads = 0, writes = 0, flushes = 0; bool fail = false; };
 static Medium media[4];
-static u8* sector(u32 slot, u32 lba) {
+static u8* sector(u32 slot, u64 lba) {
   auto& bytes = media[slot].sectors[lba]; if (bytes.empty()) { bytes.resize(512); } return bytes.data();
 }
-int disk_read(int slot, u32 lba, u8* data) {
+u32 disk_read(int slot, u64 lba, u32, u8* data) {
   assert(slot >= 0 && slot < 4 && disks[slot].present && lba < disks[slot].sectors);
   auto& medium = media[slot]; ++medium.reads; if (medium.fail) { return 0; }
   auto found = medium.sectors.find(lba);
   if (found == medium.sectors.end()) { std::memset(data, 0, 512); } else { std::memcpy(data, found->second.data(), 512); } return 1;
 }
-int disk_write(int slot, u32 lba, const u8* data) { ++media[slot].writes; std::memcpy(sector(slot, lba), data, 512); return 1; }
+u32 disk_write(int slot, u64 lba, u32, const u8* data) { ++media[slot].writes; std::memcpy(sector(slot, lba), data, 512); return 1; }
 int disk_flush(int slot) { ++media[slot].flushes; return 1; }
 static void reset() {
   std::memset(disks, 0, sizeof(disks)); for (auto& medium : media) { medium = {}; }

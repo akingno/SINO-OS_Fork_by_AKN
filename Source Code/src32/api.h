@@ -31,7 +31,8 @@ enum {
   S_NAMETOOLONG = -21,
   S_CORRUPT = -22,
   S_FILETOOLARGE = -23,
-  S_LOOP = -24
+  S_LOOP = -24,
+  S_UNSUPPORTED_SECTOR = -25
 };
 /* SYS_ANON_MAP reserves the EAX encodings of -32 through -1 for errors. */
 #define ANON_MAP_ERROR_BASE 0xffffffe0u
@@ -47,7 +48,8 @@ static_assert((u32)S_INVALID >= ANON_MAP_ERROR_BASE && (u32)S_NOMEM >= ANON_MAP_
   (u32)S_READONLY >= ANON_MAP_ERROR_BASE && (u32)S_NOTDIR >= ANON_MAP_ERROR_BASE &&
   (u32)S_ISDIR >= ANON_MAP_ERROR_BASE && (u32)S_NOTEMPTY >= ANON_MAP_ERROR_BASE &&
   (u32)S_NAMETOOLONG >= ANON_MAP_ERROR_BASE && (u32)S_CORRUPT >= ANON_MAP_ERROR_BASE &&
-  (u32)S_FILETOOLARGE >= ANON_MAP_ERROR_BASE && (u32)S_LOOP >= ANON_MAP_ERROR_BASE,
+  (u32)S_FILETOOLARGE >= ANON_MAP_ERROR_BASE && (u32)S_LOOP >= ANON_MAP_ERROR_BASE &&
+  (u32)S_UNSUPPORTED_SECTOR >= ANON_MAP_ERROR_BASE,
   "all status codes fit the mapping error range");
 #endif
 enum {

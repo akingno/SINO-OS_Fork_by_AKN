@@ -13,13 +13,14 @@ Status MemoryDevice::initialize(const void* bytes, u32 size, u64 identity, Devic
   out = {identity, size / 512, 512, true, this, {read_sector, nullptr, nullptr}};
   return Status::Ok;
 }
-Status MemoryDevice::read_sector(void* context, u32 lba, u8* out) {
-  if (!context || !out) { return Status::Invalid; }
+IoResult MemoryDevice::read_sector(void* context, u64 lba, u32 count, u8* out) {
+  if (!context || !out || !count || count > MaxTransferBytes / 512) return {Status::Invalid, 0};
   const auto& memory = *static_cast<const MemoryDevice*>(context);
-  if (!memory.bytes_ || lba >= memory.size_ / 512) { return Status::Invalid; }
+  u32 sectors = memory.size_ / 512;
+  if (!memory.bytes_ || lba >= sectors || count > sectors - lba) return {Status::Invalid, 0};
   const u8* source = memory.bytes_ + lba * 512;
-  for (u32 i = 0; i < 512; ++i) { out[i] = source[i]; }
-  return Status::Ok;
+  for (u32 i = 0; i < count * 512; ++i) out[i] = source[i];
+  return {Status::Ok, count * 512};
 }
 Status boot_system_volume(const Device& device, Volume& out) {
   if (!device.readonly || device.sectors != BOOT_SECTORS) { return Status::Invalid; }

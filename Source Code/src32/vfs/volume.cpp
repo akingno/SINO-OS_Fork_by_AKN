@@ -125,6 +125,7 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
   };
   for (u32 slot = 0; slot < inventory.count; ++slot) {
     Device device; Status status = inventory.get(inventory.context, slot, device);
+    if (status == Status::UnsupportedSector) { skip(slot, status); continue; }
     if (status == Status::NotFound) { continue; }
     if (status != Status::Ok) { return status; }
     for (u32 i = 0; i < ids; ++i) { if (device_ids[i] == device.identity) { return Status::Corrupt; } }
@@ -157,6 +158,7 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
   if (!matches) {
     bool unsupported = false;
     for (Status reason : chosen.skip_reason) {
+      if (reason == Status::UnsupportedSector) { return reason; }
       if (reason == Status::Corrupt || reason == Status::Io) { return reason; }
       if (reason == Status::NotSupported) { unsupported = true; }
     }

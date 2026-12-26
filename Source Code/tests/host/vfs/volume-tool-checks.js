@@ -6,7 +6,7 @@ module.exports = directory => {
         const file = path.join(directory, name), fd = fs.openSync(file, 'wx');
         try { fs.ftruncateSync(fd, bytes); } finally { fs.closeSync(fd); } return file;
     };
-    const iso = image('SINO.iso', 2048), legacy = image('legacy.img', volumes.defaultDataBytes);
+    const iso = image('SINO.iso', 2048), legacy = image('legacy.img', 16 * 1024 * 1024);
     const one = image('fixture,one.img', 33 * 1024 * 1024), two = image('protected.img', 9 * 1024 * 1024);
     const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     const before = [one, two].map(hash);

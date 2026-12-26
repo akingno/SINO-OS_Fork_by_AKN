@@ -1,13 +1,14 @@
 #define main image_reader_main
+#include "../sector-fixture.h"
 #include "../../host/ext2/image/reader.cpp"
 #undef main
 #include "../../../src32/fs/ext2/startup.h"
 struct Writable {
   std::vector<u8> bytes;u32 writes=0;bool readonly=false;
-  static Status read(void* p,u32 lba,u8* b){auto& m=*static_cast<Writable*>(p);if((u64)lba*512+512>m.bytes.size())return Status::Io;std::memcpy(b,m.bytes.data()+lba*512,512);return Status::Ok;}
-  static Status write(void* p,u32 lba,const u8* b){auto& m=*static_cast<Writable*>(p);assert(!m.readonly);++m.writes;if((u64)lba*512+512>m.bytes.size())return Status::Io;std::memcpy(m.bytes.data()+lba*512,b,512);return Status::Ok;}
+  static Status read(void* p,u64 lba,u8* b){auto& m=*static_cast<Writable*>(p);if((u64)lba*512+512>m.bytes.size())return Status::Io;std::memcpy(b,m.bytes.data()+lba*512,512);return Status::Ok;}
+  static Status write(void* p,u64 lba,const u8* b){auto& m=*static_cast<Writable*>(p);assert(!m.readonly);++m.writes;if((u64)lba*512+512>m.bytes.size())return Status::Io;std::memcpy(m.bytes.data()+lba*512,b,512);return Status::Ok;}
   static Status flush(void*){return Status::Ok;}
-  static Status device(void* p,u32 slot,fs::block::Device& d){auto& m=*static_cast<Writable*>(p);d={100+slot,m.bytes.size()/512,512,m.readonly,p,{read,write,flush}};return Status::Ok;}
+  static Status device(void* p,u32 slot,fs::block::Device& d){auto& m=*static_cast<Writable*>(p);d={100+slot,m.bytes.size()/512,512,m.readonly,p,fs::block::test_ops<read, write, flush>()};return Status::Ok;}
 };
 static void baseline(){assert(!allocations&&!vfs_live_nodes&&!vfs_mount_references&&!vfs_volume_claims&&!ext2_inode_pins);PathRef r;EQ(namespace_root(r),Status::NotFound);}
 static void workspace_status(bool readonly){PathRef p;OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/home/user",10},p));NodeStat st{};OK(stat(p.node,st));assert(st.kind==NodeKind::Directory&&st.readonly==readonly);release(p);}

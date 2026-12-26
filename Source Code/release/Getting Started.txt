@@ -2,13 +2,15 @@ SINO 0.10 / AKN Fork Development Preview
 
 1. Start SINO
 
-On Windows, place SINO.iso, Start SINO.cmd, launch.ps1, check-data.ps1 and empty-data.ext2 in the same folder,
+On Windows, place SINO.iso, Start SINO.cmd, launch.ps1, check-data.ps1 and new-data.ps1 in the same folder,
 then double-click Start SINO.cmd. Install QEMU for Windows or set
 SINO_QEMU_DIR to its directory. The launcher also searches PATH and
 Program Files\qemu.
 
 The VM uses 4096 MiB RAM and one virtual CPU. It boots from the read-only
-ISO and copies empty-data.ext2 to Data/data-ext2.img on first launch.
+ISO and creates a sparse 1 GiB ext2 disk at Data/data-ext2.img on first launch.
+Set SINO_DATA_MIB before first launch to choose 16 to 524288 MiB.
+Existing disks are left in place. A regular file copy may use the full size.
 Close the VM before replacing the ISO or backing up the disk.
 
 2. Use the Shell
@@ -30,7 +32,7 @@ needed. From the repository root, run:
   powershell -NoProfile -ExecutionPolicy Bypass -File dev.ps1 -BuildOnly
 
 The script prints the ISO's directory under Build Output/dev/runs.
-Copy that ISO alongside the launcher files and empty-data.ext2 to run the release.
+Copy that ISO alongside the launcher files including new-data.ps1 to run the release.
 See Source Code/docs/testing.md for targeted validation commands.
 
 4. Licenses

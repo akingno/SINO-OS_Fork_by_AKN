@@ -1,5 +1,5 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
-const defaultDataBytes = 16 * 1024 * 1024, maxBytes = 0x10000000 * 512;
+const defaultDataBytes = 1024 ** 3, maxBytes = Number.MAX_SAFE_INTEGER;
 function plan(iso, data, {profile = 'standard', fixtures = []} = {}) {
     assert(profile === 'standard' || profile === 'isolated', 'Unknown volume profile');
     assert(Array.isArray(fixtures) && fixtures.length <= 2, 'At most two fixture disks');
@@ -13,7 +13,7 @@ function plan(iso, data, {profile = 'standard', fixtures = []} = {}) {
         assert(!files.has(key) && !identities.has(identity) && !indexes.has(ideIndex), 'Duplicate image or IDE slot');
         files.add(key); identities.add(identity); indexes.add(ideIndex);
         if (purpose !== 'boot') {
-            assert(stat.size % 512n === 0n && stat.size <= BigInt(maxBytes), 'Image exceeds sector/LBA28 bounds');
+            assert(stat.size % 512n === 0n && stat.size <= BigInt(maxBytes), 'Image exceeds sector/safe integer bounds');
 
         }
         return {file, ideIndex, readonly, purpose, bytes:Number(stat.size), id:`sino-volume-${ideIndex}`};

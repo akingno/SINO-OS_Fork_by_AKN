@@ -1,3 +1,4 @@
+#include "../sector-fixture.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -20,17 +21,17 @@ static void io(IoResult result, Status status, u32 bytes, int line) {
 }
 #define IO(call, status, bytes) io((call), (status), (bytes), __LINE__)
 enum class Operation : u32 { Read, Write, Flush };
-struct Call { Operation kind; u32 lba; };
-static u8 pattern(u32 lba, u32 byte) { return (u8)(lba * 17u + byte * 7u); }
+struct Call { Operation kind; u64 lba; };
+static u8 pattern(u64 lba, u32 byte) { return (u8)(lba * 17u + byte * 7u); }
 struct Script {
   u64 sectors = 4096;
   std::vector<Call> calls;
-  std::map<u32, std::vector<u8>> contents;
+  std::map<u64, std::vector<u8>> contents;
   u32 reads = 0, writes = 0, flushes = 0, fail_read = 0, fail_write = 0;
   Status read_error = Status::Timeout, write_error = Status::NoSpace, flush_error = Status::Ok;
   bool mutate_failed_write = false;
-  static Status read(void* p, u32 lba, u8* data) {
-    auto& s = *static_cast<Script*>(p); assert(lba < s.sectors && lba < ata::Lba28Sectors);
+  static Status read(void* p, u64 lba, u8* data) {
+    auto& s = *static_cast<Script*>(p); assert(lba < s.sectors);
     s.calls.push_back({Operation::Read, lba}); ++s.reads;
     if (s.fail_read == s.reads) { return s.read_error; }
     const auto found = s.contents.find(lba);
@@ -39,8 +40,8 @@ struct Script {
     }
     return Status::Ok;
   }
-  static Status write(void* p, u32 lba, const u8* data) {
-    auto& s = *static_cast<Script*>(p); assert(lba < s.sectors && lba < ata::Lba28Sectors);
+  static Status write(void* p, u64 lba, const u8* data) {
+    auto& s = *static_cast<Script*>(p); assert(lba < s.sectors);
     s.calls.push_back({Operation::Write, lba}); ++s.writes;
     bool failed = s.fail_write == s.writes;
     if (!failed || s.mutate_failed_write) { s.contents[lba] = std::vector<u8>(data, data + ata::SectorBytes); }
@@ -49,21 +50,23 @@ struct Script {
   static Status flush(void* p) {
     auto& s = *static_cast<Script*>(p); s.calls.push_back({Operation::Flush, 0}); ++s.flushes; return s.flush_error;
   }
-  Device device(bool readonly = false) { return {17, sectors, ata::SectorBytes, readonly, this, {read, write, flush}}; }
+  Device device(bool readonly = false) { return {17, sectors, ata::SectorBytes, readonly, this, fs::block::test_ops<read, write, flush>()}; }
   void reset_calls() { calls.clear(); reads = writes = flushes = 0; fail_read = fail_write = 0; }
 };
 // The production ata_device adapter is linked unchanged; only port I/O is stubbed.
+extern "C" void* kmalloc(u32 n) { return std::malloc(n); }
+extern "C" void kfree(void* p) { std::free(p); }
 Disk disks[4];
 static std::vector<Call> ata_calls;
 static int selected_slot = -1;
 static bool ata_success = true;
-int disk_read(int slot, u32 lba, u8* data) {
+u32 disk_read(int slot, u64 lba, u32, u8* data) {
   assert(slot >= 0 && slot < 4 && disks[slot].present && lba < disks[slot].sectors);
   selected_slot = slot; ata_calls.push_back({Operation::Read, lba});
   if (!ata_success) { return 0; }
   for (u32 i = 0; i < ata::SectorBytes; ++i) { data[i] = pattern(lba, i); } return 1;
 }
-int disk_write(int slot, u32 lba, const u8*) {
+u32 disk_write(int slot, u64 lba, u32, const u8*) {
   assert(slot >= 0 && slot < 4 && disks[slot].present && lba < disks[slot].sectors);
   selected_slot = slot; ata_calls.push_back({Operation::Write, lba}); return ata_success ? 1 : 0;
 }
@@ -133,10 +136,10 @@ static void capability() {
   IO(view.read(511, buffer.data(), 1), Status::Ok, 1);
   assert(script.calls.back().lba == 0x0fffffffu && view.purpose() == VolumePurpose::Fixture);
   script.reset_calls();
-  EXPECT(Volume::create(script.device(), ata::Lba28Sectors, 1, false, VolumePurpose::Filesystem, view), Status::Limit);
-  EXPECT(Volume::create(script.device(), ata::Lba28Sectors - 1, 2, false, VolumePurpose::Filesystem, view), Status::Limit);
-  EXPECT(Volume::create(script.device(), (1ull << 32) + 5, 1, false, VolumePurpose::Filesystem, view), Status::Limit);
-  assert(script.calls.empty() && view.start_sector() == ata::Lba28Sectors - 1);
+  OK(Volume::create(script.device(), ata::Lba28Sectors - 1, 2, false, VolumePurpose::Filesystem, view));
+  IO(view.read(0, buffer.data(), 1024), Status::Ok, 1024);
+  assert(script.calls.back().lba == ata::Lba28Sectors);
+  script.reset_calls();
   OK(Volume::create(script.device(), 0, ata::Lba28Sectors, false, VolumePurpose::Filesystem, view));
   assert(view.capacity_bytes() == 0x2000000000ull);
   IO(view.read(0x100000000ull + 13, buffer.data(), 5), Status::Ok, 5);
@@ -153,7 +156,7 @@ static void capability() {
   // The same validated descriptor is used by the real ATA adapter; capacity is
   // addressable sectors, not a promise of LBA48 or of a persistent UUID.
   disks[2].present = 1; disks[2].sectors = 0xffffffffu;
-  Device native; OK(ata_device(2, native)); assert(native.identity == 3 && native.sectors == ata::Lba28Sectors);
+  Device native; OK(ata_device(2, native)); assert(native.identity == 3 && native.sectors == 0xffffffffu);
   EXPECT(ata_device(4, native), Status::Invalid); EXPECT(ata_device(1, native), Status::NotFound);
   assert(native.identity == 3 && ata_calls.empty());
   OK(Volume::create(native, ata::Lba28Sectors - 1, 1, false, VolumePurpose::Fixture, view));
@@ -201,4 +204,47 @@ int main() {
   geometry(); std::puts("PASS vfs.block.geometry");
   capability(); std::puts("PASS vfs.block.capability");
   errors(); std::puts("PASS vfs.block.errors");
+
+  using ata::Address;
+  constexpr u64 edge = ata::Lba28Sectors, large = 1ull << 30;
+  u16 words[256]{};
+  bool ext, unsupported;
+  words[60] = 123;
+  assert(ata::identify(words, ext, unsupported) == 123 && !ext && !unsupported);
+  assert(ata::address(large, ext, edge, 1) == Address::Invalid);
+  words[83] = 0x4400; words[101] = 0x4000;
+  assert(ata::identify(words, ext, unsupported) == large && ext);
+  assert(ata::address(large, ext, edge-2, 2) == Address::Legacy);
+  assert(ata::address(large, ext, edge-1, 2) == Address::Extended);
+  assert(ata::address(large, false, edge-1, 2) == Address::Invalid);
+  std::puts("PASS vfs.block.address");
+
+  u8 data[1024]{};
+  Device dev; Volume view;
+  disks[0].present = 1; disks[0].sectors = (1ull << 32) + 77;
+  OK(ata_device(0, dev));
+  OK(Volume::create(dev, dev.sectors-1, 1, false, VolumePurpose::Filesystem, view));
+  ata_calls.clear();
+  IO(view.write(0, data, 1024), Status::Invalid, 0);
+  IO(view.read(511, data, 2), Status::Invalid, 0);
+  assert(ata_calls.empty() && ata::address(dev.sectors, true, dev.sectors-1, 2) == Address::Invalid);
+  assert(ata::address(~0ull, true, ata::Lba48Sectors, 1) == Address::Invalid);
+  IO(view.write(0, data, 512), Status::Ok, 512);
+  assert(ata_calls.back().lba == dev.sectors-1);
+  std::puts("PASS vfs.block.wide");
+
+  words[106] = 0x6003; // 512e
+  assert(ata::identify(words, ext, unsupported) == large && !unsupported);
+  words[106] = 0x5000; words[117] = 2048;
+  assert(!ata::identify(words, ext, disks[1].unsupported_sector));
+  EXPECT(ata_device(1, dev), Status::UnsupportedSector);
+  dev = {1, 2, 2048, true, nullptr, {}};
+  dev.ops.read = [](void*, u64 first, u32 count, u8* out) -> IoResult {
+    for (u32 i=0; i<count; ++i) std::memset(out+i*2048, (int)(first+i), 2048);
+    return {Status::Ok, count*2048};
+  };
+  OK(Volume::create(dev, 0, 2, true, VolumePurpose::Filesystem, view));
+  IO(view.read(2047, data, 2), Status::Ok, 2);
+  assert(data[0] == 0 && data[1] == 1);
+  std::puts("PASS vfs.block.logical");
 }

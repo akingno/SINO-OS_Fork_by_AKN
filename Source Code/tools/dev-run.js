@@ -138,7 +138,10 @@ async function run(directory) {
     const exe = qemuPath();
     let firmware = path.join(path.dirname(exe),'share');
     if (fs.existsSync(path.join(firmware,'qemu','bios-256k.bin'))) firmware = path.join(firmware,'qemu');
-    if(!fs.existsSync(dataFile))fs.copyFileSync(path.join(directory,'empty-data.ext2'),dataFile,fs.constants.COPYFILE_EXCL);
+    if (!fs.existsSync(dataFile)) {
+        execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+            path.join(sourceRoot, 'release/new-data.ps1'), '-Image', dataFile], {windowsHide:true, stdio:'inherit'});
+    }
     if (!fs.statSync(dataFile).isFile()) throw Error('Expected an ext2 data image.');
     // Non-clean ext2 requires an explicit host e2fsck -p gate before QEMU opens it.
     require('./check-data')(dataFile,path.join(directory,'disk-check'));

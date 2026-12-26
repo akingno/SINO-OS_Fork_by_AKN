@@ -24,8 +24,8 @@ extern "C" void* kmalloc(u32 n) {void* p=std::malloc(n);if(p)++allocations;retur
 extern "C" void* kzalloc(u32 n) {void* p=kmalloc(n);if(p)std::memset(p,0,n);return p;}
 extern "C" void kfree(void* p) {if(p){assert(allocations);--allocations;std::free(p);}}
 Disk disks[4];
-int disk_read(int,u32,u8*) {assert(false);return 0;}
-int disk_write(int,u32,const u8*) {++writes;return 0;}
+u32 disk_read(int, u64, u32,u8*) {assert(false);return 0;}
+u32 disk_write(int, u64, u32,const u8*) {++writes;return 0;}
 int disk_flush(int) {++flushes;return 0;}
 static void expect(Status a,Status b,int line) {if(a!=b){std::fprintf(stderr,"line %d status %d expected %d\n",line,(int)a,(int)b);std::abort();}}
 #define EQ(a,b) expect((a),(b),__LINE__)
@@ -76,7 +76,7 @@ int main(int argc,char** argv) {
   EQ(memory.initialize(reinterpret_cast<const void*>(~(__UINTPTR_TYPE__)0-255),512,1,device),Status::Invalid);assert(!device.identity);
   OK(memory.initialize(bytes.data(),(u32)bytes.size(),7,device));EQ(memory.initialize(bytes.data(),512,8,device),Status::Invalid);assert(device.identity==7&&device.readonly);
   fs::block::Volume volume;OK(fs::block::boot_system_volume(device,volume));u8 out[1024];auto r=volume.read(511,out,1024);OK(r.status);assert(r.bytes==1024&&!std::memcmp(out,bytes.data()+BOOT_SYSTEM_START_SECTOR*512+511,1024));
-  EQ(volume.read(BOOT_SYSTEM_SECTORS*512-1,out,2).status,Status::Invalid);EQ(device.ops.read_sector(device.context,(u32)device.sectors,out),Status::Invalid);
+  EQ(volume.read(BOOT_SYSTEM_SECTORS*512-1,out,2).status,Status::Invalid);EQ(device.ops.read(device.context,device.sectors,1,out).status,Status::Invalid);
   EQ(volume.write(0,out,512).status,Status::ReadOnly);EQ(volume.flush(),Status::ReadOnly);auto bad=device;--bad.sectors;EQ(fs::block::boot_system_volume(bad,volume),Status::Invalid);
   bad=device;bad.readonly=false;EQ(fs::block::boot_system_volume(bad,volume),Status::Invalid);
   std::puts("PASS ext2.image.memory");
