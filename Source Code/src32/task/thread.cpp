@@ -35,7 +35,11 @@ void publishThread(Thread& t) {
   if (t.process == &kernelProcess) { ++identifier_stats.kernelThreads; }
   threadPublished(t);
   t.firstDispatch = true;
-  enqueueReady(t);
+  if (t.process->unstarted) {
+    sync::IrqGuard guard;
+    t.state = ThreadState::BLOCKED;
+    if (!t.process->parked.push(t)) { panic("Job park ownership", t.process->pid, t.tid); }
+  } else { enqueueReady(t); }
 }
 Thread* lookupThread(u32 tid) {
   const int slot = threadIds.lookup(tid);

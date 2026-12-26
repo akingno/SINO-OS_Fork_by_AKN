@@ -2,13 +2,15 @@
 
 ## 创建与授权
 
-`SYS_PROCESS_CREATE` / SDK `CreateProcess` 接收 72 字节、version=1 的 `ProcessCreateSpec`，成功返回 WAIT 完成句柄，并写入 EDX 指定的 u32 输出地址返回完整 PID。映像为 `image_directory` 加目录内相对路径；VFS 要求 LOOKUP|EXECUTE。FS_EXECUTE=256，FS_RIGHTS=511；工作区默认 FS_WORKSPACE_RIGHTS=255，不能通过 CAP_HOME、收缩或转授补出执行权。执行不检查后缀或 Unix x 位。可信 conhost 的设备权限仍独立核对。
+`SYS_PROCESS_CREATE` / SDK `CreateProcess` 接收 76 字节、version=1（保留 72 字节前缀） 的 `ProcessCreateSpec`，成功返回 WAIT 完成句柄，并写入 EDX 指定的 u32 输出地址返回完整 PID。映像为 `image_directory` 加目录内相对路径；VFS 要求 LOOKUP|EXECUTE。FS_EXECUTE=256，FS_RIGHTS=511；工作区默认 FS_WORKSPACE_RIGHTS=255，不能通过 CAP_HOME、收缩或转授补出执行权。执行不检查后缀或 Unix x 位。可信 conhost 的设备权限仍独立核对。
 
 规格显式提供 argv、标准流、目录及启动卷授权；仅支持 PROCESS_STRICT，caps=0。argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
 
 conhost 使用同一入口启动 Shell 和命令。会话控制端加 request_id 指向内核保存的请求；命令参数从该请求复制，控制端不得回传 argv。父进程为请求 Shell，管理者为控制端创建者。根 Shell 的 request_id 为零。程序编号到映像路径的映射在 conhost；内核不维护程序目录表。
 
-普通完成记录独立于 RUN_COUNT；仅 ShellBridge 有限捕获占用 8 个捕获槽。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，总掩码16777199。
+普通完成记录独立于 RUN_COUNT；仅 ShellBridge 有限捕获占用 8 个捕获槽。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，总掩码33554415。
+
+创建规格的 size 必须等于系统调用长度，按 4 字节对齐，范围 72–4096。缺省 job 为 0，超过 76 字节的尾部必须全零。job=1 只接受会话根 Shell，control 和 request_id 必须为零。其他 job 值拒绝。加载后复查 PID 输出，成功前 WAIT 句柄保持预留。详见[前台作业](job-control.md)。
 
 ## 管理、会话与完成
 
@@ -16,7 +18,7 @@ conhost 使用同一入口启动 Shell 和命令。会话控制端加 request_id
 
 父进程退出清理时，逐槽将子进程 parent_pid 改为零（内核收养），不移交管理权。会话身份非回绕，与进程组独立；普通子进程继承会话。控制端最后引用关闭或挂断终止全部会话成员，内核等待持锁/设备线程解栈并分批清理。完成仅在全部执行资源释放后发布。会话最后成员退出不会隐式创建 Shell；conhost 发现根退出后关闭旧控制端、重新创建会话。
 
-`GetProcessResult` / `WaitProcess` 返回 72 字节、version=2 的 ProcessCompletion：原32字节原因前缀后接 elapsed_us、cpu_us、user_us、system_us、children_us 五个 u64。结果重复可读，等待超时不取消目标、不改输出，关闭精确等待句柄只撤销该观察者。SYS_PROCESS_RESULT 的 EDX=1 选择阻塞，ESI=0..60000 tick；其他 EDX 为至少72的容量。完成记录定稿后不再变更。
+`GetProcessResult` / `WaitProcess` 返回 72 字节、version=2 的 ProcessCompletion：原32字节原因前缀后接 elapsed_us、cpu_us、user_us、system_us、children_us 五个 u64。结果重复可读，等待超时不取消目标、不改输出，关闭精确等待句柄只撤销该观察者。SYS_PROCESS_RESULT 的 EDX=1 选择阻塞，ESI=0..60000 tick；EDX=3 等待直接作业整组完成，其他 EDX 为至少72的容量。完成记录定稿后不再变更。
 
 ## 查询与计费
 

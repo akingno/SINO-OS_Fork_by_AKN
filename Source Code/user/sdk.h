@@ -84,9 +84,15 @@ static inline int AnonUnmapRange(void *base, u32 bytes) {
   return api(SYS_ANON_UNMAP_RANGE, (u32)base, bytes, 0);
 }
 static inline int CreateProcess(const ProcessCreateSpec* spec, u32* pid) {
-  return api(SYS_PROCESS_CREATE, (u32)spec, sizeof(*spec), (u32)pid);
+  return api(SYS_PROCESS_CREATE, (u32)spec, spec ? spec->size : 0, (u32)pid);
 }
 static inline int ManageProcess(u32 pid) { return api(SYS_PROCESS_MANAGE, pid, (u32)ProcessManageOp::Cancel, 0); }
+static inline int ContinueJob(u32 leader, u32 flags) {
+  return api(SYS_PROCESS_MANAGE, leader, (u32)ProcessManageOp::Continue, flags);
+}
+static inline int WaitJob(int leader, ProcessCompletion* out, u32 timeout) {
+  return api_wait(SYS_PROCESS_RESULT, leader, out, RESULT_BLOCK_FLAG | RESULT_JOB_FLAG, timeout);
+}
 static inline int ListProcesses(ProcessList* list) { return api(SYS_PROCESS_LIST, (u32)list, sizeof(*list), 0); }
 static inline int ProcessDetails(u32 pid, ProcessInfoV2* info) { return api(SYS_PROCESS_INFO, pid, (u32)info, info->size); }
 /* Completion handles grant WAIT only; cancellation uses an authorized full PID. */

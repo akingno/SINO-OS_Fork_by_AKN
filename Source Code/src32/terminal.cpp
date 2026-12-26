@@ -19,7 +19,8 @@ struct Client;
 struct Terminal {
   Client* clients;
   u32 jobGroup, jobMembers;
-  bool leaderDone;
+  bool leaderDone, reservingJob;
+  u32 jobRecord, jobClient; // Object indices + 1. Only direct jobs retain a record.
   ProcessCompletion jobResult;
   u32 refs, width, height, mode, foreground;
   u32 foreground_object, control_object; /* Object index + 1. */
@@ -144,14 +145,67 @@ void terminal::processStarted(u32 session, u32 group) {
     if (t && t->identity == session && t->jobGroup == group) { ++t->jobMembers; }
   }
 }
-void terminal::processFinished(u32 session, u32 group, const ProcessCompletion& result) {
+static void unref(Terminal*);
+static void reset(Terminal*);
+static void set_foreground(Terminal*, u32, u32);
+u32 terminal::processFinished(u32 session, u32 group, const ProcessCompletion& result) {
   for (auto* t : sessions) {
     if (!t || t->identity != session || t->jobGroup != group) { continue; }
     if (!t->jobMembers) { panic("Job member accounting", group, result.pid); }
     if (result.pid == group) { t->jobResult = result; t->leaderDone = true; }
-    if (!--t->jobMembers) { wake_console(*t); }
-    else if (t->leaderDone) { t->mode |= TERM_PROCESSED; }
+    if (--t->jobMembers) {
+      if (t->leaderDone && t->foreground == group) { t->mode |= TERM_PROCESSED; }
+      continue;
+    }
+    if (!t->jobRecord) { wake_console(*t); continue; }
+    const u32 record = t->jobRecord;
+    if (t->foreground == group) {
+      if (!t->closed && t->shell_client.index && process_alive(t->shell)) {
+        set_foreground(t, t->shell, t->shell_client.index);
+      } else { reset(t); }
+    }
+    t->jobGroup = t->jobRecord = t->jobClient = 0;
+    t->leaderDone = false;
+    unref(t); // Release the reservation even after hangup and final client close.
+    return record;
   }
+  return 0;
+}
+int terminal::reserveJob(u32 session, u32 shell, void*& binding) {
+  for (auto* t : sessions) {
+    if (!t || !session || t->identity != session || t->shell != shell) { continue; }
+    if (t->closed || !t->shell_client.index) { return S_CLOSED; }
+    if (t->phase || t->jobGroup || t->reservingJob || t->foreground != shell) { return S_BUSY; }
+    t->reservingJob = true;
+    ++t->refs;
+    binding = t;
+    return S_OK;
+  }
+  return S_DENIED;
+}
+int terminal::startJob(u32 session, u32 shell, u32 group) {
+  for (auto* t : sessions) {
+    if (!t || !session || t->identity != session || t->shell != shell) { continue; }
+    if (t->closed || !t->shell_client.index || !t->jobRecord || t->jobGroup != group) { return S_CLOSED; }
+    if (t->foreground != shell) { return S_BUSY; }
+    set_foreground(t, group, t->jobClient);
+    return S_OK;
+  }
+  return S_DENIED;
+}
+void terminal::abortJob(void* binding) {
+  auto* t = static_cast<Terminal*>(binding);
+  t->reservingJob = false;
+  unref(t);
+}
+void terminal::commitJob(void* binding, u32 group, u32 record) {
+  auto* t = static_cast<Terminal*>(binding);
+  t->reservingJob = false;
+  t->jobGroup = group;
+  t->jobRecord = record;
+  ++objects[record - 1].refs;
+  t->leaderDone = false;
+  t->jobResult = {};
 }
 int terminal::prepareChild(Handle* owner, const ProcessCreateSpec& spec, u32 session, u32 group,
     void*& binding, u32& roles) {
@@ -162,6 +216,7 @@ int terminal::prepareChild(Handle* owner, const ProcessCreateSpec& spec, u32 ses
     auto* c = reinterpret_cast<Client*>(object->value);
     if (!handle_get(owner, handles[i], ObjType::TERM_CLIENT, i ? 12 : 10) ||
         c->group != group || c->terminal->identity != session || c->terminal->closed) { return S_BADHANDLE; }
+    if (spec.job && c->object != c->terminal->shell_client.index) { return S_DENIED; }
     if (binding && binding != c->terminal) { return S_DENIED; }
     binding = c->terminal; roles |= 1u << i;
   }
@@ -594,10 +649,12 @@ static int feed(Terminal* t, const TerminalRequest* r) {
   return S_OK;
 }
 int terminal_bind_interactive(void* session, Handle* handles, u32 pid, u32 group,
-                              CliInfo* cli, bool foreground, u32 roles) {
+                              CliInfo* cli, bool foreground, u32 roles, bool direct) {
   Terminal* t = (Terminal*)session;
   if (t->closed)
     return S_CLOSED;
+  if (direct && (!t->reservingJob || !t->shell_client.index || !process_alive(t->shell) ||
+                 t->foreground != t->shell || t->phase || t->jobGroup)) { return S_CLOSED; }
   auto* c = static_cast<Client*>(kzalloc(sizeof(Client)));
   if (!c)
     return S_NOMEM;
@@ -612,7 +669,7 @@ int terminal_bind_interactive(void* session, Handle* handles, u32 pid, u32 group
   int h[4]{}; u32 opened = 0;
   u32 rights[4] = {1, 10, 12, 12};
   for (int i = 0; i < 4; i++) {
-    if ((!i && !foreground) || (i && !(roles & (1u << (i - 1))))) { continue; }
+    if ((!i && !foreground && !direct) || (i && !(roles & (1u << (i - 1))))) { continue; }
     if (opened) { objects[object].refs++; }
     h[i] = handle_open(handles, object, rights[i]);
     if (h[i] < 0) {
@@ -626,6 +683,7 @@ int terminal_bind_interactive(void* session, Handle* handles, u32 pid, u32 group
   if (h[1]) { cli->in = h[1]; }
   if (h[2]) { cli->out = h[2]; }
   if (h[3]) { cli->err = h[3]; }
+  if (direct) { t->jobClient = (u32)object + 1; }
   if (foreground) {
     if (t->phase == 1) { t->jobGroup = group; t->jobMembers = 0; t->leaderDone = false; t->jobResult = {}; }
     set_foreground(t, group, (u32)object + 1);
@@ -640,7 +698,7 @@ static int interactive_call(Terminal* t, Client* c, Object* control,
   if (r->op == IX_SUBMIT) {
     if (!c || pid != t->shell || t->foreground != pid)
       return S_DENIED;
-    if (t->phase)
+    if (t->phase || t->reservingJob || t->jobRecord)
       return S_BUSY;
     if (r->value || r->extra || r->bytes != sizeof(InteractiveSpec)) return S_INVALID;
     UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(InteractiveSpec), UserAccess::READ));

@@ -91,6 +91,31 @@ static int run(const char* mode) {
     Log("SCHED FIELDS PASS\n"); return 0;
   }
 
+  if (streq(mode, "/p16-park")) {
+    require(QueryCliInfo(&cli) == S_OK, "job Shell streams");
+    ProcessCreateSpec spec{};
+    spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
+    spec.job = PROCESS_NEW_JOB; spec.image_directory = StartBootDirectory();
+    spec.path = (u32)"missing.snx"; u32 pid = 0;
+    require(CreateProcess(&spec, &pid) == S_NOTFOUND && !pid, "release failed job reservation");
+    spec.path = (u32)"hello.snx";
+    PipePair pipe{};
+    require(PipeCreate(64, &pipe) == S_OK, "job pipe");
+    spec.in = pipe.write; spec.out = cli.out; spec.err = cli.err;
+    require(CreateProcess(&spec, &pid) == S_BADHANDLE && !pid, "wrong stdin direction");
+    spec.in = pipe.read;
+    int leader = CreateProcess(&spec, &pid);
+    require(leader > 0 && pid, "park mixed-stream leader");
+    u32 ignored = 0;
+    require(CreateProcess(&spec, &ignored) == S_BUSY && !ignored, "one pending job");
+    Yield(3);
+    ProcessCompletion result{};
+    require(GetProcessResult(leader, &result) == S_AGAIN && details(pid).state == PROCESS_STATE_WAITING,
+            "unstarted leader cannot execute hello");
+    require(ManageProcess(pid) == S_OK && done(leader).reason == PROCESS_CANCELED, "cancel parked leader");
+    Close(pipe.read); Close(pipe.write);
+    return 0;
+  }
   if (streq(mode, "/p16-spin")) { for (;;) { Yield(1); } }
   if (mode[0] == '/' && mode[5] == 'd' && mode[6] == ':') {
     u32 pid = 0; for (u32 i = 7; mode[i]; ++i) { pid = pid * 10 + (u32)(mode[i] - '0'); }
@@ -254,6 +279,24 @@ static int run(const char* mode) {
     for (u32 i = 0; i < 3072; i += 256) { require(TerminalFeed(control, TERM_TEXT, buffer + i, 256, 0) == S_OK, "input exceeds old capacity"); }
     require(!done(root).code, "large input delivered"); Close(control);
   } else if (streq(mode, "/p16-foreground")) {
+    struct Extended { ProcessCreateSpec spec; u32 tail; } ext{};
+    auto& s = ext.spec;
+    s.version = 1; s.policy = PROCESS_STRICT; s.image_directory = StartBootDirectory();
+    s.path = (u32)"hello.snx"; u32 pid = 0;
+    s.size = 72;
+    int h = CreateProcess(&s, &pid);
+    require(h > 0 && done(h).code == 42, "legacy create prefix");
+    s.size = sizeof(ext);
+    h = CreateProcess(&s, &pid);
+    require(h > 0 && done(h).code == 42, "zero extension");
+    pid = 0; ext.tail = 1;
+    require(CreateProcess(&s, &pid) == S_INVALID && !pid, "reject nonzero extension");
+    s.size = sizeof(s); s.job = PROCESS_NEW_JOB;
+    require(CreateProcess(&s, &pid) == S_DENIED && !pid, "only registered Shell creates jobs");
+    int parked = TerminalCreate(80, 25);
+    auto parkedResult = done(session(parked, "/p16-park"));
+    require(parkedResult.reason == PROCESS_EXITED && !parkedResult.code, "parked creation checks");
+    Close(parked);
     int control = TerminalCreate(80, 25), target = session(control, "/p16-spin");
     TerminalInfo info; require(TerminalGetInfo(control, &info) == S_OK && info.foreground == pidOf(target), "creation binds the foreground job");
     Close(control); require(done(target).reason == PROCESS_CANCELED, "attached session hangs up");

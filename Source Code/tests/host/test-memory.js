@@ -664,6 +664,21 @@ async function reclaimContracts(source) {
                 assert.deepEqual(await processes(), new Map([[replacement, 2]]), 'reused PID slot is a different group');
             } finally { await cleanup(); }
 
+            // An unstarted job owns memory but has never acquired the foreground.
+            try {
+                const offset = guestLog().length;
+                const log = () => guestLog().slice(offset);
+                await command('run /boot/probe.snx /j17-parked');
+                await until(() => log().includes('PARKED RECLAIM READY'));
+                const parked = Number(log().match(/PROCESS start hello\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                assert(parked, 'parked hello was published');
+                const available = await currentFree();
+                await override(available + 1, available + 256, 2);
+                await until(() => log().includes('PARKED RECLAIM PASS'));
+                assert.deepEqual(victims(log()).map(v => v.pid), [parked]);
+                assert.deepEqual(reclaimedPeers(log()), []);
+            } finally { await cleanup(); }
+
             const shellGate = '/home/user/.brokerqa-process-quota';
             let gatePresent = false;
             try {

@@ -150,7 +150,8 @@ struct Process {
   ProcessLife life;
   CleanupCursor cleanup;
   mm::AddressSpace space;
-  IntrusiveQueue<Thread> gated;
+  IntrusiveQueue<Thread> gated, parked;
+  bool unstarted;
   bool rangeAdmissionYield;
   u32 group_id;
   int code;

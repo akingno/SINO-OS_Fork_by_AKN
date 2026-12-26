@@ -25,17 +25,75 @@ static int child(const char* mode, int directory=0) {
 }
 static void checkpoint(char value) { require(StreamWrite(cli.out,&value,1)==1,"checkpoint output"); }
 static void readByte() { char c; require(StreamReadBlocking(cli.in,&c,1,1000)==1 && c=='X',"group input wake"); }
+static void directJob(int terminal) {
+  PipePair pipe{};
+  require(PipeCreate(64, &pipe) == S_OK, "direct stdin");
+  ProcessCreateSpec s{};
+  u32 offset = 0, pid = 0;
+  const char mode[] = "/j17-direct";
+  s.size = sizeof(s); s.version = 1; s.policy = PROCESS_STRICT; s.job = PROCESS_NEW_JOB;
+  s.image_directory = s.boot_directory = StartBootDirectory();
+  s.boot_rights = FS_LOOKUP | FS_EXECUTE | FS_DELEGATE | FS_READ | FS_ENUM;
+  s.path = (u32)"probe.snx"; s.argc = 1; s.argv = (u32)mode;
+  s.argv_bytes = sizeof(mode); s.offsets = (u32)&offset;
+  s.in = pipe.read; s.out = cli.out; s.err = cli.err;
+  int h = CreateProcess(&s, &pid);
+  require(h > 0 && Close(pipe.read) == S_OK, "mixed job");
+  require(ContinueJob(pid, 0) == S_INVALID && ContinueJob(pid, PROCESS_FOREGROUND) == S_OK,
+          "explicit foreground start");
+  ProcessCompletion r{};
+  require(WaitProcess(h, &r, 500) == S_OK && r.code == 23, "direct leader exits first");
+  TerminalInfo info{};
+  require(TerminalGetInfo(terminal, &info) == S_OK && info.foreground == pid, "direct group retained");
+  r.code = 99;
+  require(WaitJob(h, &r, 2) == S_TIMEOUT && r.code == 99, "job still pending");
+  require(StreamWrite(pipe.write, "X", 1) == 1 && Close(pipe.write) == S_OK, "release descendant");
+  require(WaitJob(h, &r, 500) == S_OK && r.code == 23 && r.pid == pid, "group completion");
+  require(WaitJob(h, &r, 1) == S_OK && Close(h) == S_OK, "repeat job result");
+  require(TerminalGetInfo(terminal, &info) == S_OK && info.foreground != pid && !info.mode, "direct job restores Shell");
+}
 static int run(const char* mode) {
   StartInfo info{}; require(QueryStartInfo(&info)==S_OK,"policy");
   if(info.policy==PROCESS_STRICT) {
     require(QueryCliInfo(&cli)==S_OK,"structured arguments");
     int t=TerminalCurrent();
+    if(streq(mode,"/j17-hangup") || streq(mode,"/j17-oom")) {
+      ProcessCreateSpec s{};
+      s.size = sizeof(s); s.version = 1; s.policy = PROCESS_STRICT; s.job = PROCESS_NEW_JOB;
+      s.image_directory = StartBootDirectory(); s.path = (u32)"hello.snx";
+      u32 pid = 0;
+      int h = CreateProcess(&s, &pid);
+      require(h > 0, "parked leader");
+      if (streq(mode,"/j17-oom")) {
+        Log("PARKED RECLAIM READY\n");
+        ProcessCompletion r{};
+        require(WaitJob(h, &r, 500) == S_OK && r.pid == pid && r.reason == PROCESS_KILLED &&
+                r.detail == PROCESS_DETAIL_OOM, "parked OOM result");
+        require(ContinueJob(pid, PROCESS_FOREGROUND) == S_CLOSED && Close(h) == S_OK,
+                "reclaimed job cannot resume");
+        return 0;
+      }
+      require(Close(h) == S_OK, "drop parked observer");
+      checkpoint('H');
+      for (;;) Yield(1);
+    }
+    if(streq(mode,"/j17-direct")) {
+      require(t > 0 && TerminalMode(t, TERM_PROCESSED) == S_OK, "leader primary");
+      int member = TestCreate("/boot/probe.snx", 1, sizeof("/j17-pipe"), "/j17-pipe",
+                              cli.offsets, 0, 0, cli.in, cli.out, cli.err);
+      require(member > 0, "mixed descendant");
+      ProcessCompletion r{};
+      require(WaitJob(member, &r, 1) == S_INVALID, "member is not a leader");
+      return 23;
+    }
+    if(streq(mode,"/j17-pipe")) { require(t == S_NOTFOUND, "no primary"); readByte(); return 0; }
     if(streq(mode,"/j17-read")) { require(t==S_NOTFOUND,"stream delegation does not grant primary control"); checkpoint('W'); readByte(); return 0; }
     if(streq(mode,"/j17-save")) {
       checkpoint('W'); TestCommitInfo result{}; TestDirectoryCommit(StartDirectory(),&result);
       require(false,"canceled storage member returned to user"); return 1;
     }
     if(mode[5]=='r' && mode[6]==':') {
+      if (streq(mode+7, "linger")) { directJob(t); }
       static InteractiveSpec request{};
       request.size=sizeof(request); request.version=1; request.program=IX_COMMAND; request.id=1;
       copy(request.argv,"/j17-l:"); copy(request.argv+7,mode+7); request.argc=1; request.bytes=strlen(request.argv)+1;
@@ -69,6 +127,24 @@ static int run(const char* mode) {
     require(done(one).reason==PROCESS_EXITED && done(two).reason==PROCESS_EXITED,"all group readers progress"); return 17;
   }
   const char* kind=mode+5; // /j17-<case>
+  if (streq(kind,"parked")) {
+    int owner = TerminalCreate(80,25);
+    auto r = done(start(owner, "/j17-oom", 0, 0));
+    require(r.reason == PROCESS_EXITED && !r.code && Close(owner) == S_OK, "Shell survived reclaim");
+    Log("PARKED RECLAIM PASS\n");
+    return 0;
+  }
+  if (streq(kind,"cancel")) {
+    int owner = TerminalCreate(80,25);
+    int shell = start(owner, "/j17-hangup", 0, 0);
+    char ready = 0;
+    u32 startTick = ticks();
+    while (TerminalDrain(owner, &ready, 1) == S_AGAIN) {
+      require(ticks() - startTick < 300, "parked before hangup"); Yield(1);
+    }
+    require(ready == 'H' && Close(owner) == S_OK && done(shell).reason == PROCESS_CANCELED,
+            "hangup with unobserved parked leader");
+  }
   const bool storage=streq(kind,"storage");
   int directory=storage?GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS):0;
   require(!storage||directory>0,"storage grant");

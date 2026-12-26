@@ -1,5 +1,13 @@
 # 前台作业与终端输入
 
+## 直接创建前台作业（11.1 B）
+
+根 Shell 可用 ProcessCreateSpec.job=PROCESS_NEW_JOB 预留一个作业。组长获得独立主客户端，标准流逐项显式选同一 Shell 的终端角色、管道或零。主线程发布到单独的停放队列，前台仍归 Shell。取消、挂断和内存回收沿正常终止路径移除停放线程。
+
+ContinueJob(pid, PROCESS_FOREGROUND) 由根 Shell 调用，一次切前台并放行，重复放行不再入队。WaitProcess 观察组长本身，WaitJob(leader_wait, out, timeout) 等最后成员发布并返回组长历史结果。非组长 WAIT 返回 S_INVALID。超时不改输出，结果可重复读取。作业持有组长完成对象和终端引用，提前关闭观察句柄不会取消作业。最后成员发布时自动归还前台并恢复 Shell 模式 0，未放行的作业结束不改变输入状态。
+
+生产 gsh 仍走下述代理路径，两条路径互斥，切换安排在阶段 C。
+
 ## 身份与完成
 
 交互命令通过SYS_PROCESS_CREATE的会话请求各自建立新进程组，组号是组长的完整PID；根Shell单独一组。普通后代继承父进程的会话与组，父进程先退出的内核收养不改变组归属。终端以会话身份和完整组号判断前台，TerminalInfo.foreground表示组号；组长退出或PID槽被其他进程复用，不改变仍存活的作业身份。

@@ -61,7 +61,7 @@ THREAD_WAIT=16384.
 `FEATURE_MPROTECT=1048576` advertises anonymous mapping protection.
 `FEATURE_MPROTECT_RANGE=2097152` extends protection to page-aligned subranges.
 `FEATURE_ANON_UNMAP_RANGE=4194304` advertises partial anonymous unmap.
-FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. The current feature mask is 16777199. Clients detect features by testing individual bits.
+FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. The current feature mask is 33554415. Clients detect features by testing individual bits.
 These indicate implemented mechanisms, not grants to use every mechanism.
 Unknown feature bits must not be interpreted as authority. Unknown syscalls
 return S_INVALID. Add future syscall IDs before `SYS_CALL_END`, currently `0x15d`.
@@ -433,7 +433,7 @@ Directory access depends on explicitly granted handles.
 
 `SYS_PROCESS_RESULT=0x132` remains the wait/query operation. ProcessCompletion is
 version2,72bytes; GetProcessResult copies exactly that prefix and leaves larger
-capacity tails untouched. EDX=1 selects blocking with ESI timeout0..60000 ticks.
+capacity tails untouched. EDX=1 waits for a process and EDX=3 waits for a direct job via its leader. Both accept ESI timeouts of 0..60000 ticks.
 Timeout leaves output and child unchanged; closing the exact waited local handle
 returns S_BADHANDLE only to that observer. Results remain repeatable.
 

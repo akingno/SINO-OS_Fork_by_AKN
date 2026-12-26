@@ -43,7 +43,8 @@ namespace task {
   ObjectCleanup* objectCleanupOwner() { return inThread() ? &current->cleanup.objects : nullptr; }
   typedef struct {
     CliInfo cli;
-    bool capture, newGroup;
+    bool capture, newGroup, directJob;
+    u32 pidOutput;
     void* session;
     void* childTerminal;
     u32 terminalRoles;
@@ -84,6 +85,7 @@ namespace task {
   }
   static struct {
     int used, complete;
+    bool leader, jobComplete;
     ProcessCompletion result;
     RunData* run;
   } completions[PROCESS_COMPLETIONS];
@@ -285,8 +287,14 @@ namespace task {
         static_cast<u64>(static_cast<u32>(ticks - p.startedTick)) * 10000u,
         microseconds(totalCycles), userTime(p, microseconds(totalCycles)),
         microseconds(totalCycles) - userTime(p, microseconds(totalCycles)), microseconds(p.childCycles)};
-      terminal::processFinished(p.sessionId, p.group_id, completions[slot].result);
       completions[slot].complete = 1;
+      const u32 job = terminal::processFinished(p.sessionId, p.group_id, completions[slot].result);
+      if (job) {
+        auto& leader = completions[objects[job - 1].value];
+        leader.jobComplete = true;
+        if (job != record) { notify(job, WaitReason::COMPLETION, true); }
+        object_unref(job - 1);
+      }
       if (completions[slot].run && p.reason != PROCESS_EXITED) { completions[slot].run->incomplete = 1; }
       notify(record, WaitReason::COMPLETION, true);
       terminal::completionPublished(p.consoleCompletion, p.pid);
@@ -1036,10 +1044,16 @@ namespace task {
         *handles[i] = (u32)handle;
       }
     }
+    // Loading the executable can sleep. Revalidate the caller's output before
+    // binding the terminal, after the last potentially blocking allocation.
+    if (run && run->pidOutput) {
+      int ready = uaccess_prepare(current->space.pd, run->pidOutput, sizeof(u32), UserAccess::WRITE);
+      if (ready != S_OK) { abortBuild(*p); return ready; }
+    }
     if (run && (run->session || run->childTerminal)) {
       const u32 prospective = ((processIds.slots[reserved].generation.value + 1) << 7) | (reserved + 1);
       int bound = terminal_bind_interactive(run->session ? run->session : run->childTerminal, p->handles, prospective,
-        parent ? parent->group_id : prospective, &run->cli, run->session != nullptr, run->session ? 7u : run->terminalRoles);
+        parent ? parent->group_id : prospective, &run->cli, run->session != nullptr, run->session ? 7u : run->terminalRoles, run->directJob);
       if (bound < 0) { abortBuild(*p); return bound; }
       p->consoleCompletion = terminal::controlIdentity(run->session ? run->session : run->childTerminal);
       if (run->session || terminal::isForeground(run->childTerminal, parent ? parent->group_id : prospective)) {
@@ -1053,6 +1067,11 @@ namespace task {
     p->parentPid = run ? run->parent : 0;
     p->sessionId = run ? run->sessionId : 0;
     p->sessionManager = run ? run->manager : 0;
+    if (run && run->directJob) {
+      p->unstarted = true;
+      completions[objects[completion].value].leader = true;
+      terminal::commitJob(run->childTerminal, p->pid, p->completion_object);
+    }
     terminal::processStarted(p->sessionId, p->group_id);
     p->startedTick = ticks;
     RtcDateTime started{}; rtc_read(&started);
@@ -1114,16 +1133,17 @@ namespace task {
     completions[slot].run = run;
     int object = object_new(ObjType::PROCESS, slot);
     if (object < 0) { completionRelease(slot); return object; }
-    int handle = handle_open(owner, object, PROCESS_WAIT);
+    int handle = handle_reserve(owner, object, PROCESS_WAIT);
     if (handle < 0) { object_unref(object); return handle; }
     objects[object].refs++;
     bool adopted = false;
     int pid = launch_policy(path, 0, args, PROCESS_STRICT, object, false, &adopted);
     if (pid < 0) {
-      handle_close(owner, (u32)handle);
+      handle_cancel(owner, (u32)handle);
       if (!adopted) { object_unref(object); }
       return pid;
     }
+    handle_publish(owner, (u32)handle);
     return handle;
   }
   int interactiveResult(Handle* owner, u32 handle,
@@ -1239,13 +1259,20 @@ namespace task {
     return next == cli.argv_bytes;
   }
   static void information(const Process&, ProcessInfoV2&, bool);
-  static int createProcess(const ProcessCreateSpec& spec, const char* relative, u32& pid) {
-    if (spec.size != sizeof(spec) || spec.version != 1 || spec.policy != PROCESS_STRICT ||
+  static int createProcess(const ProcessCreateSpec& spec, const char* relative, u32& pid, u32 output) {
+    if (spec.version != 1 || spec.policy != PROCESS_STRICT ||
         spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
     auto* data = static_cast<RunData*>(kpage_alloc());
     if (!data) { return S_NOMEM; }
     int status = S_OK;
     data->cli.size = sizeof(CliInfo); data->cli.version = CLI_INFO_VERSION;
+    data->pidOutput = output;
+    void* reservation = nullptr;
+    if (spec.job) {
+      status = terminal::reserveJob(current->sessionId, current->pid, reservation);
+      data->childTerminal = reservation;
+      data->directJob = true;
+    }
     data->parent = current->pid; data->sessionId = current->sessionId; data->manager = current->sessionManager;
     if (!status && spec.control) {
       status = terminal::prepareCreate(current->handles, current->pid, spec, data->cli,
@@ -1285,13 +1312,14 @@ namespace task {
     void* session = data->session;
     if (status) { run_free(data); }
     else {
-      data->newGroup = spec.control != 0;
+      data->newGroup = spec.control || spec.job;
       status = tracked_launch(current->handles, data->path, data->cli.argc == 1 && data->cli.argv_bytes <= 256 ? data->cli.bytes : "", data);
       if (status >= 0) {
         Object* object = handle_get(current->handles, status, ObjType::PROCESS, PROCESS_WAIT);
         pid = completions[object->value].result.pid;
       }
     }
+    if (reservation && status < 0) { terminal::abortJob(reservation); }
     if (session) { terminal::created(session, current->handles, spec, pid, status); }
     return status;
   }
@@ -1403,21 +1431,25 @@ namespace task {
     }
     return result;
   }
+  static bool blockingResult(u32 selector) {
+    return selector == RESULT_BLOCK_FLAG || selector == (RESULT_BLOCK_FLAG | RESULT_JOB_FLAG);
+  }
   static int user_completion_result(Frame* f, const Object* object) {
     if (!object) {
       return S_BADHANDLE;
     }
     u32 bytes = sizeof(ProcessCompletion);
-    if (f->edx == RESULT_BLOCK_FLAG ? f->esi > STREAM_WAIT_MAX : f->edx < bytes) {
+    if (blockingResult(f->edx) ? f->esi > STREAM_WAIT_MAX : f->edx < bytes) {
       return S_INVALID;
     }
     UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
     object = handle_get(current->handles, f->ebx, ObjType::PROCESS, PROCESS_WAIT);
     if (!object) { return S_BADHANDLE; }
-    if (!completions[object->value].complete) {
-      return S_AGAIN;
-    }
-    memcpy((void*)f->ecx, &completions[object->value].result, bytes);
+    const auto& record = completions[object->value];
+    const bool job = f->edx == (RESULT_BLOCK_FLAG | RESULT_JOB_FLAG);
+    if (job && !record.leader) { return S_INVALID; }
+    if (!(job ? record.jobComplete : record.complete)) { return S_AGAIN; }
+    memcpy((void*)f->ecx, &record.result, bytes);
     return S_OK;
   }
   static bool threadCode(u32 address) {
@@ -1714,7 +1746,7 @@ namespace task {
     }
     threads[currentThread]->deferMemory =
       ((f->eax == SYS_STREAM_READ || f->eax == SYS_STREAM_WRITE) && (f->edx & STREAM_BLOCK_FLAG)) ||
-      (f->eax == SYS_PROCESS_RESULT && f->edx == RESULT_BLOCK_FLAG) ||
+      (f->eax == SYS_PROCESS_RESULT && blockingResult(f->edx)) ||
       (f->eax == SYS_THREAD_JOIN && f->edx == THREAD_JOIN_BLOCK_FLAG);
     switch (f->eax) {
     case SYS_CONSOLE: {
@@ -1906,6 +1938,20 @@ namespace task {
         ? (int)directory : S_BADHANDLE;
       }
     case SYS_PROCESS_MANAGE:
+      if (b == (u32)ProcessManageOp::Continue) {
+        if (!a || c != PROCESS_FOREGROUND) { return S_INVALID; }
+        Process* leader = findProcess(a);
+        if (!leader || leader->life != ProcessLife::Live) { return S_CLOSED; }
+        if (leader->parentPid != current->pid || leader->sessionId != current->sessionId ||
+            leader->group_id != a) { return S_DENIED; }
+        if (!leader->unstarted) { return S_BUSY; }
+        int status = terminal::startJob(current->sessionId, current->pid, a);
+        if (status != S_OK) { return status; }
+        sync::IrqGuard guard;
+        leader->unstarted = false;
+        while (auto* thread = leader->parked.pop()) { enqueueReady(*thread); }
+        return S_OK;
+      }
       if (b != (u32)ProcessManageOp::Cancel || c) { return S_INVALID; }
       return manage(a);
     case SYS_PROCESS_LIST: {
@@ -1941,9 +1987,14 @@ namespace task {
       memcpy(reinterpret_cast<void*>(b), &info, c < sizeof(info) ? c : sizeof(info)); return S_OK;
     }
     case SYS_PROCESS_CREATE: {
-      if (b != sizeof(ProcessCreateSpec) || !c) { return S_INVALID; }
-      ProcessCreateSpec spec;
-      UACCESS_TRY(copy_from_user(user_pd, &spec, a, sizeof(spec)));
+      if (!c || b < __builtin_offsetof(ProcessCreateSpec, job) || b > PAGE_SIZE || (b & 3)) { return S_INVALID; }
+      ProcessCreateSpec spec{};
+      UACCESS_TRY(uaccess_prepare(user_pd, a, b, UserAccess::READ));
+      memcpy(&spec, (const void*)a, b < sizeof(spec) ? b : sizeof(spec));
+      if (spec.size != b || spec.job > PROCESS_NEW_JOB || (spec.job && (spec.control || spec.request_id))) { return S_INVALID; }
+      for (u32 i = sizeof(spec); i < b; ++i) {
+        if (reinterpret_cast<const u8*>(a)[i]) { return S_INVALID; }
+      }
       if (spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
       struct ImagePath {
         char* text = static_cast<char*>(kmalloc(4096));
@@ -1959,7 +2010,7 @@ namespace task {
         if (epoch == userAccessEpoch()) { break; }
       }
       u32 pid = 0;
-      int result = createProcess(spec, imagePath.text, pid);
+      int result = createProcess(spec, imagePath.text, pid, c);
       if (result >= 0) { *reinterpret_cast<u32*>(c) = pid; }
       return result;
     }
@@ -2061,7 +2112,7 @@ namespace task {
     case SYS_PROCESS_RESULT: {
         o = handle_get(current->handles, a, ObjType::PROCESS, PROCESS_WAIT);
         r = user_completion_result(f, o);
-        if (c == RESULT_BLOCK_FLAG && waitNeeded(r)) {
+        if (blockingResult(c) && waitNeeded(r)) {
           r = blockWait(f, (u32)(o - objects) + 1, WaitReason::COMPLETION, f->esi, r, a);
         }
         return r;
