@@ -12,7 +12,7 @@ static u32 nonce[2], last_id, lease;
 static int active;
 // Payload and handles belong to the worker until its final publication. Session
 // replacement can close owner but cannot invalidate this private launch table.
-static u8 launch_body[208+RUN_ARGS+RUN_BYTES];
+static u8 launch_body[208+RUN_ARGS+PIPE_BYTES];
 static u32 launch_size,launch_rights,launch_nonce[2];
 static u32 launch_state; // 0 idle, 1 executing, 2 result awaiting the identical retry
 static int launch_status;
@@ -99,7 +99,7 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
     if (length < 208) return 8;
     const u32* header = (const u32*)body;
     u32 argc = header[1], argv_bytes = header[2], input_bytes = header[3];
-    if (argc > RUN_ARGC || argv_bytes > RUN_ARGS || input_bytes > RUN_BYTES ||
+    if (argc > RUN_ARGC || argv_bytes > RUN_ARGS || input_bytes > PIPE_BYTES ||
         header[0] > RUN_TIMEOUT_MAX || length != 208 + argv_bytes + input_bytes) return 8;
     const char* path = (const char*)body + 16;
     u32 end = 0; while (end < 128 && path[end]) end++;
@@ -114,11 +114,7 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
       if(argumentEnd==argv_bytes){return 8;}++argumentEnd;
     }
     if(argumentEnd!=argv_bytes){return 8;}
-    RunSpec spec = {sizeof(RunSpec), 1, 0, (u32)path, argc, argv_bytes,
-        (u32)(body + 208), (u32)offsets, input_bytes,
-        (u32)(body + 208 + argv_bytes), header[0], 0};
     int handle;
-    (void)spec;
     lease=ticks+RUN_BRIDGE_LEASE;
     handle=launch_request(body,length,rights);
     *status = handle < 0 ? handle : 0;
@@ -139,12 +135,20 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
     if (op == 5 && !*status) *status = handle_close(owner, handle);
     return 8;
   }
-  if (op == 7 && length == 16) {
-    const u32* read = (const u32*)body;
-    if (read[3] > RUN_BYTES) return 8;
-    lease = ticks + RUN_BRIDGE_LEASE;
-    int count = process_run_read(owner, read[0], read[1], read[2], out + 8, read[3]);
-    *status = count; return count < 0 ? 8 : 8 + (u32)count;
+  if (op == 7 && length == 4) {
+    // One bounded pull services both pipes. Include the nonce and two
+    // counts in the 8192-byte SCS2 response budget.
+    lease=ticks+RUN_BRIDGE_LEASE;
+    const u32 handle=*(const u32*)body;
+    int n=process_run_read(owner,handle,1,out+16,PIPE_BYTES);
+    if (n<0) { *status=n; return 8; }
+    u32 room=8192-16-(u32)n;
+    int m=process_run_read(owner,handle,2,out+16+n,room<PIPE_BYTES ? room : PIPE_BYTES);
+    if (m<0) { *status=m; return 8; }
+    *(u32*)(out+8)=n;
+    *(u32*)(out+12)=m;
+    *status=S_OK;
+    return 16+n+m;
   }
   return 8;
 }

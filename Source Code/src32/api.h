@@ -225,10 +225,8 @@ typedef TerminalEditV2 TerminalEdit;
 typedef struct { u32 op, handle, buffer, bytes, value, extra; } TerminalRequest;
 typedef struct { u32 size, version, width, height, mode, foreground, closed, input_epoch; } TerminalInfo;
 typedef struct { u32 type, value, width, height; } TerminalEvent;
-#define RUN_COUNT 8u
 #define RUN_ARGC 16u
 #define RUN_ARGS 3072u
-#define RUN_BYTES 4096u
 #define RUN_IO_MAX 65536u
 #define RUN_TIMEOUT_MAX 60000u
 
@@ -238,7 +236,7 @@ typedef struct { u32 type, value, width, height; } TerminalEvent;
 /* Pipe stream calls: set in EDX alongside the byte count; ESI is the timeout. */
 #define STREAM_BLOCK_FLAG 0x80000000u
 enum { STREAM_READABLE = 1, STREAM_WRITABLE = 2, STREAM_EOF = 4,
-       STREAM_HANGUP = 8, STREAM_LIMIT = 16 };
+       STREAM_HANGUP = 8 /* 16 retired */ };
 typedef struct { u32 read, write; } PipePair;
 typedef struct {
   u32 size, version, pipes, capacity, io_bytes, timeout_ticks, ready_flags, reserved;
@@ -373,7 +371,7 @@ enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1 };
 #define RESULT_JOB_FLAG 2u
 #define PROCESS_FOREGROUND 1u
 enum { PROCESS_EXITED = 1, PROCESS_FAULTED, PROCESS_CANCELED, PROCESS_KILLED,
-       PROCESS_OUTPUT_LIMIT, PROCESS_TIMEOUT, PROCESS_STOPPED };
+       /* 5 retired */ PROCESS_TIMEOUT = 6, PROCESS_STOPPED };
 enum { STOP_CTRL_Z = 1, STOP_BACKGROUND_INPUT = 2 };
 #define SESSION_JOB_LIMIT 8u
 enum { PROCESS_WAIT = 1 };

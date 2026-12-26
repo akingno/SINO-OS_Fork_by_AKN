@@ -66,7 +66,7 @@ without sleeping in the existing non-preemptible single-CPU kernel.
 ## Explicit startup binding
 
 ProcessCreateSpec names explicit pipe endpoints for stdin/stdout/stderr.
-A zero role is unbound; ordinary Ring3 creation never selects finite capture.
+A zero role is unbound.
 Each nonzero role requires the matching direction. The child is strict,caps=0.
 See [creation](process-management.md) for executable and directory authority.
 
@@ -76,18 +76,11 @@ including a later binding or executable/loader failure. Stdout and stderr may
 explicitly share a writer; closing one role must not close the other. No arbitrary
 handle table is inherited, and directory delegation still requires DELEGATE.
 
-CliInfo v2 and its opaque in/out/err roles remain unchanged. Finite backends
-continue using their existing per-run binding checks. Pipe endpoints instead
-use owned type/rights checks, so a child can use an explicitly received pipe or
+CliInfo v2 and its opaque in/out/err roles remain unchanged. Pipe endpoints use owned type/rights checks, so a child can use an explicitly received pipe or
 one it creates locally. Knowing another process's handle number grants nothing.
 StreamReady does not expose kernel pointers or the pipe's backing address.
 
-RunResult/ReadRunOutput still describe finite input consumption and captures;
-piped roles have no capture and report zero capture bytes, not total transported
-bytes. Applications can count their own transferred bytes. Even a fully
-pipe-bound run reserves a RunData record and all three finite stream buffers.
-`RUN_COUNT` limits the system to eight retained runs. Host run.ps1 uses finite
-v1 requests.
+The [host CLI](bounded-cli.md) uses three pipes per token. Input is preloaded and closed. The host drains both output streams before releasing the token.
 
 Start every pipeline member before waiting, then close unused parent copies.
 Otherwise retained readers suppress S_CLOSED and retained writers suppress EOF.
@@ -98,12 +91,10 @@ cleanup; unread bytes survive writer exit while a reader remains.
 ## Readiness and bounded waits
 
 StreamReady returns a nonnegative bit mask: READABLE=1, WRITABLE=2, EOF=4,
-HANGUP=8, LIMIT=16. For pipe readers, pending data sets READABLE; no writers sets
+HANGUP=8. Bit 16 is retired. For pipe readers, pending data sets READABLE; no writers sets
 HANGUP, and when drained sets EOF|READABLE too. For pipe writers, available space
 sets WRITABLE; no readers sets HANGUP. Full/empty-but-connected can return zero.
-Finite stdin is always READABLE and sets EOF when consumed; finite captures are
-WRITABLE with space and LIMIT when full. Readiness queries never consume data
-or terminate a capture-overflowing run.
+Readiness queries never consume data.
 
 `StreamWriteAll` waits indefinitely on backpressure, retries only the remaining bytes and returns S_CLOSED when the last reader closes. It limits transfers to 4096 bytes for terminal compatibility.
 
@@ -126,8 +117,7 @@ attempt; it is not an infinite wait. Unsigned elapsed differences handle tick
 wrap within this bound. Persistent errors and closure return immediately.
 Readiness is a hint. Another reader or writer
 can consume the opportunity before the next syscall. Helpers do not reserve it.
-CliWriteAll is a finite-backend helper and may return S_AGAIN on
-pipes; use stream.h when waiting is intended.
+CliWriteAll waits indefinitely for space and returns the byte count on success.
 
 ### Opt-in blocking pipe calls
 
@@ -146,7 +136,7 @@ pipes, 0..4096 for terminals).
 ESI holds the timeout in guest ticks (0..60000), with zero selecting indefinite
 waiting. Calls without the flag ignore ESI and retain the existing behavior.
 The flag requires a pipe endpoint or a terminal client with matching rights.
-Finite capture handles return S_BADHANDLE in this mode. See
+See
 [terminal transfers](terminal-sessions.md#blocking-terminal-output) for drain
 and foreground wake conditions.
 
@@ -162,7 +152,7 @@ normal drain/EOF and S_CLOSED rules.
 
 The kernel retains the saved user registers and wait metadata across suspension.
 Process teardown discards the wait and releases the normal handle references.
-The `stream.h` helpers use the remaining deadline for blocking and treat zero
+The `stream.h` bounded helpers use the remaining deadline for blocking and treat zero
 as a single immediate attempt.
 
 ## Validation boundary

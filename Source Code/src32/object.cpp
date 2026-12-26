@@ -134,11 +134,9 @@ void object_cleanup_step(mm::MaintenanceBudget& budget) {
     if (object.type == ObjType::DIRECTORY || object.type == ObjType::FILE || object.type == ObjType::STAGING) {
       done = filesys_release_step(object.value, job.cursor, budget, &waiting);
     } else {
-      // The remaining payloads are fixed-size: RunData has 3 buffers and at
-      // most 4 references; pipe/terminal metadata occupies at most two pages.
+      // Fixed-size payloads. RunData can release pending grants and pipe endpoints.
       budget.take(mm::MaintenanceWork::Validate);
       if (object.type == ObjType::PROCESS) { process_completion_release(object.value); }
-      else if (object.type == ObjType::STREAM) { process_stream_release(object.value); }
       else if (object.type == ObjType::PIPE_READ || object.type == ObjType::PIPE_WRITE) { pipe_release(&object); }
       else if (object.type == ObjType::TERM_CONTROL || object.type == ObjType::TERM_CLIENT) { terminal::release(object); }
     }

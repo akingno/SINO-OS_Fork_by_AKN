@@ -63,8 +63,7 @@ but the tool does not continue by splicing in new-version chunks. EOF before
 the original expected length also fails. Output uses partial-write/backpressure
 helpers; errors are not silently treated as successful truncation.
 
-The maximum file remains 64KiB. Interactive output uses terminal backpressure
-rather than the 4 KiB finite capture backend. These tools use the session broker;
+The maximum file remains 64KiB. Interactive output uses terminal backpressure. The [host CLI](bounded-cli.md) drains separate stdout and stderr pipes. These tools use the session broker;
 the host `run.ps1` entry does not bind an interactive terminal. See [workspace writes](workspace-shell.md)
 for file modification commands.
 

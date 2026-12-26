@@ -186,7 +186,7 @@
   "managed-cli": [
     {
       "id": "managed-cli.v2-handshake-advertises-bounded-limits",
-      "name": "v2 handshake advertises bounded limits"
+      "name": "v2 handshake advertises pipe-backed runs"
     },
     {
       "id": "managed-cli.v2-preserves-argv-boundaries-empty-values-and-utf-8",
@@ -194,7 +194,7 @@
     },
     {
       "id": "managed-cli.v2-exact-input-output-capacity-and-independent-binary-stderr",
-      "name": "v2 exact input/output capacity and independent binary stderr"
+      "name": "v2 maximum input and independent binary stderr"
     },
     {
       "id": "managed-cli.v2-maximum-packed-arguments-fit-exactly",
@@ -206,7 +206,7 @@
     },
     {
       "id": "managed-cli.v2-output-and-stderr-overflows-are-explicit-incomplete-results",
-      "name": "v2 output and stderr overflows are explicit incomplete results"
+      "name": "v2 live pipes resume after backpressure and preserve 1 MiB"
     },
     {
       "id": "managed-cli.v2-guest-deadline-differs-from-host-transport-timeout",
@@ -214,7 +214,7 @@
     },
     {
       "id": "managed-cli.v2-two-asynchronous-runs-targeted-cancellation-and-quota",
-      "name": "v2 two asynchronous runs, targeted cancellation and quota"
+      "name": "v2 concurrent runs, targeted cancellation and shared pipe capacity"
     },
     {
       "id": "managed-cli.v2-malformed-descriptors-reject-without-retaining-resources",

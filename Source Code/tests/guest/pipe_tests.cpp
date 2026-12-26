@@ -47,7 +47,7 @@ static ProcessCompletion wait_result(int h, u32 reason) {
           "owned completion reaches expected terminal reason");
   return result;
 }
-static u32 captured_count(int child) {
+static u32 reported_count(int child) {
   u32 count = 0;
   for (auto& entry : reports) {
     if (entry.child == child) {
@@ -163,7 +163,8 @@ static int blocking_case(const char* mode) {
             blocking_transfer(1, pair.read, output, RUN_IO_MAX + 1, 1) == S_INVALID &&
             blocking_transfer(1, pair.read, output, 1, STREAM_WAIT_MAX + 1) == S_INVALID &&
             blocking_transfer(1, pair.write, output, 1, 1) == S_BADHANDLE &&
-            blocking_transfer(1, cli.in, output, 1, 1) == S_BADHANDLE &&
+            blocking_transfer(0, cli.in, output, 1, 1) == S_BADHANDLE &&
+            blocking_transfer(1, cli.in, output, 1, 1) == 0 &&
             StreamRead((int)cli.in, output, 1) == 0, "blocking wire argument validation");
     require(transfer(0, pair.write, (void*)"M", 1) == 1 &&
             blocking_transfer(1, pair.read, (void*)address, RUN_IO_MAX, STREAM_WAIT_MAX) == 1 &&
@@ -243,7 +244,7 @@ int main(void) {
   u32 limits[9]; for (u32 i = 0; i < 9; i++) limits[i] = 0xccccccccu;
   require(api(PIPE_LIMITS_CALL, (u32)limits, 36, 0) == 0 && limits[0] == 32 &&
           limits[1] == 1 && limits[2] == 64 && limits[3] == 4096 && limits[4] == 65536 &&
-          limits[5] == 60000 && !limits[7] && limits[8] == 0xccccccccu, "pipe limits wire contract");
+          limits[5] == 60000 && limits[6] == 15 && !limits[7] && limits[8] == 0xccccccccu, "pipe limits wire contract");
   SystemInfo system;
   require(QuerySystemInfo(&system) == 0 && (system.features & 64), "pipe feature advertised");
   StartInfo startup;
@@ -317,9 +318,9 @@ int main(void) {
   require(producer > 0 && consumer > 0 && Close((int)pair.read) == 0 && Close((int)pair.write) == 0,
           "start both processes before waiting and close parent copies");
   ProcessCompletion r = wait_result(producer, PROCESS_EXITED);
-  require(Close(producer) == 0, "pipe output bypasses finite capture");
+  require(Close(producer) == 0, "close producer completion");
   wait_result(consumer, PROCESS_EXITED);
-  require(captured_count(consumer) == 12289 && Close(consumer) == 0, "larger-than-capture binary stream");
+  require(reported_count(consumer) == 12289 && Close(consumer) == 0, "binary stream exceeds pipe capacity");
   require(make(17, &pair) == 0, "early reader pipeline");
   producer = start("expect-closed", 0, pair.write, 0);
   consumer = start("close-reader", pair.read, 0, 0);
@@ -337,7 +338,7 @@ int main(void) {
   require(output[0] == 'X' && output[1] == 'Y' && waiting(1, pair.read, output, 1) == 0 &&
           Close((int)pair.read) == 0, "all role references determine EOF");
   r = wait_result(producer, PROCESS_EXITED);
-  require(Close(producer) == 0, "pipe roles do not create captures");
+  require(Close(producer) == 0, "close shared-writer completion");
   require(make(257, &pair) == 0, "fault pipeline");
   producer = start("fault-writer", 0, pair.write, 0);
   consumer = start("drain", pair.read, 0, 0);
@@ -345,7 +346,7 @@ int main(void) {
   r = wait_result(producer, PROCESS_FAULTED);
   require(r.vector == 6 && Close(producer) == 0, "fault remains typed");
   wait_result(consumer, PROCESS_EXITED);
-  require(captured_count(consumer) == 31 && Close(consumer) == 0, "fault closes writer after preserving bytes");
+  require(reported_count(consumer) == 31 && Close(consumer) == 0, "fault closes writer after preserving bytes");
   {
     require(make(1, &pair) == 0 && transfer(0, pair.write, (void*)"p", 1) == 1, "blocked writer setup");
     producer = start("blocked-writer", 0, pair.write, 0);

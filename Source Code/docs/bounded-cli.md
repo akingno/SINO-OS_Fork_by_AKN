@@ -1,22 +1,32 @@
-# Bounded host CLI execution
+# Streaming host CLI execution
 
-Finite input/capture is a ShellBridge-only internal option of the common process
-creation core. Ring3 RUN_START/RESULT/READ/LIMITS and their SDK wrappers are retired;
-FEATURE_BOUNDED_RUN is no longer advertised. Ring3 clients use [CreateProcess](process-management.md)
-with explicit pipe streams and wait-only completion records.
+ShellBridge launches a strict process with three ordinary byte pipes. Ring 3
+callers use [CreateProcess](process-management.md) and explicit pipe endpoints.
+RUN_START/RESULT/READ/LIMITS remain retired. The private launch descriptor
+in run_protocol.h uses an absolute path, up to 16 arguments in 3072 bytes,
+up to 4096 bytes of input, and an optional guest deadline.
 
-The private run_capture.h RunSpec is48bytes,version1, with absolute path, packed argv,
-optional finite input and timeout. Maximum argv is3072bytes/16arguments; input,
-stdout and stderr each4096bytes. Eight capture slots are retained until their
-observer closes, including completed captures. Generic creation does not use
-this quota. Capture overflow preserves the fitting prefix and terminates with
-OUTPUT_LIMIT; deadline uses TIMEOUT. Neither is pipe backpressure.
+The launch worker writes stdin and closes its writer before publishing the
+child. The completion record holds references to three readers. The extra
+stdin reader records how much input was consumed. The host pulls stdout and
+stderr together while the process runs. Full pipes apply backpressure.
+CliWriteAll waits for space and resumes after short writes. Raw nonblocking
+StreamWrite callers must still handle S_AGAIN and partial progress.
 
-CliInfo is3168bytes,version2, with opaque role handles,16offsets and3072bytes.
-RunResult is88bytes:72-byte version2 ProcessCompletion followed by input_bytes,
-out_bytes,err_bytes,incomplete. Completion offset24 is detail (0 none, 1 OOM); offset28 remains zero. Capture results and data remain repeatable after
-cleanup. The first terminal event wins; fault/cancel/overflow/timeout mark incomplete.
-Host result/read/cancel paths are internal, not Ring3 system calls.
+There is no per-output total quota. Each retained token uses three of the 64
+shared pipes and one of 24 owner handles, allowing at most 21 simultaneous
+tokens when other users are idle. Process, object and memory limits also apply.
+Releasing a token cancels a live child and drops observation. The last completion
+reference releases its readers, including after cancellation and lease expiry.
+
+RunLimits is eight u32 words (32 bytes, version 2, theoretical token limit,
+argument count, argv bytes, stdin bytes, single I/O bytes and maximum timeout).
+RunResult is 96 bytes. The 72-byte ProcessCompletion is followed by u32
+input consumption and incomplete flag, then u64 stdout and stderr totals.
+Reason 5 is retired. Fault, cancellation, kill and timeout (6) mark incomplete.
+Final totals include the unread pipe suffix at completion. POLL is repeatable.
+PULL consumes bytes in order. Writers inherited by descendants cannot extend
+the observation past the original process completion.
 
 ## Host entry
 
@@ -37,9 +47,9 @@ bytes; arguments are checked before building. It is not an interactive stdin pip
 The printed cli-... directory contains stdout.out/stderr.out as raw byte files,
 cli-report.json with actual typed status/counts, and shell-report.json with
 source/boot image/mount/VM-cleanup evidence. Exit 0 means a normal, complete program exit
-matching ExpectedExitCode; all faults, limits, guest timeouts, unexpected codes,
+matching ExpectedExitCode. Faults, guest timeouts, unexpected codes,
 launch/transport/cleanup failures return 1. A fault's code=0 is not normal success.
-Fault/limit output is saved before the expectation fails. Transport timeout is
+Each pull appends raw bytes to both output files. Fault and timeout prefixes survive a failed expectation. Transport timeout is
 reported as unconfirmed host failure, not invented guest cancellation.
 
 ## Development UART protocol v2
@@ -60,10 +70,10 @@ words). Reply payload echoes that nonce, followed by the operation data:
 | 4 CANCEL | token | empty; completion is polled separately |
 | 5 RELEASE | token | cancel if running, then close this observation |
 | 6 HEARTBEAT | empty | empty |
-| 7 READ | token, role, offset, capacity<=4096 | raw captured bytes; status=byte count |
+| 7 PULL | token | stdout size and stderr size (two u32), then stdout and stderr bytes, 8192 bytes maximum including nonce and counts |
 | 8 (retired) | any | S_INVALID |
 
-10.2 C removed START_ROOT, root_rights, its root preparation worker/cache and ext2qa. START now uses the existing sleeping launch worker to acquire one explicit namespace root grant (FS_WORKSPACE_RIGHTS, no EXECUTE) and the immutable boot execution grant. This is the private host control protocol; strict Ring 3 callers gain no ambient capability. The launch worker owns temporary handles until transfer, closes them on all outcomes and rejects late work from an expired/replaced session. S_AGAIN means preparation is pending and the host retries with a new request ID. No root selection option remains.
+START obtains its directory grant in the sleeping worker. The launch worker owns temporary handles until transfer, closes them on all outcomes and rejects late work from an expired/replaced session. S_AGAIN means preparation is pending and the host retries with a new request ID. No root selection option remains.
 
 START's fixed body prefix is 208 bytes, path includes a NUL and zero padding,
 unused offsets are zero. Body lengths are exact; maximum v2 payload is 7388 bytes
@@ -83,6 +93,7 @@ are canceled and all its observations are closed. A dropped TCP connection needs
 no guest socket notification: absence of heartbeats triggers cleanup. There is
 no reconnect/resume promise; fresh sessions use fresh nonces. Guest scheduling
 or synchronous kernel work can delay deadlines; none is a hard wall-clock SLA.
+For large outputs, include transport time in TimeoutSeconds. For example, use `-Arguments bulk -TimeoutSeconds 300` with clitest.snx to verify 1 MiB stdout and 8 KiB stderr.
 The host allows 5 wall-clock seconds per protocol request; this is independent
 of the default 5-guest-second program execution deadline. After an incomplete
 frame idles beyond two seconds, the old session also expires: recovery needs a
@@ -105,15 +116,13 @@ worker's buffers before it finishes.
 
 ## Validation boundary
 
-Native launchers pass an explicit directory grant through the 72-byte ProcessCreateSpec.
+Native launchers pass an explicit directory grant through the 92-byte ProcessCreateSpec.
 See [file-objects.md](file-objects.md).
-The core regression covers directory-grant contracts. Host run.ps1 does not supply grants.
+The core regression covers directory-grant contracts. The host cannot select arbitrary root grants.
 
 regression.ps1 -Suite 'cli,managed-cli' includes real CPL3 CLI tests and a dedicated managed-protocol VM:
 exact/max sizes, NUL/UTF-8, short reads and EOF, pointer/role/rights failures,
-separate stderr, output limits, retained fault output, negative exits, quotas,
+separate binary stderr, 1 MiB stdout, stalled readers, retained fault output, negative exits, pipe exhaustion,
 deadline/cancel, failed descriptors, replay/session isolation, truncated/oversize
 frames, and disconnect cleanup while an unrelated user process remains runnable.
 The checks use the virtual UART and scoped guest failures.
-
-根目录工作线程只在 START_ROOT 首次需要对应授权时创建，任务完成即退出；创建失败原样返回错误，不占用开机线程基线。未发布句柄取消仅退回仍为该槽最新值的 cookie，已发布身份不回收。

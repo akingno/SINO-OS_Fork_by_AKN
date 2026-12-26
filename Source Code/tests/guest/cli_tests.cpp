@@ -26,10 +26,15 @@ int main(void){
       for(u32 i=0;i<cli.argc;i++){u32 n=strlen(cli.bytes+cli.offsets[i]);transfer(STREAM_WRITE,cli.out,&n,4);transfer(STREAM_WRITE,cli.out,cli.bytes+cli.offsets[i],n);}
       return 0;
     }
-    if(streq(mode,"overflow")||streq(mode,"overflow-err")){
-      int h=streq(mode,"overflow")?cli.out:cli.err;
-      require(transfer(STREAM_WRITE,h,data,4096)==4096,"exact capture bound");
-      transfer(STREAM_WRITE,h,data,1);require(0,"overflow must terminate");
+    if(streq(mode,"bulk")){
+      // Both pipes must make progress while the child is still running.
+      for(u32 block=0;block<256;++block) {
+        for(u32 i=0;i<4096;++i) data[i]=(u8)(block+i*37+11);
+        require(CliWriteAll(cli.out,data,4096)==4096,"bulk stdout");
+        if(!block) Log("CLI PIPE FULL\n");
+        require(CliWriteAll(cli.err,data,32)==32,"bulk stderr");
+      }
+      return 0;
     }
     if(streq(mode,"fault")){transfer(STREAM_WRITE,cli.out,"before fault",12);__asm__ volatile("ud2");}
     require(transfer(STREAM_WRITE,cli.out,0,0)==0 && transfer(STREAM_READ,cli.in,0,0)==0,"zero byte operations");

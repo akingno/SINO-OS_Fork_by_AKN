@@ -27,7 +27,7 @@
 | `policy` | 2 | 严格策略、权限与全部退役编号 |
 | `completion` | 5 | 完成记录与观察者生命周期 |
 | `cli` | 1 | 结构化启动参数、显式管道与完成记录 |
-| `managed-cli` | 12 | SCS2 管理协议、取消、配额和故障 |
+| `managed-cli` | 12 | SCS2 管理协议、双路管道、慢读、取消、配额和故障 |
 | `files` | 2 | 文件对象、授权、坏指针、版本提交与冷启动 |
 | `persistence` | 4 | 独立文本/二进制持久化 |
 | `pipes` | 1 | 管道基础与并发传输 |
@@ -128,7 +128,7 @@
 
 | 源码（tests/guest/） | 镜像程序 / 所属功能 |
 | --- | --- |
-| `cli_tests.cpp`、`completion_tests.cpp` | clitest / 有限 CLI；comptest / 完成记录及等待 |
+| `cli_tests.cpp`、`completion_tests.cpp` | clitest / 管道 CLI；comptest / 完成记录及等待 |
 | `file_tests.cpp`、`pipe_tests.cpp`、`terminal_tests.cpp` | fstest / 文件、匿名内存；pipetest / 管道；termtest / 文本会话 |
 | `interactive_tests.cpp`、`policy_tests.cpp`、`nettest.cpp` | brokerqa / 前台作业与 Shell；poltest / 策略与分页；nettest / 回环网络 |
 | `heap_probe.cpp`、`memory_v2_test.cpp` | heaptest / SDK 堆；memv2 / 宽映像及高页 |

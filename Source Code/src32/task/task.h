@@ -1,8 +1,7 @@
 #ifndef SINO_TASK_H
 #define SINO_TASK_H
 #include "../api.h"
-#include "../run_capture.h"
-#include "../api.h"
+#include "../run_protocol.h"
 #include "../kernel.h"
 #include "../object.h"
 // Kernel-only snapshot for the development bridge; not a Ring 3 ABI.
@@ -20,11 +19,10 @@ int process_launch_args(const char *, u32, const char *);
 int process_launch_strict(const char *, const char *);
 int process_workspace_frontend(u32);
 void process_completion_release(int);
-void process_stream_release(int);
 void process_pipe_wake(const Object*);
 /* Trusted kernel entry points; the user syscall validates all pointers first. */
 int process_run_result(Handle *, u32, RunResult *);
-int process_run_read(Handle *, u32, u32, u32, void *, u32);
+int process_run_read(Handle *, u32, u32, void *, u32);
 int process_cancel_owned(Handle *, u32);
 int process_run_start(Handle*, const RunSpec*, u32, u32);
 void process_run_limits(RunLimits *);

@@ -109,7 +109,7 @@ namespace task {
   typedef struct {
     CliInfo cli;
     StartupSnapshot startup;
-    bool capture, newGroup, directJob;
+    bool newGroup, directJob;
     u32 joinGroup;
     u32 pidOutput;
     void* session;
@@ -119,13 +119,15 @@ namespace task {
     char path[128];
     vfs::WorkingDirectory* cwd;
     vfs::NodeRef image;
-    u8 *buffer[3];
-    u32 input_bytes, input_position, length[2], deadline, timed, incomplete;
+    u32 deadline, timed;
+    // Owned reader references, indexed by standard stream. The stdin reader
+    // is also held here to measure consumption at completion.
+    u32 readers[3], inputBytes, tail[2];
+    u64 drained[2];
     u32 pending_directory, directory_rights;
     u32 pending_pipe[3]; /* Object index + 1, owned until transferred to child. */
   } RunData;
   static_assert(sizeof(RunData) <= PAGE_SIZE, "run metadata fits one page");
-  static u32 run_count;
   static void run_free(RunData* run) {
     if (!run) {
       return;
@@ -140,17 +142,10 @@ namespace task {
       if (run->pending_pipe[i]) {
         object_unref((int)run->pending_pipe[i] - 1);
       }
-    }
-    for (int i = 0; i < 3; i++) {
-      if (run->buffer[i]) {
-        object_cleanup_charge(mm::MaintenanceWork::Unmap);
-        kpage_free(run->buffer[i]);
-      }
+      if (run->readers[i]) object_unref(run->readers[i]-1);
     }
     object_cleanup_charge(mm::MaintenanceWork::Unmap);
-    const bool capture = run->capture;
     kpage_free(run);
-    if (capture) { --run_count; }
   }
   static struct {
     int used, complete;
@@ -164,9 +159,6 @@ namespace task {
       run_free(completions[index].run);
       memset(&completions[index], 0, sizeof(completions[index]));
     }
-  }
-  void streamRelease(int value) {
-    object_unref(value / 3);
   }
   Process processes[MaxProcesses];
   Process* current;
@@ -406,7 +398,12 @@ namespace task {
         if (job != record) { notify(job, WaitReason::COMPLETION, true); }
         object_unref(job - 1);
       }
-      if (completions[slot].run && p.reason != PROCESS_EXITED) { completions[slot].run->incomplete = 1; }
+      auto* run=completions[slot].run;
+      if (run && run->readers[0]) {
+        // Freeze the result boundary even if a descendant holds a writer.
+        run->inputBytes-=pipe_pending(&objects[run->readers[0]-1]);
+        for (u32 i=0;i<2;++i) run->tail[i]=pipe_pending(&objects[run->readers[i+1]-1]);
+      }
       notify(record, WaitReason::COMPLETION, true);
       notifyParent(completions[slot].parent);
       terminal::completionPublished(p.consoleCompletion, p.pid);
@@ -1165,25 +1162,11 @@ namespace task {
       }
       u32* handles[3] = {&run->cli.in, &run->cli.out, &run->cli.err};
       for (int i = 0; i < 3; i++) {
-        int bound = run->pending_pipe[i] != 0;
-        if (!bound && !run->capture) { continue; }
-        int stream = bound ? (int)run->pending_pipe[i] - 1
-        : object_new(ObjType::STREAM, completion * 3 + i);
-        if (stream < 0) { abortBuild(*p); return stream; }
-        if (!bound) {
-          objects[completion].refs++;
-        } /* Finite streams pin the run. */
-        int handle = handle_open(p->handles, stream, i == 0 ? 1 : 2);
-        if (handle < 0) {
-          if (!bound) {
-            object_unref(stream);
-          }
-          abortBuild(*p); return handle;
-        }
-        if (bound) {
-          run->pending_pipe[i] = 0;
-        } /* Reference now belongs to child. */
-        *handles[i] = (u32)handle;
+        if (!run->pending_pipe[i]) continue;
+        int handle=handle_open(p->handles,run->pending_pipe[i]-1,i==0 ? 1 : 2);
+        if (handle<0) { abortBuild(*p); return handle; }
+        run->pending_pipe[i]=0;
+        *handles[i]=(u32)handle;
       }
     }
     // Loading the executable can sleep. Revalidate the caller's output before
@@ -1313,32 +1296,45 @@ namespace task {
   }
   void runLimits(RunLimits* out) {
     *out = (RunLimits){
-      sizeof(RunLimits), 1,         RUN_COUNT, RUN_ARGC,   RUN_ARGS,
-      RUN_BYTES,         RUN_BYTES, RUN_BYTES, RUN_IO_MAX, RUN_TIMEOUT_MAX};
+      sizeof(RunLimits), 2, HANDLES < PIPE_COUNT/3 ? HANDLES : PIPE_COUNT/3,
+      RUN_ARGC, RUN_ARGS, PIPE_BYTES, RUN_IO_MAX, RUN_TIMEOUT_MAX};
   }
-  // Captured runs retain RUN_COUNT quota and bounded input/output buffers.
+  // Use the launch worker's private table only for constructing the pair.
+  // The completion owns the read end. The pending end transfers at launch.
+  static int bindRunPipe(Handle* owner,RunData& run,u32 role,const RunSpec& spec) {
+    PipePair pair{};
+    int rc=pipe_create(owner,PIPE_BYTES,&pair);
+    if (rc<0) return rc;
+    int reader=pipe_acquire(owner,pair.read,0);
+    if (reader<0) rc=reader;
+    else {
+      run.readers[role]=reader+1;
+      int child=pipe_acquire(owner,role ? pair.write : pair.read,role!=0);
+      if (child<0) rc=child;
+      else run.pending_pipe[role]=child+1;
+      if (!rc && !role && spec.input_bytes) {
+        Object* writer=handle_get(owner,pair.write,ObjType::PIPE_WRITE,2);
+        int n=pipe_transfer(writer,0,(void*)spec.input,spec.input_bytes);
+        if (n!=(int)spec.input_bytes) rc=n<0 ? n : S_IO;
+      }
+    }
+    handle_close(owner,pair.read);
+    handle_close(owner,pair.write); // stdin now ends at the supplied prefix
+    return rc;
+  }
   int runStart(Handle* owner, const RunSpec* spec, u32 directory, u32 rights) {
     if (spec->size != sizeof(RunSpec) || spec->version != 1 || spec->flags ||
       spec->reserved || spec->argc > RUN_ARGC || spec->argv_bytes > RUN_ARGS ||
-      spec->input_bytes > RUN_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
+      spec->input_bytes > PIPE_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
       (!spec->argc && spec->argv_bytes)) {
       return S_INVALID;
     }
     if ((!directory && rights) || (directory && !rights)) {
       return S_INVALID;
     }
-    if (run_count >= RUN_COUNT) {
-      return S_LIMIT;
-    }
     RunData* run = (RunData*)kpage_alloc();
     if (!run) {
       return S_NOMEM;
-    }
-    run->capture = true;
-    run_count++;
-    for (int i = 0; i < 3; i++) {
-      run->buffer[i] = (u8*)kpage_alloc();
-      if (!run->buffer[i]) { run_free(run); return S_NOMEM; }
     }
     /* Caller has bounded and validated these kernel/user input ranges. */
     const char* path = (const char*)spec->path;
@@ -1366,9 +1362,10 @@ namespace task {
       next++;
     }
     if (next != spec->argv_bytes) { run_free(run); return S_INVALID; }
-    run->input_bytes = spec->input_bytes;
-    if (spec->input_bytes) {
-      memcpy(run->buffer[0], (void*)spec->input, spec->input_bytes);
+    run->inputBytes=spec->input_bytes;
+    for (u32 i=0;i<3;++i) {
+      int rc=bindRunPipe(owner,*run,i,*spec);
+      if (rc<0) { run_free(run); return rc; }
     }
     run->timed = spec->timeout_ticks != 0;
     run->deadline = ticks + spec->timeout_ticks;
@@ -1502,36 +1499,32 @@ namespace task {
     if (!completions[slot].complete) {
       return S_AGAIN;
     }
-    *out = (RunResult){completions[slot].result, run->input_position,
-      run->length[0], run->length[1], run->incomplete};
+    const auto& result=completions[slot].result;
+    *out = {result,run->inputBytes,result.reason!=PROCESS_EXITED,
+            run->drained[0]+run->tail[0],run->drained[1]+run->tail[1]};
     return 0;
   }
   int runResult(Handle* owner, u32 handle, RunResult* out) {
     Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
     return object ? run_result(object, out) : S_BADHANDLE;
   }
-  int runRead(Handle* owner, u32 handle, u32 role, u32 offset, void* out, u32 cap) {
-    RunResult result;
-    int status = runResult(owner, handle, &result);
-    if (status) {
-      return status;
+  int runRead(Handle* owner,u32 handle,u32 role,void* out,u32 cap) {
+    if (role<1 || role>2 || cap>PIPE_BYTES) return S_INVALID;
+    Object* o=handle_get(owner,handle,ObjType::PROCESS,PROCESS_WAIT);
+    if (!o) return S_BADHANDLE;
+    auto& c=completions[o->value];
+    RunData* run=c.run;
+    if (!run || !run->readers[role]) return S_INVALID;
+    u32& tail=run->tail[role-1];
+    if (c.complete && cap>tail) cap=tail;
+    Object* reader=&objects[run->readers[role]-1];
+    int n=pipe_transfer(reader,1,out,cap);
+    if (n>0) {
+      if (c.complete) tail-=n;
+      run->drained[role-1]+=n;
+      pipeWake(reader);
     }
-    if (role < 1 || role > 2 || cap > RUN_IO_MAX) {
-      return S_INVALID;
-    }
-    Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
-    RunData* run = completions[object->value].run;
-    if (offset > run->length[role - 1]) {
-      return S_INVALID;
-    }
-    u32 bytes = run->length[role - 1] - offset;
-    if (bytes > cap) {
-      bytes = cap;
-    }
-    if (bytes) {
-      memcpy(out, run->buffer[role] + offset, bytes);
-    }
-    return (int)bytes;
+    return n==S_AGAIN ? 0 : n;
   }
   int cancelOwned(Handle* owner, u32 handle) {
     Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
@@ -2099,19 +2092,7 @@ namespace task {
         if (o) {
           return pipe_ready(o);
         }
-        o = handle_get(current->handles, a, ObjType::STREAM, 0);
-        if (!o || current->completion_object != (u32)(o->value / 3) + 1) {
-          return S_BADHANDLE;
-        }
-        u32 role = (u32)o->value % 3;
-        if (!handle_get(current->handles, a, ObjType::STREAM, role ? 2 : 1)) {
-          return S_BADHANDLE;
-        }
-        RunData* run = completions[objects[o->value / 3].value].run;
-        if (!role) {
-          return STREAM_READABLE | (run->input_position == run->input_bytes ? STREAM_EOF : 0);
-        }
-        return run->length[role - 1] < RUN_BYTES ? STREAM_WRITABLE : STREAM_LIMIT;
+        return S_BADHANDLE;
       }
     case SYS_GETCWD: {
       if (c || !a || !b) { return S_INVALID; }
@@ -2253,57 +2234,7 @@ namespace task {
           }
           return r;
         }
-        if (blocking) {
-          return S_BADHANDLE;
-        }
-        o = handle_get(current->handles, a, ObjType::STREAM, reading ? 1 : 2);
-        if (!o || current->completion_object != (u32)(o->value / 3) + 1) {
-          return S_BADHANDLE;
-        }
-        u32 role = (u32)o->value % 3;
-        if ((reading && role != 0) || (!reading && role == 0)) {
-          return S_BADHANDLE;
-        }
-        if (!c) {
-          return 0;
-        }
-        if (c > RUN_IO_MAX) {
-          return S_INVALID;
-        }
-        UACCESS_TRY(uaccess_prepare(user_pd, b, c, (reading) ? UserAccess::WRITE : UserAccess::READ));
-        o = handle_get(current->handles, a, ObjType::STREAM, reading ? 1 : 2);
-        if (!o || current->completion_object != (u32)(o->value / 3) + 1) { return S_BADHANDLE; }
-        RunData* run = completions[objects[o->value / 3].value].run;
-        u32 bytes;
-        if (reading) {
-          bytes = run->input_bytes - run->input_position;
-          if (bytes > c) {
-            bytes = c;
-          }
-          if (bytes) {
-            memcpy((void*)b, run->buffer[0] + run->input_position, bytes);
-          }
-          run->input_position += bytes;
-        } else {
-          bytes = RUN_BYTES - run->length[role - 1];
-          if (bytes > c) {
-            bytes = c;
-          }
-          if (bytes) {
-            memcpy(run->buffer[role] + run->length[role - 1], (void*)b, bytes);
-          }
-          run->length[role - 1] += bytes;
-          if (bytes < c) {
-            // TODO(管道)：每路输出只留 RUN_BYTES（4096 字节），写满就结束程序，太小。
-            // 做 Shell 管道（a | b）时一并改：输出走管道，满了让程序等读的一方取走，不再结束它。
-            // 要先把运行记录和捕获拆开，见 runStart() 前的说明。
-            run->incomplete = 1;
-            current->retire(PROCESS_OUTPUT_LIMIT, 0);
-            leave();
-            return bytes ? (int)bytes : S_LIMIT;
-          }
-        }
-        return (int)bytes;
+        return S_BADHANDLE;
       }
     case SYS_PROCESS_RESULT: {
         o = handle_get(current->handles, a, ObjType::PROCESS, PROCESS_WAIT);

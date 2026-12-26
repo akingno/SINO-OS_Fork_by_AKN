@@ -1,4 +1,4 @@
-/* One real bounded CLI execution; reports actual typed status and raw bytes. */
+/* One streaming CLI execution; reports actual typed status and raw bytes. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -9,15 +9,21 @@ async function main(directory) {
     const job=readJSON(path.join(directory,'run-job.json'));
     const report={result:'FAIL',stage:'boot',job,startedAt:new Date().toISOString()};
     const code=await run(directory,{execute:async context=>{
-        const item={id:1,name:'bounded user program final status',result:'FAIL'};context.report.cases.push(item);
+        const item={id:1,name:'user program final status',result:'FAIL'};context.report.cases.push(item);
         report.stage='run';
         try {
             const session=new RunSession(context.channel);await session.hello();
-            const result=await session.run(job.program,job.arguments,Buffer.from(job.inputBase64,'base64'),{timeoutTicks:job.timeoutTicks});
-            fs.writeFileSync(path.join(directory,'stdout.out'),result.stdout);
-            fs.writeFileSync(path.join(directory,'stderr.out'),result.stderr);
-            report.actual={...result,stdout:undefined,stderr:undefined};
-            report.stdoutFile=path.join(directory,'stdout.out');report.stderrFile=path.join(directory,'stderr.out');
+            report.stdoutFile=path.join(directory,'stdout.out');
+            report.stderrFile=path.join(directory,'stderr.out');
+            const files=[];
+            try {
+                for (const file of [report.stdoutFile,report.stderrFile]) files.push(fs.openSync(file,'w'));
+                report.actual=await session.run(job.program,job.arguments,Buffer.from(job.inputBase64,'base64'),{
+                    timeoutTicks:job.timeoutTicks,
+                    onData:(role,bytes)=>fs.writeFileSync(files[role],bytes)
+                });
+            } finally { for (const fd of files) fs.closeSync(fd); }
+            const result=report.actual;
             assert.equal(result.reason,1,'program did not exit normally (reason '+result.reason+')');
             assert.equal(result.incomplete,false,'incomplete output');
             assert.equal(result.code,job.expectedExitCode,'actual program exit code');

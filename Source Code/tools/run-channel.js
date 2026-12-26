@@ -1,4 +1,4 @@
-/* Bounded, versioned CLI sessions over the development-only UART transport. */
+/* Pipe-backed CLI sessions over the development-only UART transport. */
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -19,8 +19,9 @@ class RunSession {
     async hello() {
         const reply=await this.rpc(1);
         assert.equal(reply.status,0,'run handshake');
-        assert.equal(reply.body.length,40);assert.equal(reply.body.readUInt32LE(),40);
-        this.limits=Array.from({length:10},(_,i)=>reply.body.readUInt32LE(i*4));
+        assert.equal(reply.body.length,32);assert.equal(reply.body.readUInt32LE(),32);
+        assert.equal(reply.body.readUInt32LE(4),2,'live run protocol required');
+        this.limits=Array.from({length:8},(_,i)=>reply.body.readUInt32LE(i*4));
         return this.limits;
     }
     static encodeStart(program,args,input,timeoutTicks) {
@@ -52,34 +53,56 @@ class RunSession {
     async poll(token) {
         const reply=await this.rpc(3,words(token));
         if(reply.status===-6){assert.equal(reply.body.length,0);return null;}
-        assert.equal(reply.status,0,'run result');assert.equal(reply.body.length,88);
+        assert.equal(reply.status,0,'run result');assert.equal(reply.body.length,96);
         const b=reply.body;assert.equal(b.readUInt32LE(),72);assert.equal(b.readUInt32LE(4),2);
         assert(b.readUInt32LE(24)<=2,'known completion detail');
         if(b.readUInt32LE(12)!==2) assert.equal(b.readUInt32LE(28),0,'only faults carry an instruction pointer');
         const result={pid:b.readUInt32LE(8),reason:b.readUInt32LE(12),code:b.readInt32LE(16),vector:b.readUInt32LE(20),detail:b.readUInt32LE(24),faultEip:b.readUInt32LE(28),
             elapsedUs:Number(b.readBigUInt64LE(32)),cpuUs:Number(b.readBigUInt64LE(40)),userUs:Number(b.readBigUInt64LE(48)),systemUs:Number(b.readBigUInt64LE(56)),childrenUs:Number(b.readBigUInt64LE(64)),
-            inputBytes:b.readUInt32LE(72),stdoutBytes:b.readUInt32LE(76),stderrBytes:b.readUInt32LE(80),incomplete:!!b.readUInt32LE(84)};
-        assert(result.stdoutBytes<=4096&&result.stderrBytes<=4096);return result;
+            inputBytes:b.readUInt32LE(72),incomplete:!!b.readUInt32LE(76),
+            stdoutBytes:Number(b.readBigUInt64LE(80)),stderrBytes:Number(b.readBigUInt64LE(88))};
+        return result;
     }
-    async read(token,role,offset=0,capacity=4096) {
-        const reply=await this.rpc(7,words(token,role,offset,capacity));
-        assert.equal(reply.status,reply.body.length,'captured byte count');return reply.body;
+    async pull(token) {
+        const {status,body}=await this.rpc(7,words(token));
+        assert.equal(status,0,'live pipe read');
+        assert(body.length>=8);
+        const n=body.readUInt32LE(),m=body.readUInt32LE(4);
+        assert(n<=4096 && m<=4096 && body.length===8+n+m,'pipe response lengths');
+        return [body.subarray(8,8+n),body.subarray(8+n)];
     }
     async cancel(token) {const r=await this.rpc(4,words(token));assert.equal(r.status,0);}
     async release(token) {const r=await this.rpc(5,words(token));assert.equal(r.status,0);this.tokens.delete(token);}
     async heartbeat() {const r=await this.rpc(6);assert.equal(r.status,0);}
-    async run(program,args=[],input=Buffer.alloc(0),{timeoutTicks=500,hostTimeoutMs=timeoutTicks*10+10000}={}) {
-        const token=await this.start(program,args,input,timeoutTicks),deadline=Date.now()+hostTimeoutMs;
+    async collect(token,{hostTimeoutMs=15000,onData}={}) {
+        const deadline=Date.now()+hostTimeoutMs, chunks=[[],[]], totals=[0,0];
+        let result;
+        for (;;) {
+            if(Date.now()>deadline){const e=Error('Host timed out without a confirmed guest result.');e.classification='host-timeout';throw e;}
+            const pair=await this.pull(token);
+            for(let i=0;i<2;i++) {
+                if (!pair[i].length) continue;
+                totals[i]+=pair[i].length;
+                if (onData) onData(i,pair[i]); else chunks[i].push(pair[i]);
+            }
+            // Empty pipes alone do not imply exit. Conversely the final
+            // write may land between an empty pull and a successful poll.
+            if (!result && !pair[0].length && !pair[1].length) result=await this.poll(token);
+            if (result) {
+                assert(totals[0]<=result.stdoutBytes && totals[1]<=result.stderrBytes);
+                if (totals[0]===result.stdoutBytes && totals[1]===result.stderrBytes) {
+                    return onData ? result : {...result,stdout:Buffer.concat(chunks[0]),stderr:Buffer.concat(chunks[1])};
+                }
+            } else if (!pair[0].length && !pair[1].length) await sleep(25);
+        }
+    }
+    async run(program,args=[],input=Buffer.alloc(0),{timeoutTicks=500,hostTimeoutMs=timeoutTicks*10+10000,onData}={}) {
+        const token=await this.start(program,args,input,timeoutTicks);
         let succeeded=false;
         try {
-            let result;
-            while(!(result=await this.poll(token))) {
-                if(Date.now()>deadline){const e=Error('Host timed out without a confirmed guest result.');e.classification='host-timeout';throw e;}
-                await sleep(40);
-            }
-            const stdout=await this.read(token,1),stderr=await this.read(token,2);
-            assert.equal(stdout.length,result.stdoutBytes);assert.equal(stderr.length,result.stderrBytes);
-            succeeded=true;return {...result,stdout,stderr};
+            const result=await this.collect(token,{hostTimeoutMs,onData});
+            succeeded=true;
+            return result;
         } finally {
             try {await this.release(token);} catch(error) {if(succeeded)throw error;}
         }

@@ -6,8 +6,8 @@ async function run(api) {
     const {check,command,resources,value,until}=api;
     const baseline=await resources();
     let session=new RunSession(channel);
-    await check('v2 handshake advertises bounded limits',async()=>{
-        const limits=await session.hello();assert.deepEqual(limits,[40,1,8,16,3072,4096,4096,4096,65536,60000]);
+    await check('v2 handshake advertises pipe-backed runs',async()=>{
+        const limits=await session.hello();assert.deepEqual(limits,[32,2,21,16,3072,4096,65536,60000]);
     });
     await check('v2 preserves argv boundaries, empty values and UTF-8',async()=>{
         const args=['args','','a b','你好','one\ntwo'];
@@ -18,7 +18,7 @@ async function run(api) {
             assert(r.stdout.subarray(offset,offset+bytes.length).equals(bytes));offset+=bytes.length;}
         assert.equal(offset,r.stdout.length);
     });
-    await check('v2 exact input/output capacity and independent binary stderr',async()=>{
+    await check('v2 maximum input and independent binary stderr',async()=>{
         const bytes=Buffer.from(Array.from({length:4096},(_,i)=>(i*37+11)&255));
         const r=await session.run('/boot/clitest.snx',['echo'],bytes);
         assert.equal(r.reason,1);assert.equal(r.code,0);assert(r.stdout.equals(bytes));
@@ -34,22 +34,45 @@ async function run(api) {
         const fault=await session.run('/boot/clitest.snx',['fault']);assert.equal(fault.reason,2);assert.equal(fault.vector,6);
         assert.equal(fault.stdout.toString(),'before fault');assert(fault.incomplete);assert.equal(await value('process_faults'),before+1);
     });
-    await check('v2 output and stderr overflows are explicit incomplete results',async()=>{
-        for(const mode of ['overflow','overflow-err']){const r=await session.run('/boot/clitest.snx',[mode]);
-            assert.equal(r.reason,5);assert(r.incomplete);assert.equal(mode==='overflow'?r.stdout.length:r.stderr.length,4096);}
+    await check('v2 live pipes resume after backpressure and preserve 1 MiB',async()=>{
+        const at=guestLog().length;
+        const token=await session.start('/boot/clitest.snx',['bulk'],Buffer.alloc(0),30000);
+        try {
+            await until(()=>guestLog().slice(at).includes('CLI PIPE FULL'),'first full pipe');
+            await sleep(200);
+            assert.equal(await session.poll(token),null,'a full pipe pauses the writer');
+            const r=await session.collect(token,{hostTimeoutMs:310000});
+            assert.equal(r.reason,1);assert.equal(r.code,0);assert(!r.incomplete);
+            assert.equal(r.stdoutBytes,1048576);assert.equal(r.stderrBytes,8192);
+            const expected=Buffer.alloc(1048576),errors=Buffer.alloc(8192);
+            for(let block=0;block<256;block++){
+                for(let i=0;i<4096;i++)expected[block*4096+i]=(block+i*37+11)&255;
+                expected.copy(errors,block*32,block*4096,block*4096+32);
+            }
+            assert(r.stdout.equals(expected) && r.stderr.equals(errors),'ordered independent output');
+        } finally {await session.release(token);}
+        await until(async()=>JSON.stringify(await resources())===JSON.stringify(baseline),'drained pipes released');
     });
     await check('v2 guest deadline differs from host transport timeout',async()=>{
-        const r=await session.run('/boot/clitest.snx',['spin'],Buffer.alloc(0),{timeoutTicks:20});
-        assert.equal(r.reason,6);assert(r.incomplete);
+        const token=await session.start('/boot/clitest.snx',['bulk'],Buffer.alloc(0),30);
+        try {
+            let r;
+            await until(async()=>!!(r=await session.poll(token)),'blocked writer deadline');
+            assert.equal(r.reason,6);assert(r.incomplete);assert.equal(r.stdoutBytes,4096);
+            const partial=await session.collect(token);
+            assert.equal(partial.stdout.length,4096);
+            assert.equal(partial.stderr.length,32);
+        } finally {await session.release(token);}
+        await until(async()=>JSON.stringify(await resources())===JSON.stringify(baseline),'timeout reclaims pipes');
     });
-    await check('v2 two asynchronous runs, targeted cancellation and quota',async()=>{
+    await check('v2 concurrent runs, targeted cancellation and shared pipe capacity',async()=>{
         const first=await session.start('/boot/clitest.snx',['spin'],Buffer.alloc(0),0);
         const second=await session.start('/boot/clitest.snx',['spin'],Buffer.alloc(0),0);
-        const extra=[];for(let i=0;i<6;i++)extra.push(await session.start('/boot/clitest.snx',['spin'],Buffer.alloc(0),0));
+        const extra=[];for(let i=2;i<session.limits[2];i++)extra.push(await session.start('/boot/clitest.snx',['exit'],Buffer.alloc(0),0));
         await assert.rejects(session.start('/boot/clitest.snx',['exit']),e=>e.guestStatus===-8);
         assert.equal(await session.poll(first),null);assert.match(await command('uptime'), /^up [0-9]+ seconds/);
         await session.cancel(first);let r;await until(async()=>!!(r=await session.poll(first)),'cancel result');assert.equal(r.reason,3);
-        await assert.rejects(session.start('/boot/clitest.snx',['exit']), e=>e.guestStatus===-8, 'completed capture retains its slot until close');
+        await assert.rejects(session.start('/boot/clitest.snx',['exit']), e=>e.guestStatus===-8, 'unreleased result retains pipe readers');
         assert.equal(await session.poll(second),null);await session.release(first);
         const replacement = await session.start('/boot/clitest.snx',['exit']); await session.release(replacement);
         await session.release(second);
@@ -96,7 +119,8 @@ async function run(api) {
         const output=await command('run /boot/spin.snx');assert.match(output,/Started user process/);
         const independent=await resources(),beforeLog=guestLog().length;
         const began=await value('ticks');
-        await session.start('/boot/clitest.snx',['spin'],Buffer.alloc(0),0);
+        await session.start('/boot/clitest.snx',['bulk'],Buffer.alloc(0),0);
+        await until(()=>guestLog().slice(beforeLog).includes('CLI PIPE FULL'),'blocked before disconnect');
         channel.close();
         await until(()=>guestLog().slice(beforeLog).includes('RUN BRIDGE lease expired'),'disconnect lease',5000);
         item.leaseGuestTicks=((await value('ticks'))-began)>>>0;

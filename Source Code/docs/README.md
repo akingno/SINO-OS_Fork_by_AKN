@@ -26,7 +26,7 @@
 | 文件与 IPC | [ext2-images.md](ext2-images.md) | Windows 原生 ext2 镜像生成、系统盘布局与只读内存设备 |
 | 文件与 IPC | [ext2-startup.md](ext2-startup.md) | B 候选双卷 init、加载器、Shell、工作区回退与验收边界 |
 | 文件与 IPC | [fs-client.md](fs-client.md) | 工作区路径/目录/补全助手、原名与显示分离、Shell 调用点及容量的成组迁移 |
-| 文件与 IPC | [bounded-cli.md](bounded-cli.md) | 有限 CLI、捕获与宿主协议 |
+| 文件与 IPC | [bounded-cli.md](bounded-cli.md) | 宿主 CLI、实时管道与运行协议 |
 | 文件与 IPC | [stream-pipes.md](stream-pipes.md) | 管道端点、标准流和阻塞传输 |
 | 文件与 IPC | [terminal-sessions.md](terminal-sessions.md) | 文本会话、前后台及等待 |
 | 文件与 IPC | [interactive-runs.md](interactive-runs.md) | Shell 直接创建前台作业与启动时序图 |

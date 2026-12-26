@@ -41,7 +41,7 @@ u32 pipe_peer(const Object* endpoint) {
 }
 void pipe_limits(PipeLimits* out) {
   *out = (PipeLimits){sizeof(*out), 1, PIPE_COUNT, PIPE_BYTES, RUN_IO_MAX,
-                      STREAM_WAIT_MAX, 31, 0};
+                      STREAM_WAIT_MAX, 15, 0};
 }
 /* 管道元数据共享 slab 页。字节缓冲按整页分配，数量和容量由固定配额限制。 */
 int pipe_create(Handle* owner, u32 capacity, PipePair* out) {
@@ -74,6 +74,7 @@ int pipe_acquire(Handle* owner, u32 handle, int writing) {
   o->refs++;
   return (int)(o - objects);
 }
+u32 pipe_pending(const Object* o) { return ((const Pipe*)o->value)->used; }
 int pipe_ready(Object* o) {
   Pipe* p = (Pipe*)o->value;
   if (o->type == ObjType::PIPE_WRITE)

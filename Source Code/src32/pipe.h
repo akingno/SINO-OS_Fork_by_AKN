@@ -10,6 +10,7 @@ void pipe_close(Object*);
 u32 pipe_peer(const Object*);
 int pipe_acquire(Handle*, u32, int);
 int pipe_transfer(Object*, int, void*, u32);
+u32 pipe_pending(const Object*);
 int pipe_ready(Object*);
 void pipe_limits(PipeLimits*);
 #ifdef __cplusplus

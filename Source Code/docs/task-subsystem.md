@@ -8,7 +8,7 @@
 | task/task.h | 内核跨模块接口及必要 C ABI 声明，不暴露 Thread/Process 布局 |
 | task/entry.cpp | C ABI 入口桥接；汇编/宿主观察所需的切出标志与统计符号 |
 | task/internal.h | 仅 task 内部共享的类型、状态声明及服务接口 |
-| task/process.cpp | 创建/回收、映像加载、权限与系统调用、完成记录和有限 CLI |
+| task/process.cpp | 创建/回收、映像加载、权限与系统调用、完成记录和宿主管道 CLI |
 | task/thread.cpp | 全局线程槽预留/发布/回滚、稳定记录、等待期限判断与 join 占用 |
 | task/feedback.h | 三类多级队列、累计额度与延迟代数提升，内核/宿主共用 |
 | task/collections.h | 不分配内存的侵入式 FIFO 与可撤销定时小根堆，内核/宿主检查共用 |

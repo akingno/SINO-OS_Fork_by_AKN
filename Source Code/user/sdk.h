@@ -234,7 +234,9 @@ static inline int CliWriteAll(int handle, const void *data, u32 bytes) {
   if (!bytes) return StreamWrite(handle, data, 0);
   const u8 *p = (const u8*)data; u32 written = 0;
   while (written < bytes) {
-    int count = StreamWrite(handle, p + written, bytes - written);
+    const u32 chunk=bytes-written>PIPE_BYTES ? PIPE_BYTES : bytes-written;
+    int count = StreamWrite(handle,p+written,chunk);
+    if (count==S_AGAIN) count=StreamWriteBlocking(handle,p+written,chunk,0);
     if (count <= 0) return count ? count : S_IO;
     written += (u32)count;
   }

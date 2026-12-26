@@ -138,7 +138,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 ## 详细契约文档
 
 - [os-interface.md](os-interface.md) — 系统调用接口
-- [bounded-cli.md](bounded-cli.md) — 有限 CLI
+- [bounded-cli.md](bounded-cli.md) — 宿主管道 CLI
 - [file-objects.md](file-objects.md) — 文件对象与目录授权
 - [stream-pipes.md](stream-pipes.md) — 管道
 - [terminal-sessions.md](terminal-sessions.md) — 文本会话后端

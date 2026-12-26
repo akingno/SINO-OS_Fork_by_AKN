@@ -3,7 +3,7 @@
 # OS interface
 
 The user ABI provides discovery, strict process policy, completion records and
-thread-level blocking waits. See the contracts for [bounded CLI](bounded-cli.md),
+thread-level blocking waits. See the contracts for [streaming host CLI](bounded-cli.md),
 [file objects](file-objects.md), [pipe streams](stream-pipes.md) and
 [text sessions](terminal-sessions.md). The Ring 3 [Shell](user-shell.md)
 uses text sessions through the [console frontend](text-console.md).
@@ -492,7 +492,7 @@ absolute deadline. Closing a waited handle takes effect without waiting for the
 sleeping thread to release an object reference. Terminated threads unwind in the
 kernel and never return to user mode.
 ShellBridge `run` reports creation.
-The v2 managed protocol reports the final result and captures.
+The v2 managed protocol streams output and reports the final result.
 
 ## Verification
 
@@ -516,7 +516,7 @@ SYS_CONSOLE=0x150 is restricted to the conhost process created by the trusted ke
 
 ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高有效级别/级别总数；见task-subsystem.md。SYS_RECLAIM_SCORE沿用0x156及原权限/数值语义，仅改名。
 
-完成记录ProcessCompletion的detail位于偏移24（原保留字）：0 无附加原因，1 为 OOM，2 为栈保护区故障。v2 仍为 72 字节。偏移 28 为 fault_eip，仅 PROCESS_FAULTED 填写。普通分配返回错误不等于进程OOM终止。RunSpec/RunRead/RunLimits/RunResult仅属run_capture.h私有测试通道，不是SDK用户接口。
+完成记录ProcessCompletion的detail位于偏移24（原保留字）：0 无附加原因，1 为 OOM，2 为栈保护区故障。v2 仍为 72 字节。偏移 28 为 fault_eip，仅 PROCESS_FAULTED 填写。普通分配返回错误不等于进程OOM终止。RunSpec/RunLimits/RunResult仅属run_protocol.h私有测试通道，不是SDK用户接口。
 
 Stage 10.2 C: SystemInfo.max_file is reserved zero. File v2 retains its
 65536-byte per-request I/O limit and u64 offsets. image_bytes still reports
