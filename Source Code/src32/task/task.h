@@ -2,7 +2,7 @@
 #define SINO_TASK_H
 #include "../api.h"
 #include "../run_capture.h"
-#include "../interactive.h"
+#include "../api.h"
 #include "../kernel.h"
 #include "../object.h"
 // Kernel-only snapshot for the development bridge; not a Ring 3 ABI.
@@ -26,8 +26,6 @@ void process_pipe_wake(const Object*);
 int process_run_result(Handle *, u32, RunResult *);
 int process_run_read(Handle *, u32, u32, u32, void *, u32);
 int process_cancel_owned(Handle *, u32);
-Handle* process_interactive_handles(u32);
-int process_interactive_result(Handle*,u32,ProcessCompletion*);
 int process_run_start(Handle*, const RunSpec*, u32, u32, u32, u32);
 void process_run_limits(RunLimits *);
 int process_list(ProcessSnapshot *, u32);

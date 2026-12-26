@@ -1055,7 +1055,7 @@ namespace task {
       int bound = terminal_bind_interactive(run->session ? run->session : run->childTerminal, p->handles, prospective,
         parent ? parent->group_id : prospective, &run->cli, run->session != nullptr, run->session ? 7u : run->terminalRoles, run->directJob);
       if (bound < 0) { abortBuild(*p); return bound; }
-      p->consoleCompletion = terminal::controlIdentity(run->session ? run->session : run->childTerminal);
+      if (run->session) { p->consoleCompletion = terminal::controlIdentity(run->session); }
       if (run->session || terminal::isForeground(run->childTerminal, parent ? parent->group_id : prospective)) {
         p->reclaimScore = (i16)ReclaimClass::Foreground;
       }
@@ -1145,18 +1145,6 @@ namespace task {
     }
     handle_publish(owner, (u32)handle);
     return handle;
-  }
-  int interactiveResult(Handle* owner, u32 handle,
-    ProcessCompletion* out) {
-    Object* o = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
-    if (!o) {
-      return S_BADHANDLE;
-    }
-    if (!completions[o->value].complete) {
-      return S_AGAIN;
-    }
-    *out = completions[o->value].result;
-    return 0;
   }
   void runLimits(RunLimits* out) {
     *out = (RunLimits){
@@ -1275,10 +1263,10 @@ namespace task {
     }
     data->parent = current->pid; data->sessionId = current->sessionId; data->manager = current->sessionManager;
     if (!status && spec.control) {
-      status = terminal::prepareCreate(current->handles, current->pid, spec, data->cli,
-        data->session, data->parent, data->sessionId, data->manager);
-    } else if (!status) {
-      if (spec.request_id) { status = S_INVALID; }
+      status = terminal::prepareCreate(current->handles, current->pid, spec,
+        data->session, data->sessionId, data->manager);
+    }
+    if (!status) {
       data->cli.argc = spec.argc; data->cli.argv_bytes = spec.argv_bytes;
       if (spec.argc) { memcpy(data->cli.offsets, (const void*)spec.offsets, spec.argc * 4); }
       if (spec.argv_bytes) { memcpy(data->cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
@@ -1320,7 +1308,7 @@ namespace task {
       }
     }
     if (reservation && status < 0) { terminal::abortJob(reservation); }
-    if (session) { terminal::created(session, current->handles, spec, pid, status); }
+    if (session && status >= 0) { terminal::created(session, pid); }
     return status;
   }
   static int run_result(const Object* object, RunResult* out) {
@@ -1377,10 +1365,6 @@ namespace task {
     }
     process->retire(PROCESS_CANCELED, 0);
     return S_OK;
-  }
-  Handle* interactiveHandles(u32 pid) {
-    Process* p = findProcess(pid);
-    return p && p->life == ProcessLife::Live && p->sessionId ? p->handles : nullptr;
   }
   void terminalForeground(u32 pid, bool foreground) {
     for (auto& process : processes) {
@@ -1550,8 +1534,7 @@ namespace task {
   }
   static bool isTerminalWait(WaitReason reason) {
     return reason == WaitReason::TERM_READ || reason == WaitReason::TERM_INPUT ||
-           reason == WaitReason::TERM_WRITE || reason == WaitReason::TERM_EDIT_ACK ||
-           reason == WaitReason::IX_RESULT;
+           reason == WaitReason::TERM_WRITE || reason == WaitReason::TERM_EDIT_ACK;
   }
   static bool waitNeeded(int result) {
     const auto failure = threads[currentThread]->memory.failure;
@@ -1588,7 +1571,7 @@ namespace task {
     const u32 interests = request.interests;
     if (!interests || (interests & ~CONSOLE_INTERESTS) ||
         ((interests & CONSOLE_KEY) && (interests & CONSOLE_INPUT_RETRY)) ||
-        !request.shell || (!!request.child != !!(interests & CONSOLE_CHILD_DONE))) {
+        !request.shell || request.reserved) {
       return false;
     }
     if (!(interests & CONSOLE_INPUT_RETRY)) {
@@ -1604,22 +1587,12 @@ namespace task {
   }
   static int consoleWaitReady(const Object& control, const ConsoleWaitRequest& request) {
     const Object* root = handle_get(current->handles, request.shell, ObjType::PROCESS, PROCESS_WAIT);
-    const Object* child = request.child
-      ? handle_get(current->handles, request.child, ObjType::PROCESS, PROCESS_WAIT) : nullptr;
-    if (!root || (request.child && !child)) {
+    if (!root) {
       return S_BADHANDLE;
     }
     const auto& shell = completions[root->value];
     u32 completed = shell.complete ? (u32)CONSOLE_SHELL_DONE : 0u;
-    u32 childPid = 0;
-    if (child) {
-      const auto& command = completions[child->value];
-      childPid = command.result.pid;
-      if (command.complete) {
-        completed |= CONSOLE_CHILD_DONE;
-      }
-    }
-    return terminal::consoleReady(control, request, shell.result.pid, childPid, completed);
+    return terminal::consoleReady(control, request, shell.result.pid, completed);
   }
   int waitCondition(Thread* t, Frame* f) {
     for (;;) {
@@ -1861,9 +1834,6 @@ namespace task {
                    request.extra == TERM_EDIT_BLOCK) {
           waitOp = WaitReason::TERM_EDIT_ACK;
           timeout = 0;
-        } else if (request.op == IX_RESULT && (request.extra & IX_RESULT_BLOCK)) {
-          waitOp = WaitReason::IX_RESULT;
-          timeout &= ~IX_RESULT_BLOCK;
         }
         if (waitOp != WaitReason::NONE) {
           if (timeout > STREAM_WAIT_MAX) {
@@ -1991,7 +1961,7 @@ namespace task {
       ProcessCreateSpec spec{};
       UACCESS_TRY(uaccess_prepare(user_pd, a, b, UserAccess::READ));
       memcpy(&spec, (const void*)a, b < sizeof(spec) ? b : sizeof(spec));
-      if (spec.size != b || spec.job > PROCESS_NEW_JOB || (spec.job && (spec.control || spec.request_id))) { return S_INVALID; }
+      if (spec.size != b || spec.job > PROCESS_NEW_JOB || spec.request_id || (spec.job && spec.control)) { return S_INVALID; }
       for (u32 i = sizeof(spec); i < b; ++i) {
         if (reinterpret_cast<const u8*>(a)[i]) { return S_INVALID; }
       }

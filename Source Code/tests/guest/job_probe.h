@@ -2,20 +2,20 @@
 #ifndef SINO_JOB_PROBE_H
 #define SINO_JOB_PROBE_H
 #include "process_create.h"
-#include "../../user/interactive.h"
 namespace jobprobe {
 static CliInfo cli;
 static u32 ticks() { return StreamTicks(); }
 static void require(bool ok, const char* why) { if (!ok) { Log("USER PROBE FAIL: job "); Log(why); Log("\n"); Exit(1); } }
 static u32 pidOf(int handle) { for (const auto& c : test_children) { if (c.handle == handle) { return c.pid; } } return 0; }
 static ProcessCompletion done(int h) { ProcessCompletion r{}; require(WaitProcess(h,&r,2000)==S_OK && Close(h)==S_OK,"completion cleanup"); return r; }
-static int start(int control, const char* mode, u32 id, int directory) {
+static int start(int control, const char* mode, bool job, int directory) {
   ProcessCreateSpec s{}; u32 pid=0, offset=0;
   s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
   s.image_directory=StartBootDirectory(); s.path=(u32)"probe.snx";
   s.boot_directory=s.image_directory; s.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
-  s.control=control; s.request_id=id; s.directory=directory; s.directory_rights=directory?FS_WORKSPACE_RIGHTS:0;
-  if(!id) { s.argc=1; s.argv_bytes=strlen(mode)+1; s.argv=(u32)mode; s.offsets=(u32)&offset; }
+  s.control=control; s.directory=directory; s.directory_rights=directory?FS_WORKSPACE_RIGHTS:0;
+  if(job) { s.job=PROCESS_NEW_JOB; s.in=cli.in; s.out=cli.out; s.err=cli.err; }
+  s.argc=1; s.argv_bytes=strlen(mode)+1; s.argv=(u32)mode; s.offsets=(u32)&offset;
   int h=CreateProcess(&s,&pid); require(h>0,"bound creation"); return TestRemember(h,pid);
 }
 static int child(const char* mode, int directory=0) {
@@ -94,14 +94,17 @@ static int run(const char* mode) {
     }
     if(mode[5]=='r' && mode[6]==':') {
       if (streq(mode+7, "linger")) { directJob(t); }
-      static InteractiveSpec request{};
-      request.size=sizeof(request); request.version=1; request.program=IX_COMMAND; request.id=1;
-      copy(request.argv,"/j17-l:"); copy(request.argv+7,mode+7); request.argc=1; request.bytes=strlen(request.argv)+1;
-      request.rights=StartDirectory()>0?FS_WORKSPACE_RIGHTS:0;
-      require(TerminalMode(t,TERM_LINE|TERM_ECHO|TERM_PROCESSED)==S_OK && InteractiveSubmit(t,&request)==S_OK,"submit job");
-      InteractiveResult result{}; require(InteractiveResultWait(t,1,&result)==S_OK && result.status==S_OK,"job result");
+      char name[40]; copy(name,"/j17-l:"); copy(name+7,mode+7);
+      require(TerminalMode(t,TERM_LINE|TERM_ECHO|TERM_PROCESSED)==S_OK,"prepare job");
+      int h=start(0,name,1,StartDirectory()>0?StartDirectory():0);
+      require(ContinueJob(pidOf(h),PROCESS_FOREGROUND)==S_OK,"start job");
+      ProcessCompletion result{};
+      if (streq(mode+7,"linger")) {
+        require(WaitProcess(h,&result,500)==S_OK && result.code==17,"leader exits first");
+      }
+      require(WaitJob(h,&result,2000)==S_OK && Close(h)==S_OK,"whole job result");
       bool cancel=streq(mode+7,"cancel")||streq(mode+7,"storage");
-      require(result.completion.reason==(cancel?PROCESS_CANCELED:PROCESS_EXITED) && result.completion.code==(cancel?0:17),"leader result retained");
+      require(result.reason==(cancel?PROCESS_CANCELED:PROCESS_EXITED) && result.code==(cancel?0:17),"leader result retained");
       TerminalInfo terminal{}; require(TerminalGetInfo(t,&terminal)==S_OK && terminal.mode==0,"raw Shell mode restored atomically");
       return 0;
     }
@@ -152,9 +155,7 @@ static int run(const char* mode) {
   int control=TerminalCreate(80,25); require(control>0,"session control");
   char rootMode[40]; copy(rootMode,"/j17-r:"); copy(rootMode+7,kind);
   int root=start(control,rootMode,0,directory);
-  InteractiveRequestInfo request{}; u32 begin=ticks();
-  while(InteractiveRequest(control,&request)==S_AGAIN) { require(ticks()-begin<500,"request timeout"); Yield(1); }
-  int leader=start(control,nullptr,request.id,directory); u32 leaderPid=pidOf(leader);
+  u32 begin=ticks();
   u32 workers=0; bool marker=false; char bytes[8];
   begin=ticks();
   for(;;) {
@@ -166,23 +167,22 @@ static int run(const char* mode) {
     require(ticks()-begin<500,"workers ready"); Yield(1);
   }
   if(streq(kind,"linger")) {
-    ProcessCompletion early{}; require(WaitProcess(leader,&early,100)==S_OK && early.code==17,"leader exits first");
-    require(InteractiveFinish(control,leader)==S_AGAIN,"unfinished descendant retains foreground");
-    TerminalInfo term{}; require(TerminalGetInfo(control,&term)==S_OK && term.foreground==leaderPid && term.mode==(TERM_ECHO|TERM_PROCESSED),"leader exit restores only processed bit");
+    TerminalInfo term{};
+    while (true) {
+      require(TerminalGetInfo(control,&term)==S_OK && term.foreground && term.foreground!=pidOf(root),"unfinished descendant retains foreground");
+      if (term.mode==(TERM_ECHO|TERM_PROCESSED)) break;
+      require(ticks()-begin<500,"leader exit restores processed bit"); Yield(1);
+    }
   }
   if(storage) {
     Yield(5); Log("JOB STORAGE CANCEL\n");
     require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"cancel sleeping job");
     ProcessCompletion pending{};
     // Either member can own the sleeping device operation. The whole job must wait.
-    require(InteractiveFinish(control,leader)==S_AGAIN,"no job publication before device unwind");
+    require(GetProcessResult(root,&pending)==S_AGAIN,"no job publication before device unwind");
   } else if(streq(kind,"raw")||streq(kind,"cancel")||streq(kind,"linger")) {
     require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"Ctrl+C routed by terminal mode");
   } else { require(TerminalFeed(control,TERM_TEXT,"XX",streq(kind,"linger")?1:2,0)==S_OK,"feed all foreground readers"); }
-  begin=ticks(); int status;
-  while((status=InteractiveFinish(control,leader))==S_AGAIN) { require(ticks()-begin<1500,"job cleanup bounded"); Yield(1); }
-  require(status==S_OK,"finish complete job");
-  require(Close(leader)==S_OK,"leader observer close");
   auto result=done(root); require(result.reason==PROCESS_EXITED && !result.code,"root resumed with correct state");
   require(Close(control)==S_OK && (!directory || Close(directory)==S_OK),"session cleanup");
   Log("JOB PASS "); Log(kind); Log("\n"); return 0;

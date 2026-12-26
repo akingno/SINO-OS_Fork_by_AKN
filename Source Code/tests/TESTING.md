@@ -111,7 +111,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 有限 CLI / 标准输入输出 | `.\regression.ps1 -Suite cli`；1 项 | SCS2 帧、租约、取消、捕获或宿主协议变化加 `managed-cli`；12 项 |
 | Shell / SDK 阻塞等待 | `.\regression.ps1 -Suite shell-waits`；4 项 | 影响具体管道或终端等待 API 时追加对应等待专项；纯命令语法另按其解析器/命令选择，按 shell-commands 2 项选择 |
 | `sleep` 时限及取消 | `shell-waits` 4 项覆盖零时长、分段到期与阻塞观测 | 实际键盘取消或前台恢复变化选普通控制台 9 项 |
-| 交互启动代理 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
+| 根 Shell 直接创建 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
 | 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
 | RTC 采样、解码、缓存 | `.\regression.ps1 -Suite rtc-driver`；1 项 | 仅追加实际受影响的时间接口 |
 | 测试计划、ID、去重或数量限制 | `node 'Source Code/tests/host/test-regression-plan.js'`；12 项 | 报告选择变化加 `test-report-summary.js --group selections`；4 项；报告文件读取变化加 `io` 组，12 项；报告契约变化选 `contracts` 组，18 项 |
@@ -195,7 +195,7 @@ node 'Source Code/tests/host/test-memory.js' anonymous $build
 | 退出清理配额/完成发布 | process8、management9、completion-waits6、cleanup4、maintenance4、purgeable5、reclaim9、boot1、`test-memory-performance.js --cleanup`2，共48；64MiB与计算竞争≤1秒，1GiB退出期间管道往返至少保留同机基线三分之一吞吐 |
 | 控制台输入/监督/输出及作业模式 | console9、`test-console.js --audit`5、scheduling-console1、jobs5、terminal1、terminal-waits11、interactive1、shell-waits4、process8、boot1，共46；私有夹具核对六次重启、满行/拒绝键、输出及交接取消 |
 | 内存请求者选择/OOM完成原因 | reclaim9、pools5、memory-waits13、stack-memory4、completion5、shell-waits4、boot1、console --oom1及--oom-large-shell1，共43；普通镜像1012MiB私有VM，大Shell驻留750MiB |
-| 测试会话绑定及退役前台接口 | terminal1、terminal-waits11、create4、memory-waits13、ranges2、cleanup4、kernel-sleep3、anonymous7、boot1，共46；全部通过CreateProcess绑定，前台撤销由真实交互请求触发，编号3只检查S_INVALID |
+| 测试会话绑定及退役前台接口 | terminal1、terminal-waits11、create4、memory-waits13、ranges2、cleanup4、kernel-sleep3、anonymous7、boot1，共46；全部通过CreateProcess绑定，前台撤销由 ContinueJob 触发，编号 3 和 12–16 只检查 S_INVALID |
 | 宿主边界、日志 | uaccess 选 test-mm-boundaries.js 10；日志选 test-src32-refactor.js --group diagnostics 4，各组先 --list。旧 storage 组已退役 |
 
 调度执行机制变化还需按受影响契约考虑management9、jobs5、ranges2、cleanup4；先按实际实施步骤划分，不将不相关全量组合拆开规避上限。managed-cli断连后切换观察窗口32tick覆盖两个最大时间片，不恢复100ms假设。控制台负载夹具仅按hash构建，不打包正式盘；显式`--baseline`只用于历史对照，不能作为当前源码验收。

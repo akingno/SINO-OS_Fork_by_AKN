@@ -28,7 +28,7 @@
 | 文件与 IPC | [bounded-cli.md](bounded-cli.md) | 有限 CLI、捕获与宿主协议 |
 | 文件与 IPC | [stream-pipes.md](stream-pipes.md) | 管道端点、标准流和阻塞传输 |
 | 文件与 IPC | [terminal-sessions.md](terminal-sessions.md) | 文本会话、前后台及等待 |
-| 文件与 IPC | [interactive-runs.md](interactive-runs.md) | 交互启动、代理与资源归属 |
+| 文件与 IPC | [interactive-runs.md](interactive-runs.md) | Shell 直接创建前台作业与启动时序图 |
 | 文件与 IPC | [network.md](network.md) | 回环网络、DNS 与 HTTP 客户端边界 |
 | 控制台与应用 | [text-console.md](text-console.md) | 开机文字控制台和自动保存验收 |
 | 控制台与应用 | [user-shell.md](user-shell.md) | Shell 解析、路径与命令结果 |

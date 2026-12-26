@@ -14,7 +14,9 @@ const runtimeObject = path.join(out, 'runtime.o');
 compileUser('user/runtime.cpp', runtimeObject);
 for (const [name, source, mode] of apps) {
  const mainObject = path.join(out, `${name}.o`);
- compileUser(source, mainObject, [`-DMODE=${mode}`]);
+ const defines = [`-DMODE=${mode}`];
+ if (name === 'gsh' && process.argv[2]?.toLowerCase() === 'true') defines.push('-DSINO_SHELL_BRIDGE');
+ compileUser(source, mainObject, defines);
  const extra=[];
  if(name==='fstest'){const object=path.join(out,'file-io-probe.o');compileUser('tests/guest/file_io_probe.cpp',object);extra.push(object);}
  if(name==='probe'){

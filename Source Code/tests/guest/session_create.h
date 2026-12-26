@@ -1,23 +1,18 @@
 #ifndef SINO_TEST_SESSION_CREATE_H
 #define SINO_TEST_SESSION_CREATE_H
-#include "../../user/interactive.h"
-static int TestSessionStart(int control, const InteractiveSpec* request, int directory, int role, const char* testImage = nullptr) {
-  const char* path = request->program == IX_SHELL ? "gsh.snx" : request->program == IX_COMMAND ? "gcmd.snx" : "brokerqa.snx";
-  if(testImage){path=testImage;}
-  ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-  spec.image_directory = StartBootDirectory(); spec.path = (u32)path;
-  spec.control = control; spec.request_id = role ? request->id : 0;
-  if(request->program==IX_SHELL){spec.boot_directory=StartBootDirectory();spec.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM;}
-  if(request->program==IX_COMMAND){spec.boot_directory=StartBootDirectory();spec.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM;}
-  spec.directory = directory; spec.directory_rights = request->rights;
-  if (!role) { spec.argc = request->argc; spec.argv_bytes = request->bytes; spec.argv = (u32)request->argv; spec.offsets = (u32)request->offsets; }
-  u32 pid = 0; return CreateProcess(&spec, &pid);
-}
-static int TestSessionRequest(int control, InteractiveSpec* request) {
-  InteractiveRequestInfo info{};
-  int result = InteractiveRequest(control, &info);
-  if (!result) { memset(request, 0, sizeof(*request)); request->size = sizeof(*request); request->version = 1;
-    request->program = info.program; request->id = info.id; request->rights = info.rights; }
-  return result;
+#include "process_create.h"
+static int TestSpawnRoot(int control, int directory, u32 rights, const char* image,
+                         const char* arg, u32* rootPid=nullptr) {
+  ProcessCreateSpec spec{};
+  spec.size=sizeof(spec); spec.version=1; spec.policy=PROCESS_STRICT;
+  spec.image_directory=spec.boot_directory=StartBootDirectory();
+  spec.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
+  spec.path=(u32)image; spec.control=control;
+  spec.directory=directory; spec.directory_rights=rights;
+  u32 offset=0,pid=0;
+  spec.argc=1; spec.argv=(u32)arg; spec.argv_bytes=strlen(arg)+1; spec.offsets=(u32)&offset;
+  int handle=CreateProcess(&spec,&pid);
+  if (handle>0 && rootPid) *rootPid=pid;
+  return handle;
 }
 #endif

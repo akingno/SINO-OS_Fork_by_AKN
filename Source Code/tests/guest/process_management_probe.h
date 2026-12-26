@@ -1,7 +1,6 @@
 #ifndef SINO_PROCESS_MANAGEMENT_PROBE_H
 #define SINO_PROCESS_MANAGEMENT_PROBE_H
 #include "process_create.h"
-#include "../../user/interactive.h"
 namespace processprobe {
 static CliInfo cli;
 static u8 buffer[4096];
@@ -29,13 +28,13 @@ static void absent(u32 pid) {
   ProcessInfoV2 info{sizeof(ProcessInfoV2), 2};
   while (ProcessDetails(pid, &info) != S_NOTFOUND) { require(StreamTicks() - begin < 1000, "cleanup ends identity"); Yield(1); }
 }
-static int session(int control, const char* mode, u32 request = 0) {
+static int session(int control, const char* mode) {
   ProcessCreateSpec spec{}; u32 pid = 0, offset = 0;
   spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
   spec.image_directory = StartBootDirectory(); spec.path = (u32)"probe.snx";
-  spec.control = control; spec.request_id = request;
+  spec.control = control;
   spec.boot_directory = spec.image_directory; spec.boot_rights = FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE;
-  if (!request) { spec.argc = 1; spec.argv_bytes = strlen(mode) + 1; spec.argv = (u32)mode; spec.offsets = (u32)&offset; }
+  { spec.argc = 1; spec.argv_bytes = strlen(mode) + 1; spec.argv = (u32)mode; spec.offsets = (u32)&offset; }
   int handle = CreateProcess(&spec, &pid); require(handle > 0, "session create"); return TestRemember(handle, pid);
 }
 static u32 readPid(int control) {
@@ -163,13 +162,19 @@ static int run(const char* mode) {
     require(!cli.bytes[3071], "maximum argument terminator"); return 0;
   }
   if (streq(mode, "/p16-submit")) {
-    static InteractiveSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.program = 2; spec.id = 1;
-    copy(spec.argv, "/p16-args"); spec.argc = 2; spec.bytes = 3072; spec.offsets[1] = strlen(spec.argv) + 1;
-    for (u32 i = spec.offsets[1]; i < 3071; ++i) { spec.argv[i] = 'X'; }
-    const int terminal = TerminalCurrent();
-    require(InteractiveSubmit(terminal, &spec) == S_OK, "submit maximum request");
-    InteractiveResult result{}; require(InteractiveResultWait(terminal, 1, &result) == S_OK && !result.status &&
-      result.completion.reason == PROCESS_EXITED && !result.completion.code, "broker result"); return 0;
+    static char bytes[3072];
+    copy(bytes, "/p16-args");
+    u32 offsets[] = {0, strlen(bytes)+1};
+    for (u32 i=offsets[1]; i<3071; ++i) bytes[i]='X';
+    ProcessCreateSpec s{};
+    s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT; s.job=PROCESS_NEW_JOB;
+    s.path=(u32)"probe.snx"; s.image_directory=StartBootDirectory();
+    s.argc=2; s.argv_bytes=sizeof(bytes); s.argv=(u32)bytes; s.offsets=(u32)offsets;
+    u32 pid=0; int h=CreateProcess(&s,&pid);
+    ProcessCompletion result{};
+    require(h>0 && ContinueJob(pid,PROCESS_FOREGROUND)==S_OK && WaitJob(h,&result,500)==S_OK &&
+            result.reason==PROCESS_EXITED && !result.code && Close(h)==S_OK,"maximum job arguments");
+    return 0;
   }
   if (streq(mode, "/p16-buffer")) {
     require(QueryCliInfo(&cli) == S_OK, "buffer startup");
@@ -264,12 +269,9 @@ static int run(const char* mode) {
     require(target > 0 && !done(target).code, "3072 byte direct create");
     require(TestCreate("/boot/probe.snx", 2, 3073, arguments, offsets) == S_INVALID, "3073 bytes rejected");
     int control = TerminalCreate(80, 25); int root = session(control, "/p16-submit");
-    InteractiveRequestInfo request{}; const u32 begin = StreamTicks();
-    while (InteractiveRequest(control, &request) == S_AGAIN) { require(StreamTicks() - begin < 300, "pending request"); Yield(1); }
-    require(request.size == sizeof(request) && request.id == 1 && request.program == 2, "metadata-only broker request");
-    int work = session(control, nullptr, request.id);
-    while (InteractiveFinish(control, work) == S_AGAIN) { require(StreamTicks() - begin < 500, "broker completion"); Yield(1); }
-    done(work); require(!done(root).code, "long request delivered once"); Close(control);
+    require(TestCreate("/boot/probe.snx",0,0,nullptr,nullptr,0,0,0,0,0,false,control,1)==S_INVALID,
+            "retired request id rejected");
+    require(!done(root).code, "long command delivered once"); Close(control);
   } else if (streq(mode, "/p16-buffers")) {
     int control = TerminalCreate(80, 25); int root = session(control, "/p16-buffer");
     const u32 begin = StreamTicks(); int count;

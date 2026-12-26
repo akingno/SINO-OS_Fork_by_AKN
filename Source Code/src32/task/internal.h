@@ -96,7 +96,7 @@ struct Thread {
 #endif
   MemoryRequest memory;
   MemoryWatch memoryWatch;
-  HandleWatch handleWatches[3]; // ConsoleWait: control, shell and optional child.
+  HandleWatch handleWatches[2]; // ConsoleWait observes control and root Shell.
   QueueLink<Thread> schedLink;
   TimerNode timer;
   Process* process;
@@ -290,8 +290,6 @@ int runResult(Handle * a0, u32 a1, RunResult * a2);
 int runStart(Handle*, const RunSpec*, u32, u32, u32, u32);
 int runRead(Handle * a0, u32 a1, u32 a2, u32 a3, void * a4, u32 a5);
 int cancelOwned(Handle * a0, u32 a1);
-Handle* interactiveHandles(u32 a0);
-int interactiveResult(Handle* a0, u32 a1, ProcessCompletion* a2);
 void runLimits(RunLimits * a0);
 int list(ProcessSnapshot * a0, u32 a1);
 int alive(u32 a0);

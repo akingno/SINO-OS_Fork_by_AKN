@@ -1,5 +1,5 @@
 #include "process_info.h"
-#include "interactive.h"
+#include "sdk.h"
 #include "stream.h"
 #include "gsh_parse.h"
 #include "shell_commands.h"
@@ -17,7 +17,7 @@ static ShellWords words;
 static int terminal, root, writable;
 static char cwd[SHELL_PATH_BYTES];
 static char (*history)[SHELL_LINE];
-static u32 history_total, history_count, request_id;
+static u32 history_total, history_count;
 static i32 last_code, last_start;
 static u32 last_reason = PROCESS_EXITED;
 static char input[64];
@@ -95,55 +95,70 @@ static int usage(u32 minimum, u32 maximum) {
   status(2, PROCESS_EXITED, 0);
   return -1;
 }
-static void external(u32 program, u32 rights) {
-  InteractiveSpec request;
-  memset(&request, 0, sizeof(request));
-  request.size = sizeof(request);
-  request.version = 1;
-  request.program = program;
-  request.rights = rights;
-  if (request_id == 0xffffffffu) {
-    put("request limit\n");
-    status(126, 0, S_LIMIT);
-    return;
+static void start_error(int error) {
+  put(error == S_NOTFOUND ? "not found " : error == S_DENIED ? "execution denied " : "start failed ");
+  integer(error);
+  put("\n");
+  status(error == S_NOTFOUND ? 127 : 126, 0, error);
+}
+static void external(u32 rights, bool boot = false, const char* image = nullptr) {
+  ProcessCreateSpec spec{};
+  spec.size = sizeof(spec);
+  spec.version = 1;
+  spec.policy = PROCESS_STRICT;
+  spec.job = PROCESS_NEW_JOB;
+  spec.image_directory = StartBootDirectory();
+  spec.path = (u32)(image ? image : "gcmd.snx");
+  spec.in = cli.in;
+  spec.out = cli.out;
+  spec.err = cli.err;
+  if (rights) {
+    spec.directory = root;
+    spec.directory_rights = rights;
   }
-  request.id = request_id + 1;
-  request.argc = words.argc;
-  request.bytes = words.used;
-  memcpy(request.offsets, words.offsets, sizeof(request.offsets));
-  memcpy(request.argv, words.bytes, words.used);
-  int error = InteractiveSubmit(terminal, &request);
-  if (error < 0) {
-    put("request rejected\n");
-    status(126, 0, error);
-    return;
+  if (boot) {
+    spec.boot_directory = spec.image_directory;
+    spec.boot_rights = FS_LOOKUP | FS_READ;
+    if (streq(words.bytes, "ls-boot")) spec.boot_rights |= FS_ENUM;
   }
-  request_id++;
-  position = available; /* Foreground transfer discards queued typeahead. */
-  InteractiveResult result;
-  error = InteractiveResultWait(terminal, request_id, &result);
-  if (error < 0)
-    Exit(1);
-  if (result.status < 0) {
-    put("start failed ");
-    integer(result.status);
-    put("\n");
-    status(126, 0, result.status);
-    return;
+  // Explicit images receive only the trailing arguments until the argv ABI changes.
+  const u32 skip = image ? 1 : 0;
+  spec.argc = words.argc - skip;
+  if (spec.argc) {
+    const u32 base = words.offsets[skip];
+    for (u32 i = 0; i < spec.argc; ++i) words.offsets[i] = words.offsets[i + skip] - base;
+    spec.offsets = (u32)words.offsets;
+    spec.argv = (u32)(words.bytes + base);
+    spec.argv_bytes = words.used - base;
   }
-  u32 reason = result.completion.reason;
-  i32 code = result.completion.code;
+  u32 pid = 0;
+  int handle = CreateProcess(&spec, &pid);
+  if (handle < 0) { start_error(handle); return; }
+  position = available;
+  const int started = ContinueJob(pid, PROCESS_FOREGROUND);
+  // This single-threaded shell is the sole starter. BUSY may mean already running.
+  if (started < 0 && started != S_BUSY && started != S_CLOSED) ManageProcess(pid);
+  ProcessCompletion result{};
+  int waited = WaitJob(handle, &result, 0);
+  Close(handle);
+  if (waited < 0) Exit(1);
+  if (started < 0 && started != S_BUSY && started != S_CLOSED) { start_error(started); return; }
+  u32 reason = result.reason;
+  i32 code = result.code;
   if (reason != PROCESS_EXITED) {
     code = reason == PROCESS_CANCELED  ? 130
-           : reason == PROCESS_FAULTED ? 128 + (i32)result.completion.vector
+           : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
                                        : 137;
-    if (result.completion.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
+    if (result.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
     else { put("task ended reason="); integer((i32)reason); put("\n"); }
   }
   /* Keep write workers minimally authorized. The Shell owns COMMIT and must
    * flush successful mutations before publishing its next prompt. */
   if (writable && reason == PROCESS_EXITED && !code &&
       (rights & (FS_WRITE | FS_CREATE | FS_REMOVE))) {
+#ifdef SINO_SHELL_BRIDGE
+    if (streq(cli.bytes, "shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
+#endif
     CommitInfoV2 saved;
     int save = DirectoryCommitV2(root, &saved);
     if (save < 0) {
@@ -153,7 +168,7 @@ static void external(u32 program, u32 rights) {
     }
   }
   status(code, reason, 0);
-  last_completion = result.completion;
+  last_completion = result;
 }
 static int path_prefix(const char *path, const char *prefix) {
   while (*prefix)
@@ -214,7 +229,7 @@ static void redirect_echo(u32 op_pos) {
     words.used += strlen(arg) + 1;
   }
   words.argc++;
-  external(IX_COMMAND, FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
+  external(FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
 }
 static void help_catalog(void) {
   put("Commands: help NAME for purpose, parameters and options.\n");
@@ -262,6 +277,12 @@ static void execute(void) {
     return;
   const ShellCommand *entry = shell_command(words.bytes + words.offsets[0]);
   const char *command = entry ? entry->name : words.bytes + words.offsets[0];
+  if (!entry && path_prefix(command, "/boot")) {
+    if (!command[5] || !command[6] || command[6] == '/') start_error(S_DENIED);
+    else external(0, false, command + 6);
+    return;
+  }
+  if (!entry && command[0] == '/') { start_error(S_DENIED); return; }
   if(!entry){put("unknown command: ");put(command);put("\n");status(127,PROCESS_EXITED,0);return;}
   if (entry) {
     static ShellWords normalized; normalized=words;
@@ -342,7 +363,7 @@ static void execute(void) {
       put("\n");
     }
   } else if (entry && entry->kind == 1) {
-    external(IX_COMMAND, 0);
+    external(0);
     return;
   } else if (entry && entry->kind == 5) {
     if (!writable_session())
@@ -391,7 +412,7 @@ static void execute(void) {
       rights |= FS_REMOVE | FS_CREATE;
     else
       rights |= FS_READ | FS_WRITE | FS_CREATE;
-    external(IX_COMMAND, rights);
+    external(rights, boot_copy);
     return;
   } else if (entry && entry->kind == 2) {
     int ls = streq(command, "ls");
@@ -440,8 +461,7 @@ static void execute(void) {
       for(u32 i=1;i<words.argc;++i)words.offsets[i]+=extra;
       words.used+=extra;copy(words.bytes,ls?"ls-boot":"cat-boot");
     }
-    external(IX_COMMAND,
-             FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0));
+    external(boot ? 0 : FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0), boot);
     return;
   } else {
     put("unknown command: ");
@@ -551,6 +571,9 @@ int main(void) {
   writable = cli.argc == 1 && streq(cli.bytes, "shell-write");
   FileStatV2 workspace{};
   if(FileGetStatV2(root,&workspace)<0){return 1;}
+#ifdef SINO_SHELL_BRIDGE
+  writable = writable || streq(cli.bytes, "shell-commit-test");
+#endif
   writable=writable&&!workspace.readonly;
   put("SINO user Shell\nSINO 0.10 | ");
   integer((i32)columns);

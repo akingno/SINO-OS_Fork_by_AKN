@@ -1,7 +1,7 @@
 #ifndef SINO_TERMINAL_H
 #define SINO_TERMINAL_H
 #include "filesys.h"
-#include "interactive.h"
+#include "api.h"
 #include "task/wait.h"
 #ifdef __cplusplus
 extern "C" {
@@ -16,18 +16,18 @@ int reserveJob(u32 session, u32 shell, void*& binding);
 void abortJob(void* binding);
 int startJob(u32 session, u32 shell, u32 group);
 void commitJob(void* binding, u32 group, u32 record);
-int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, CliInfo&, void*& session, u32& parent, u32& id, u32& manager);
+int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, void*& session, u32& id, u32& manager);
 int prepareChild(Handle*, const ProcessCreateSpec&, u32 session, u32 group, void*& binding, u32& roles);
 bool isForeground(void* session, u32 group);
 void processStarted(u32 session, u32 group);
 bool protectsShell(u32 session, u32 pid);
 u32 processFinished(u32 session, u32 group, const ProcessCompletion& result);
-void created(void*, Handle*, const ProcessCreateSpec&, u32 pid, int status);
+void created(void*, u32 pid);
 struct ControlIdentity { u32 index, generation; };
 ControlIdentity controlIdentity(void* session);
 void completionPublished(ControlIdentity control, u32 pid);
 int consoleReady(const Object& control, const ConsoleWaitRequest& request,
-                 u32 shellPid, u32 childPid, u32 completed);
+                 u32 shellPid, u32 completed);
 bool armConsoleKeyboard(task::WaitKey key);
 void disarmConsoleKeyboard(task::WaitKey key);
 void keyboardQueued();

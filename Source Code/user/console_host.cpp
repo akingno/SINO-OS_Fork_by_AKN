@@ -1,30 +1,20 @@
 /* Trusted text device owner. Shell commands still run as strict Ring 3 jobs. */
-#include "interactive.h"
+#include "sdk.h"
 #include "console_view.h"
 #include "../src32/keyboard.h"
 static TerminalModel model;
 static TerminalEditView view;
 static TerminalEdit edit;
 static ConsoleFrame frame;
-static InteractiveRequestInfo intent;
-static int control, directory, shell, child, images;
-static const char* image(u32 program) {
-  switch (program) {
-    case IX_SHELL: return "gsh.snx";
-    case IX_COMMAND: return "gcmd.snx";
-    default: return nullptr;
-  }
-}
-static int startProcess(u32 program, u32 id, int grant, u32 rights) {
-  const char* path = image(program);
-  if (!path) { return S_DENIED; }
+static int control, directory, shell, images;
+static int startShell() {
   const char arguments[] = "shell-write"; const u32 offset = 0; u32 pid = 0;
   ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-  spec.image_directory = images; spec.path = (u32)path; spec.control = control; spec.request_id = id;
-  spec.directory = grant; spec.directory_rights = rights;
-  if (!id) { spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset; }
-  if(program==IX_SHELL){spec.boot_directory=images;spec.boot_rights=FS_READ|FS_LOOKUP|FS_ENUM;}
-  if (program == IX_COMMAND) { spec.boot_directory = images; spec.boot_rights = FS_READ | FS_LOOKUP | FS_ENUM; }
+  spec.image_directory = images; spec.path = (u32)"gsh.snx"; spec.control = control;
+  spec.directory = directory; spec.directory_rights = FS_WORKSPACE_RIGHTS;
+  spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset;
+  spec.boot_directory = images;
+  spec.boot_rights = FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE;
   return CreateProcess(&spec, &pid);
 }
 
@@ -34,10 +24,9 @@ static int present(void) {
 }
 static void cleanup(void) {
   if (control > 0) Close(control); /* Session close cancels every member, including descendants. */
-  if (child > 0) Close(child);
   if (shell > 0) Close(shell);
   if (directory > 0) Close(directory);
-  control = directory = shell = child = 0;
+  control = directory = shell = 0;
 }
 static int start(void) {
   memset(&view, 0, sizeof(view));
@@ -54,7 +43,7 @@ static int start(void) {
     const char* note="; readonly fallback. Files were not erased.\nSee host disk-check report / kernel.log before recovery.\n";
     terminal_model_write(&model,(const u8*)note,strlen(note));
   }
-  shell = startProcess(IX_SHELL, 0, directory, FS_WORKSPACE_RIGHTS & ~FS_DELEGATE);
+  shell = startShell();
   return shell < 0;
 }
 struct PendingInput {
@@ -79,23 +68,15 @@ int main(void) {
   for (;;) {
     if (start()) { cleanup(); Log("CONSOLE SHELL start failed\n"); return 1; }
     int pending = 0, dirty = 0;
+    u32 pendingEpoch = 0;
     u32 presentedAt = (u32)api(SYS_TICKS, 0, 0, 0) - 1;
     for (;;) {
       ProcessCompletion done;
       const bool shell_done = GetProcessResult(shell, &done) == S_OK;
       bool inputChanged = false;
-      if (!shell_done && child > 0) {
-        int status = InteractiveFinish(control, child);
-        if (!status) { Close(child); child = 0; pending = 0; }
-        else if (status == S_CLOSED) { break; }
-        else if (status != S_AGAIN) { cleanup(); return 1; }
-      }
-      if (!shell_done && !child && InteractiveRequest(control, &intent) == S_OK) {
-        int grant = intent.rights ? directory : 0;
-        child = startProcess(intent.program, intent.id, grant > 0 ? grant : 0, intent.rights);
-        if (child < 0) child = 0; /* The broker publishes the launch error. */
-        pending = 0;
-      }
+      TerminalInfo state{};
+      if (!shell_done && TerminalGetInfo(control, &state) != S_OK) break;
+      if (pending && pendingEpoch != state.input_epoch) pending = 0;
       for (int i = 0; !shell_done && i < 8; i++) {
         if (!pending) pending = ConsoleReadKey();
         if (pending < 0) { cleanup(); return 1; }
@@ -108,7 +89,7 @@ int main(void) {
         }
         if (model.scroll) { model.scroll = 0; dirty = 1; }
         int status = input(classify_input(pending));
-        if (status == S_AGAIN) break;
+        if (status == S_AGAIN) { pendingEpoch = state.input_epoch; break; }
         if (status == S_CLOSED) { pending = 0; break; }
         if (status == S_NOMEM) { Log("CONSOLE input rejected: not enough memory\n"); pending = 0; continue; }
         if (status == S_INVALID || status == S_LIMIT) { pending = 0; continue; }
@@ -141,8 +122,7 @@ int main(void) {
       const PendingInput retry = pending ? classify_input(pending) : PendingInput{};
       u32 interests = CONSOLE_OUTPUT | CONSOLE_SHELL_DONE |
                       (pending ? CONSOLE_INPUT_RETRY : CONSOLE_KEY);
-      interests |= child ? CONSOLE_CHILD_DONE : CONSOLE_REQUEST;
-      const ConsoleWaitRequest wait{(u32)control, interests, (u32)shell, (u32)child,
+      const ConsoleWaitRequest wait{(u32)control, interests, (u32)shell, 0,
                                     retry.type, retry.value};
       const int waited = ConsoleWait(&wait);
       if (waited == S_CLOSED) { break; }

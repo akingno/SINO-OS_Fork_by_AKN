@@ -285,7 +285,6 @@ void Thread::block(u32 object, WaitReason op, u32 timeout, u32 handle) {
   if (op == WaitReason::CONSOLE) {
     watchHandle(*this, waitConsole.control, S_CLOSED);
     watchHandle(*this, waitConsole.shell, S_BADHANDLE);
-    if (waitConsole.child) { watchHandle(*this, waitConsole.child, S_BADHANDLE); }
   } else if (handle) {
     watchHandle(*this, handle, S_BADHANDLE);
   }
@@ -454,18 +453,17 @@ void waitSelfTest() {
 
   // Exercise the ConsoleWait registrations through the same close path used
   // by the console host. Separate handles may refer to the same object.
-  for (u32 closed = 0; closed < 3; ++closed) {
+  for (u32 closed = 0; closed < 2; ++closed) {
     int object = object_new(ObjType::EVENT, 0);
     if (object < 0) { panic("Console wait test object", closed, 0); }
     int control = handle_open(p.handles, object, 1);
     int shell = handle_duplicate(p.handles, (u32)control, 1);
-    int child = handle_duplicate(p.handles, (u32)control, 1);
-    if (control < 0 || shell < 0 || child < 0) { panic("Console wait test handles", closed, 0); }
-    u32 handles[] = {(u32)control, (u32)shell, (u32)child};
+    if (control < 0 || shell < 0) { panic("Console wait test handles", closed, 0); }
+    u32 handles[] = {(u32)control, (u32)shell};
     t.state = ThreadState::RUNNING;
-    t.waitConsole = {handles[0], CONSOLE_CHILD_DONE, handles[1], handles[2], 0, 0};
+    t.waitConsole = {handles[0], CONSOLE_SHELL_DONE, handles[1], 0, 0, 0};
     t.block((u32)object + 1, WaitReason::CONSOLE, 0);
-    if (closed == 2) { notify((u32)object + 1, WaitReason::CONSOLE); }
+    if (closed == 1) { notify((u32)object + 1, WaitReason::CONSOLE); }
     const int expected = closed == 0 ? S_CLOSED : S_BADHANDLE;
     if (handle_close(p.handles, handles[closed]) != S_OK || readyCount() != 1 ||
         takeReady() != &t || t.waitOp != WaitReason::NONE || (int)t.waitResult != expected) {

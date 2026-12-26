@@ -21,7 +21,7 @@
 | `persistence` | 4 | 独立文本/二进制持久化 |
 | `pipes` | 1 | 管道基础与并发传输 |
 | `terminal` | 1 | 文本会话后端与坏指针 |
-| `interactive` | 1 | 交互启动代理 |
+| `interactive` | 1 | 根 Shell 直接创建与会话所有权 |
 | `network` | 1 | Ring 3 回环网络 |
 | `pipe-waits` | 9 | 管道阻塞与回收 |
 | `completion-waits` | 6 | 完成记录阻塞等待 |
@@ -41,7 +41,7 @@
 
 ## 独立系统专项（QEMU）
 
-进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072参数/代理请求、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一95项。
+进程稳定独立专项：`test-process.js management <ShellBridge目录>` 9项（父/会话授权、等待对象、会话清理、孤儿、可见范围、CPU/子CPU、信息布局、短于tick运行）；`test-process.js create <目录>`4项（执行权、3072 字节直接参数与前台作业、4096缓冲、前台绑定）。均支持相同group加`--list`；不计入统一95项。
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
@@ -109,7 +109,7 @@
 | --- | --- |
 | `cli_tests.cpp`、`completion_tests.cpp` | clitest / 有限 CLI；comptest / 完成记录及等待 |
 | `file_tests.cpp`、`pipe_tests.cpp`、`terminal_tests.cpp` | fstest / 文件、匿名内存；pipetest / 管道；termtest / 文本会话 |
-| `interactive_tests.cpp`、`policy_tests.cpp`、`nettest.cpp` | brokerqa / 交互代理与 Shell；poltest / 策略与分页；nettest / 回环网络 |
+| `interactive_tests.cpp`、`policy_tests.cpp`、`nettest.cpp` | brokerqa / 前台作业与 Shell；poltest / 策略与分页；nettest / 回环网络 |
 | `heap_probe.cpp`、`memory_v2_test.cpp` | heaptest / SDK 堆；memv2 / 宽映像及高页 |
 | `reclaim_probe.cpp` | reclaim / 回收、双池、改权与范围事务；包含 `cleanup_probe.h`、`maintenance_probe.h`、`range_probe.h`、`memory_wait_probe.h` |
 | `probe.cpp` | probe、fault、iofault、spin、udfault；同一源码不同 MODE |

@@ -1,7 +1,6 @@
 #include "file_fixture.h"
 #include "process_create.h"
 #include "session_create.h"
-#include "interactive.h"
 #include "stream.h"
 
 static constexpr char quota_gate[] = "/home/user/.brokerqa-process-quota";
@@ -14,17 +13,9 @@ static void require(int yes, const char* why) {
     Exit(1);
   }
 }
-static InteractiveSpec spec(u32 program, u32 id, const char* arg) {
-  static InteractiveSpec s;
-  memset(&s, 0, sizeof(s));
-  s.size = sizeof(s);
-  s.version = 1;
-  s.program = program;
-  s.id = id;
-  s.argc = 1;
-  s.bytes = strlen(arg) + 1;
-  copy(s.argv, arg);
-  return s;
+static u32 rootPid;
+static int startRoot(int control,int directory,const char* arg) {
+  return TestSpawnRoot(control,directory,FS_READ|FS_LOOKUP|FS_DELEGATE,"brokerqa.snx",arg,&rootPid);
 }
 static void output(CliInfo* c, const char* text) {
   u32 n;
@@ -42,44 +33,36 @@ static int hold_process_slot() {
   return 0;
 }
 enum { GSH_SMOKE, GSH_HOLD_RESULT, GSH_REJECT_START, GSH_HANGUP,
-       GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED, GSH_RECLAIM };
-static void check_sleep(int scenario, int child, u32 started) {
-  SystemInfo info;
-  require(QuerySystemInfo(&info) == S_OK && info.ticks_hz, "query sleep clock");
-  ProcessCompletion completed;
-  if (scenario == GSH_SLEEP_SEGMENTED) {
-    Log("SHELL SLEEP WAIT\n");
-    require(ProcessWaitFor(child, &completed, 12 * info.ticks_hz) == S_OK &&
-            StreamTicks() - started >= 11 * info.ticks_hz,
-            "segmented sleep completes at the requested deadline");
-    Log("SHELL SLEEP WAKE\n");
-  } else {
-    require(ProcessWaitFor(child, &completed, info.ticks_hz) == S_OK,
-            "zero sleep completes immediately");
-  }
-  require(completed.reason == PROCESS_EXITED && !completed.code, "sleep exits successfully");
-}
+       GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED, GSH_RECLAIM, GSH_HELLO };
 static int gsh_smoke(int scenario) {
   int term = TerminalCreate(120, 25);
   u32 rights = FS_READ | FS_LOOKUP | FS_ENUM;
   int dir = GrantDirectory("/home/user", rights | FS_DELEGATE);
-  static InteractiveSpec root = spec(IX_SHELL, 0, "shell");
-  root.rights = rights;
-  int shell = TestSessionStart(term, &root, dir, 0);
+  int shell = TestSpawnRoot(term,dir,rights|FS_DELEGATE,"gsh.snx","shell");
   require(term > 0 && dir > 0 && shell > 0, "headless gsh launch");
+  TerminalInfo initial{};
+  require(TerminalGetInfo(term,&initial)==S_OK && initial.foreground,"root foreground");
   const bool testing_sleep = scenario == GSH_SLEEP_ZERO || scenario == GSH_SLEEP_SEGMENTED;
   const char* command = "echo shell-ok\n";
-  if (testing_sleep) {
-    command = scenario == GSH_SLEEP_ZERO ? "sleep 0\n" : "sleep 11\n";
+  const char* marker = "shell-ok\n";
+  if (scenario == GSH_HOLD_RESULT) command = "/boot/brokerqa.snx probe-hold\n";
+  if (scenario == GSH_REJECT_START) { command = "/boot/missing.snx\n"; marker = "not found "; }
+  if (scenario == GSH_HELLO) { command = "/boot/hello.snx one two\n"; marker = "hello one two\n"; }
+  if (testing_sleep || scenario == GSH_HANGUP || scenario == GSH_RECLAIM) {
+    command = scenario==GSH_SLEEP_ZERO ? "/boot/brokerqa.snx echo probe-wait-zero\n" : "/boot/brokerqa.snx echo probe-wait-11\n";
+    marker = scenario==GSH_RECLAIM ? "stopped: not enough memory" : "sleep done";
   }
-  if (scenario == GSH_RECLAIM) { command = "sleep 11\n"; }
-  if(testing_sleep||scenario==GSH_RECLAIM){command=scenario==GSH_SLEEP_ZERO?"echo probe-wait-zero\n":"echo probe-wait-11\n";}
-  const u32 command_bytes = strlen(command);
-  const char* marker = testing_sleep ? "" : scenario == GSH_REJECT_START ? "start failed " : "shell-ok\n";
+  u32 command_bytes = strlen(command);
+  u32 step = 0;
   u32 marker_bytes = strlen(marker);
   u32 sent = 0, matched = 0, begin = StreamTicks();
   int ready = 0, child = 0, finished = 0, prompt_after = 0, hangup_observed = 0;
-  while (StreamTicks() - begin < 500 && !prompt_after) {
+  auto next = [&](const char* text, const char* expected) {
+    command = text; marker = expected;
+    command_bytes = strlen(command); marker_bytes = strlen(marker);
+    sent = matched = finished = prompt_after = 0;
+  };
+  while (StreamTicks() - begin < (testing_sleep || scenario==GSH_REJECT_START ? 1500u : 500u) && !prompt_after) {
     char bytes[128];
     int n = TerminalDrain(term, bytes, sizeof(bytes));
     require(n >= 0 || n == S_AGAIN, "headless drain");
@@ -91,79 +74,53 @@ static int gsh_smoke(int scenario) {
       require(TerminalCall(TERM_EDIT_ACK, term, 0, 0, edit.serial, 0) == S_OK,
               "headless edit acknowledgement");
       ready = 1;
-      prompt_after = finished && matched == marker_bytes && streq(edit.text, "gsh:/ $ ");
+      if (edit.action == 1 && sent == command_bytes) finished = 1;
+      prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, "gsh:/ $ ");
+      if (prompt_after && scenario == GSH_HELLO && !step) {
+        ++step;
+        next("status\n", "status code=42 ");
+      } else if (prompt_after && scenario == GSH_REJECT_START) {
+        // Cross the 24-handle limit in one Shell, then prove its job slot is reusable.
+        ++step;
+        if (step < 25) next("/boot/x\n", "not found ");
+        else if (step == 25) next("status\n", "status code=127 ");
+        else if (step == 26) next("/home/user/x\n", "execution denied ");
+        else if (step == 27) next("status\n", "status code=126 ");
+        else if (step == 28) next("/boot/hello.snx one two\n", "hello one two\n");
+        else if (step == 29) next("status\n", "status code=42 ");
+      }
     } else require(status == S_AGAIN, "headless edit query");
     if (ready && sent < command_bytes) {
       status = TerminalFeed(term, TERM_TEXT, command + sent, 1, 0);
       if (status == S_OK) sent++;
       else require(status == S_AGAIN, "headless input backpressure");
     }
-    if (child > 0) {
-      if (scenario == GSH_HOLD_RESULT) {
-        ProcessCompletion completed;
-        require(ProcessWaitFor(child, &completed, 300) == S_OK &&
-                completed.reason == PROCESS_EXITED && !completed.code, "wait for echo worker");
-        Log("SHELL WAIT HOLD\n");
-        Yield(100);
-        Log("SHELL WAIT RELEASE\n");
-        scenario = GSH_SMOKE;
-      }
-      status = InteractiveFinish(term, child);
-      if (status == S_OK) {
-        require(Close(child) == S_OK, "headless worker cleanup");
-        child = 0;
-        finished = 1;
-      } else require(status == S_AGAIN, "headless worker result");
-    } else if (!finished) {
-      static InteractiveSpec request;
-      status = TestSessionRequest(term, &request);
-      if (status == S_OK) {
-        require(request.program == IX_COMMAND && request.id && !request.rights,
-                "headless gsh routes command to strict worker");
+    if (finished && !prompt_after) {
+      TerminalInfo state{};
+      require(TerminalGetInfo(term,&state)==S_OK, "inspect foreground");
+      if (state.foreground && state.foreground != initial.foreground && !child) {
+        child = 1;
         if (scenario == GSH_HANGUP) {
-          Yield(4);
-          require(TerminalFeed(term, TERM_HANGUP, 0, 0, 0) == S_OK, "hang up a pending broker request");
-          ProcessCompletion completed;
+          require(TerminalFeed(term, TERM_HANGUP, 0, 0, 0) == S_OK, "hang up foreground job");
+          ProcessCompletion completed{};
           require(ProcessWaitFor(shell, &completed, 100) == S_OK &&
-                  completed.reason == PROCESS_CANCELED && completed.code == 0,
-                  "hangup cancels every session member including Shell");
+                  completed.reason == PROCESS_CANCELED, "hangup cancels Shell");
           hangup_observed = 1;
           break;
         }
-        const u32 started = StreamTicks();
-        const char* testImage=nullptr;
-        if(testing_sleep||scenario==GSH_RECLAIM){testImage="brokerqa.snx";}
-        child = TestSessionStart(term, &request, scenario == GSH_REJECT_START ? dir : 0, 1,testImage);
-        if (scenario == GSH_REJECT_START) {
-          require(child == S_DENIED, "headless broker rejects unauthorized grant");
-          finished = 1;
-        } else {
-          require(child > 0, "headless command worker launch");
-          if (scenario == GSH_RECLAIM) {
-            Log("SHELL RECLAIM READY\n");
-            ProcessCompletion commandResult, shellResult;
-            require(ProcessWaitFor(child, &commandResult, 500) == S_OK &&
-                    GetProcessResult(shell, &shellResult) == S_AGAIN && commandResult.reason == PROCESS_KILLED && commandResult.detail == PROCESS_DETAIL_OOM,
-                    "reclaim command without ending Shell");
-            require(InteractiveFinish(term, child) == S_OK, "reclaimed job gives foreground back");
-            require(Close(child) == S_OK && Close(term) == S_OK &&
-                    ProcessWaitFor(shell, &shellResult, 500) == S_OK && Close(shell) == S_OK && Close(dir) == S_OK,
-                    "session close after isolated command reclaim");
-            Log("SHELL RECLAIM PASS\n");
-            return 0;
-          }
-          if (testing_sleep) {
-            check_sleep(scenario, child, started);
-            begin = StreamTicks();
-          }
+        if (scenario == GSH_RECLAIM) Log("SHELL RECLAIM READY\n");
+        if (scenario == GSH_HOLD_RESULT || scenario == GSH_SLEEP_SEGMENTED) {
+          // Let the controller sleep too, so host dispatch counters measure WaitJob.
+          Yield(scenario == GSH_HOLD_RESULT ? 100 : 500);
         }
-      } else require(status == S_AGAIN, "headless worker request");
+      }
     }
     Yield(1);
   }
   require(hangup_observed || prompt_after, "gsh reaches the expected final state");
   require(Close(term) == S_OK && Close(shell) == S_OK && Close(dir) == S_OK,
           "headless gsh resources released");
+  if (scenario==GSH_RECLAIM) Log("SHELL RECLAIM PASS\n");
   if (!testing_sleep) {
     Log(scenario == GSH_HANGUP ? "SHELL WAIT HANGUP PASS\n" : "SHELL PASS\n");
   }
@@ -192,7 +149,9 @@ int main(void) {
     return gsh_smoke(GSH_RECLAIM);
   }
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-wait")) {
+    gsh_smoke(GSH_SMOKE);
     gsh_smoke(GSH_HOLD_RESULT);
+    gsh_smoke(GSH_HELLO);
     gsh_smoke(GSH_SLEEP_ZERO);
     gsh_smoke(GSH_SLEEP_SEGMENTED);
     Log("SHELL SLEEP PASS\n");
@@ -205,10 +164,18 @@ int main(void) {
   if (start.policy == PROCESS_STRICT) {
     CliInfo cli;
     require(QueryCliInfo(&cli) == 0, "atomic cli before first instruction");
+    if (cli.argc==1 && streq(cli.bytes,"probe-hold")) {
+      Log("SHELL WAIT HOLD\n"); Yield(110); Log("SHELL WAIT RELEASE\n");
+      output(&cli,"shell-ok\n"); return 0;
+    }
     if(cli.argc==2&&streq(cli.bytes,"echo")&&(streq(cli.bytes+cli.offsets[1],"probe-wait-zero")||streq(cli.bytes+cli.offsets[1],"probe-wait-11"))){
       SystemInfo clock{};require(QuerySystemInfo(&clock)==S_OK&&clock.ticks_hz,"test worker clock");
       u32 duration=streq(cli.bytes+cli.offsets[1],"probe-wait-zero")?0:11*clock.ticks_hz,begin=StreamTicks();
-      for(;;){u32 elapsed=StreamTicks()-begin;if(elapsed>=duration){break;}u32 remaining=duration-elapsed;Yield(remaining>1000?1000:remaining);}return 0;
+      if (duration) Log("SHELL SLEEP WAIT\n");
+      for(;;){u32 elapsed=StreamTicks()-begin;if(elapsed>=duration){break;}u32 remaining=duration-elapsed;Yield(remaining>1000?1000:remaining);}
+      require(StreamTicks()-begin >= duration && StreamTicks()-begin < duration+clock.ticks_hz,"sleep deadline");
+      if (duration) Log("SHELL SLEEP WAKE\n");
+      output(&cli,"sleep done"); return 0;
     }
     int t = TerminalCurrent();
     require(t > 0, "atomic attachment");
@@ -248,12 +215,11 @@ int main(void) {
         Yield(1);
     }
     int automatic = streq(cli.bytes, "auto") || streq(cli.bytes, "auto-fail") ||
-                    streq(cli.bytes, "auto-spin");
+                    streq(cli.bytes, "auto-spin") || streq(cli.bytes, "auto-handles");
     require(TerminalMode(t, 0) == S_OK, "root edits in raw mode");
-    u32 id = 0;
     output(&cli, "G2 ready\n");
     for (;;) {
-      char line[32];
+      char line[32]{};
       int n = 3;
       if (!automatic) {
         for (;;) {
@@ -277,48 +243,50 @@ int main(void) {
         if (e.type == TERM_KEY && e.value == 3)
           output(&cli, "G2 interrupt\n");
       const char* mode =
-          (automatic && !streq(cli.bytes, "auto-spin")) || streq(line, "go\n")
+          (automatic ? !streq(cli.bytes, "auto-spin") : streq(line, "go\n"))
               ? "worker"
           : streq(line, "fault\n") ? "fault"
                                    : "spin";
-      static InteractiveSpec s = spec(2, ++id, mode);
-      s.rights = FS_READ | FS_LOOKUP;
-      s.argc = 3;
-      s.offsets[1] = s.bytes;
-      s.argv[s.bytes++] = 0;
-      s.offsets[2] = s.bytes;
-      copy(s.argv + s.bytes, "你好");
-      s.bytes += 7;
-      for(u32 retired=5;retired<=8;++retired){s.program=retired;require(InteractiveSubmit(t,&s)==S_INVALID,"retired tool route rejected");}
-      s.program=2;
-      require(InteractiveSubmit(t, &s) == 0, "typed intent");
-      require(InteractiveSubmit(t, &s) == S_BUSY, "single request quota");
-      InteractiveResult result;
-      u32 began = StreamTicks();
-      int status;
-      while ((status = InteractiveResultRead(t, id, &result)) == S_AGAIN &&
-             StreamTicks() - began < 1000) {
-        char byte;
-        int read = TerminalRead(t, &byte, 1);
-        if (read == S_DENIED) {
-          require(TerminalWrite(t, "x", 1) == S_DENIED,
-                  "background output denied");
-          require(TerminalMode(t, 0) == S_DENIED, "background mode denied");
-        }
-        Yield(1);
+      char bytes[32]; copy(bytes,mode);
+      u32 argEnd=strlen(mode)+1;
+      u32 offsets[]={0,argEnd,argEnd+1}; bytes[argEnd]=0; copy(bytes+argEnd+1,"你好");
+      ProcessCreateSpec s{};
+      s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT; s.job=PROCESS_NEW_JOB;
+      s.path=(u32)"brokerqa.snx"; s.image_directory=StartBootDirectory();
+      s.directory=grant; s.directory_rights=FS_LOOKUP|FS_READ;
+      s.argc=3; s.argv=(u32)bytes; s.argv_bytes=argEnd+8; s.offsets=(u32)offsets;
+      s.in=cli.in; s.out=cli.out; s.err=cli.err;
+      u32 pid=0;
+      TerminalInfo before{},after{};
+      require(TerminalGetInfo(t,&before)==S_OK,"before launch");
+      if (streq(cli.bytes,"auto-fail")) {
+        char gate;
+        require(StreamReadBlocking(cli.in,&gate,1,500)==1 && gate=='X',"wait for table saturation");
       }
-      require(status == 0 && result.id == id,
-              "request identity and completion");
-      require(InteractiveResultRead(t, id, &result) == S_NOTFOUND,
-              "consume result once");
-      if (!result.status)
-        require(result.completion.pid > 0, "typed final completion");
-      output(&cli, "G2 restored\n");
-      if (automatic && streq(cli.bytes, "auto-fail")) { Yield(100); }
-      if (automatic)
-        return streq(cli.bytes, "auto-fail")
-                   ? (result.status == S_LIMIT ? 0 : 1)
-                   : (result.status ? 1 : 0);
+      if (streq(cli.bytes,"auto-handles")) {
+        int event=api(SYS_EVENT_CREATE,0,0,0);
+        require(event>0,"quota event");
+        while (api(SYS_DUP,event,1,0)>0) {}
+      }
+      int h=CreateProcess(&s,&pid);
+      if (streq(cli.bytes,"auto-fail") || streq(cli.bytes,"auto-handles")) {
+        require(h==S_LIMIT && TerminalGetInfo(t,&after)==S_OK && before.mode==after.mode &&
+                before.foreground==after.foreground,"quota rollback preserves foreground");
+        return 0;
+      }
+      require(h>0,"direct command");
+      u32 duplicate=0;
+      require(CreateProcess(&s,&duplicate)==S_BUSY,"one job per session");
+      require(ContinueJob(pid,PROCESS_FOREGROUND)==S_OK,"foreground handoff");
+      ProcessCompletion result{};
+      if (GetProcessResult(h,&result)==S_AGAIN && TerminalMode(t,0)==S_DENIED)
+        require(TerminalWrite(t,"x",1)==S_DENIED,"background output denied");
+      require(WaitJob(h,&result,1000)==S_OK && result.pid==pid && Close(h)==S_OK,"typed final result");
+      require(TerminalGetInfo(t,&after)==S_OK && after.foreground==before.foreground && !after.mode,
+              "restored before completion");
+      if (streq(mode,"worker")) require(result.reason==PROCESS_EXITED && result.code==7,"worker code");
+      output(&cli,"G2 restored\n");
+      if (automatic) return 0;
       output(&cli, "G2 ready\n");
     }
   }
@@ -327,49 +295,12 @@ int main(void) {
   int dir =
       GrantDirectory("/boot", FS_READ | FS_LOOKUP | FS_ENUM | FS_DELEGATE);
   require(dir > 0, "directory grant");
-  static InteractiveSpec s = spec(1, 0, "auto");
-  s.rights = FS_READ | FS_LOOKUP;
-  int shell[2] = {TestSessionStart(a, &s, dir, 0),
-                  TestSessionStart(b, &s, dir, 0)};
-  require(shell[0] > 0 && shell[1] > 0, "atomic interactive start");
-  static InteractiveSpec bad = s;
-  bad.offsets[0] = 1;
-  require(TestSessionStart(a, &bad, dir, 0) < 0, "second root rejected");
-  int control[2] = {a, b}, child[2] = {0, 0};
-  u32 begin = StreamTicks();
-  while ((!child[0] || !child[1]) && StreamTicks() - begin < 300) {
-    for (int i = 0; i < 2; i++) {
-      static InteractiveSpec q;
-      int r = TestSessionRequest(control[i], &q);
-      if (r == 0) {
-        require(!child[i] && q.id == 1, "owned request");
-        require(TestSessionRequest(control[1 - i], &bad) == 0 ||
-                    TestSessionRequest(control[1 - i], &bad) == S_AGAIN,
-                "other request independent");
-        static InteractiveSpec altered = q;
-        altered.id++;
-        require(TestSessionStart(control[i], &altered, dir, 1) == S_NOTFOUND,
-                "unknown request rejected");
-        require(InteractiveResultRead(control[1 - i], 1,
-                                      (InteractiveResult*)&altered) == S_DENIED,
-                "controller cannot consume shell result");
-        child[i] = TestSessionStart(control[i], &q, dir, 1);
-        require(child[i] > 0, "broker launch");
-        require(TestSessionStart(control[i], &q, dir, 1) == S_BUSY,
-                "replay rejected");
-      }
-    }
-    Yield(1);
-  }
-  require(child[0] > 0 && child[1] > 0, "two active jobs");
-  for (int i = 0; i < 2; i++) {
-    int r;
-    begin = StreamTicks();
-    while ((r = InteractiveFinish(control[i], child[i])) == S_AGAIN &&
-           StreamTicks() - begin < 300)
-      Yield(1);
-    require(r == 0, "foreground restored before completion delivery");
-    Close(child[i]);
+  int shell[2] = {startRoot(a,dir,"auto"),startRoot(b,dir,"auto")};
+  require(shell[0]>0 && shell[1]>0,"two independent roots");
+  require(startRoot(a,dir,"auto")==S_BUSY,"second root rejected");
+  int control[2]={a,b};
+  u32 begin;
+  for (int i=0;i<2;++i) {
     ProcessCompletion done;
     require(ProcessWaitFor(shell[i], &done, 300) == 0 &&
                 done.reason == PROCESS_EXITED && !done.code,
@@ -379,9 +310,7 @@ int main(void) {
   }
 
   int t = TerminalCreate(80, 25);
-  s = spec(1, 0, "auto-fail");
-  s.rights = FS_READ | FS_LOOKUP;
-  int root = TestSessionStart(t, &s, dir, 0);
+  int root = startRoot(t,dir,"auto-fail");
   require(root > 0, "rollback root");
   SystemInfo system;
   u32 fillers[62];
@@ -393,22 +322,10 @@ int main(void) {
     int pid = TestDetached("/boot/brokerqa.snx", "hold-process-slot");
     require(pid > 0, "fill process table"); fillers[i - 2] = pid;
   }
-  static InteractiveSpec request;
-  begin = StreamTicks();
-  while (TestSessionRequest(t, &request) == S_AGAIN &&
-         StreamTicks() - begin < 300)
-    Yield(1);
-  TerminalInfo before, after;
-  require(TerminalGetInfo(t, &before) == 0, "before failed start");
-  require(TestSessionStart(t, &request, dir, 1) == S_LIMIT,
-          "failed child start reports quota");
-  require(TerminalGetInfo(t, &after) == 0 &&
-              after.foreground == before.foreground &&
-              after.mode == before.mode,
-          "failed launch preserves foreground");
+  require(TerminalFeed(t,TERM_TEXT,"X\n",2,0)==S_OK,"release after process exhaustion");
   ProcessCompletion result;
   require(ProcessWaitFor(root, &result, 300) == 0 && !result.code,
-          "failed intent delivered once");
+          "process quota checked in root");
   Close(root);
   for (u32 pid : fillers) { require(ManageProcess(pid) == S_OK, "cancel quota filler"); }
   begin = StreamTicks();
@@ -418,40 +335,23 @@ int main(void) {
   }
   Close(t);
   t = TerminalCreate(80, 25);
-  s = spec(1, 0, "auto-fail");
-  s.rights = FS_READ | FS_LOOKUP;
-  root = TestSessionStart(t, &s, dir, 0);
-  require(root > 0, "handle quota root");
-  begin = StreamTicks();
-  while (TestSessionRequest(t, &request) == S_AGAIN &&
-         StreamTicks() - begin < 300)
-    Yield(1);
-  int held[24], used = 0;
-  int event = api(SYS_EVENT_CREATE, 0, 0, 0);
-  require(event > 0, "quota event");
-  held[used++] = event;
-  int duplicate;
-  while ((duplicate = api(SYS_DUP, event, 1, 0)) > 0)
-    held[used++] = duplicate;
-  require(TestSessionStart(t, &request, dir, 1) == S_LIMIT,
-          "parent handle exhaustion rollback");
-  while (used)
-    Close(held[--used]);
+  root = startRoot(t,dir,"auto-handles");
+  require(root>0,"handle quota root");
   require(ProcessWaitFor(root, &result, 300) == 0 && !result.code,
           "handle failure delivered");
   Close(root);
   Close(t);
   t = TerminalCreate(80, 25);
-  s = spec(1, 0, "auto-spin");
-  s.rights = FS_READ | FS_LOOKUP;
-  root = TestSessionStart(t, &s, dir, 0);
-  require(root > 0, "owned group root");
-  begin = StreamTicks();
-  while (TestSessionRequest(t, &request) == S_AGAIN &&
-         StreamTicks() - begin < 300)
-    Yield(1);
-  int job = TestSessionStart(t, &request, dir, 1);
-  require(job > 0, "owned group child");
+  root = startRoot(t,dir,"auto-spin");
+  require(root>0,"owned group root");
+  TerminalInfo state{};
+  begin=StreamTicks();
+  while (true) {
+    require(TerminalGetInfo(t,&state)==S_OK,"owned session");
+    if (state.foreground && state.foreground!=rootPid) break;
+    require(StreamTicks()-begin<300,"job enters foreground"); Yield(1);
+  }
+  u32 job=state.foreground;
   int copy = api(SYS_DUP, t, 1, 0);
   require(copy > 0, "duplicate controller");
   Close(t);
@@ -462,10 +362,11 @@ int main(void) {
               result.reason == PROCESS_CANCELED,
           "last controller cancels root");
   Close(root);
-  require(ProcessWaitFor(job, &result, 300) == 0 &&
-              result.reason == PROCESS_CANCELED,
-          "last controller cancels child");
-  Close(job);
+  ProcessInfoV2 info{sizeof(ProcessInfoV2),2};
+  begin=StreamTicks();
+  while (ProcessDetails(job,&info)!=S_NOTFOUND) {
+    require(StreamTicks()-begin<300,"last controller cancels child"); Yield(1);
+  }
   Close(dir);
   Log("INTERACTIVE SUITE PASS\n");
   return 0;

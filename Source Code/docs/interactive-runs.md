@@ -1,18 +1,109 @@
-# Interactive sessions and process creation
+# Shell 如何创建前台作业
 
-The console host creates strict Shell and command processes through `CreateProcess`; see [the process contract](process-management.md). The kernel stores typed intent, while conhost selects the executable and attenuates grants. IX_START=12 is retired and returns S_INVALID.
+conhost 持有设备权限和终端控制句柄。它用 `CreateProcess` 启动根 gsh，传入 control、工作区和只读启动目录。内核在发布首线程前安装终端主客户端、三个标准流和目录句柄。gsh 退出时，conhost 关闭会话并启动新会话。
 
-`InteractiveSpec` is 3164 bytes, version=1: size/version/program/id/argc/bytes/rights, 16 offsets, and 3072 argument bytes. Only the foreground root primary client may IX_SUBMIT. The kernel allocates exactly the header plus actual argument bytes, validates the packed strings and owns this copy until completion, cancellation, startup failure or control close. No large request lives on a kernel stack.
+## 从输入到下一次提示符
 
-`IX_REQUEST=13` returns only the 20-byte version=1 InteractiveRequestInfo (size/version/program/id/rights). conhost calls CreateProcess with control and request_id and zero argv fields. The kernel uses its saved arguments and Shell parent identity. A wrong ID returns S_NOTFOUND; a consumed/running ID returns S_BUSY. An accepted request that fails validation or allocation publishes a negative startup result and frees its payload. Unrecognized requests can be corrected before acceptance.
+```mermaid
+sequenceDiagram
+    participant H as conhost
+    participant S as gsh
+    participant K as 内核
+    participant J as 命令及后代
+    H->>K: 创建会话和根 gsh
+    K->>S: 运行 Shell，前台模式 0
+    H->>K: 投递按键
+    K->>S: 唤醒输入等待
+    S->>K: CreateProcess(job=PROCESS_NEW_JOB)
+    alt 构建失败
+        K-->>S: 返回错误，保留原前台
+    else 创建成功
+        K-->>S: 返回 WAIT 和 PID，主线程仍停放
+        S->>K: ContinueJob(pid, PROCESS_FOREGROUND)
+        K->>J: 切换前台为作业组，主线程就绪
+        S->>K: WaitJob(WAIT)
+        loop 作业运行期间
+            J->>K: 写终端
+            K->>H: 唤醒输出等待，由 conhost 排空
+        end
+        J->>K: 正常退出、故障、Ctrl+C、挂断或内存回收
+        K->>K: 最后成员清理完成，向存活的 Shell 归还前台
+        K-->>S: 返回组长完成记录
+        S->>K: Close(WAIT)，写命令成功后提交目录
+    end
+    S->>H: 通过终端发布下一帧提示符
+```
 
-`IX_RESULT=15` returns InteractiveResult: 16-byte header plus 72-byte ProcessCompletion, total88, version=1. Startup failure has negative status; normal completion has status=0. Bit31 of extra selects blocking, low bits contain0..60000 tick timeout (zero indefinite). Expiry leaves result pending; consumption is once. `IX_FINISH=16` uses the owned leader observer and waits for every job member to finish cleanup, restores the existing Shell client, then publishes the saved leader result. Cross-session observers cannot finish a command.
+图中放行后两条线程可交错执行。命令先退出也能读取完成记录。挂断时整个会话结束，由 conhost 监督重启。创建、放行和整组完成是三个不同的时刻，详见[前台作业](job-control.md)。
 
-Root creation uses request_id=0. Terminal client and three stream roles, directory grants and CliInfo exist before PID publication. Failure rolls back resources and foreground state. Ordinary children consume no finite capture slots or capture pages. The current protocol admits one foreground command intent per root; this is not background job control.
+## 作业组长的进程结构与生命周期
 
-Terminal metadata is allocated by size from the kernel heap. Input/output are separate4096-byte pages; line/editor buffers remain at their existing sizes until10.2. Requests are separate heap allocations. Read/write and readiness use the same4096 capacity and preserve backpressure. Stream roles cannot change mode or submit requests.
+下图以 gsh 执行 `/boot/hello.snx one two` 为例。绿色表示父进程，黄色表示新建的进程和线程。内核用 SNX 建立新的地址空间，父进程只传递创建规格中指定的资源。
 
-Ctrl+C is delivered as TERM_KEY/value3. With TERM_PROCESSED it cancels the foreground group; otherwise it is a key event. Shell editing uses raw mode, and each command is a separate group. Closing the final control or hanging up terminates all session members. Leader exit alone does not release the foreground; job completion waits for every descendant. See [job control](job-control.md).
+```mermaid
+flowchart TB
+    subgraph user["用户态"]
+        S["gsh · 父进程"]
+        P["CreateProcess<br/>映像路径、参数、标准流"]
+        R["取得 WAIT 句柄和完整 PID"]
+        F["ContinueJob · 前台放行"]
+        W["WaitJob · 等待整组完成"]
+        S --> P
+        R --> F --> W
+    end
+    subgraph kernel["内核态"]
+        T["tracked_launch<br/>准备完成记录与 WAIT 句柄"]
+        L["launch_policy<br/>新页目录 · 读取 SNX · 建主栈 · 绑定终端"]
+        X["撤销资源和作业预留"]
+        C["提交 PID · 登记组长与会话"]
+        B["新的主线程<br/>parked · 尚未执行"]
+        A["父 Process<br/>pid · sessionId · sessionManager"]
+        D["子 Process<br/>parentPid · sessionId · sessionManager<br/>group_id = 自己的 pid"]
+        M["独立的 space、handles 和线程列表<br/>completion_object 指向完成对象"]
+        Q["就绪队列"]
+        U["运行"]
+        V["阻塞"]
+        E["Terminating · 内核调用解栈"]
+        G["Cleaning · 分批释放资源"]
+        H["发布进程完成记录<br/>作业成员数减一"]
+        I["整组清理完成<br/>归还前台并通知等待者"]
+        T --> L
+        L -->|构建失败| X
+        L -->|全部准备成功| C
+        C -->|发布| B
+        C --> D
+        A -.->|父子及会话关系| D
+        D --- M
+        B --> J["解除停放"]
+        J --> Q
+        Q -->|调度| U
+        U -->|时间片耗尽| Q
+        U -->|等待资源| V
+        V -->|被唤醒| Q
+        U -->|退出或故障| E
+        K["Ctrl+C 取消前台组 · 会话挂断 · 内存不足回收"] --> E
+        E --> G --> H
+        H -->|最后一个成员| I
+    end
+    P --> T
+    B -->|内核返回| R
+    F -->|切换前台| J
+    X -->|返回错误| S
+    I -->|组长结果| W
+    classDef parent fill:#dcefc7,stroke:#548139,color:#162d0e
+    classDef child fill:#ffecaa,stroke:#be8a16,color:#382900
+    classDef api fill:#ffdfc2,stroke:#ba712f,color:#422000
+    class S,A,R parent
+    class D,M,B,U child
+    class P,F,W api
+```
 
+组长先退出时，内核保留其完成记录，后代仍占有前台。最后一个成员完成清理后，`WaitJob` 返回组长结果。挂断或内存回收也可能发生在主线程仍停放时，未放行的作业无需先运行才能清理。
 
-Verify with interactive, shell-waits, normal console and test-process.js management/create according to tests/TESTING.md.
+## 授权与退役接口
+
+只有会话根 Shell 能发起新前台作业。它用启动目录的 LOOKUP 和 EXECUTE 解析相对映像路径，用 DELEGATE 下授命令所需的目录权限。显式执行 `/boot/hello.snx one two` 时，程序只获得终端和两个参数。当前没有 PATH 搜索、环境继承、管道语法或后台作业。
+
+终端操作 12–16 永久返回 `S_INVALID`，SDK 已删除相关结构与封装。创建结构保留原位置的 request_id，所有调用必须填零。功能检测沿用 `FEATURE_FOREGROUND_JOB`，旧代理没有独立功能位。ConsoleWait 保留 24 字节布局，详见[文字控制台](text-console.md)。
+
+conhost 启动并监督 gsh，gsh 直接创建前台命令，内核在整组结束后归还终端。

@@ -3,7 +3,7 @@
 #include "../types.h"
 namespace task {
 enum class WaitReason : u32 {
-  NONE = 0, PIPE_READ = 1, PIPE_WRITE, COMPLETION, TERM_READ, IX_RESULT,
+  NONE = 0, PIPE_READ = 1, PIPE_WRITE, COMPLETION, TERM_READ,
   EVENT, JOIN, TERM_INPUT, TERM_WRITE, TERM_EDIT_ACK, CONSOLE, Count
 };
 struct WaitKey { u32 object, generation; WaitReason reason; };

@@ -3,7 +3,7 @@
 # User Shell
 
 At boot, the [text console](text-console.md) starts strict `/boot/gsh.snx`
-through the [interactive broker](interactive-runs.md). The Shell opens a
+through [root creation](interactive-runs.md). The Shell opens a
 [writable workspace](workspace-shell.md).
 
 ## Authority and paths
@@ -25,10 +25,13 @@ fit 4096 bytes. A failed open preserves the old cwd; successful navigation opens
 the new directory before closing the old reference. Existing VFS open-reference
 Busy rules apply while a directory is held.
 
-Catalog ID3 is the Shell root. ID4 is `/boot/gcmd.snx`, a small external tool
-selected by argv[0]. Both executable nodes must resolve to read-only boot files.
-The Shell submits typed broker requests and uses conhost to select executable grants.
-ID4 workers receive command-specific attenuated directory rights. The former reader/writer IDs 5–8 are retired. See [shell-tools.md](shell-tools.md) for the current command catalog.
+gsh selects `gcmd.snx` for the tools in [shell-tools.md](shell-tools.md).
+The tool name remains argv[0]. Each worker gets only its required directory rights.
+An explicit `/boot/` image runs with terminal streams and no directory grants.
+For example, `/boot/hello.snx one two` passes two strings in the verification image.
+The Shell strips only the exact prefix and lets VFS resolve the remainder.
+Unknown names and missing images give 127. Denied execution and load errors give 126.
+There is no PATH search yet.
 
 ## Commands and syntax
 
@@ -61,25 +64,20 @@ The Shell owns the editable line and history recall.
 The frontend displays acknowledged edit frames. Workers may use backend
 canonical editing and echo.
 Ctrl+C at the prompt clears the unfinished line and retains code130/reason3;
-during a tool it cancels only that foreground worker. The broker restores the
-Shell foreground before delivering the once-consumed result. Queued typeahead is cleared during foreground transfer. Wait for the next prompt
+during a processed command it cancels the foreground group. The kernel restores
+the surviving Shell's foreground at final member cleanup. Queued typeahead is cleared during foreground transfer. Wait for the next prompt
 before entering another external command. See [shell-editing.md](shell-editing.md)
 for editor input handling.
 
 Normal worker completion preserves its signed exit code and reason1. Cancel
 maps to code130/reason3, fault to 128+vector/reason2 (#UD gives134), other
-termination to137. Syntax/usage errors use2, unknown commands127, startup
-failure126 with reason0 and the negative startup status. `status` leaves the
+termination to137. Syntax/usage errors use2, unknown commands or missing images 127, other startup
+failures 126 with reason0 and the negative startup status. `status` leaves the
 retained result unchanged. Ctrl+D commits an unfinished line, executes it, then
 exits with the retained code. The console host starts a new session when the Shell exits.
 
-`sleep N` accepts 0 to 3600 seconds. It uses the guest tick rate and computes
-the remaining duration from the original start tick after each wake. Each wait
-is at most 1000 ticks. A duration of zero returns immediately.
-
 stdin, stdout and stderr are atomically bound directional session handles.
-Display output shares one terminal stream. The interactive broker uses the
-session for I/O and the worker's completion object for the result.
+Display output shares one terminal stream. The Shell observes the leader's result with `WaitJob` and closes its WAIT handle.
 
 ## Verification
 

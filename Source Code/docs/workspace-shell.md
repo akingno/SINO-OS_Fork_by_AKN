@@ -1,6 +1,9 @@
 # Shell workspace
 
-The trusted boot console host obtains `/home/user` and an independent immutable `/boot` execution grant. gsh and gcmd run with caps=0. The session pins its workspace authority; requests can only attenuate that authority. IX_SHELL=3 and IX_COMMAND=4 remain active; the former reader/writer/boot-tool values 5–8 return S_INVALID.
+The trusted console host grants gsh a workspace and an independent immutable boot directory.
+Both gsh and its workers run with caps=0. gsh uses EXECUTE for image selection and
+DELEGATE to pass only the directory rights required by each command.
+Explicit images get neither directory by default.
 
 The Shell holds a root handle and a cwd path, not a kernel global cwd. `/` in the workspace means `/home/user`; a raw path is resolved before changing cwd. `/boot` reads and copies use a separate read-only grant and cannot acquire write rights.
 

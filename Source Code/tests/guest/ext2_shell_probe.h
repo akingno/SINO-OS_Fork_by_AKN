@@ -39,15 +39,17 @@ static int ext2_shell(const char* mode="ext2-shell") {
   bool performance=streq(mode,"ext2-perf"),cold=streq(mode,"ext2-cold")||streq(mode,"ext2-perf-cold");
   int control=TerminalCreate(120,25);
   int directory=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);
-  InteractiveSpec root=spec(IX_SHELL,0,"shell-write");root.rights=FS_WORKSPACE_RIGHTS&~FS_DELEGATE;
-  int shell=TestSessionStart(control,&root,directory,0);
+  int shell=TestSpawnRoot(control,directory,FS_WORKSPACE_RIGHTS,"gsh.snx",
+      streq(mode,"ext2-commit-failure")?"shell-commit-test":"shell-write");
   require(control>0&&directory>0&&shell>0,"ext2 shell startup");
+  TerminalInfo initial{};
+  require(TerminalGetInfo(control,&initial)==S_OK && initial.foreground,"shell foreground");
   static u8 oldEdit[416];
   require(TerminalCall(TERM_EDIT_VIEW,control,oldEdit,sizeof(oldEdit),0,0)==S_INVALID,"old edit layout rejected");
   bool promptReady=false;
   auto command=[&](const char* text,const char* expected,bool cancel=false,bool failure=false) {
     Log("EXT2 COMMAND ");Log(text);Log("\n");
-    u32 begin=StreamTicks(),used=0,sent=0,cancelAt=0;int child=0;bool issued=promptReady,submitted=false,feedReady=promptReady,mutated=false,armed=false;
+    u32 begin=StreamTicks(),used=0,sent=0,cancelAt=0;int child=0;bool issued=promptReady,submitted=false,feedReady=promptReady,mutated=false;
     shell_output[0]=0;
     while(StreamTicks()-begin<(performance?540000u:6000u)) {
       char bytes[256];int n; do {n=TerminalDrain(control,bytes,sizeof(bytes));
@@ -60,7 +62,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
         if(edit.action==0){
           feedReady=true;
           if(!issued){issued=promptReady=true;used=0;shell_output[0]=0;}
-          else if(submitted&&sent==strlen(text)&&!child){
+          else if(submitted&&sent==strlen(text)){
             Log(shell_output);
             require(failure||(!includes(shell_output,"file error")&&!includes(shell_output,"save failed")&&!includes(shell_output,"start failed")),"ext2 command success");
             if(cancel){require(cancelAt!=0,"cancel during active copy");char ticks[16];number(StreamTicks()-cancelAt,ticks);Log("EXT2 CANCEL cleanupTicks=");Log(ticks);Log("\n");}
@@ -72,15 +74,11 @@ static int ext2_shell(const char* mode="ext2-shell") {
         int count=text[sent]==1?TerminalFeed(control,TERM_KEY,nullptr,0,331):TerminalFeed(control,TERM_TEXT,text+sent,1,0);
         require(count>=0||count==S_AGAIN,"ext2 feed");if(count==S_OK){++sent;feedReady=false;}
       }
-      if(!child){InteractiveSpec request{};if(TestSessionRequest(control,&request)==S_OK){
-        int grant=request.rights?directory:0;
-        child=TestSessionStart(control,&request,grant,1);require(child>0,"ext2 worker launch");
-        if(grant>0&&grant!=directory){Close(grant);}
-      }}
+      TerminalInfo state{};
+      require(TerminalGetInfo(control,&state)==S_OK,"inspect command foreground");
+      child=state.foreground && state.foreground!=initial.foreground;
       if(child&&streq(mode,"ext2-cp-change")&&!mutated&&StreamTicks()-begin>20){int file=OpenAtV2(directory,"change-source",FS_WRITE);require(file>0&&FileWriteAtV2(file,0,"M",1)==1,"mutate active cp source");Close(file);mutated=true;}
-      if(child&&streq(mode,"ext2-commit-failure")&&!armed){ProcessCompletion done{};if(GetProcessResult(child,&done)==S_OK){Log("EXT2 COMMIT ARM\n");Yield(100);armed=true;}}
       if(child&&cancel&&!cancelAt&&StreamTicks()-begin>30){require(TerminalFeed(control,TERM_CANCEL,nullptr,0,0)==0,"copy cancellation delivered");cancelAt=StreamTicks();}
-      if(child){int s=InteractiveFinish(control,child);if(s==S_OK){Close(child);child=0;}else{require(s==S_AGAIN,"ext2 finish");}}
       Yield(1);
     }
     require(false,"ext2 shell deadline");

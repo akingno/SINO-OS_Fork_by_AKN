@@ -6,7 +6,7 @@
 
 规格显式提供 argv、标准流、目录及启动卷授权；仅支持 PROCESS_STRICT，caps=0。argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
 
-conhost 使用同一入口启动 Shell 和命令。会话控制端加 request_id 指向内核保存的请求；命令参数从该请求复制，控制端不得回传 argv。父进程为请求 Shell，管理者为控制端创建者。根 Shell 的 request_id 为零。程序编号到映像路径的映射在 conhost；内核不维护程序目录表。
+conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 直接选择映像和授权，父进程为 gsh。所有创建的 request_id 都必须为零。
 
 普通完成记录独立于 RUN_COUNT；仅 ShellBridge 有限捕获占用 8 个捕获槽。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，总掩码33554415。
 
@@ -34,7 +34,7 @@ ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接�
 
 旧ProcessInfo v1已从公共api.h删除；ShellBridge的旧ps格式使用task.h内的私有ProcessSnapshot，不是用户ABI。FEATURE_PROCESS_GROUP仍表示组回收机制，旧自身组查询已退役。单个短参数同时镜像到旧Arguments槽，正式结构化参数仍由CliInfo提供；测试必须按启动策略区分控制器和工作进程。
 
-会话代理命令各自新建作业组，普通后代继承该组；终端流角色允许显式同会话/同组委派，但不隐式授予主客户端。作业完成、Ctrl+C及前台语义见[作业契约](job-control.md)。
+前台命令各自新建作业组，普通后代继承该组；终端流角色允许显式同会话/同组委派，但不隐式授予主客户端。作业完成、Ctrl+C及前台语义见[作业契约](job-control.md)。
 
 ProcessInfoV2扩展至168字节，旧152字节请求和列表步长继续合法；新调度字段及CPU/回收解耦规则见task-subsystem.md。
 

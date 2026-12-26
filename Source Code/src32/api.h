@@ -160,11 +160,12 @@ typedef struct { u32 cursor; u16 cells[CONSOLE_COLUMNS * CONSOLE_ROWS]; } Consol
 enum class ConsoleOp : u32 { ReadKey = 0, Present = 1, Wait = 2, WorkspaceStatus = 3 };
 enum ConsoleInterest : u32 {
   CONSOLE_KEY = 1u << 0, CONSOLE_INPUT_RETRY = 1u << 1, CONSOLE_OUTPUT = 1u << 2,
-  CONSOLE_REQUEST = 1u << 3, CONSOLE_SHELL_DONE = 1u << 4, CONSOLE_CHILD_DONE = 1u << 5,
-  CONSOLE_INTERESTS = (1u << 6) - 1
+  // Former request and command completion bits (3 and 5) remain invalid.
+  CONSOLE_SHELL_DONE = 1u << 4,
+  CONSOLE_INTERESTS = CONSOLE_KEY | CONSOLE_INPUT_RETRY | CONSOLE_OUTPUT | CONSOLE_SHELL_DONE
 };
 struct ConsoleWaitRequest {
-  u32 control, interests, shell, child, input_type, input_value;
+  u32 control, interests, shell, reserved, input_type, input_value;
 };
 static_assert(sizeof(ConsoleWaitRequest) == 24, "console wait ABI");
 enum { FEATURE_SYSTEM_INFO = 1, FEATURE_STRICT_POLICY = 2, FEATURE_START_INFO = 4 };
@@ -206,6 +207,7 @@ enum { TERM_TEXT=1, TERM_KEY, TERM_EOF, TERM_HANGUP, TERM_CANCEL, TERM_RESIZE };
 /* TERM_READ uses value=TERM_READ_BLOCK and extra=timeout for blocking reads. */
 #define TERM_READ_BLOCK 1u
 enum { TERM_LINE=1, TERM_ECHO=2, TERM_PROCESSED=4 };
+// Operations 12..16 were retired with the command broker.
 enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 #define TERM_EDIT_BLOCK 1u /* extra, for TERM_EDIT and TERM_EDIT_STATUS */
 enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22 };
@@ -213,7 +215,7 @@ typedef struct { u32 size,version,bytes,cursor,action,serial; char text[1152]; }
 typedef TerminalEditV2 TerminalEdit;
 #define TERMINAL_LINE_BYTES 1024u
 typedef struct { u32 op, handle, buffer, bytes, value, extra; } TerminalRequest;
-typedef struct { u32 size, version, width, height, mode, foreground, closed, reserved; } TerminalInfo;
+typedef struct { u32 size, version, width, height, mode, foreground, closed, input_epoch; } TerminalInfo;
 typedef struct { u32 type, value, width, height; } TerminalEvent;
 #define RUN_COUNT 8u
 #define RUN_ARGC 16u
@@ -338,7 +340,7 @@ struct ProcessCreateSpec {
   u32 size, version, image_directory, path;
   u32 argc, argv_bytes, argv, offsets;
   u32 in, out, err, directory, directory_rights;
-  u32 policy, control, request_id, boot_directory, boot_rights;
+  u32 policy, control, request_id, boot_directory, boot_rights; // request_id is reserved, must be zero.
   u32 job; // zero inherits the group; one reserves a stopped job for the session Shell.
 };
 static_assert(__builtin_offsetof(ProcessCreateSpec, job) == 72 && sizeof(ProcessCreateSpec) == 76, "process create prefix");

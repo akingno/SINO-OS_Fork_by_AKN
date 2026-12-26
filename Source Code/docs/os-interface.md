@@ -139,7 +139,7 @@ kernel call and has no polling fallback on older kernels.
 ### Other blocking mechanisms
 
 `FEATURE_THREAD_WAIT` advertises opt-in blocking for pipe transfer, terminal
-I/O, owned completion results and the interactive broker result. The SDK
+I/O and owned completion results. FEATURE_FOREGROUND_JOB adds WaitJob. The SDK
 exposes `StreamReadBlocking` and `StreamWriteBlocking` for pipes and
 terminal byte transfers, `TerminalReadBlocking` for direct terminal byte
 reads, `TerminalWaitInput` for event or byte readiness, and `WaitProcess`
@@ -151,7 +151,7 @@ The scheduler parks the calling thread and retries a signaled operation under
 that thread's address space. Finite waits retain their deadline across retries.
 See the [pipe](stream-pipes.md#opt-in-blocking-pipe-calls),
 [terminal](terminal-sessions.md#blocking-byte-reads), and
-[broker](interactive-runs.md) contracts for their selectors and wake conditions.
+[foreground job](interactive-runs.md) contracts for their selectors and wake conditions.
 
 ## Argument-bearing threads and join/detach
 
