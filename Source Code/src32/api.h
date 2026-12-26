@@ -217,6 +217,7 @@ enum { TERM_LINE=1, TERM_ECHO=2, TERM_PROCESSED=4 };
 // Operations 12..16 were retired with the command broker.
 enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 #define TERM_EDIT_BLOCK 1u /* extra, for TERM_EDIT and TERM_EDIT_STATUS */
+#define TERM_WAIT_JOBS 2u
 enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22 };
 typedef struct { u32 size,version,bytes,cursor,action,serial; char text[1152]; } TerminalEditV2;
 typedef TerminalEditV2 TerminalEdit;

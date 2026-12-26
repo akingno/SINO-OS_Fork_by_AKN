@@ -2,6 +2,8 @@
 
 ## 暂停、继续与任意等待（11.3 A）
 
+提示符下，根 Shell 以 TERM_WAIT_JOBS 等待输入或作业变化。PollJob 使用 SYS_PROCESS_RESULT，EBX 为 0，EDX 为 RESULT_JOB_FLAG，与 WaitJob(0) 共用一次性报告。仍有作业但暂无变化返回 S_AGAIN，无可观察作业返回 S_NOTFOUND。前台运行期间 WaitJob(0) 也处理后台结果，完成即释放句柄并提交成功的写操作，终端消息等前台归还后显示。
+
 每个会话最多同时保留 8 个作业，最多一个占用前台。第 9 个创建请求返回 S_LIMIT。会话根 Shell 用 ContinueJob(group, PROCESS_FOREGROUND) 启动或恢复到前台，也可将正在运行的后台作业调入前台。flags 为 0 时只放行停放的作业，终端留给 Shell。查找使用完整组号，不依赖组长仍然存活。
 
 Ctrl+Z 对应 TERM_KEY 26。提示符下忽略，原始模式交给程序。PROCESSED 开启时记录输入模式、暂停整组并立即归还前台。返回用户态前的停放边界见 [task 子系统](task-subsystem.md)。WaitJob 返回 PROCESS_STOPPED（7），detail 为 STOP_CTRL_Z。后台阻塞读、等待输入或修改模式触发 STOP_BACKGROUND_INPUT，原调用在前台继续，后台恢复后仍需输入会再次暂停。每次暂停只报告一次，整组结束优先。

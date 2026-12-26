@@ -121,6 +121,9 @@ static inline int ContinueJob(u32 leader, u32 flags) {
   return api(SYS_PROCESS_MANAGE, leader, (u32)ProcessManageOp::Continue, flags);
 }
 // A zero WAIT handle selects any retained child or job. A stop is consumed once.
+static inline int PollJob(ProcessCompletion* out) {
+  return api(SYS_PROCESS_RESULT, 0, (u32)out, RESULT_JOB_FLAG);
+}
 static inline int WaitJob(int leader, ProcessCompletion* out, u32 timeout) {
   return api_wait(SYS_PROCESS_RESULT, leader, out, RESULT_BLOCK_FLAG | RESULT_JOB_FLAG, timeout);
 }
@@ -163,8 +166,8 @@ static inline int TerminalRead(int t,void* b,u32 n){return TerminalCall(TERM_REA
 static inline int TerminalReadBlocking(int t, void* out, u32 bytes, u32 timeout) {
   return TerminalCall(TERM_READ, t, out, bytes, TERM_READ_BLOCK, timeout);
 }
-static inline int TerminalWaitInput(int t, u32 timeout) {
-  return TerminalCall(TERM_WAIT_INPUT, t, 0, 0, 0, timeout);
+static inline int TerminalWaitInput(int t, u32 timeout, u32 flags=0) {
+  return TerminalCall(TERM_WAIT_INPUT, t, 0, 0, flags, timeout);
 }
 static inline int TerminalWrite(int t,const void* b,u32 n){return TerminalCall(TERM_WRITE,t,(void*)b,n,0,0);}
 static inline int TerminalDrain(int t,void* b,u32 n){return TerminalCall(TERM_DRAIN,t,b,n,0,0);}

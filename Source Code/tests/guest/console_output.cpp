@@ -4,6 +4,21 @@ int main() {
   CliInfo info{}; char* argv[32 + 1];
   if(CliArguments(&info,argv,32 + 1)<0) return 1;
   u32 written;
+  if (info.argc==1) {
+    Log("JOB HOLD\n");
+    for (;;) { Yield(50); Log("JOB ALIVE\n"); }
+  }
+  if (info.argc>1 && (streq(argv[1],"pressure") || streq(argv[1],"resident"))) {
+    // A distinct requester makes the kernel choose between two live jobs.
+    const bool resident=streq(argv[1],"resident");
+    const u32 bytes=(resident?256u:820u)*1024*1024;
+    const u32 base=AnonMap(bytes);
+    if (AnonMapStatus(base)!=S_OK) return 10;
+    for (u32 offset=0;offset<bytes;offset+=4096) *reinterpret_cast<volatile u8*>(base+offset)=1;
+    if (!resident) { Log("JOB PRESSURE OK\n"); return 0; }
+    Log("JOB RESIDENT\n");
+    for (;;) Yield(50);
+  }
   if(info.argc>1 && streq(argv[1],"noise")) {
     Yield(60);
     for (;;) {

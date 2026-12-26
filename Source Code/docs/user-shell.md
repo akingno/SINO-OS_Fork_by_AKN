@@ -43,7 +43,9 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `clear` | Clear the console scrollback and redraw the prompt |
 | `history` | Print the last 16 submitted nonempty lines, including itself |
 | `status` | Print retained signed code, completion reason and startup status |
-| `exit [0..255]` | Exit with explicit code or retained last code |
+| `jobs` | List active jobs by slot, state and original command |
+| `fg [id]`, `bg [id]` | Bring a job to the foreground or resume it in the background |
+| `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
 | `ls [-a\|-l\|-la\|-al] [path]` | List cwd or another granted directory |
 | `cat path` | Display a file as safe text, without pagination |
@@ -81,7 +83,22 @@ retained result unchanged. Ctrl+D commits an unfinished line, executes it, then
 exits with the retained code. The console host starts a new session when the Shell exits.
 
 stdin, stdout and stderr are atomically bound directional session handles.
-Display output shares one terminal stream. The Shell calls `WaitJob` and closes its WAIT handle. On Ctrl+Z in processed mode it reports the stopped group ID and returns to the prompt. The kernel supports resuming a group via ContinueJob. Shell job tracking and the fg and bg commands are planned for phase B.
+Display output shares one terminal stream.
+
+## Job control
+
+A trailing unquoted, unescaped `&` starts a worker or external program in the
+background. Shell builtins run synchronously. Each of eight slots holds one
+WAIT handle until the group ends. Ctrl+Z in processed mode returns the prompt
+and keeps the stopped job. Without an ID, fg and bg select the most recently
+stopped or backgrounded job. A background reader stops again until fg gives
+it the terminal. Use fg followed by Ctrl+C to cancel it.
+
+At the prompt, the Shell waits for input or job changes. During a foreground
+command it waits for any job. In both cases it commits successful write
+commands immediately. Background notices including save failures are held
+until the prompt is available and leave the retained foreground result intact.
+Repeating exit with active jobs ends the session and its remaining jobs.
 
 ## Verification
 

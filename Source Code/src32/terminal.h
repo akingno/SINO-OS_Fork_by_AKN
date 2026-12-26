@@ -20,6 +20,7 @@ int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, void*& session, 
 int prepareChild(Handle*, const ProcessCreateSpec&, u32 session, u32 group, void*& binding, u32& roles);
 bool isForeground(void* session, u32 group);
 void processStarted(u32 session, u32 group);
+void jobChanged(u32 session, u32 pid);
 bool protectsShell(u32 session, u32 pid);
 u32 processFinished(u32 session, u32 group, const ProcessCompletion& result);
 void created(void*, u32 pid);

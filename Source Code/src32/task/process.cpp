@@ -186,8 +186,10 @@ namespace task {
   }
   static void notifyParent(u32 pid) {
     auto* parent = findProcess(pid);
-    if (parent && parent->life == ProcessLife::Live)
+    if (parent && parent->life == ProcessLife::Live) {
       notify((u32)(parent-processes)+1, WaitReason::ANY_CHILD, true);
+      if (parent->sessionId) terminal::jobChanged(parent->sessionId, pid);
+    }
   }
   void jobStopped(u32 record, u32 detail) {
     auto& c = completions[objects[record-1].value];
@@ -1578,16 +1580,28 @@ namespace task {
     }
     return result;
   }
+  bool jobPending() {
+    for (u32 i=0; i<HANDLES; ++i) {
+      const u32 handle = (current->handles[i].cookie << 8) | (i+1);
+      const Object* o = handle_get(current->handles, handle, ObjType::PROCESS, PROCESS_WAIT);
+      if (!o) continue;
+      const auto& c = completions[o->value];
+      if (c.parent == current->pid && c.leader && !c.jobReported &&
+          (c.jobComplete || c.stopCount)) return true;
+    }
+    return false;
+  }
   static bool blockingResult(u32 selector) {
     return selector == RESULT_BLOCK_FLAG || selector == (RESULT_BLOCK_FLAG | RESULT_JOB_FLAG);
   }
   static int user_completion_result(Frame* f, const Object* object) {
     const bool blocking = blockingResult(f->edx);
-    const bool any = blocking && !f->ebx;
-    const bool job = f->edx == (RESULT_BLOCK_FLAG | RESULT_JOB_FLAG);
+    const bool poll = !f->ebx && f->edx == RESULT_JOB_FLAG;
+    const bool any = poll || (blocking && !f->ebx);
+    const bool job = poll || f->edx == (RESULT_BLOCK_FLAG | RESULT_JOB_FLAG);
     if (!any && !object) return S_BADHANDLE;
     const u32 bytes = sizeof(ProcessCompletion);
-    if (blocking ? f->esi > STREAM_WAIT_MAX : f->edx < bytes) return S_INVALID;
+    if (blocking ? f->esi > STREAM_WAIT_MAX : (!poll && f->edx < bytes)) return S_INVALID;
     // Preparing the output can sleep. Select and consume only afterwards.
     UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
     int pending = S_NOTFOUND;
@@ -1601,7 +1615,7 @@ namespace task {
       if (any && (c.parent != current->pid || reported)) continue;
       if (job ? c.jobComplete : c.complete) {
         memcpy((void*)f->ecx, &c.result, bytes);
-        if (blocking) reported = true;
+        if (blocking || poll) reported = true;
         return S_OK;
       }
       if (job && c.stopCount) {

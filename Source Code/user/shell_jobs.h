@@ -1,0 +1,178 @@
+// gsh is the sole owner of each leader WAIT handle. Keep the slot until
+// its notice can be printed, even if another job owns the terminal.
+struct ShellJob {
+  u32 group;
+  int handle;
+  bool save, stopped, notice;
+  u64 order;
+  int saveError;
+  ProcessCompletion result;
+  char command[SHELL_LINE];
+};
+static ShellJob jobs[8];
+static u64 jobOrder;
+static bool background, exitWarning;
+
+static bool hasJobs() {
+  for (auto& j : jobs) if (j.group) return true;
+  return false;
+}
+static void showJob(ShellJob& j) {
+  put("["); integer(1 + (&j-jobs)); put("] ");
+  if (j.stopped) put(j.result.detail==STOP_BACKGROUND_INPUT ? "stopped (input)" : "stopped");
+  else if (j.handle) put("running");
+  else if (j.saveError < 0) { put("save failed "); integer(j.saveError); }
+  else if (j.result.reason==PROCESS_EXITED && !j.result.code) put("done");
+  else if (j.result.detail==PROCESS_DETAIL_OOM) put("not enough memory");
+  else if (j.result.reason==PROCESS_EXITED) { put("exit "); integer(j.result.code); }
+  else { put("ended reason="); integer(j.result.reason); }
+  put(" "); put(j.command); put("\n");
+  j.notice=false;
+  if (!j.handle) j.group=0;
+}
+static void notices() {
+  for (auto& j : jobs) if (j.notice) showJob(j);
+}
+static ShellJob& collectJob(const ProcessCompletion& result) {
+  for (auto& j : jobs) if (j.group==result.pid) {
+    j.result=result;
+    j.notice=true;
+    j.stopped=result.reason==PROCESS_STOPPED;
+    if (j.stopped) j.order=++jobOrder;
+    else {
+      Close(j.handle);
+      j.handle=0;
+      if (j.save && result.reason==PROCESS_EXITED && !result.code) {
+#ifdef SINO_SHELL_BRIDGE
+        if (streq(shellMode, "shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
+#endif
+        CommitInfoV2 saved;
+        j.saveError=DirectoryCommitV2(homeDirectory, &saved);
+      }
+    }
+    return j;
+  }
+  Exit(1);
+  return jobs[0];
+}
+static void pollJobs() {
+  if (!hasJobs()) return;
+  ProcessCompletion result{};
+  for (;;) {
+    int rc=PollJob(&result);
+    if (rc==S_AGAIN || rc==S_NOTFOUND) break;
+    if (rc<0) Exit(1);
+    collectJob(result);
+  }
+  notices();
+}
+static void waitForeground(ShellJob& j) {
+  ProcessCompletion result{};
+  do {
+    if (WaitJob(0,&result,0)<0) Exit(1);
+  } while (&collectJob(result)!=&j);
+  j.notice=false;
+  if (!j.stopped) j.group=0;
+  u32 reason = result.reason;
+  i32 code = result.code;
+  if (reason != PROCESS_EXITED) {
+    code = reason == PROCESS_CANCELED  ? 130
+           : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
+                                       : 137;
+    if (reason == PROCESS_STOPPED) { showJob(j); code=148; }
+    else if (result.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
+    else if (reason==PROCESS_FAULTED) {
+      const char* why=result.detail==PROCESS_DETAIL_STACK?"stack exhausted":
+        result.vector==0?"divide error":result.vector==6?"illegal instruction":
+        result.vector==13?"general protection":result.vector==14?"bad memory access":
+        result.vector==16?"floating point error":"CPU exception";
+      char address[]="0x00000000";
+      for (int i=0;i<8;++i) address[9-i]="0123456789ABCDEF"[(result.fault_eip>>(4*i))&15];
+      put("crashed: "); put(why); put(" at "); put(address); put(" (details: dmesg)\n");
+    }
+    else { put("task ended reason="); integer((i32)reason); put("\n"); }
+  }
+  if (j.saveError<0) {
+    put("save failed "); integer(j.saveError);
+    put("; published changes are not confirmed durable\n");
+    code=1;
+  }
+  status(code, reason, 0);
+  last_completion=result;
+  notices();
+}
+static void resumeJob(bool foreground) {
+  if (usage(1,2)) return;
+  ShellJob* selected=nullptr;
+  if (words.argc==2) {
+    i32 id;
+    if (!shell_integer(args[1],&id) && id>=1 && id<=8 && jobs[id-1].group)
+      selected=&jobs[id-1];
+  } else {
+    for (auto& j : jobs)
+      if (j.group && (!selected || j.order>selected->order)) selected=&j;
+  }
+  if (!selected) { put("no such job\n"); status(1,PROCESS_EXITED,0); return; }
+  ShellJob& j=*selected;
+  int rc=ContinueJob(j.group,foreground ? PROCESS_FOREGROUND : 0);
+  if (rc<0) {
+    put(rc==S_BUSY ? "job already running\n" : "job unavailable\n");
+    status(1,PROCESS_EXITED,rc);
+    return;
+  }
+  j.stopped=false;
+  if (foreground) { position=available; waitForeground(j); }
+  else { j.order=++jobOrder; showJob(j); status(0,PROCESS_EXITED,0); }
+}
+static void external(u32 rights, const char* image = nullptr, bool search=false) {
+  ShellJob* slot=nullptr;
+  for (auto& j : jobs) if (!j.group) { slot=&j; break; }
+  if (!slot) { put("job limit (8)\n"); status(1,PROCESS_EXITED,S_LIMIT); return; }
+  ProcessCreateSpec spec{};
+  spec.size = sizeof(spec);
+  spec.version = 1;
+  spec.policy = PROCESS_STRICT;
+  spec.job = PROCESS_NEW_JOB;
+  spec.image_directory = FS_AT_CWD;
+  spec.path = (u32)(image ? image : "/boot/gcmd.snx");
+  spec.in = cli.in;
+  spec.out = cli.out;
+  spec.err = cli.err;
+  if (rights) {
+    spec.directory = root;
+    spec.directory_rights = rights;
+  }
+  u32 pid=0;
+  if (image) spec.startup_flags=INHERIT_FS;
+  int handle=search ? searchPath(spec,pid) : CreateProcessVector(&spec,&pid,words.argc,args);
+  if (search && handle==S_NOTFOUND) {
+    put("unknown command: "); put(image); put("\n"); status(127,PROCESS_EXITED,handle); return;
+  }
+  if (handle < 0) { start_error(handle); return; }
+
+  ShellJob& j=*slot;
+  j.group=pid;
+  j.handle=handle;
+  j.save=writable && (rights & (FS_WRITE | FS_CREATE | FS_REMOVE));
+  j.saveError=0;
+  j.stopped=false;
+  copy(j.command,line);
+  const int started=ContinueJob(pid,background ? 0 : PROCESS_FOREGROUND);
+  if (started<0 && started!=S_CLOSED) {
+    ManageProcess(pid);
+    ProcessCompletion ignored{};
+    WaitJob(handle,&ignored,0);
+    Close(handle);
+    j.group=0;
+    start_error(started);
+    return;
+  }
+  if (background) {
+    j.order=++jobOrder;
+    showJob(j);
+    status(0,PROCESS_EXITED,0);
+  } else {
+    position=available;
+    waitForeground(j);
+  }
+}

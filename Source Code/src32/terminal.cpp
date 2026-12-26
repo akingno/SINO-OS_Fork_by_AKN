@@ -262,6 +262,11 @@ static void wake_shell(Terminal* t, task::WaitReason reason) {
     task::notify(identity.index, reason, true);
   }
 }
+void terminal::jobChanged(u32 session, u32 pid) {
+  for (auto* t : sessions)
+    if (t && t->identity == session && t->shell == pid)
+      wake_shell(t, task::WaitReason::TERM_INPUT);
+}
 static void remember_shell_client(Terminal* t, u32 object) {
   t->shell_client = {object, objects[object - 1].generation};
 }
@@ -836,13 +841,14 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     wake_console(*t);
     return 0;
   }
-  if (r->value || r->extra)
-    return S_INVALID;
+  const bool jobs = r->op == TERM_WAIT_INPUT && r->value == TERM_WAIT_JOBS;
+  if ((!jobs && r->value) || r->extra) return S_INVALID;
   if (r->op == TERM_WAIT_INPUT) {
+    if (jobs && c->pid != t->shell) return S_DENIED;
     if (r->buffer || r->bytes) {
       return S_INVALID;
     }
-    return input_ready(*t, true) ? S_OK : t->closed ? S_CLOSED : S_AGAIN;
+    return (input_ready(*t, true) || (jobs && task::jobPending())) ? S_OK : t->closed ? S_CLOSED : S_AGAIN;
   }
   int role = handle_get(owner, r->handle, ObjType::TERM_CLIENT, 8) != 0;
   if (role && ((r->op == TERM_READ &&

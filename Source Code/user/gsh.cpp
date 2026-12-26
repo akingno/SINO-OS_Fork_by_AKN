@@ -133,74 +133,7 @@ static int searchPath(ProcessCreateSpec& spec,u32& pid) {
   }
   return denied ? S_DENIED : S_NOTFOUND;
 }
-static void external(u32 rights, const char* image = nullptr, bool search=false) {
-  ProcessCreateSpec spec{};
-  spec.size = sizeof(spec);
-  spec.version = 1;
-  spec.policy = PROCESS_STRICT;
-  spec.job = PROCESS_NEW_JOB;
-  spec.image_directory = FS_AT_CWD;
-  spec.path = (u32)(image ? image : "/boot/gcmd.snx");
-  spec.in = cli.in;
-  spec.out = cli.out;
-  spec.err = cli.err;
-  if (rights) {
-    spec.directory = root;
-    spec.directory_rights = rights;
-  }
-  u32 pid=0;
-  if (image) spec.startup_flags=INHERIT_FS;
-  int handle=search ? searchPath(spec,pid) : CreateProcessVector(&spec,&pid,words.argc,args);
-  if (search && handle==S_NOTFOUND) {
-    put("unknown command: "); put(image); put("\n"); status(127,PROCESS_EXITED,handle); return;
-  }
-  if (handle < 0) { start_error(handle); return; }
-  position = available;
-  const int started = ContinueJob(pid, PROCESS_FOREGROUND);
-  // This single-threaded shell is the sole starter. BUSY may mean already running.
-  if (started < 0 && started != S_BUSY && started != S_CLOSED) ManageProcess(pid);
-  ProcessCompletion result{};
-  int waited = WaitJob(handle, &result, 0);
-  Close(handle);
-  if (waited < 0) Exit(1);
-  if (started < 0 && started != S_BUSY && started != S_CLOSED) { start_error(started); return; }
-  u32 reason = result.reason;
-  i32 code = result.code;
-  if (reason != PROCESS_EXITED) {
-    code = reason == PROCESS_CANCELED  ? 130
-           : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
-                                       : 137;
-    if (reason == PROCESS_STOPPED) { put("stopped job "); integer(result.pid); put("\n"); code=148; }
-    else if (result.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
-    else if (reason==PROCESS_FAULTED) {
-      const char* why=result.detail==PROCESS_DETAIL_STACK?"stack exhausted":
-        result.vector==0?"divide error":result.vector==6?"illegal instruction":
-        result.vector==13?"general protection":result.vector==14?"bad memory access":
-        result.vector==16?"floating point error":"CPU exception";
-      char address[]="0x00000000";
-      for (int i=0;i<8;++i) address[9-i]="0123456789ABCDEF"[(result.fault_eip>>(4*i))&15];
-      put("crashed: "); put(why); put(" at "); put(address); put(" (details: dmesg)\n");
-    }
-    else { put("task ended reason="); integer((i32)reason); put("\n"); }
-  }
-  /* Keep write workers minimally authorized. The Shell owns COMMIT and must
-   * flush successful mutations before publishing its next prompt. */
-  if (writable && reason == PROCESS_EXITED && !code &&
-      (rights & (FS_WRITE | FS_CREATE | FS_REMOVE))) {
-#ifdef SINO_SHELL_BRIDGE
-    if (streq(shellMode, "shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
-#endif
-    CommitInfoV2 saved;
-    int save = DirectoryCommitV2(homeDirectory, &saved);
-    if (save < 0) {
-      put("save failed "); integer(save);
-      put("; published changes are not confirmed durable\n");
-      code = 1;
-    }
-  }
-  status(code, reason, 0);
-  last_completion = result;
-}
+#include "shell_jobs.h"
 static int path_prefix(const char *path, const char *prefix) {
   while (*prefix)
     if (*path++ != *prefix++)
@@ -272,6 +205,7 @@ static void help_catalog(void) {
     put("\n");
   }
   put("echo text > path / >> path: replace / append to a file.\n");
+  put("cmd & runs a worker in background. Ctrl+Z stops the foreground job.\n");
   put("Aliases: DIR/dir/LS=ls TYPE/type/CAT=cat VER=ver cls=clear\n");
   put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
@@ -285,6 +219,17 @@ static void execute(void) {
   history_total++;
   if (history_count < 16)
     history_count++;
+  pollJobs();
+  const bool confirmed=exitWarning;
+  exitWarning=false;
+  u32 amp=shell_output_operator(line,length,'&');
+  background=amp<length;
+  if (background) {
+    u32 tail=amp+1;
+    while (tail<length && (line[tail]==' ' || line[tail]=='\t')) ++tail;
+    if (tail!=length) { put("syntax error\n"); status(2,PROCESS_EXITED,0); return; }
+    length=amp;
+  }
   u32 output_operator = shell_output_operator(line, length);
   int parsed=shell_parse(line,output_operator,&words,expanded,STARTUP_MAX,getenv);
   if (parsed) {
@@ -297,8 +242,10 @@ static void execute(void) {
     redirect_echo(output_operator);
     return;
   }
-  if (!words.argc)
+  if (!words.argc) {
+    if (background) { put("syntax error\n"); status(2,PROCESS_EXITED,0); }
     return;
+  }
   const ShellCommand *entry = shell_command(words.bytes + words.offsets[0]);
   const char *command = entry ? entry->name : words.bytes + words.offsets[0];
   if (!entry) {
@@ -310,6 +257,17 @@ static void execute(void) {
     return;
   }
   args[0]=command;
+  if (background && !entry->kind) {
+    put("Shell builtins cannot run in background\n"); status(2,PROCESS_EXITED,0); return;
+  }
+  if (streq(command,"jobs")) {
+    if (usage(1,1)) return;
+    for (auto& j : jobs) if (j.group) showJob(j);
+    status(0,PROCESS_EXITED,0); return;
+  }
+  if (streq(command,"fg") || streq(command,"bg")) {
+    resumeJob(streq(command,"fg")); return;
+  }
   if (streq(command,"env")) {
     if (usage(1,1)) return;
     char** env=nullptr;
@@ -360,6 +318,9 @@ static void execute(void) {
       put("exit expects 0..255\n");
       status(2, PROCESS_EXITED, 0);
       return;
+    }
+    if (hasJobs() && !confirmed) {
+      put("active jobs; repeat exit to end them\n"); exitWarning=true; return;
     }
     Exit(code);
   }
@@ -621,6 +582,7 @@ int main(int argc,char** argv) {
   char utf[4];
   u32 utf_used = 0, utf_need = 0;
   for (;;) {
+    pollJobs();
     TerminalEvent event;
     if (TerminalNextEvent(terminal, &event) == 0) {
       if (event.type == TERM_TEXT) {
@@ -655,7 +617,7 @@ int main(int argc,char** argv) {
     if (position == available) {
       int n = StreamRead(cli.in, input, sizeof(input));
       if (n == S_AGAIN) {
-        int ready = TerminalWaitInput(terminal, 0);
+        int ready = TerminalWaitInput(terminal, 0, hasJobs() ? TERM_WAIT_JOBS : 0);
         if (ready == S_CLOSED) {
           return last_code;
         }

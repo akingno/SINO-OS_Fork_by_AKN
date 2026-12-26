@@ -90,7 +90,7 @@ static int shell_parse(const char *input, u32 length, ShellWords *words,
   return 0;
 }
 /* A single unquoted output operator is recognized by the caller. */
-static inline u32 shell_output_operator(const char* input, u32 length) {
+static inline u32 shell_output_operator(const char* input, u32 length, char symbol='>') {
   char quote = 0;
   for (u32 i = 0; i < length; i++) {
     char c = input[i];
@@ -100,7 +100,7 @@ static inline u32 shell_output_operator(const char* input, u32 length) {
       quote = 0;
     } else if (!quote && (c == '\'' || c == '"')) {
       quote = c;
-    } else if (!quote && c == '>') {
+    } else if (!quote && c == symbol) {
       return i;
     }
   }

@@ -14,12 +14,13 @@ const audit = process.argv.includes('--audit');
 const fallback=process.argv.includes('--fallback');
 const oomLarge = process.argv.includes('--oom-large-shell');
 const oom = oomLarge || process.argv.includes('--oom');
-const memoryMiB = oom ? 1012 : vm.memoryMiB;
+const jobs=process.argv.includes('--jobs'), jobOOM=process.argv.includes('--job-oom');
+const memoryMiB = oom || jobOOM ? 1012 : vm.memoryMiB;
 const startup=process.argv.includes('--startup');
 const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
-const cases = background?['console.background-edit','console.background-command']:namespace?['navigation','completion','path','data'].map(n=>'console.namespace.'+n):roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
+const cases = jobOOM?['console.jobs.oom']:jobs?['control','durable','deferred','limit','exit'].map(n=>'console.jobs.'+n):background?['console.background-edit','console.background-command']:namespace?['navigation','completion','path','data'].map(n=>'console.namespace.'+n):roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
     'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -45,13 +46,14 @@ async function main(arg) {
     if (roots) {
         assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
         bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.SNX':rootProbe,'GSH.SNX':rootProbe});
-    } else if (background) {
+    } else if (background || jobs || jobOOM) {
         const fixture=name=>{
             const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));
             assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);
             return bytes;
         };
-        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GSH.SNX':fixture('shlaudit')},null,{'bg.snx':fixture('outaudit')});
+        if (!background) bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},null,{a:fixture('outaudit')});
+        else bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GSH.SNX':fixture('shlaudit')},null,{'bg.snx':fixture('outaudit')});
     } else if (startup || namespace) {
         const hello=fs.readFileSync(path.join(buildDir,'hello.snx'));
         assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures.hello);
@@ -121,7 +123,7 @@ async function main(arg) {
     }
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
     async function type(text){const codes={' ':'spc','\n':'ret','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash'};
-        for(const c of text){if(c==='~')await key('shift','grave_accent');else if(c==='\t')await key('tab');else if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
+        for(const c of text){if(c==='&')await key('shift','7');else if(c==='~')await key('shift','grave_accent');else if(c==='\t')await key('tab');else if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
     async function command(text,expected,prompt='gsh:~ $'){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith(prompt);},text);}
     async function reboot() {
         await stop(); launch();
@@ -138,6 +140,82 @@ async function main(arg) {
             assert(log().includes('SINO BUILD ID: '+build.buildId));
             assert(!log().includes('SINO SHELL BRIDGE'));
             for(const id of cases) await check(id,async()=>assert(log().includes('ROOT '+id.split('.').pop()+'\n')));
+        } else if(jobs || jobOOM) {
+            const prompt=async()=> (await screen()).endsWith('gsh:~ $');
+            const held=()=> (log().match(/JOB HOLD/g)||[]).length;
+            const shells=()=> (log().match(/PROCESS start gsh[.]snx /g)||[]).length;
+            const hold=async()=>{
+                const count=held(); await type('a\n');
+                await until(()=>held()>count,'foreground started');
+            };
+            const cancel=async()=>{await key('ctrl','c');await until(prompt,'return to prompt');};
+            await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
+            await until(prompt,'initial prompt');
+            if(jobOOM) await check(cases[0],async()=>{
+                const before=shells();
+                await command('a resident &','[1] running');
+                await until(()=>log().includes('JOB RESIDENT'),'background allocation');
+                const victim=log().match(/PROCESS start a pid=(0x[0-9A-Fa-f]+)/)[1];
+                await type('a pressure\n');
+                await until(()=>log().includes('MEM reclaim pid='+victim+' '),'background reclaimed',60000);
+                await until(async()=>log().includes('JOB PRESSURE OK') && await prompt(),'foreground allocation succeeded',30000);
+                assert((await screen()).includes('[1] not enough memory'));
+                assert.equal(shells(),before);
+                await command('status','status code=0');
+            });
+            else {
+                await check(cases[0],async()=>{
+                    await command("echo '&'",'\n&\n');
+                    await command('echo x & y','syntax error');
+                    await command('a &','[1] running a &');
+                    await hold(); await key('ctrl','z');
+                    await until(async()=> (await screen()).includes('[2] stopped a'),'ctrl-z');
+                    await command('bg','[2] running a');
+                    await command('jobs','jobs\n[1] running a &\n[2] running a');
+                    await type('fg\n');await cancel();
+                    await command('jobs','jobs\n[1] running a &\ngsh:~ $');
+                    await type('fg 1\n');await cancel();
+                });
+                await check(cases[1],async()=>{
+                    await command('echo durable > saved &','[1] done echo durable');
+                    await reboot();await command('cat saved','\ndurable\n');
+                });
+                await check(cases[2],async()=>{
+                    await command('cp slow.bin copied &','[1] running cp');
+                    await hold();
+                    // ext2 marks the superblock clean only after the Shell commits.
+                    const disk=path.join(directory,'data.img');
+                    const state=Buffer.alloc(2);
+                    const fd=fs.openSync(disk,'r');
+                    const clean=()=>{fs.readSync(fd,state,0,2,1082);return state.readUInt16LE()===1;};
+                    try {
+                        await until(()=>!clean(),'mutation in progress');
+                        await until(clean,'commit during foreground',90000);
+                    } finally { fs.closeSync(fd); }
+                    const file=require('../support/ext2-snapshot')(disk).get('/home/user/copied');
+                    assert(file?.data.equals(Buffer.alloc(4*1024*1024,0x5a)));
+                    assert(!(await screen()).includes('[1] done cp'));
+                    await cancel();
+                    await until(async()=> (await screen()).includes('[1] done cp'),'deferred notice');
+                });
+                await check(cases[3],async()=>{
+                    for(let i=0;i<25;i++) await command('echo ok','\nok\n');
+                    for(let i=1;i<=8;i++) await command('a &','['+i+'] running a &');
+                    await command('a &','job limit (8)');
+                });
+                await check(cases[4],async()=>{
+                    const before=shells();
+                    await command('exit','repeat exit'); assert.equal(shells(),before);
+                    await type('exit\n');
+                    await until(()=>log().includes('CONSOLE SHELL restarting') && shells()>before,'new Shell');
+                    await until(async()=>await prompt() && !(await screen()).includes('repeat exit'),'new prompt');
+                    const offset=log().length;
+                    await sleep(1200);
+                    assert(!log().slice(offset).includes('JOB ALIVE'),'old session jobs stopped');
+                    await command('jobs','jobs\ngsh:~ $');
+                    await command('echo restarted','\nrestarted\n');
+                });
+            }
         } else if(background) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'background Shell');
             await check(cases[0],async()=>{

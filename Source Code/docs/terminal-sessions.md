@@ -139,6 +139,11 @@ is pending, hangup returns S_CLOSED. Foreground loss and local handle close
 return S_DENIED and S_BADHANDLE respectively. The timeout is 0..60000 guest
 ticks, with zero selecting an indefinite wait.
 
+The root Shell may pass TERM_WAIT_JOBS as the third TerminalWaitInput
+argument. Unreported group completion or suspension then also returns S_OK.
+PollJob consumes one pending change. Background job reads and mode changes
+follow the [job control rules](job-control.md).
+
 Event-only changes wake input waiters. Byte commits, EOF, hangup and
 foreground loss also notify byte readers according to their own readiness.
 The kernel checks readiness and registers the wait under the same interrupt

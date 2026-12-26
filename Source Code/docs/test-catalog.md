@@ -56,6 +56,7 @@
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
+| `test-console.js --jobs` 和 `--job-oom` | 5 + 1 | Shell 作业控制、保存、退出、回收 |
 | `test-job-events.js --background` 和 `test-console.js --background` | 各 2 | 后台输入暂停及编辑重画 |
 | `test-job-events.js <ShellBridge 目录>` | 5 | Ctrl+Z、恢复模式、作业上限及任意等待 |
 | `test-job-stop.js <ShellBridge 目录>` | 6 | 暂停边界、新成员、等待期限和退出回收 |
