@@ -56,10 +56,10 @@
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
-| `test-console.js --pipeline` | 8 | 管道解析、传输、关闭、回滚、控制、状态和慢读 |
-| `test-console.js --jobs` 和 `--job-oom` | 5 + 1 | Shell 作业控制、保存、退出、回收 |
-| `test-job-events.js --background` 和 `test-console.js --background` | 各 2 | 后台输入暂停及编辑重画 |
-| `test-job-events.js <ShellBridge 目录>` | 5 | Ctrl+Z、恢复模式、作业上限及任意等待 |
+| `test-console.js --pipeline` | 7 | 管道解析、传输、关闭、回滚、控制、状态和慢读 |
+| `test-console.js --jobs` 和 `--job-oom` | 4 + 1 | Shell 作业控制、保存、退出、回收 |
+| `test-job-events.js --background` 和 `test-console.js --background` | 各 1 | 后台输入暂停及编辑重画 |
+| `test-job-events.js <ShellBridge 目录>` | 4 | Ctrl+Z、恢复模式、作业上限及任意等待 |
 | `test-job-stop.js <ShellBridge 目录>` | 6 | 暂停边界、新成员、等待期限和退出回收 |
 | `test-console.js <普通 BuildOnly 目录> --namespace` | 4 | 单根 Shell 导航、跨卷补全、PATH 与已有数据冷启动 |
 | `test-console.js <普通 BuildOnly 目录> --root` | 4 | 普通版私有 Ring 3 探针检查禁执行、委派根边界、系统只读、跨卷路径和当前目录继承 |

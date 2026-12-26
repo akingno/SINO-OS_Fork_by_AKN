@@ -133,7 +133,13 @@ module.exports=async function(args,boot,demand=false) {
             assert.throws(()=>builder.publish(out,stage,loader,Buffer.alloc(380*1024+1),system),/380 KiB/);
             assert(!fs.existsSync(out));
         },
-        async transports(){for(const k of ['ide','usb2','usb3'])await run(k,k);},
+        async transports(){
+            // selection starts a bare IDE disk and unplug boots USB 3.
+            // Both run the same handoff and image checks before their own assertions.
+            if (!selected.includes('selection')) await run('ide','ide');
+            await run('usb2','usb2');
+            if (!selected.includes('unplug')) await run('usb3','usb3');
+        },
         sata:()=>run('sata','sata'),
         unplug:()=>run('unplug','usb3',[],'',['cat /boot/about.txt','See /boot/kernel.txt']),
         async selection(){

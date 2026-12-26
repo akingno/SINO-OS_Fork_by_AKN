@@ -21,8 +21,19 @@ const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
 const pipeline=process.argv.includes('--pipeline');
-const cases = pipeline?['quotes','syntax','binary','early','rollback','control','result','slow'].map(n=>'console.pipeline.'+n):jobOOM?['console.jobs.oom']:jobs?['control','durable','deferred','limit','exit'].map(n=>'console.jobs.'+n):background?['console.background-edit','console.background-command']:namespace?['navigation','completion','path','data'].map(n=>'console.namespace.'+n):roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
-    'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
+const cases = pipeline ? ['quotes','syntax','filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
+    : jobOOM ? ['console.jobs.oom']
+    : jobs ? ['control','durable','deferred','limit-exit'].map(n=>'console.jobs.'+n)
+    : background ? ['console.background-edit']
+    : namespace ? ['navigation','completion','path','data'].map(n=>'console.namespace.'+n)
+    : roots ? ['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n)
+    : startup ? ['console.startup-vector']
+    : fallback ? ['console.ext2-fallback-reason']
+    : oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command']
+    : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel']
+    : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete']
+    : ['console.autostart', 'console.edit-history', 'console.workspace','console.cancel', 'console.ascii-input',
+       'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
     assert(arg, 'Pass an ordinary BuildOnly directory');
@@ -126,6 +137,18 @@ async function main(arg) {
     async function type(text){const codes={' ':'spc','\n':'ret','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash'};
         for(const c of text){if(c==='|')await key('shift','backslash');else if(c==='&')await key('shift','7');else if(c==='~')await key('shift','grave_accent');else if(c==='\t')await key('tab');else if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
     async function command(text,expected,prompt='gsh:~ $'){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith(prompt);},text);}
+    // Keep the resource-exhaustion thresholds, but type each command only once.
+    // Match the latest response so a previous success cannot mask a failed retry.
+    async function repeatCommand(text,expected,count) {
+        const prompt='gsh:~ $';
+        for(let i=0;i<count;i++) {
+            if(i) await key('up'); else await type(text);
+            await until(async()=> (await screen()).endsWith(prompt+' '+text),'draft '+text);
+            await key('ret');
+            const suffix=prompt+' '+text+'\n'+expected+'\n'+prompt;
+            await until(async()=> (await screen()).endsWith(suffix),text+' attempt '+(i+1));
+        }
+    }
     async function reboot() {
         await stop(); launch();
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'reconnect');
@@ -150,8 +173,6 @@ async function main(arg) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
             await until(prompt,'pipeline prompt');
             await check(cases[2],async()=>{
-                await type('a send|cat|a check\n');
-                await until(async()=>log().includes('PIPE DATA OK') && await prompt(),'binary transfer');
                 await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
                 await command('echo red > colors','');
                 await command('grep red colors|cat','\nred\n');
@@ -160,10 +181,14 @@ async function main(arg) {
             await check(cases[3],async()=>{
                 await type('a send|a seven\n');
                 await until(async()=>log().includes('PIPE EARLY CLOSE') && await prompt(),'writer observed close');
+                // The upstream writer failed on close. Only the last exit code counts.
+                await command('status','status code=7');
+                await command('a seven|wc','\n0 0 0\n');
+                await command('status','status code=0');
             });
             await check(cases[4],async()=>{
                 await command('a mark|cd|a mark','builtins cannot run in pipelines');
-                for(let i=0;i<9;i++) await command('a mark|bad|a mark','unknown command: bad');
+                await repeatCommand('a mark|bad|cat|a mark','unknown command: bad',9);
                 assert(!log().includes('PIPE MARK RAN'));
                 await command('echo eight|cat|cat|cat|cat|cat|cat|cat','\neight\n');
             });
@@ -183,12 +208,6 @@ async function main(arg) {
                 assert(!log().slice(end).includes('JOB ALIVE'));
             });
             await check(cases[6],async()=>{
-                await command('echo x|a seven','');
-                await command('status','status code=7');
-                await command('a seven|wc','\n0 0 0\n');
-                await command('status','status code=0');
-            });
-            await check(cases[7],async()=>{
                 await type('a send|cat|a slow\n');
                 await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
             });
@@ -251,11 +270,9 @@ async function main(arg) {
                     await until(async()=> (await screen()).includes('[1] done cp'),'deferred notice');
                 });
                 await check(cases[3],async()=>{
-                    for(let i=0;i<25;i++) await command('echo ok','\nok\n');
+                    await repeatCommand('echo ok','ok',25);
                     for(let i=1;i<=8;i++) await command('a &','['+i+'] running a &');
                     await command('a &','job limit (8)');
-                });
-                await check(cases[4],async()=>{
                     const before=shells();
                     await command('exit','repeat exit'); assert.equal(shells(),before);
                     await type('exit\n');
@@ -275,8 +292,6 @@ async function main(arg) {
                 await until(async()=>{const s=await screen();return s.includes('background row') && s.endsWith('gsh:~ $ echo helo');},'redrawn draft');
                 await key('l');
                 await until(async()=>(await screen()).endsWith('gsh:~ $ echo hello'),'caret preserved');
-            });
-            await check(cases[1],async()=>{
                 await key('ret');
                 await until(async()=>{const s=await screen();return s.includes('\nhello\n') && s.endsWith('gsh:~ $');},'command during background output');
             });
@@ -453,6 +468,7 @@ async function main(arg) {
             await until(async()=>{const s=await screen();return s.includes('gsh:~ $ cp slow.bin scroll.bin\n')&&s.endsWith('gsh:~ $');},'completed command retained');
         });
         }
+        assert.deepEqual(report.cases.map(item=>item.id),cases,'console cases match --list');
         assert.equal(sources().sha256,build.sourceSha256,'source unchanged during tests');report.result='PASS';
     } catch(e){report.error=e.stack;throw e;}
     finally{await stop();

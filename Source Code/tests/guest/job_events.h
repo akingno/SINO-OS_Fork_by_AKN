@@ -11,12 +11,14 @@ static int events(const char* kind,bool strict) {
       else require(StreamReadBlocking(cli.in,&c,1,500)==1 && c=='Y',"original read resumed");
       return 34;
     }
-    if (streq(kind,"resume") || streq(kind,"epoch")) {
-      const bool epoch=streq(kind,"epoch");
+    if (streq(kind,"resume")) {
       require(!TerminalMode(t,0),"Shell input");
-      if (epoch) checkpoint('E');
-      if (epoch) { while (!(StreamReady(cli.in)&STREAM_READABLE)) Yield(1); }
-      for(int i=0;i<(epoch?1:2);++i) {
+      checkpoint('E');
+      const u32 begin=ticks();
+      while (!(StreamReady(cli.in)&STREAM_READABLE)) {
+        require(ticks()-begin<500,"queued Shell input"); Yield(1);
+      }
+      for(int i=0;i<2;++i) {
         int h=start(0,i?"/j17-zmode":"/j17-zinput",true,0);
         u32 group=pidOf(h);
         for(int k=0;k<2;++k) {
@@ -66,6 +68,7 @@ static int events(const char* kind,bool strict) {
       return 0;
     }
     bool leader=streq(kind,"orphan");
+    require(leader || streq(kind,"keys"),"unknown job event");
     if (streq(kind,"keys")) {
       require(!TerminalMode(t,0),"prompt mode");
       checkpoint('S'); readByte();
@@ -107,10 +110,8 @@ static int events(const char* kind,bool strict) {
       require(!TerminalFeed(owner,TERM_TEXT,"X",1,0),"prompt still running");
       marker('R'); key(26);
     }
-    if(streq(kind,"resume") || streq(kind,"epoch")) {
-      if(streq(kind,"epoch")) {
-        marker('E'); require(!TerminalFeed(owner,TERM_TEXT,"X",1,0),"old input");
-      }
+    if (streq(kind,"resume")) {
+      marker('E'); require(!TerminalFeed(owner,TERM_TEXT,"X",1,0),"old input");
       TerminalInfo view{}; u32 begin=ticks();
       do { require(!TerminalGetInfo(owner,&view) && ticks()-begin<500,"new reader"); Yield(1); }
       while(view.foreground==pidOf(shell));

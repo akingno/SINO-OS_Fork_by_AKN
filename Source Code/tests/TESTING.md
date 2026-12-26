@@ -27,7 +27,7 @@ C 选测：文件对象/旧入口删除用 files 2、persistence 4、policy 2；
 
 按需引导专项用 `node "Source Code/tests/host/test-boot.js" --demand <普通 BuildOnly 目录>`，先以 --list 替换目录，8 项，可追加 --case=名称。含 WSL Debian 私有镜像分区、升级和 QEMU 64 MiB 启动。
 
-普通硬盘引导专项用 `node "Source Code/tests/host/test-boot.js" --disk <普通 BuildOnly 目录>`，先以 --list 替换目录。共 8 项，含镜像布局与容量、IDE/USB/SATA、拔盘、选卷、卷标和截断。可在预览和执行时追加相同的 --case=名称。使用普通启动器和私有盘，核对关机后的系统盘内容。普通启动另计 1 项。
+普通硬盘引导专项用 `node "Source Code/tests/host/test-boot.js" --disk <普通 BuildOnly 目录>`，先以 --list 替换目录。共 8 项，含镜像布局与容量、IDE/USB/SATA、拔盘、选卷、卷标和截断。可在预览和执行时追加相同的 --case=名称。整组选测时由 selection 和 unplug 分别覆盖裸 IDE 与 USB 3，单选 transports 仍验证 IDE、USB 2 和 USB 3。使用普通启动器和私有盘，核对关机后的系统盘内容。普通启动另计 1 项。
 
 ## 选择与执行规则
 
@@ -162,9 +162,9 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 调度/主循环空闲决策变化选 process 8 项、shell-waits 4 项、普通启动 1 项；后台待办查询涉及网络与 RTC 时各加对应 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.snx /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
 
-后台终端用 `test-job-events.js <ShellBridge 目录> --background` 和 `test-console.js <普通目录> --background` 各 2 项，先 --list --background，覆盖后台读与改模式、输入隔离、编辑重画与持续输出。
+后台终端用 `test-job-events.js <ShellBridge 目录> --background` 和 `test-console.js <普通目录> --background` 各 1 项，先 --list --background，覆盖后台读与改模式、输入隔离、编辑重画与持续输出。
 
-作业表、Ctrl+Z 和等待任意结果用 `node "Source Code/tests/host/test-job-events.js" <ShellBridge 目录>`，先 --list，5 项。覆盖按键、暂停通知、组长先退出、作业上限和子进程等待。
+作业表、Ctrl+Z 和等待任意结果用 `node "Source Code/tests/host/test-job-events.js" <ShellBridge 目录>`，先 --list，4 项。覆盖按键、单次暂停通知、组长先退出、作业上限和子进程等待。
 
 作业暂停与返回用户态边界用 `node "Source Code/tests/host/test-job-stop.js" <ShellBridge 目录>`，先 --list，6 项。覆盖计算和阻塞、文件写入、新成员、退出回收、睡眠期限与范围事务。
 
@@ -242,6 +242,6 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 
 发行启动器专项：`node "Source Code/tests/host/test-release.js" <本轮普通 BuildOnly 目录>`，2 项，先 `--list`。直接运行发行 launch.ps1 的无窗口测试模式，覆盖新目录实际盘映射、中文路径非清洁盘修复及可写屏幕；使用私有目录和独立 QMP 端口。该入口必须运行真实启动器，不能由 specialty.js 的 ShellBridge VM 启动替代。
 
-Shell 作业控制用 `test-console.js <普通目录> --jobs` 5 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 43 项。
+Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 42 项。
 
-Shell 管道用 `test-console.js <普通目录> --pipeline` 8 项（先 --list --pipeline），含宿主语法 2 项和控制台 6 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 45 项。对象表容量调整时加 policy 2 项。
+Shell 管道用 `test-console.js <普通目录> --pipeline` 7 项（先 --list --pipeline），含宿主语法 2 项和控制台 5 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 44 项。对象表容量调整时加 policy 2 项。

@@ -8,25 +8,28 @@ int main() {
     static u8 bytes[4096];
     const char* mode=argv[1];
     if (streq(mode,"send")) {
-      for (u32 i=0;i<sizeof(bytes);++i) bytes[i]=(u8)(i*37+11);
-      for (int i=0;i<256;++i) {
+      for (u32 block=0;block<256;++block) {
+        for (u32 i=0;i<sizeof(bytes);++i) bytes[i]=(u8)(block+i*37+11);
         int rc=StreamWriteAll(info.out,bytes,sizeof(bytes));
         if (rc==S_CLOSED) { Log("PIPE EARLY CLOSE\n"); return 1; }
         if (rc<0) return 2;
       }
       return 0;
     }
-    if (streq(mode,"slow") || streq(mode,"check")) {
-      if (streq(mode,"slow")) Yield(410);
+    if (streq(mode,"slow")) {
+      Yield(410);
       u32 total=0;
       for (;;) {
         int n=StreamReadBlocking(info.in,bytes,sizeof(bytes),0);
         if (n<0) return 3;
         if (!n) break;
-        for (int i=0;i<n;++i) if (bytes[i]!=(u8)(total++*37+11)) return 4;
+        for (int i=0;i<n;++i) {
+          if (bytes[i]!=(u8)(total/sizeof(bytes)+total*37+11)) return 4;
+          ++total;
+        }
       }
       if (total!=1048576) return 5;
-      Log(streq(mode,"slow") ? "PIPE SLOW OK\n" : "PIPE DATA OK\n");
+      Log("PIPE SLOW OK\n");
       return 0;
     }
     if (streq(mode,"mark")) { Log("PIPE MARK RAN\n"); return 0; }
