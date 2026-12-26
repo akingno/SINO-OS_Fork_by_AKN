@@ -141,7 +141,7 @@ static int run(const char* mode) {
     Log("PARKED RECLAIM PASS\n");
     return 0;
   }
-  if (streq(kind,"cancel")) {
+  if (streq(kind,"cancel") || streq(kind,"hangup")) {
     int owner = TerminalCreate(80,25);
     int shell = start(owner, "/j17-hangup", 0, 0);
     char ready = 0;
@@ -151,6 +151,7 @@ static int run(const char* mode) {
     }
     require(ready == 'H' && Close(owner) == S_OK && done(shell).reason == PROCESS_CANCELED,
             "hangup with unobserved parked leader");
+    if (streq(kind,"hangup")) { Log("PAUSE hangup PASS\n"); return 0; }
   }
   const bool storage=streq(kind,"storage");
   int directory=storage?StartDirectory():0;

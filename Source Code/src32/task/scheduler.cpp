@@ -179,7 +179,7 @@ namespace task {
       t.inKernel = false;
     }
     if (current->life != ProcessLife::Live) { t.switchRequested = true; }
-    if (needReschedule || schedulerPreempt()) { t.switchRequested = true; }
+    if (current->jobStopped || needReschedule || schedulerPreempt()) { t.switchRequested = true; }
     if (!t.switchRequested) { return; }
     t.inKernel = false;
     t.firstDispatch = false;
@@ -613,6 +613,7 @@ namespace task {
       attempts++;
       Process* p = t->process;
       if (p->life != ProcessLife::Live && p->life != ProcessLife::Terminating) { panic("Retired process in ready queue", p->pid, 0); }
+      if (p->life == ProcessLife::Live && p->jobStopped && !t->inKernel) { parkJob(*t); sti(); continue; }
       if (p->life == ProcessLife::Live && accessClosed(*p) && !t->inKernel) { parkAccess(*t); sti(); continue; }
       current = p;
       currentThread = (int)t->index;

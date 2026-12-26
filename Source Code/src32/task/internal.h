@@ -151,6 +151,7 @@ struct CleanupCursor {
 };
 struct Process {
 #ifdef SINO_SHELL_BRIDGE
+  bool stopProbe, stopOnPublish;
   const char* testReadyMarker;
 #endif
   terminal::ControlIdentity consoleCompletion;
@@ -159,7 +160,7 @@ struct Process {
   CleanupCursor cleanup;
   mm::AddressSpace space;
   IntrusiveQueue<Thread> gated, parked;
-  bool unstarted;
+  bool jobStopped; // Group state mirrored for constant-time user return checks.
   bool rangeAdmissionYield;
   u32 group_id;
   int code;
@@ -222,6 +223,7 @@ void abandonProcess(Process& process);
 void queueReap(Process& process);
 void openAccess(Process& process);
 void parkAccess(Thread& thread);
+void parkJob(Thread& thread);
 bool accessClosed(const Process& process);
 void revokeReclaim(Process& process);
 enum class ReclaimScope : u8 { Global, Low, High };

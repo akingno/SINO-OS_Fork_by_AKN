@@ -113,6 +113,12 @@ static int command(Context* c,int argc,char** argv) {
       return error(out, cmd, "expected PID");
     return process_kill(pid) < 0 ? error(out, cmd, "no such process") : 0;
   }
+  if (streq(cmd, "jobtest-stop")) {
+    u32 pid, stop;
+    if (argc != 3 || !parse_number(argv[1], &pid) || !parse_number(argv[2], &stop) || stop > 1 ||
+        !task::testStopGroup(pid, stop)) return error(out, cmd, "expected pause probe PID and state change");
+    return 0;
+  }
   if (streq(cmd, "mmtest-hold")) {
     u32 kind, phase;
     if(argc!=3 || !parse_number(argv[1],&kind) || !parse_number(argv[2],&phase) || !task::testTransactionHold(kind,phase)) { return error(out,cmd,"expected kind 0..2 and phase 0..3"); }

@@ -41,9 +41,11 @@ namespace task {
 ObjectCleanup* objectCleanupOwner();
 void threadStorageSelfTest();
 void endSession(u32 identity);
+void setGroupStopped(u32 session, u32 group, bool stopped);
 int cancelGroup(u32 session, u32 group);
 #ifdef SINO_SHELL_BRIDGE
 bool testContinueReady();
+bool testStopGroup(u32 pid, bool stop);
 bool testProtectReclaimHarness(u32 pid);
 bool testTransactionHold(u32 kind, u32 phase);
 bool testCleanupHold(u32 pid);

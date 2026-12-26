@@ -323,6 +323,19 @@ namespace task {
       if (p.pid && p.sessionId == identity) { p.retire(PROCESS_CANCELED, 0, 0, Process::TerminationSource::Session); }
     }
   }
+  // No blocking operations here. Existing kernel activations keep their
+  // wait links and deadlines. Ready users park when dequeued for dispatch.
+  void setGroupStopped(u32 session, u32 group, bool stopped) {
+    if (!group) { return; }
+    for (auto& p : processes) {
+      if (p.life != ProcessLife::Live || p.sessionId != session || p.group_id != group) { continue; }
+      sync::IrqGuard guard;
+      p.jobStopped = stopped;
+      if (!stopped) {
+        while (auto* t = p.parked.pop()) { enqueueReady(*t); }
+      }
+    }
+  }
   int cancelGroup(u32 session, u32 group) {
     if (!session || !group) { return S_NOTFOUND; }
     bool found = false;
@@ -933,6 +946,9 @@ namespace task {
     if(LOADED_BOOT("/boot/probe.snx")) {
       if(streq(probe_mode,"/disk-output")) p->testReadyMarker="DISK COMMIT READY\n";
       if(streq(probe_mode,"/j17-storage")) p->testReadyMarker="JOB STORAGE READY\n";
+      p->stopProbe = !run && (streq(probe_mode,"/pause-mixed") || streq(probe_mode,"/pause-birth") ||
+        streq(probe_mode,"/pause-time") || streq(probe_mode,"/pause-io") || streq(probe_mode,"/pause-range"));
+      if(streq(probe_mode,"/pause-io")) p->testReadyMarker="PAUSE IO READY\n";
       if(streq(probe_mode,"/audit-gate")) p->testReadyMarker="AUDIT SAVE READY\n";
     }
     if(LOADED_BOOT("/boot/fstest.snx") && (streq(probe_mode,"c-exit")||streq(probe_mode,"c-cancel")))
@@ -1171,8 +1187,16 @@ namespace task {
     p->parentPid = run ? run->parent : 0;
     p->sessionId = run ? run->sessionId : 0;
     p->sessionManager = run ? run->manager : 0;
+    // Recheck after loading, which can sleep while the group is stopped.
+#ifdef SINO_SHELL_BRIDGE
+    if (parent && parent->stopOnPublish) {
+      current->stopOnPublish = false;
+      setGroupStopped(parent->sessionId, parent->group_id, true);
+    }
+#endif
+    p->jobStopped = parent && parent->jobStopped;
     if (run && run->directJob) {
-      p->unstarted = true;
+      p->jobStopped = true;
       completions[objects[completion].value].leader = true;
       terminal::commitJob(run->childTerminal, p->pid, p->completion_object);
     }
@@ -1323,6 +1347,12 @@ namespace task {
     return tracked_launch(owner, run->path, "", run);
   }
 #ifdef SINO_SHELL_BRIDGE
+  bool testStopGroup(u32 pid, bool stop) {
+    auto* p = findProcess(pid);
+    if (!p || !p->stopProbe || p->life != ProcessLife::Live || p->group_id != pid || p->jobStopped == stop) return false;
+    setGroupStopped(p->sessionId, pid, stop);
+    return true;
+  }
   bool testCleanupHold(u32 pid) {
     if (!pid) { return vfs::reclaim_test_hold(nullptr) == vfs::Status::Ok; }
     Process* p = findProcess(pid);
@@ -2049,12 +2079,10 @@ namespace task {
         if (!leader || leader->life != ProcessLife::Live) { return S_CLOSED; }
         if (leader->parentPid != current->pid || leader->sessionId != current->sessionId ||
             leader->group_id != a) { return S_DENIED; }
-        if (!leader->unstarted) { return S_BUSY; }
+        if (!leader->jobStopped) { return S_BUSY; }
         int status = terminal::startJob(current->sessionId, current->pid, a);
         if (status != S_OK) { return status; }
-        sync::IrqGuard guard;
-        leader->unstarted = false;
-        while (auto* thread = leader->parked.pop()) { enqueueReady(*thread); }
+        setGroupStopped(leader->sessionId, a, false);
         return S_OK;
       }
       if (b != (u32)ProcessManageOp::Cancel || c) { return S_INVALID; }
@@ -2374,6 +2402,7 @@ namespace task {
       return 0;
     case SYS_TICKS:
 #ifdef SINO_SHELL_BRIDGE
+      if (current->stopProbe && a == 0x919) { current->stopOnPublish = true; return S_OK; }
       if (current->stackProbe) {
         if (a == 0x915) { return (int)mm::page_watermark(); }
         if (a == 0x916) { return (int)current->lowStackPages; }
@@ -2491,7 +2520,7 @@ namespace task {
         ProcessSnapshot* v = &out[count++];
         memset(v, 0, sizeof(*v));
         v->pid = p->pid;
-        v->state = processInfoState(p->life);
+        v->state = p->life == ProcessLife::Live && p->jobStopped ? (u32)PROCESS_STATE_STOPPED : processInfoState(p->life);
         v->exit_code = p->code;
         memcpy(v->name, p->name, 32);
         for (const auto& t : p->thread) {
@@ -2520,7 +2549,8 @@ namespace task {
       }
       if (thread.state == ThreadState::READY || thread.state == ThreadState::RUNNING) { ready = true; }
     }
-    if (p.life == ProcessLife::Live && !ready) { out.state = PROCESS_STATE_WAITING; }
+    if (p.life == ProcessLife::Live && p.jobStopped) { out.state = PROCESS_STATE_STOPPED; }
+    else if (p.life == ProcessLife::Live && !ready) { out.state = PROCESS_STATE_WAITING; }
     out.cpu_us = microseconds(cycles(p)); out.user_us = userTime(p, out.cpu_us);
     out.system_us = out.cpu_us - out.user_us; out.children_us = microseconds(p.childCycles);
     out.anonymous_pages = p.space.pages_used; out.stack_pages = p.space.stackPages;

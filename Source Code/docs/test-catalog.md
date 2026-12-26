@@ -56,6 +56,7 @@
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
+| `test-job-stop.js <ShellBridge 目录>` | 6 | 暂停边界、新成员、等待期限和退出回收 |
 | `test-console.js <普通 BuildOnly 目录> --namespace` | 4 | 单根 Shell 导航、跨卷补全、PATH 与已有数据冷启动 |
 | `test-console.js <普通 BuildOnly 目录> --root` | 4 | 普通版私有 Ring 3 探针检查禁执行、委派根边界、系统只读、跨卷路径和当前目录继承 |
 | `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello.snx，验证 PATH、argv、HOME、PWD、标准流和返回码 |

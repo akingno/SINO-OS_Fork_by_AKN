@@ -28,6 +28,16 @@ int reserveThread(Process& owner, Thread*& result) {
   owner.kernelStackPages += KernelStack::UsablePages;
   threads[slot] = t; result = t; return S_OK;
 }
+void parkJob(Thread& t) {
+  sync::IrqGuard guard;
+  if (t.inKernel || t.heldLocks || !t.process->parked.push(t)) {
+    panic("Unsafe job park", t.process->pid, t.tid);
+  }
+  t.state = ThreadState::BLOCKED;
+#ifdef SINO_SHELL_BRIDGE
+  if (t.process->stopProbe) { pr_debug("PAUSE parked\n"); }
+#endif
+}
 void publishThread(Thread& t) {
   t.tid = threadIds.commit(t.index);
   if (!t.tid) { panic("Thread identity publication", t.index, 0); }
@@ -35,11 +45,14 @@ void publishThread(Thread& t) {
   if (t.process == &kernelProcess) { ++identifier_stats.kernelThreads; }
   threadPublished(t);
   t.firstDispatch = true;
-  if (t.process->unstarted) {
-    sync::IrqGuard guard;
-    t.state = ThreadState::BLOCKED;
-    if (!t.process->parked.push(t)) { panic("Job park ownership", t.process->pid, t.tid); }
-  } else { enqueueReady(t); }
+#ifdef SINO_SHELL_BRIDGE
+  if (t.process->stopOnPublish) {
+    t.process->stopOnPublish = false;
+    setGroupStopped(t.process->sessionId, t.process->group_id, true);
+  }
+#endif
+  if (t.process->jobStopped) { parkJob(t); }
+  else { enqueueReady(t); }
 }
 Thread* lookupThread(u32 tid) {
   const int slot = threadIds.lookup(tid);

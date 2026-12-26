@@ -40,8 +40,10 @@ int main(int argc, char** argv) {
     put("PID PPID STATE CLASS LEVEL START CPU_US RESIDENT_KIB NAME\n");
     for (u32 i = 0; i < list.count; ++i) {
       const auto& p = entries[i]; char text[21];
-      const u64 fields[] = {p.pid, p.parent_pid, p.state};
+      const u64 fields[] = {p.pid, p.parent_pid};
       for (u64 field : fields) { process_number(field, text); put(text); put(" "); }
+      static const char* states[] = {"empty ", "active ", "cleaning ", "building ", "terminating ", "waiting ", "stopped "};
+      put(p.state <= PROCESS_STATE_STOPPED ? states[p.state] : "unknown ");
       put(p.scheduling_class == SCHED_CLASS_SYSTEM ? "system " : p.scheduling_class == SCHED_CLASS_KERNEL ? "kernel " : "user ");
       process_number(p.scheduling_level, text); put(text); put("/"); process_number(p.scheduling_levels, text); put(text); put(" ");
       process_number(p.started.hour, text); put(text); put(":");
