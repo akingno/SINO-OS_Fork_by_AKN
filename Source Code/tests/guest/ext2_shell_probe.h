@@ -105,6 +105,22 @@ static int ext2_shell(const char* mode="ext2-shell") {
     }
     require(false,"ext2 shell deadline");
   };
+  if(streq(mode,"dmesg")){
+    command("/boot/udfault.snx\n","crashed: illegal instruction at 0x40");
+    require(includes(shell_output,"(details: dmesg)"),"Shell points to log");
+    command("status\n","status code=134");
+    command("dmesg 100\n","program=udfault.snx kind=illegal instruction");
+    require(includes(shell_output," trace: 0x40"),"reference to faulting instruction");
+    command("dmesg\n",nullptr);
+    int lines=0;
+    for (const char* p=shell_output;*p;++p) if (*p=='\n') ++lines;
+    require(lines==20,"default log tail");
+    command("dmesg 1\n",nullptr);
+    require(strlen(shell_output)>0 && shell_output[strlen(shell_output)-1]=='\n',"single log line");
+    command("dmesg -1\n","usage: dmesg");
+    Close(control);Close(shell);Close(directory);
+    Log("DMESG SHELL PASS\n");return 0;
+  }
   if(streq(mode,"calc")){
     command("calc '2*(3+0.5)'\n","7\n");
     command("calc 0.1+0.2\n","0.3\n");

@@ -171,6 +171,15 @@ static void external(u32 rights, const char* image = nullptr, bool search=false)
            : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
                                        : 137;
     if (result.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
+    else if (reason==PROCESS_FAULTED) {
+      const char* why=result.detail==PROCESS_DETAIL_STACK?"stack exhausted":
+        result.vector==0?"divide error":result.vector==6?"illegal instruction":
+        result.vector==13?"general protection":result.vector==14?"bad memory access":
+        result.vector==16?"floating point error":"CPU exception";
+      char address[]="0x00000000";
+      for (int i=0;i<8;++i) address[9-i]="0123456789ABCDEF"[(result.fault_eip>>(4*i))&15];
+      put("crashed: "); put(why); put(" at "); put(address); put(" (details: dmesg)\n");
+    }
     else { put("task ended reason="); integer((i32)reason); put("\n"); }
   }
   /* Keep write workers minimally authorized. The Shell owns COMMIT and must

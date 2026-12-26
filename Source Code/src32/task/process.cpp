@@ -214,7 +214,9 @@ namespace task {
     pr_debug(" esp="); pr_debug_hex(tss.esp);
     pr_debug(" eip="); pr_debug_hex(tss.eip);
     pr_debug(" cr2="); pr_debug_hex(read_cr2()); pr_debug("\n");
-    pr_debug("TASK double fault halted\n");
+    const Frame frame{tss.edi,tss.esi,tss.ebp,tss.esp,tss.ebx,tss.edx,tss.ecx,tss.eax,
+                      8,0,tss.eip,tss.cs,tss.eflags};
+    panic_exception(&frame,tss.esp,read_cr2());
     for (;;) { halt(); }
   }
   static void descriptor(int i, u32 base, u32 limit, u32 access, u32 flags) {
@@ -351,7 +353,7 @@ namespace task {
     if (p.pid) {
       const int slot = objects[record - 1].value;
       completions[slot].result = ProcessCompletion{sizeof(ProcessCompletion), 2, p.pid, p.reason,
-        p.reason == PROCESS_EXITED ? p.code : 0, p.fault_vector, p.terminationSource == Process::TerminationSource::Reclaim ? (u32)PROCESS_DETAIL_OOM : p.completionDetail, 0,
+        p.reason == PROCESS_EXITED ? p.code : 0, p.fault_vector, p.terminationSource == Process::TerminationSource::Reclaim ? (u32)PROCESS_DETAIL_OOM : p.completionDetail, p.reason == PROCESS_FAULTED ? p.faultEip : 0,
         static_cast<u64>(static_cast<u32>(ticks - p.startedTick)) * 10000u,
         microseconds(totalCycles), userTime(p, microseconds(totalCycles)),
         microseconds(totalCycles) - userTime(p, microseconds(totalCycles)), microseconds(p.childCycles)};
@@ -1193,6 +1195,7 @@ namespace task {
       p->name[j] = imageName[j];
       j++;
     }
+    p->codeEnd = USER_BASE + h->data_offset;
     p->mainThread->initialize( USER_BASE + h->entry, USER_MAIN_STACK_TOP);
 #ifdef SINO_SHELL_BRIDGE
     p->mainThread->overflowProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.snx") &&
@@ -1776,7 +1779,7 @@ namespace task {
   * New calls are denied until reviewed; old ambient paths cannot bypass this. */
   static int strict_call(u32 call) {
     switch (call) {
-    case SYS_EXIT: case SYS_YIELD: case SYS_LOG: case SYS_TICKS:
+    case SYS_EXIT: case SYS_YIELD: case SYS_KLOG_READ: case SYS_LOG: case SYS_TICKS:
     case SYS_CLOSE: case SYS_DUP:
     case SYS_THREAD_CREATE: case SYS_THREAD_JOIN: case SYS_THREAD_DETACH: case SYS_THREAD_EXIT_CODE:
     case SYS_EVENT_CREATE: case SYS_EVENT_SET: case SYS_EVENT_WAIT: case SYS_EVENT_WAIT_BLOCK:
@@ -2223,6 +2226,11 @@ namespace task {
         }
         return r;
       }
+    case SYS_KLOG_READ:
+      static_assert(KERNEL_LOG_BYTES==KLOG_CAPACITY);
+      if (c || !b || b>KERNEL_LOG_BYTES) return S_INVALID;
+      UACCESS_TRY(uaccess_prepare(user_pd,a,b,UserAccess::WRITE));
+      return (int)klog_read((void*)a,b);
     case SYS_SYSTEM_INFO: {
         if (c || b < sizeof(SystemInfo)) {
           return S_INVALID;

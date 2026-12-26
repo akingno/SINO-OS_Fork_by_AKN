@@ -76,5 +76,5 @@ ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接�
 
 ProcessInfoV2扩展至168字节，旧152字节请求和列表步长继续合法；新调度字段及CPU/回收解耦规则见task-subsystem.md。
 
-ProcessCompletion仍为72字节v2：偏移24的原保留字为detail，0表示无附加原因，1（PROCESS_DETAIL_OOM）表示内存回收终止或不可恢复的缺页内存不足；偏移28仍保留且为0。显式分配失败不把随后正常退出标记为OOM。宿主RunSession和gsh共同消费该字段，后者显示`stopped: not enough memory`。
+ProcessCompletion仍为72字节v2：偏移24的原保留字为detail，0表示无附加原因，1（PROCESS_DETAIL_OOM）表示内存回收终止或不可恢复的缺页内存不足，2（PROCESS_DETAIL_STACK）表示当前线程触及栈保护区。偏移 28 为 fault_eip，保存 PROCESS_FAULTED 的出错指令地址，其他原因填 0。显式分配失败不把随后正常退出标记为OOM。宿主RunSession和gsh共同消费该字段，后者显示`stopped: not enough memory`。
 普通内存范围事务的执行时间计入发起线程并参与反馈降级；进程退出后的清理仍归调度上下文。

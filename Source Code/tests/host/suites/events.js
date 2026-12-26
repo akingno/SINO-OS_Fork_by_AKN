@@ -25,7 +25,7 @@ async function run(api) {
         assert.equal(await value('process_faults'), faults + (outcome === 'fault' ? 1 : 0));
         assert.equal(await value('process_exits'), exits + (outcome === 'exit' ? 1 : 0));
         if (outcome === 'exit') { assert(log.includes('EVENT PROBE PASS /event-' + mode)); }
-        if (outcome === 'fault') { assert.match(log, /EVENT EXPECT FAULT[\s\S]*USER fault contained.*vector=0x0000000e/i); }
+        if (outcome === 'fault') { assert.match(log, /EVENT EXPECT FAULT[\s\S]*USER crash.*vector=0x0000000e/i); }
     }
     for (const item of cases) {
         await check(item.name, async record => {

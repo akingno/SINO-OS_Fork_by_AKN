@@ -41,6 +41,8 @@ async function main(args) {
         assert.equal(Number(diagnostic[1]), pid);
         assert.equal(Number(diagnostic[3]), 0, 'main thread overflow');
         assert(Number(diagnostic[4]) > 0, 'live stack slot');
+        assert(log.includes('KERNEL exception: double fault vector=0x00000008 eip='+diagnostic[6]));
+        assert(log.includes(' trace: '+diagnostic[6]), 'trace starts at the saved kernel PC');
         const armed = log.indexOf('TASK kernel stack overflow probe armed');
         assert(armed >= 0 && armed < diagnostic.index, 'diagnostic follows the deliberate overflow');
         assert.match(await qmp.hmp('info registers'), /\bHLT=1\b/, 'CPU halted on the double fault stack');

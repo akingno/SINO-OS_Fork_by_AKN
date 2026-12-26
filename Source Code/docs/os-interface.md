@@ -27,6 +27,13 @@ See [floating-point SDK](floating-point.md).
 
 进程创建、管理、ProcessInfoV2 状态和CPU记账见[进程契约](process-management.md)。旧创建/取消/枚举及有限运行编号全部退役。
 
+## Crash diagnostics
+
+SYS_KLOG_READ (0x163) takes a writable EBX destination, ECX capacity
+(1–16384 bytes) and zero EDX. Both policies may read the newest bytes in
+chronological order without consuming them. Returns a byte count or a negative
+error, with no trailing NUL. See [crash reports](crash-reports.md).
+
 ## Versioned read-only queries
 
 `QuerySystemInfo(SystemInfo*)` calls SYS_SYSTEM_INFO (0x12f).
@@ -509,7 +516,7 @@ SYS_CONSOLE=0x150 is restricted to the conhost process created by the trusted ke
 
 ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高有效级别/级别总数；见task-subsystem.md。SYS_RECLAIM_SCORE沿用0x156及原权限/数值语义，仅改名。
 
-完成记录ProcessCompletion的detail位于偏移24（原保留字）：0无附加原因，1为OOM；仍72字节v2，偏移28保留0。普通分配返回错误不等于进程OOM终止。RunSpec/RunRead/RunLimits/RunResult仅属run_capture.h私有测试通道，不是SDK用户接口。
+完成记录ProcessCompletion的detail位于偏移24（原保留字）：0 无附加原因，1 为 OOM，2 为栈保护区故障。v2 仍为 72 字节。偏移 28 为 fault_eip，仅 PROCESS_FAULTED 填写。普通分配返回错误不等于进程OOM终止。RunSpec/RunRead/RunLimits/RunResult仅属run_capture.h私有测试通道，不是SDK用户接口。
 
 Stage 10.2 C: SystemInfo.max_file is reserved zero. File v2 retains its
 65536-byte per-request I/O limit and u64 offsets. image_bytes still reports

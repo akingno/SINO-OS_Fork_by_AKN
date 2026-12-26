@@ -54,6 +54,7 @@ mm::AddressSpace* userAddressSpace(const u32* pd);
 u32 userAccessEpoch();
 int awaitUserAccess();
 int prepareUserPage(u32* pd, u32 page, bool write);
+void diagnosticStack(u32& bottom,u32& top);
 void terminalForeground(u32 pid, bool foreground);
 
 }

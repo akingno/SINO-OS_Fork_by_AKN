@@ -181,7 +181,7 @@ struct Process {
   u32 policy;
   bool workspace_frontend;
   u32 completion_object;
-  u32 reason, fault_vector, completionDetail;
+  u32 reason, fault_vector, completionDetail, faultEip, codeEnd;
   enum class TerminationSource : u8 { None, Input, Session, Reclaim, Manager };
   TerminationSource terminationSource;
   u32 directory;

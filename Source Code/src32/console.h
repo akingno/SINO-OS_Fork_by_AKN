@@ -12,7 +12,7 @@ void con_put(char);
 void con_write(const char *);
 void con_flush(void);
 void console_present(const u16*, u32);
-void console_panic(const char*, u32, u32);
+void console_panic(const char*, u32, u32, const u32*, u32);
 #ifdef __cplusplus
 }
 #endif

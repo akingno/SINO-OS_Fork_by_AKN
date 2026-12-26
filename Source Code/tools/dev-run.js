@@ -92,6 +92,11 @@ function record(directory) {
     };
     for (const name of ['boot.bin','loader.bin','kernel-normal.bin'])
         fs.copyFileSync(path.join(sourceRoot,'build32',name),path.join(directory,name));
+    const symbols=path.join(directory,'user-symbols');
+    fs.mkdirSync(symbols,{recursive:true});
+    for (const [name] of require('./user-programs').programs(manifest.files.some(f=>f.name.toLowerCase()==='probe.snx')).compile) {
+        fs.copyFileSync(path.join(sourceRoot,'build32/user',name+'.exe'),path.join(symbols,name+'.exe'));
+    }
     const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/schedload.snx'));
     fs.writeFileSync(path.join(directory,'schedload.snx'),fixture);
     build.schedulerFixtureSha256 = sha(fixture);

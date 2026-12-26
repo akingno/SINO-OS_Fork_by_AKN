@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 /* Always available, including early boot and panic; no automatic newline. */
+#define KLOG_CAPACITY 16384u
+u32 klog_read(void*, u32);
 void klog_write_bytes(const void*, u32);
 void pr_debug(const char*);
 void pr_debug_hex(u32);

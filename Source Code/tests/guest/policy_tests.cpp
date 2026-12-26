@@ -199,6 +199,10 @@ int main(void) {
   if (streq(Arguments(), "paging-c")) return paging_window_tests();
   int strict=streq(Arguments(),"strict");
   query_tests(strict);
+  char tail[32];
+  require(ReadKernelLog(tail,sizeof(tail))==32 && ReadKernelLog((void*)USER_BASE,4)==S_INVALID &&
+          ReadKernelLog(tail,0)==S_INVALID && ReadKernelLog(tail,KERNEL_LOG_BYTES+1)==S_INVALID &&
+          api(SYS_KLOG_READ,(u32)tail,4,1)==S_INVALID,"bounded read-only kernel log");
   reclaimScore_tests(strict);
   if (!strict) {
     TestFileInfo items[1];

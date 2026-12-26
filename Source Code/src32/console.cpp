@@ -135,7 +135,7 @@ void con_flush(void) {
              ? -1
              : (int)(p - start * CON_COLS));
 }
-void console_panic(const char* s, u32 vector, u32 error) {
+void console_panic(const char* s, u32 vector, u32 error, const u32* pc, u32 count) {
   con_clear();
   con_write("SINO kernel panic\n");
   con_write(s);
@@ -147,6 +147,10 @@ void console_panic(const char* s, u32 vector, u32 error) {
   number(error, b);
   con_write("  Error: ");
   con_write(b);
+  for (u32 i=0;i<count && i<5;++i) {
+    con_write(i?"\n  at 0x":"\nEIP: 0x");
+    for (int shift=28;shift>=0;shift-=4) con_put("0123456789ABCDEF"[(pc[i]>>shift)&15]);
+  }
   con_write("\nCPU halted; reset the virtual machine.\n");
   con_flush();
 }

@@ -11,6 +11,7 @@
 | 构建与验证 | [test-catalog.md](test-catalog.md) | 系统、宿主、框架、探针和辅助文件分类 |
 | 引导与运行时 | [boot-image.md](boot-image.md) | BIOS/ext2 系统镜像和 MBR 硬盘布局 |
 | 引导与运行时 | [runtime-infrastructure.md](runtime-infrastructure.md) | 日志 |
+| 内核与 ABI | [crash-reports.md](crash-reports.md) | 崩溃报告、dmesg、宿主地址翻译 |
 | 内核与 ABI | [os-interface.md](os-interface.md) | 系统调用、能力、等待、线程和匿名内存 |
 | 内核与 ABI | [mm-access.md](mm-access.md) | 内存所有权、配额、维护事务和用户复制 |
 | 内核与 ABI | [task-subsystem.md](task-subsystem.md) | 调度、清理、内核栈及同步边界 |

@@ -3,7 +3,7 @@ ENTRY(_start)
 SECTIONS
 {
   . = 0x11000;
-  .text : { *(.start) *(.text*) }
+  .text : { *(.start) *(.text*) ___text_end = .; }
   .rdata : { *(.rdata*) *(.rodata*) }
   .data : { *(.data*) }
   .bss 0x100000 : {

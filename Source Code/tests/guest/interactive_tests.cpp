@@ -146,6 +146,7 @@ int main(void) {
   if(streq(Arguments(),"ext2-copyqa")){static u8 bytes[65536];int n=TestRead("/boot/fstest.snx",bytes,sizeof(bytes));require(n>0&&TestWrite("/home/user/fstest.snx",bytes,(u32)n)==0&&TestSync()==0,"untrusted copy fixture");Log("EXT2 COPYQA PASS\n");return 0;}
   if(streq(Arguments(),"ext2-fallback")||streq(Arguments(),"ext2-mounted")){return ext2_mount_check(streq(Arguments(),"ext2-fallback"));}
   if(streq(Arguments(),"ext2-wide")){return ext2_wide_io();}
+  if(streq(Arguments(),"dmesg")) return ext2_shell("dmesg");
   if(streq(Arguments(),"calc")) return ext2_shell("calc");
   if(streq(Arguments(),"ext2-shell")){require(ext2LoaderPayload[0]==0x52&&ext2LoaderPayload[69999]==0,"streamed image beyond 64 KiB");return ext2_shell();}
 

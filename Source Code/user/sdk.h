@@ -58,6 +58,9 @@ static inline void Exit(int n) {
   for (;;) {
   }
 }
+static inline int ReadKernelLog(void* out,u32 capacity) {
+  return api(SYS_KLOG_READ,(u32)out,capacity,0);
+}
 static inline void Yield(u32 ticks) {
   api(SYS_YIELD, ticks, 0, 0);
 }

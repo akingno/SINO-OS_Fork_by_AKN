@@ -19,10 +19,10 @@ static void wait_result(int h,u32 reason,int code,u32 vector) {
         (u32)api(SYS_TICKS,0,0,0)-begin<500) Yield(1);
   require(status==0 && output.size==sizeof(Result) && output.version==2 && output.pid>0 &&
           output.reason==reason && output.code==code && output.vector==vector &&
-          !output.detail && !output.reserved,"durable typed result");
+          !output.detail && (reason==PROCESS_FAULTED ? output.fault_eip>=USER_BASE : !output.fault_eip),"durable typed result");
   Result again;
   require(poll(h,&again)==0 && again.pid==output.pid && again.code==output.code &&
-          again.reason==output.reason && again.vector==output.vector,"repeat result");
+          again.reason==output.reason && again.vector==output.vector && again.fault_eip==output.fault_eip,"repeat result");
 }
 static void normal(const char *arg,u32 reason,int code,u32 vector) {
   int h=spawn(arg); require(h>0,"tracked launch available");

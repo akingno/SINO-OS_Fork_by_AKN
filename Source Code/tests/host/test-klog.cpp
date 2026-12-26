@@ -10,6 +10,11 @@ static void outb(u16 port, u8 byte) {
   if (port == 0xe9 && used < sizeof(output))
     output[used++] = byte;
 }
+#include "../../src32/sync/irq.h"
+namespace sync {
+IrqState saveAndDisable() { return 0; }
+void restore(IrqState) {}
+}
 #include "../../src32/klog.cpp"
 int main(void) {
   const unsigned char bytes[] = {'a', 0, 'b'};

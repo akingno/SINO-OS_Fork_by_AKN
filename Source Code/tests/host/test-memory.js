@@ -238,11 +238,11 @@ async function anonymousContracts(source) {
         await check('memory.anonymous.strict-granted-cross-page-file-i-o', ['strict granted cross-page file I/O', 'anonymous pipe I/O and teardown'], () =>
             probe('run /boot/fstest.snx anon-parent', /ANON I\/O PASS[\s\S]*ANON PARENT PASS/));
         await check('memory.anonymous.released-address-faults-and-exit-reclaims-the-remaining-region', ['released address faults and exit reclaims the remaining region'], () =>
-            probe('run -s /boot/fstest.snx anon-fault', /ANON EXPECT RELEASED PAGE FAULT[\s\S]*USER fault contained pid=.*vector=0x0000000e/i));
+            probe('run -s /boot/fstest.snx anon-fault', /ANON EXPECT RELEASED PAGE FAULT[\s\S]*USER crash pid=.*vector=0x0000000e/i));
         await check('memory.anonymous.physical-oom-leaves-output-intact', ['injected anonymous allocation failure leaves output intact', 'injected anonymous allocation failure preserves pending pipe bytes'], () =>
             probe('run -s /boot/fstest.snx anon-oom', /MM PROBE injected stage=0x00000003[\s\S]*ANON OOM PASS/i));
         await check('memory.anonymous.injected-first-touch-oom-is-contained', ['first-touch anonymous allocation failure faults only the target process'], () =>
-            probe('run -s /boot/fstest.snx anon-fault-oom', /ANON EXPECT FIRST-TOUCH OOM FAULT[\s\S]*USER fault contained pid=.*vector=0x0000000e/i));
+            probe('run -s /boot/fstest.snx anon-fault-oom', /ANON EXPECT FIRST-TOUCH OOM FAULT[\s\S]*USER crash pid=.*vector=0x0000000e/i));
         await check('memory.anonymous.writable-probe-copy-is-not-injected', ['a writable copy with the same argument cannot enable memory injection'], async () => {
             await command('cp /boot/fstest.snx /home/user/probe-copy.snx');
             const retained = baseline - free(await command('mem'));
@@ -540,7 +540,7 @@ async function reclaimContracts(source) {
                 assert.equal(fault.detail, 1, 'OOM detail survives managed result transport');
                 const faultLog = guestLog().slice(faultOffset);
                 assert.equal([...faultLog.matchAll(/injected stage=0x00000004/g)].length, 5, 'original attempt plus four bounded reserved retries');
-                assert.match(faultLog, /MEM reclaim no eligible process[\s\S]*USER fault contained/);
+                assert.match(faultLog, /MEM reclaim no eligible process[\s\S]*USER crash/);
                 assert.match(faultLog, /USER anonymous data page OOM/);
                 assert.deepEqual(victims(faultLog), []);
 
@@ -582,7 +582,7 @@ async function reclaimContracts(source) {
                 for (const pid of pendingPids) {
                     const hex = '0x' + pid.toString(16).padStart(8, '0');
                     assert.match(multiLog, new RegExp('MEM request pid=' + hex, 'i'));
-                    assert.match(multiLog, new RegExp('USER fault contained pid=' + hex, 'i'));
+                    assert.match(multiLog, new RegExp('USER crash pid=' + hex, 'i'));
                 }
                 const lowVictim = await launch('hold-small', 'RECLAIM HOLD READY');
                 const pressureOffset = guestLog().length;
@@ -1218,7 +1218,7 @@ async function protectionContracts(source) {
                     assert.equal(result.reason, 2);
                     assert.equal(result.vector, 14);
                     if (modeName === 'retry-write') {
-                        assert.match(log, /injected stage=0x00000004[\s\S]*MEM range done pid=[^\n]*kind=0x00000001 code=0x00000000[\s\S]*USER fault contained/);
+                        assert.match(log, /injected stage=0x00000004[\s\S]*MEM range done pid=[^\n]*kind=0x00000001 code=0x00000000[\s\S]*USER crash/);
                     } else if (modeName === 'retry-read') {
                         assert.match(log, /injected stage=0x00000004[\s\S]*MP RETRIED READ/);
                     } else { assert.match(log, /MP EXPECT WRITE FAULT/); }

@@ -151,6 +151,7 @@ enum {
   SYS_PROCESS_LIST,
   SYS_PROCESS_INFO,
   SYS_GETCWD, SYS_CHDIR,
+  SYS_KLOG_READ,
   SYS_CALL_END /* Append future calls before this sentinel. */
 };
 
@@ -364,6 +365,7 @@ static_assert(sizeof(StartupInfo) == 40, "startup descriptor");
 #define PROCESS_NEW_JOB 1u
 enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1 };
 
+#define KERNEL_LOG_BYTES 16384u
 #define PROCESS_COMPLETIONS 64
 /* RESULT calls select blocking with EDX=RESULT_BLOCK_FLAG and ESI=timeout. */
 #define RESULT_BLOCK_FLAG 1u
@@ -375,11 +377,11 @@ enum { PROCESS_WAIT = 1 };
 typedef struct {
   u32 size, version, pid, reason;
   i32 code;
-  u32 vector, detail, reserved;
+  u32 vector, detail, fault_eip;
   u64 elapsed_us, cpu_us, user_us, system_us, children_us;
 } ProcessCompletion;
-enum { PROCESS_DETAIL_NONE = 0, PROCESS_DETAIL_OOM = 1 };
-static_assert(sizeof(ProcessCompletion)==72 && __builtin_offsetof(ProcessCompletion,detail)==24, "completion v2 detail preserves layout");
+enum { PROCESS_DETAIL_NONE = 0, PROCESS_DETAIL_OOM = 1, PROCESS_DETAIL_STACK = 2 };
+static_assert(sizeof(ProcessCompletion)==72 && __builtin_offsetof(ProcessCompletion,fault_eip)==28 && __builtin_offsetof(ProcessCompletion,detail)==24, "completion v2 detail preserves layout");
 
 typedef struct {
   u32 size, version, features, ticks_hz;

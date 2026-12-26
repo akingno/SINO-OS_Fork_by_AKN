@@ -245,12 +245,7 @@ extern "C" void irq_dispatch(Frame* f) {
       pr_debug("\n");
       return;
     }
-    pr_debug("Fault EIP=");
-    pr_debug_hex(f->eip);
-    pr_debug(" CR2=");
-    pr_debug_hex(read_cr2());
-    pr_debug("\n");
-    panic("CPU exception", f->vector, f->error);
+    panic_exception(f, (u32)(f+1), read_cr2());
   }
   if (f->vector == 0x80) {
     if (f->eax == 2) {

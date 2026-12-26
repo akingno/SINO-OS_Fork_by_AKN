@@ -10,6 +10,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
 | ps | Show processes in the session. |
+| dmesg | Show the last 20 log lines or specify a positive count. See [crash reports](crash-reports.md). |
 | calc | Evaluate a quoted expression with 15 significant digits. See [floating-point SDK and examples](floating-point.md). |
 | help, pwd, cd, clear, history, status, exit | Shell builtins; cd changes a path beneath the workspace anchor. Exiting restarts the console Shell. |
 

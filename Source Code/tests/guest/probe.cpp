@@ -12,6 +12,7 @@
 #include "process_management_probe.h"
 #include "job_probe.h"
 #include "floating_probe.h"
+#include "crash_probe.h"
 #endif
 static int TestInvalidRead(void* output,u32 bytes){
  int d=GrantDirectory("/boot",FS_READ|FS_LOOKUP);if(d<0)return d;int f=OpenAtV2(d,"readme.txt",FS_READ);Close(d);if(f<0)return f;int r=FileReadAtV2(f,0,output,bytes);Close(f);return r;
@@ -165,7 +166,19 @@ int main(void) {
     return eventprobe::run(arg);
   }
   if (arg[0] == '/' && arg[1] == 's' && arg[2] == 'l' && arg[3] == 'e' && arg[4] == 'e' && arg[5] == 'p' && arg[6] == '-') { return sleepprobe::run(arg); }
-  if (arg[0]=='/' && arg[1]=='f' && arg[2]=='p' && arg[3]=='-') return floating::run(arg+4);
+  if (arg[0]=='/' && arg[1]=='c' && arg[2]=='r' && arg[3]=='-') return crashprobe::run(arg+4);
+  if (arg[0]=='/' && arg[1]=='f'  && arg[2]=='p' && arg[3]=='-') return floating::run(arg+4);
+  if (streq(arg,"/log-wrap")) {
+    static char ring[KERNEL_LOG_BYTES], block[1024];
+    for (int i=0;i<21;++i) {
+      memset(block,'A'+i,sizeof(block));
+      if (api(SYS_LOG,(u32)block,0,sizeof(block))!=1024) return 1;
+    }
+    if (ReadKernelLog(ring,sizeof(ring))!=(int)sizeof(ring)) return 2;
+    for (u32 i=0;i<sizeof(ring);++i) if (ring[i]!='F'+(int)(i/1024)) return 3;
+    if (ReadKernelLog(block,3)!=3 || block[0]!='U' || block[2]!='U') return 4;
+    Log("\nLOG WRAP PASS\n"); return 0;
+  }
   if (streq(arg, "/schedule-irq")) { return schedulerprobe::irq(); }
   if (streq(arg, "/schedule-latency")) { schedulerprobe::measure(); Log("SCHED LATENCY PASS\n"); return 0; }
   if (streq(arg, "/schedule")) {

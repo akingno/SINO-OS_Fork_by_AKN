@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "../crash.h"
 #include "../klog.h"
 #include "../net.h"
 #include "../panic.h"
@@ -16,6 +17,15 @@ extern "C" {
 
 
 namespace task {
+  void diagnosticStack(u32& bottom,u32& top) {
+    bottom=0x70000;
+    top=0x80000;
+    if (current && currentThread>=0 && threads[currentThread]) {
+      const auto& stack=threads[currentThread]->kernelStack;
+      bottom=stack.bottom();
+      top=stack.top();
+    }
+  }
   u64 scheduleEpoch = 1;
   static u32 lastBoost;
   u32 effectiveRank(const Thread& t) {
@@ -356,13 +366,25 @@ namespace task {
       if (migrationState != MigrationState::Scanning) { endLowest(ReclaimScope::Low, mm::page_watermark_low()); }
     }
 
-    void containFault(u32 vector) {
-      current->retire(PROCESS_FAULTED, -(int)vector, vector);
-      pr_debug("USER fault contained pid=");
-      pr_debug_hex(current->pid);
-      pr_debug(" vector=");
-      pr_debug_hex(vector);
-      pr_debug("\n");
+    void containFault(const Frame& f,u32 address) {
+      Thread& t=*threads[currentThread];
+      const u32 top=t.stackTop;
+      const u32 bottom=top-(t.stackBytes?t.stackBytes:UserStackBytes);
+      const bool guard=f.vector==14 && address>=bottom-UserStackGuardBytes && address<bottom;
+      if (guard) current->completionDetail=PROCESS_DETAIL_STACK;
+      current->faultEip=f.eip;
+      crash::Trace trace;
+      trace.collect(f,bottom,top,USER_BASE,current->codeEnd,[](u32 va) {
+        constexpr u32 mask=PAGE_PRESENT|PAGE_USER;
+        return (paging_user_flags(current->space.pd,va)&mask)==mask;
+      });
+      crash::field("USER crash pid=",current->pid);
+      crash::field(" tid=",t.tid);
+      pr_debug(" program="); pr_debug(current->name);
+      pr_debug(" kind="); pr_debug(guard?"stack exhausted":crash::kind(f.vector));
+      crash::registers(f,reinterpret_cast<const UserFrame&>(f).useresp,address);
+      trace.print();
+      current->retire(PROCESS_FAULTED, -(int)f.vector, f.vector);
     }
 
     void logAnonOom(UserPageStatus status, u32 address) {
@@ -483,7 +505,7 @@ namespace task {
         if (recovered == UserPageStatus::Ok && current->life == ProcessLife::Live) { return 1; }
       }
       // A process ended while its fault slept for memory is not a user fault.
-      if (current->life == ProcessLife::Live) { containFault(f->vector); }
+      if (current->life == ProcessLife::Live) { containFault(*f,faultAddress); }
       leave();
       return 1;
     }

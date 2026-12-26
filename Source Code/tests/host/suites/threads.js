@@ -23,7 +23,7 @@ async function run(api) {
             assert.equal(await value('process_exits'), exits + 2, 'the last worker and its parent both exit normally');
         }
         if (outcome === 'exit') { assert(log.includes('THREAD PROBE PASS /thread-' + mode), log); }
-        if (outcome === 'fault') { assert.match(log, /THREAD EXPECT FAULT[\s\S]*USER fault contained.*vector=0x0000000e/i); }
+        if (outcome === 'fault') { assert.match(log, /THREAD EXPECT FAULT[\s\S]*USER crash.*vector=0x0000000e/i); }
         assert.deepEqual(await resources(), baseline, 'thread stacks, records and wait ownership reclaimed');
     }
     for (const item of cases) {

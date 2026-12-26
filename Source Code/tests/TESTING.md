@@ -1,5 +1,10 @@
 # 按模块选择测试
 
+崩溃报告与日志（独立稳定专项，用 `--list` 替换目录预览）：
+
+- `node 'Source Code/tests/host/test-crash.js' '<ShellBridge 构建目录>'` 6 项。完成记录与用户回溯变更选 process、completion、completion-waits、shell-waits 共 23，thread-waits 8 和普通启动 1，合计 38 项。
+- `node 'Source Code/tests/host/test-dmesg.js' '<ShellBridge 构建目录>'` 2 项。日志与内核诊断选 diagnostics 4、policy 2、shell-commands 2、kernel-stack 1、普通启动 1，合计 12 项。
+
 浮点与计算器（独立稳定专项，均先以 `--list` 替换目录或追加到无参命令预览）：
 
 - 调度器 x87 状态、首次使用、异常与回收：`node 'Source Code/tests/host/test-floating.js' '<ShellBridge 构建目录>'` 7 项。修改用户编译选项时合并 thread-waits 8、process 8、shell-waits 4、普通控制台 9、images 7、kernel-sleep 3、kernel-stack 1、普通启动 1，共 48 项。

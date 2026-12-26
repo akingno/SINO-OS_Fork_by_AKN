@@ -7,6 +7,7 @@
 static int put(const char*);
 #include "file_commands.h"
 #include "calc.h"
+#include "dmesg.h"
 static CommandView cli;
 static int put(const char *text) {
   u32 written;
@@ -28,6 +29,7 @@ int main(int argc, char** argv) {
   int fileStatus=file_commands::execute(cli);
   if(fileStatus!=file_commands::NotAFileCommand){if(fileStatus<0){char text[12];number(0u-(u32)fileStatus,text);put("file error -");put(text);put("\n");}return fileStatus<0?1:0;}
   const char *command = cli.argv[0];
+  if (streq(command, "dmesg")) return dmesg(cli.argc,cli.argv);
   if (streq(command, "calc")) return calc::execute(cli.argc,cli.argv);
   if (streq(command, "ps")) {
     if (cli.argc != 1) { return 2; }
