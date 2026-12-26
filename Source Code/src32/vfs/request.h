@@ -42,6 +42,7 @@ struct RequestBinding {
   const NodeRef* file = nullptr;
   Stage* staging = nullptr;
   void* lease = nullptr;
+  const WorkingDirectory* cwd = nullptr; // Borrowed from the syscall snapshot.
 };
 // Storage belongs to the existing Object/Handle adapter, not another VFS pool.
 // reserve supplies empty typed storage and an unpublished positive handle.

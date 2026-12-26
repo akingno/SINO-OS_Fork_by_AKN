@@ -2,9 +2,15 @@
 
 10.2 C uses `filesys.cpp` as the Object/handle adapter for VFS OpenFile and the v2 request executor. There is one implementation; RAM nodes, whole-file calls and v1 execution have been removed. Detailed ABI and lifetime contracts are in [VFS core](vfs-core.md) and [C implementation record](ext2-c-implementation.md).
 
+## Working directory API
+
+`GetCwd(buffer, capacity)` copies an absolute logical name including NUL. A short buffer returns S_LIMIT without partial output. `Chdir(path)` changes the process directory only on success. Both return S_NOTFOUND without a process directory context.
+
+`Open(path, rights, flags)`, `Remove(path, directory)` and `Rename(from, to)` use the reserved FS_AT_CWD selector (0x7fffffff). Both rename paths use one snapshot. Mixing this selector with a real handle in a rename is invalid. Real directory handles retain their original OpenAtV2 boundary. Use OPEN_DIRECTORY with FS_ENUM for listing, OPEN_CREATE for creation, and CommitWorkspace for explicit volume durability. Keep the startup handles open while using these helpers or creating descendants.
+
 ## Authority
 
-A feature bit grants no authority. Strict callers receive explicit directory handles through ProcessCreateSpec. FS_READ=1, WRITE=2, LOOKUP=4, ENUM=8, CREATE=16, REMOVE=32, COMMIT=64, DELEGATE=128 and EXECUTE=256 are independent. Delegation requires DELEGATE and can only reduce rights. Workspace startup grants omit EXECUTE; the immutable `/boot` grant permits execution and reading, never writing. The trusted console host obtains `/home/user` through SYS_WORKSPACE. GrantDirectory remains an ambient compatibility entry guarded by policy; strict programs cannot use it to obtain authority.
+A feature bit grants no authority. Strict callers receive directory handles through explicit grants or INHERIT_FS. FS_READ=1, WRITE=2, LOOKUP=4, ENUM=8, CREATE=16, REMOVE=32, COMMIT=64, DELEGATE=128 and EXECUTE=256 are independent. Delegation requires DELEGATE and can only reduce rights. Workspace startup grants omit EXECUTE; the immutable `/boot` grant permits execution and reading, never writing. The trusted console host obtains `/home/user` through SYS_WORKSPACE. GrantDirectory remains an ambient compatibility entry guarded by policy; strict programs cannot use it to obtain authority.
 
 StartDirectory returns the handed-in handle, not a new duplicate. Closing it does not recreate authority. OpenAt resolves a relative raw path beneath its anchor, with no global cwd. Names are case sensitive, at most 255 bytes; paths including NUL fit 4096 bytes. `..` cannot escape the anchor. Symlinks and unsupported special inodes are reported as unsupported. Trailing slashes require a directory.
 

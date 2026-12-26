@@ -4,6 +4,12 @@
 
 磁盘后端使用独立 `src32/fs/block_device.h/cpp` 的设备/卷视图，原始设备身份、u64物理边界、LBA28收窄、对齐/只读、部分传输及flush契约见 [block-device.md](block-device.md)。`vfs/volume.h/cpp`负责运行时MBR/裸卷发现、只读probe接口、唯一候选/UUID选择及区间归属，见 [volume-selection.md](volume-selection.md)。卷视图不建立文件节点或隐含格式身份，格式校验由后端probe负责。
 
+## 进程目录快照
+
+WorkingDirectory 持有从工作区根到 cwd 的 PathRef 链和显示名。新进程增加快照引用，Chdir 验证完整路径后替换所属进程的快照。GetCwd 与路径请求各自保活一份。相对路径以已持有的节点链初始化 walker，必须匹配授权根。绝对路径按完整分量选择工作区、/home/user 别名或独立 /boot，启动卷不允许作为 cwd。所有路径保留原始中间分量。输入和 GetCwd 拼写各受 4096 字节含 NUL 限制。
+
+最终祖先版本检查通过后，在无睡眠区间增加链上每个目录的 cwd_pins。删除及移动在持卷锁和节点锁时复查，已固定的源、祖先和改名覆盖目标返回 Busy。普通引用不增加此计数。进程退出按清理预算逐层归还最后一条链。不会为每级目录分配用户句柄。
+
 ## 对象与所有权
 
 `MountRef`、`NodeRef` 禁止隐式复制；`retain(source, empty_output)` 成功才建立新所有权，失败保持输出为空。`release` 清空引用，可重复调用，不分配、不阻塞、不访问设备。调用者必须显式释放引用，引用本身不通过析构隐式执行清理。`PathRef` 是挂载位置与节点引用的组合；复制该组合失败会回滚已取得的部分。名称、父目录导航栈及打开对象的游标/权利不存入共享节点。

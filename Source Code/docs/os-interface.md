@@ -61,7 +61,7 @@ THREAD_WAIT=16384.
 `FEATURE_MPROTECT=1048576` advertises anonymous mapping protection.
 `FEATURE_MPROTECT_RANGE=2097152` extends protection to page-aligned subranges.
 `FEATURE_ANON_UNMAP_RANGE=4194304` advertises partial anonymous unmap.
-FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. The current feature mask is 33554415. Clients detect features by testing individual bits.
+FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. FEATURE_PROCESS_FS=33554432 advertises INHERIT_FS, SYS_GETCWD (0x161) and SYS_CHDIR (0x162). The current feature mask is 67108847. Clients detect features by testing individual bits.
 These indicate implemented mechanisms, not grants to use every mechanism.
 Unknown feature bits must not be interpreted as authority. Unknown syscalls
 return S_INVALID. Add future syscall IDs before `SYS_CALL_END`, currently `0x15d`.

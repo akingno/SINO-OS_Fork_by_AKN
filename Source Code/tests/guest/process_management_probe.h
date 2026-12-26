@@ -288,6 +288,16 @@ static int run(const char* mode) {
     s.size = 72;
     int h = CreateProcess(&s, &pid);
     require(h > 0 && done(h).code == 42, "legacy create prefix");
+    s.size = 76;
+    h = CreateProcess(&s, &pid);
+    require(h > 0 && done(h).code == 42, "job prefix remains explicit");
+    s.size = sizeof(s); s.startup_flags = 1; pid = 0;
+    require(CreateProcess(&s,&pid)==S_INVALID && !pid,"reserved startup bit");
+    s.startup_flags = INHERIT_FS;
+    require(CreateProcess(&s,&pid)==S_NOTFOUND && !pid,"no ambient context");
+    s.directory=1;
+    require(CreateProcess(&s,&pid)==S_INVALID && !pid,"explicit and inherited roots conflict");
+    s.directory=0; s.startup_flags=0;
     s.size = sizeof(ext);
     h = CreateProcess(&s, &pid);
     require(h > 0 && done(h).code == 42, "zero extension");

@@ -4,7 +4,7 @@
 
 ## 设计依据与边界
 
-参考 [Linux realpath](https://man7.org/linux/man-pages/man3/realpath.3.html) 对实际路径的解析及错误语义，不能先消除不存在或非目录的中间分量。SINO 不引入 libc、符号链接跟随或 inode-cwd：只拼接 cwd 和原始输入，交给同一内核 walker；目录 open 成功并关闭临时句柄后，才保存去除点分量/重复斜杠的显示路径。未来若支持符号链接跟随，必须改用内核返回的解析路径，不能继续对请求文本作词法归一。
+生产 gsh 调用 Chdir 和 GetCwd，成功后用 sync_cwd 更新补全和上一目录缓存。内核持有真实的目录链，用户态拼写只用于显示、补全和已有 gcmd 参数处理。独立客户端的 change_directory 与 back 仍按显式根句柄工作，不会改变进程 cwd。
 
 参考 [GNU Readline complete.c](https://gnu.googlesource.com/binutils-gdb/+/master/readline/readline/complete.c) 的全部匹配共同前缀、文件名引用及目录斜杠处理。这里不复制其实现或引入逐候选分配：只缓存有界候选、流式计算全部匹配前缀，显示使用独立转义文本。默认缓存 128 项不是目录或匹配总量上限。
 

@@ -220,7 +220,9 @@ Status rename(const ParentPath& source, const ParentPath& destination, BackendCa
   if (status != Status::Ok) { return status; }
   HeldNode existing{call};
   status = lookup(destination.parent.node, destination.name(), existing.ref);
-  if (status == Status::Ok) { return Status::Exists; }
+  if (status == Status::Ok) {
+    return Access::get(existing.ref)->cwd_pins ? Status::Busy : Status::Exists;
+  }
   if (status != Status::NotFound) { return status; }
   NodeLocks locks(Access::get(source.parent.node), Access::get(destination.parent.node), Access::get(node.ref.node));
   if (!locks) { return Status::Closed; }

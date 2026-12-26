@@ -132,7 +132,7 @@ static void external(u32 rights, bool boot = false, const char* image = nullptr)
     spec.argv_bytes = words.used - base;
   }
   u32 pid = 0;
-  int handle = CreateProcess(&spec, &pid);
+  int handle = image ? CreateChild(&spec, &pid) : CreateProcess(&spec, &pid);
   if (handle < 0) { start_error(handle); return; }
   position = available;
   const int started = ContinueJob(pid, PROCESS_FOREGROUND);
@@ -348,10 +348,16 @@ static void execute(void) {
     if (usage(1, 2))
       return;
     const char* target=words.argc==1?"/":argument(1);
-    if(path_prefix(target,"/home/user")){target=target[10]?target+10:"/";}
-    else if(path_prefix(target,"~")){target=target[1]?target+1:"/";}
-    int result=path_prefix(target,"/boot")?S_DENIED:streq(target,"-")?filesystem.back(files):filesystem.change_directory(files,target);
+    if(path_prefix(target,"~")){target=target[1]?target+1:"/";}
+    if (streq(target,"-")) {
+      static char previous[SHELL_PATH_BYTES];
+      previous[0]='/'; copy(previous+1,filesystem.previous_cwd());
+      target=previous;
+    }
+    int result=Chdir(target);
     if(result<0){put("cd failed ");integer(result);put("\n");status(1,PROCESS_EXITED,0);return;}
+    if (GetCwd(cwd,sizeof(cwd)) < 0) Exit(1);
+    filesystem.sync_cwd(cwd);
     copy(cwd,filesystem.cwd());
   } else if (streq(command, "history")) {
     if (usage(1, 1))
@@ -551,7 +557,9 @@ int main(void) {
   sino::fs_client::Memory memory{nullptr,
     [](void*,u32 bytes)->void*{u32 p=AnonMap(bytes);return AnonMapStatus(p)==S_OK?(void*)p:nullptr;},
     [](void*,void* p){AnonUnmap(p);}};
-  if(filesystem.initialize(root,memory)<0){return 1;}
+  if(filesystem.initialize(root,memory)<0 || GetCwd(cwd,sizeof(cwd))<0){return 1;}
+  filesystem.sync_cwd(cwd);
+  copy(cwd,filesystem.cwd());
   u32 historyAddress=AnonMap(16*SHELL_LINE);
   if(AnonMapStatus(historyAddress)!=S_OK){filesystem.release();return 1;}
   history=(char (*)[SHELL_LINE])historyAddress;

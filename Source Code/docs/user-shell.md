@@ -12,8 +12,7 @@ The console host uses compatibility policy with caps=0 and holds a kernel-issued
 workspace grant. The Shell and external tools use PROCESS_STRICT with caps=0.
 The Shell receives an explicit grant for `/home/user`. In the Shell, `/` means
 that grant's root, not the global filesystem root. `pwd` and the prompt show
-this logical path. Each Shell owns its own relative cwd and open directory
-reference. There is no kernel-global chdir or environment inheritance.
+this logical path. Threads share the process cwd. Children inherit a snapshot and can change their own cwd independently.
 
 A path argument beginning with `/boot` selects the read-only boot volume
 instead. The read-only file commands, the `cp` source accept it; `cd`
@@ -21,13 +20,11 @@ and all other path arguments reject it. `~` and `/home/user` name the grant root
 
 `cd` resolves raw `.`, repeated separators and `..`; traversal above the grant
 root is rejected. Absolute paths restart at the grant root. Paths including NUL
-fit 4096 bytes. A failed open preserves the old cwd; successful navigation opens
-the new directory before closing the old reference. Existing VFS open-reference
-Busy rules apply while a directory is held.
+fit 4096 bytes. Failed Chdir preserves the old cwd. Active cwd and ancestor directories are protected against deletion and moves.
 
 gsh selects `gcmd.snx` for the tools in [shell-tools.md](shell-tools.md).
 The tool name remains argv[0]. Each worker gets only its required directory rights.
-An explicit `/boot/` image runs with terminal streams and no directory grants.
+Explicit `/boot/` programs inherit the workspace, cwd and boot grants through CreateChild.
 For example, `/boot/hello.snx one two` passes two strings in the verification image.
 The Shell strips only the exact prefix and lets VFS resolve the remainder.
 Unknown names and missing images give 127. Denied execution and load errors give 126.

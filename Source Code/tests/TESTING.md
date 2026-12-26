@@ -111,6 +111,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 有限 CLI / 标准输入输出 | `.\regression.ps1 -Suite cli`；1 项 | SCS2 帧、租约、取消、捕获或宿主协议变化加 `managed-cli`；12 项 |
 | Shell / SDK 阻塞等待 | `.\regression.ps1 -Suite shell-waits`；4 项 | 影响具体管道或终端等待 API 时追加对应等待专项；纯命令语法另按其解析器/命令选择，按 shell-commands 2 项选择 |
 | `sleep` 时限及取消 | `shell-waits` 4 项覆盖零时长、分段到期与阻塞观测 | 实际键盘取消或前台恢复变化选普通控制台 9 项 |
+| 进程目录继承与路径接口 | test-vfs.js path 4、prepare 3、authority 3、concurrency 12，先 --list | 布局变更加 test-process.js create 4。真实提示符、线程与孙进程选 shell-waits 4。先运行 ext2-system/vm.js 2 再用同一镜像 lifecycle.js cold 2 核对父先退出和跨重启提交。控制台与保存按下表分步选测 |
 | 根 Shell 直接创建 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
 | 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
 | RTC 采样、解码、缓存 | `.\regression.ps1 -Suite rtc-driver`；1 项 | 仅追加实际受影响的时间接口 |

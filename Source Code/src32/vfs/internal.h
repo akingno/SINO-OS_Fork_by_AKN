@@ -58,6 +58,7 @@ struct Node {
   u64 key, instance, change, directory_change, ancestry_version;
   NodeKind kind;
   ReferenceCount refs;
+  u32 cwd_pins;
   bool changing, loading, deleted;
   Mutex mutex;
 };

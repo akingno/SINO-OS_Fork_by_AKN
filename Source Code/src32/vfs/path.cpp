@@ -56,6 +56,15 @@ struct Walk {
   u32 used, capacity;
   ResolveMode mode;
 };
+}
+
+struct WorkingDirectory {
+  Walk chain;
+  u32 refs;
+  char name[PathBytes];
+};
+
+namespace {
 Status sample(WalkFrame& frame) {
   Node* node = Access::get(frame.path.node);
   if (node->kind != NodeKind::Directory) { return Status::Ok; }
@@ -98,7 +107,7 @@ Status validate(PathView path, u32& components) {
   }
   return Status::Ok;
 }
-Status begin(ResolveMode mode, const PathRef* anchor, u32 components, Walk& walk) {
+Status begin(ResolveMode mode, const PathRef* anchor, u32 components, Walk& walk, const WorkingDirectory* base) {
   if (mode != ResolveMode::KernelAbsolute && mode != ResolveMode::Beneath) { return Status::Invalid; }
   if (mode == ResolveMode::KernelAbsolute) {
     if (anchor) { return Status::Invalid; }
@@ -110,10 +119,22 @@ Status begin(ResolveMode mode, const PathRef* anchor, u32 components, Walk& walk
   }
   // At most 2048 components fit in 4095 bytes. Allocate only the actual request
   // depth bound, so even a maximum path never consumes the 8 KiB thread stack.
-  walk.capacity = components + 1;
+  if (base && (!anchor || !same_path(*anchor, cwd_root(base)))) { return Status::Denied; }
+  walk.capacity = components + (base ? base->chain.used : 1);
   walk.frames = static_cast<WalkFrame*>(kzalloc(walk.capacity * sizeof(WalkFrame)));
   if (!walk.frames) { return Status::NoMemory; }
   walk.mode = mode;
+  if (base) {
+    // Seed the traversal with held identities. No lookup of the saved spelling.
+    for (u32 i = 0; i < base->chain.used; ++i) {
+      const auto& source = base->chain.frames[i];
+      auto status = retain(source.path, walk.frames[i].path);
+      if (status != Status::Ok) { clear(walk); return status; }
+      walk.frames[i].ancestry = source.ancestry;
+      ++walk.used;
+    }
+    return Status::Ok;
+  }
   Status status = mode == ResolveMode::KernelAbsolute ? namespace_root_locked(walk.frames[0].path) :
       retain(*anchor, walk.frames[0].path);
   if (status != Status::Ok) { clear(walk); return status; }
@@ -153,7 +174,7 @@ Status step(Walk& walk, Name name) {
   take_path(next, frame.path); return sample(frame);
 }
 Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
-                 PathRef* result, ParentPath* parent) {
+                 PathRef* result, ParentPath* parent, Walk* pinned = nullptr) {
   u32 components = 0;
   Status status = validate(path, components);
   if (status != Status::Ok) { return status; }
@@ -162,7 +183,7 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
   if (topology.locked()) { return Status::Again; }
   struct WalkGuard { WalkGuard() { ++registry.walkers; } ~WalkGuard() { --registry.walkers; } } guard;
   Walk walk{};
-  status = begin(mode, anchor, components, walk);
+  status = begin(mode, anchor, components, walk, path.base);
   if (status != Status::Ok) { return status; }
   u32 cursor = 0;
   bool final_parent = false;
@@ -202,6 +223,15 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
       PathRef& current = walk.frames[walk.used - 1].path;
       if (path.bytes[path.length - 1] == '/' && Access::get(current.node)->kind != NodeKind::Directory) {
         status = Status::NotDirectory;
+      } else if (pinned) {
+        if (Access::get(current.node)->kind != NodeKind::Directory) { status = Status::NotDirectory; }
+        else {
+          // No sleep between the last ancestry validation and publication.
+          // Mutations recheck the pin under their volume and node locks.
+          for (u32 i = 0; i < walk.used; ++i) { ++Access::get(walk.frames[i].path.node)->cwd_pins; }
+          *pinned = walk;
+          return Status::Ok;
+        }
       } else { take_path(current, *result); }
     }
   }
@@ -212,6 +242,63 @@ Status walk_path(ResolveMode mode, const PathRef* anchor, PathView path,
   clear(walk); return status;
 }
 }
+
+Status pin_directory(const PathRef& root, PathView path, WorkingDirectory*& out) {
+  if (out) { return Status::Invalid; }
+  auto* dir = static_cast<WorkingDirectory*>(kzalloc(sizeof(WorkingDirectory)));
+  if (!dir) { return Status::NoMemory; }
+  Status status = Status::Again;
+  for (u32 attempt = 0; status == Status::Again && attempt < 8; ++attempt) {
+    status = walk_path(ResolveMode::Beneath, &root, path, nullptr, nullptr, &dir->chain);
+  }
+  if (status != Status::Ok) { kfree(dir); return status; }
+  dir->refs = 1;
+  // Only record spelling after the complete raw walk succeeded (no symlinks).
+  u32 used = 0;
+  if (path.base && path.base->name[1]) {
+    while (path.base->name[used]) {
+      dir->name[used] = path.base->name[used];
+      ++used;
+    }
+  }
+  for (u32 i = 0; i < path.length;) {
+    if (path.bytes[i] == '/') { ++i; continue; }
+    u32 first = i;
+    while (i < path.length && path.bytes[i] != '/') { ++i; }
+    Name name{path.bytes + first, i - first};
+    if (dot(name)) { continue; }
+    if (dotdot(name)) {
+      while (used && dir->name[--used] != '/') {}
+      continue;
+    }
+    if (used + 1 + name.length >= PathBytes) { drop_cwd(dir); return Status::NameTooLong; }
+    dir->name[used++] = '/';
+    for (u32 j = first; j < i; ++j) { dir->name[used++] = path.bytes[j]; }
+  }
+  if (!used) { dir->name[used++] = '/'; }
+  dir->name[used] = 0;
+  out = dir;
+  return Status::Ok;
+}
+const PathRef& cwd_root(const WorkingDirectory* dir) { return dir->chain.frames[0].path; }
+const char* cwd_name(const WorkingDirectory* dir) { return dir->name; }
+WorkingDirectory* share_cwd(WorkingDirectory* dir) {
+  if (dir) { ++dir->refs; }
+  return dir;
+}
+bool drop_cwd_step(WorkingDirectory*& dir) {
+  if (!dir) { return true; }
+  if (dir->refs > 1) { --dir->refs; dir = nullptr; return true; }
+  auto& walk = dir->chain;
+  PathRef& path = walk.frames[--walk.used].path;
+  --Access::get(path.node)->cwd_pins;
+  release(path);
+  if (walk.used) { return false; }
+  kfree(walk.frames); kfree(dir); dir = nullptr;
+  return true;
+}
+void drop_cwd(WorkingDirectory*& dir) { while (!drop_cwd_step(dir)) {} }
+
 Status validate_path(PathView path) { u32 components = 0; return validate(path, components); }
 Status resolve(ResolveMode mode, const PathRef* anchor, PathView path, PathRef& out) {
   if (out.mount.valid() || out.node.valid()) { return Status::Invalid; }
@@ -235,7 +322,7 @@ void release(ParentPath& parent) {
 Status namespace_change_status(const NodeRef& ref) {
   Node* node = Access::get(ref);
   if (!node) { return Status::BadHandle; }
-  if (node->key == node->mount->root_key) { return Status::Busy; }
+  if (node->cwd_pins || node->key == node->mount->root_key) { return Status::Busy; }
   for (Mount* mount : registry.slots) {
     if (mount && mount->attached && Access::get(mount->covered.node) == node) { return Status::Busy; }
   }

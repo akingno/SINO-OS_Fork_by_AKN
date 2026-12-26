@@ -46,11 +46,80 @@ int filesys_boot_execute(Handle* owner) {
 int filesys_workspace(Handle* owner) {
   return filesys_root_directory(owner,"/home/user",FS_RIGHTS & ~FS_EXECUTE);
 }
+int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd) {
+  using namespace vfs;
+  Object* object = &objects[index]; // RunData holds the already delegated directory.
+  RequestBinding binding;
+  AuthorityContext authority;
+  PathRef root;
+  auto status = open_file_binding(*(OpenFile*)object->value, rights, object, binding);
+  if (status == Status::Ok) { status = authority_context(*binding.directory, rights, authority); }
+  if (status == Status::Ok) { status = authority_resolve(authority, {".",1}, FS_LOOKUP, root); }
+  if (status == Status::Ok) { status = pin_directory(root, {".",1}, cwd); }
+  release(root);
+  return (int)status;
+}
+
+// Select the logical root for absolute paths. VFS handles relative paths
+// directly from the pinned cwd, including all intermediate components.
+static vfs::Status default_path(char* path, u32& length, bool& boot) {
+  using vfs::Status;
+  if (!length) { return Status::Invalid; }
+  if (path[0] == '/') {
+    u32 start = 1;
+    while (path[start] == '/') { ++start; }
+    auto prefix = [&](const char* name) {
+      u32 i = 0;
+      while (name[i] && path[start+i] == name[i]) { ++i; }
+      return !name[i] && (!path[start+i] || path[start+i] == '/');
+    };
+    boot = prefix("boot");
+    if (boot) { start += 4; }
+    else if (prefix("home/user")) { start += 9; }
+    while (path[start] == '/') { ++start; }
+    length -= start;
+    for (u32 i = 0; i <= length; ++i) { path[i] = path[start+i]; }
+    if (!length) { path[0] = '.'; path[1] = 0; length = 1; }
+  }
+  return Status::Ok;
+}
+
+int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address) {
+  if (!cwd) { return S_NOTFOUND; }
+  auto* path = static_cast<char*>(kmalloc(vfs::PathBytes));
+  if (!path) { return S_NOMEM; }
+  int status = copy_string_from_user(pd, path, address, vfs::PathBytes);
+  auto* base = vfs::share_cwd(cwd);
+  vfs::WorkingDirectory* next = nullptr;
+  if (!status) {
+    bool boot = false;
+    u32 length = strlen(path);
+    const bool relative = path[0] != '/';
+    status = (int)default_path(path, length, boot);
+    if (boot) { status = S_DENIED; }
+    if (!status) { status = (int)vfs::pin_directory(vfs::cwd_root(base), {path,length,relative ? base : nullptr}, next); }
+  }
+  kfree(path);
+  if (!status) {
+    auto* old = cwd;
+    cwd = next;
+    vfs::drop_cwd(old);
+  }
+  vfs::drop_cwd(base);
+  return status;
+}
+
 // The production request adapter borrows the caller's active address space.
 // Its only lifetime pins are references in the existing Object table.
 namespace filesys_adapter {
 using vfs::Status;
-struct Context { Handle* owner; u32* pd; const RenameSpec* rename; };
+struct Context {
+  Handle* owner; u32* pd; const RenameSpec* rename;
+  vfs::WorkingDirectory* cwd = nullptr;
+  u32 root = 0, boot = 0, paths[2]{}, copied = 0, bound = 0;
+  bool relative[2]{};
+  ~Context() { vfs::drop_cwd(cwd); }
+};
 Status prepare(void* opaque, vfs::UserRegion region, vfs::UserAccess access, void*& out) {
   auto& c = *static_cast<Context*>(opaque);
   int result = uaccess_prepare(c.pd, region.address, region.bytes,
@@ -67,7 +136,16 @@ Status copy_path(void* opaque, u32 address, char* out, u32 capacity, u32& length
     if (status) { return (Status)status; }
     for (u32 i = 0; i < span; ++i) {
       char ch = ((const char*)address)[i]; out[length++] = ch;
-      if (!ch) { --length; return Status::Ok; }
+      if (!ch) {
+        --length;
+        if (!c.cwd) { return Status::Ok; }
+        bool boot = false;
+        if (c.copied >= 2) { return Status::Invalid; }
+        c.relative[c.copied] = out[0] != '/';
+        auto result = default_path(out, length, boot);
+        c.paths[c.copied++] = boot ? c.boot : c.root;
+        return result;
+      }
     }
     if (address > ~0u - span) { return Status::Invalid; }
     address += span;
@@ -83,11 +161,19 @@ void encode(void*, vfs::RequestKind kind, const vfs::RequestOutcome& result, voi
 }
 Status acquire(void* opaque, u32 handle, vfs::RequestBinding& out) {
   auto& c = *static_cast<Context*>(opaque);
+  const bool fromCwd = handle == FS_AT_CWD && c.cwd && c.bound < c.copied;
+  const bool relative = fromCwd && c.relative[c.bound];
+  if (fromCwd) {
+    handle = c.paths[c.bound++];
+  }
   Object* object = file_object(c.owner, handle);
   if (!object) { return Status::BadHandle; }
   Status status = vfs::open_file_binding(*(vfs::OpenFile*)object->value,
       c.owner[(handle & 255)-1].rights, object, out);
-  if (status == Status::Ok) { ++object->refs; }
+  if (status == Status::Ok) {
+    if (relative) { out.cwd = c.cwd; }
+    ++object->refs;
+  }
   return status;
 }
 void drop(void*, vfs::RequestBinding& binding) {
@@ -181,30 +267,37 @@ static int grant_directory(Handle* owner,u32 caps,const char* path,u32 rights) {
   if(s!=Status::Ok){if(reserved.token){filesys_adapter::cancel(&context,reserved);}return (int)s;}
   u32 handle=reserved.handle;filesys_adapter::publish(&context,reserved);return (int)handle;
 }
-int filesys_call(Handle* owner, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
+int filesys_call(Handle* owner, vfs::WorkingDirectory* cwd, u32 root, u32 boot, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
   if (call == SYS_DIR_GRANT) {
     if(c){return S_INVALID;}
     char* path=(char*)kmalloc(vfs::PathBytes);if(!path){return S_NOMEM;}
     int result=copy_string_from_user(user_pd,path,a,vfs::PathBytes);
     if(!result){result=grant_directory(owner,caps,path,b);}kfree(path);return result;
   }
-  RenameSpec rename{}; const RenameSpec* snapshot = nullptr;
+  filesys_adapter::Context context{owner, user_pd, nullptr};
+  if (call == SYS_RENAME_AT || ((call == SYS_OPEN_AT || call == SYS_REMOVE_AT) && a == FS_AT_CWD)) {
+    context.cwd = vfs::share_cwd(cwd);
+    context.root = root; context.boot = boot;
+  }
+  RenameSpec rename{};
   u32 handle = a;
   if (call == SYS_RENAME_AT) {
     if (b != sizeof(rename) || c) { return S_INVALID; }
     UACCESS_TRY(copy_from_user(user_pd, &rename, a, sizeof(rename)));
-    snapshot = &rename; handle = rename.source_dir;
+    context.rename = &rename; handle = rename.source_dir;
+    if (handle != FS_AT_CWD) { vfs::drop_cwd(context.cwd); }
+    if ((handle == FS_AT_CWD) != (rename.target_dir == FS_AT_CWD)) { return S_INVALID; }
     Object* source = handle_get(owner, handle, ObjType::DIRECTORY, 0);
     Object* target = handle_get(owner, rename.target_dir, ObjType::DIRECTORY, 0);
-    if (!source || !target) { return S_BADHANDLE; }
+    if (handle != FS_AT_CWD && (!source || !target)) { return S_BADHANDLE; }
   }
-  Object* object = file_object(owner, handle);
-  if (!object) { return S_BADHANDLE; }
+  if (handle == FS_AT_CWD && !context.cwd) { return S_BADHANDLE; }
+  if (handle != FS_AT_CWD && !file_object(owner, handle)) { return S_BADHANDLE; }
   vfs::RequestInput input{}; vfs::RequestLayout layout;
   vfs::Status status = vfs::file_request(call, a, b, c, input, layout);
   if (status != vfs::Status::Ok) { return (int)status; }
   if (layout == vfs::RequestLayout::Legacy) { return S_NOTSUPPORTED; }
-  filesys_adapter::Context context{owner, user_pd, snapshot};
+
   const vfs::RequestAdapter adapter{&context, filesys_adapter::prepare, filesys_adapter::copy_path,
     filesys_adapter::decode, filesys_adapter::encode, filesys_adapter::acquire, filesys_adapter::drop,
     filesys_adapter::reserve, filesys_adapter::cancel, filesys_adapter::publish,

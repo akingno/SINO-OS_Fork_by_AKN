@@ -178,6 +178,7 @@ struct Process {
   TerminationSource terminationSource;
   u32 directory;
   u32 boot_directory;
+  vfs::WorkingDirectory* cwd;
   u32 parentPid, sessionManager, sessionId, startedTick;
   CalendarTime started;
   u64 retiredCycles, childCycles, userSamples, kernelSamples;

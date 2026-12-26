@@ -36,8 +36,12 @@ enum { GSH_SMOKE, GSH_HOLD_RESULT, GSH_REJECT_START, GSH_HANGUP,
        GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED, GSH_RECLAIM, GSH_HELLO };
 static int gsh_smoke(int scenario) {
   int term = TerminalCreate(120, 25);
-  u32 rights = FS_READ | FS_LOOKUP | FS_ENUM;
+  u32 rights = scenario == GSH_HELLO ? FS_WORKSPACE_RIGHTS : FS_READ | FS_LOOKUP | FS_ENUM;
   int dir = GrantDirectory("/home/user", rights | FS_DELEGATE);
+  if (scenario == GSH_HELLO) {
+    int sub = OpenAtV2(dir,"cwd-test",FS_LOOKUP,OPEN_CREATE|OPEN_DIRECTORY|OPEN_EXCLUSIVE);
+    require(sub>0 && !Close(sub),"working directory fixture");
+  }
   int shell = TestSpawnRoot(term,dir,rights|FS_DELEGATE,"gsh.snx","shell");
   require(term > 0 && dir > 0 && shell > 0, "headless gsh launch");
   TerminalInfo initial{};
@@ -47,7 +51,7 @@ static int gsh_smoke(int scenario) {
   const char* marker = "shell-ok\n";
   if (scenario == GSH_HOLD_RESULT) command = "/boot/brokerqa.snx probe-hold\n";
   if (scenario == GSH_REJECT_START) { command = "/boot/missing.snx\n"; marker = "not found "; }
-  if (scenario == GSH_HELLO) { command = "/boot/hello.snx one two\n"; marker = "hello one two\n"; }
+  if (scenario == GSH_HELLO) { command = "cd cwd-test\n"; marker = ""; }
   if (testing_sleep || scenario == GSH_HANGUP || scenario == GSH_RECLAIM) {
     command = scenario==GSH_SLEEP_ZERO ? "/boot/brokerqa.snx echo probe-wait-zero\n" : "/boot/brokerqa.snx echo probe-wait-11\n";
     marker = scenario==GSH_RECLAIM ? "stopped: not enough memory" : "sleep done";
@@ -75,10 +79,12 @@ static int gsh_smoke(int scenario) {
               "headless edit acknowledgement");
       ready = 1;
       if (edit.action == 1 && sent == command_bytes) finished = 1;
-      prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, "gsh:/ $ ");
-      if (prompt_after && scenario == GSH_HELLO && !step) {
+      prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, scenario==GSH_HELLO && step<3 ? "gsh:/cwd-test $ " : "gsh:/ $ ");
+      if (prompt_after && scenario == GSH_HELLO) {
         ++step;
-        next("status\n", "status code=42 ");
+        if (step==1) next("/boot/hello.snx one two\n","hello one two\n");
+        if (step==2) next("status\n","status code=42 ");
+        if (step==3) next("cd -\n","");
       } else if (prompt_after && scenario == GSH_REJECT_START) {
         // Cross the 24-handle limit in one Shell, then prove its job slot is reusable.
         ++step;
@@ -117,6 +123,7 @@ static int gsh_smoke(int scenario) {
     }
     Yield(1);
   }
+  if (scenario==GSH_HELLO) require(step==4 && !RemoveAt(dir,"cwd-test",true),"released working directory");
   require(hangup_observed || prompt_after, "gsh reaches the expected final state");
   require(Close(term) == S_OK && Close(shell) == S_OK && Close(dir) == S_OK,
           "headless gsh resources released");

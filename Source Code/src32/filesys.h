@@ -6,7 +6,9 @@
 extern "C" {
 #endif
 /* Policy is checked before dispatch. The caller's address space stays active. */
-int filesys_call(Handle*, u32, u32, u32, u32, u32, u32* user_pd);
+int filesys_pin_root(u32, u32, vfs::WorkingDirectory*&);
+int filesys_chdir(vfs::WorkingDirectory*&, u32*, u32);
+int filesys_call(Handle*, vfs::WorkingDirectory*, u32, u32, u32, u32, u32, u32, u32, u32* user_pd);
 int filesys_acquire_directory(Handle*, u32, u32);
 int filesys_boot_execute(Handle*);
 void filesys_close(int);

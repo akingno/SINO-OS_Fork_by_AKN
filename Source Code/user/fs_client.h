@@ -217,6 +217,13 @@ public:
     page_ = nullptr; candidates_ = nullptr; completion_ready_ = false;
   }
   const char* cwd() const { return cwd_ ? cwd_ : ""; }
+  // Update completion and cd - caches only after a successful process chdir.
+  void sync_cwd(const char* absolute) {
+    u32 bytes = 0;
+    path_length(cwd_, bytes); copy(previous_, cwd_, bytes + 1);
+    path_length(absolute, bytes); copy(cwd_, absolute + 1, bytes);
+    completion_ready_ = false;
+  }
   const char* previous_cwd() const { return previous_ ? previous_ : ""; }
   int path(const char* input, char* out, u32 capacity) const {
     return storage_ ? join_path(cwd_, input, out, capacity) : S_INVALID;

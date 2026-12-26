@@ -140,7 +140,7 @@ class PreparedRequest {
     }
     return Status::Ok;
   }
-  PathView path(u32 index = 0) const { return {paths + index * PathBytes, lengths[index]}; }
+  PathView path(u32 index = 0) const { return {paths + index * PathBytes, lengths[index], bindings[index].cwd}; }
   Status acquire(u32 handle, RequestBinding*& out) {
     if (acquired == 3) { return Status::Corrupt; }
     out = &bindings[acquired++];

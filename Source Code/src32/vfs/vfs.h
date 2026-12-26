@@ -67,7 +67,19 @@ Status stat(const NodeRef&, NodeStat&);
 
 // Length excludes NUL. ABI callers copy the complete path before entering VFS.
 constexpr u32 PathBytes = 4096, ParentWalkLimit = PathBytes / 2;
-struct PathView { const char* bytes; u32 length; };
+
+// Immutable snapshot of the root-to-cwd chain. Each process owns one
+// reference; chdir replaces the snapshot without changing other owners.
+struct WorkingDirectory;
+// base is borrowed for this walk and must have the same root as the authority.
+struct PathView { const char* bytes; u32 length; const WorkingDirectory* base = nullptr; };
+Status pin_directory(const PathRef& root, PathView relative, WorkingDirectory*& out);
+const PathRef& cwd_root(const WorkingDirectory*);
+const char* cwd_name(const WorkingDirectory*);
+WorkingDirectory* share_cwd(WorkingDirectory*);
+bool drop_cwd_step(WorkingDirectory*&);
+void drop_cwd(WorkingDirectory*&);
+
 // Pure lexical bounds check, before any path/backend work. No normalization.
 Status validate_path(PathView);
 enum class ResolveMode : u32 { KernelAbsolute, Beneath };

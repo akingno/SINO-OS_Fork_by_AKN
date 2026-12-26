@@ -50,6 +50,7 @@ namespace task {
     u32 terminalRoles;
     u32 sessionId, manager, parent, pending_boot, boot_rights;
     char path[128];
+    vfs::WorkingDirectory* cwd;
     vfs::NodeRef image;
     u8 *buffer[3];
     u32 input_bytes, input_position, length[2], deadline, timed, incomplete;
@@ -62,6 +63,7 @@ namespace task {
     if (!run) {
       return;
     }
+    vfs::drop_cwd(run->cwd);
     vfs::release(run->image);
     if (run->pending_boot) { object_unref((int)run->pending_boot - 1); }
     if (run->pending_directory) {
@@ -352,6 +354,10 @@ namespace task {
           } else { budget.take(Work::Validate); }
           ++c.slot; break;
         case CleanupPhase::Interactive:
+          if (p.cwd) {
+            budget.take(Work::Unmap);
+            if (!vfs::drop_cwd_step(p.cwd)) { break; }
+          }
           c.phase = CleanupPhase::Vmas; c.node = p.space.vma_root; break;
         case CleanupPhase::Vmas: {
           auto* n = c.node;
@@ -1010,6 +1016,7 @@ namespace task {
     }
 #endif
     if (run) {
+      p->cwd = run->cwd; run->cwd = nullptr;
       if (run->pending_boot) {
         int boot = handle_open(p->handles, (int)run->pending_boot - 1, run->boot_rights);
         if (boot < 0) { abortBuild(*p); return boot; }
@@ -1247,9 +1254,21 @@ namespace task {
     return next == cli.argv_bytes;
   }
   static void information(const Process&, ProcessInfoV2&, bool);
-  static int createProcess(const ProcessCreateSpec& spec, const char* relative, u32& pid, u32 output) {
+  static int createProcess(ProcessCreateSpec& spec, const char* relative, u32& pid, u32 output) {
     if (spec.version != 1 || spec.policy != PROCESS_STRICT ||
         spec.argc > RUN_ARGC || spec.argv_bytes > RUN_ARGS) { return S_INVALID; }
+    if (spec.startup_flags & INHERIT_FS) {
+      if (!current->cwd) { return S_NOTFOUND; }
+      // Use the original cookies, never a recycled slot or a caller-selected directory.
+      spec.directory = current->directory;
+      spec.boot_directory = current->boot_directory;
+      if (!handle_get(current->handles, spec.directory, ObjType::DIRECTORY, FS_DELEGATE)) { return S_BADHANDLE; }
+      spec.directory_rights = current->handles[(spec.directory & 255)-1].rights;
+      if (spec.boot_directory) {
+        if (!handle_get(current->handles, spec.boot_directory, ObjType::DIRECTORY, FS_DELEGATE)) { return S_BADHANDLE; }
+        spec.boot_rights = current->handles[(spec.boot_directory & 255)-1].rights;
+      }
+    }
     auto* data = static_cast<RunData*>(kpage_alloc());
     if (!data) { return S_NOMEM; }
     int status = S_OK;
@@ -1271,10 +1290,6 @@ namespace task {
       if (spec.argc) { memcpy(data->cli.offsets, (const void*)spec.offsets, spec.argc * 4); }
       if (spec.argv_bytes) { memcpy(data->cli.bytes, (const void*)spec.argv, spec.argv_bytes); }
     }
-    if (!status) {
-      status=filesys_image_node(current->handles,spec.image_directory,relative,data->image);
-      u32 n=0;while(relative[n]&&n<sizeof(data->path)-1){data->path[n]=relative[n];++n;}data->path[n]=0;
-    }
     if (!status && ((!spec.directory != !spec.directory_rights) || (!spec.boot_directory != !spec.boot_rights))) { status = S_INVALID; }
     if (!status && !validArguments(data->cli)) { status = S_INVALID; }
     if (!status && spec.directory) {
@@ -1284,6 +1299,15 @@ namespace task {
     if (!status && spec.boot_directory) {
       int grant = filesys_acquire_directory(current->handles, spec.boot_directory, spec.boot_rights);
       if (grant < 0) { status = grant; } else { data->pending_boot = grant + 1; data->boot_rights = spec.boot_rights; }
+    }
+    if (!status && (spec.startup_flags & INHERIT_FS)) {
+      data->cwd = vfs::share_cwd(current->cwd);
+    } else if (!status && spec.control && (spec.directory_rights & FS_DELEGATE)) {
+      status = filesys_pin_root(data->pending_directory - 1, data->directory_rights, data->cwd);
+    }
+    if (!status) {
+      status=filesys_image_node(current->handles,spec.image_directory,relative,data->image);
+      u32 n=0;while(relative[n]&&n<sizeof(data->path)-1){data->path[n]=relative[n];++n;}data->path[n]=0;
     }
     if (!status && !spec.control) {
       status = terminal::prepareChild(current->handles, spec, current->sessionId, current->group_id,
@@ -1673,6 +1697,7 @@ namespace task {
     case SYS_PROCESS_CREATE: case SYS_PROCESS_MANAGE: case SYS_PROCESS_LIST: case SYS_PROCESS_INFO:
     case SYS_PROCESS_RESULT:
     case SYS_CLI_INFO: case SYS_STREAM_READ: case SYS_STREAM_WRITE:
+    case SYS_CHDIR: case SYS_GETCWD:
     case SYS_START_DIRECTORY: case SYS_OPEN_AT:
     case SYS_FILE_READ_AT: case SYS_FILE_WRITE_AT: case SYS_FILE_STAT:
     case SYS_DIR_READ: case SYS_REMOVE_AT: case SYS_RENAME_AT:
@@ -1714,7 +1739,7 @@ namespace task {
       return S_DENIED;
     }
     if ((f->eax >= SYS_DIR_GRANT && f->eax <= SYS_FILE_COMMIT && f->eax != SYS_START_DIRECTORY) || f->eax==SYS_DIRECTORY_COMMIT) {
-      return filesys_call(current->handles, current->caps, f->eax, a, b, c,
+      return filesys_call(current->handles, current->cwd, current->directory, current->boot_directory, current->caps, f->eax, a, b, c,
         user_pd);
     }
     threads[currentThread]->deferMemory =
@@ -1896,6 +1921,20 @@ namespace task {
         }
         return run->length[role - 1] < RUN_BYTES ? STREAM_WRITABLE : STREAM_LIMIT;
       }
+    case SYS_GETCWD: {
+      if (c || !a || !b) { return S_INVALID; }
+      if (!current->cwd) { return S_NOTFOUND; }
+      auto* snapshot = vfs::share_cwd(current->cwd);
+      const char* name = vfs::cwd_name(snapshot);
+      const u32 bytes = strlen(name) + 1;
+      int status = bytes > b ? S_LIMIT : uaccess_prepare(user_pd, a, bytes, UserAccess::WRITE);
+      if (!status) { memcpy((void*)a, name, bytes); }
+      vfs::drop_cwd(snapshot);
+      return status;
+    }
+    case SYS_CHDIR:
+      if (b || c) { return S_INVALID; }
+      return filesys_chdir(current->cwd, user_pd, a);
     case SYS_START_DIRECTORY: {
         if (a > 1 || b || c) {
           return S_INVALID;
@@ -1962,6 +2001,9 @@ namespace task {
       UACCESS_TRY(uaccess_prepare(user_pd, a, b, UserAccess::READ));
       memcpy(&spec, (const void*)a, b < sizeof(spec) ? b : sizeof(spec));
       if (spec.size != b || spec.job > PROCESS_NEW_JOB || spec.request_id || (spec.job && spec.control)) { return S_INVALID; }
+      if ((spec.startup_flags & ~INHERIT_FS) ||
+          (spec.startup_flags && (spec.control || spec.directory || spec.directory_rights ||
+                                  spec.boot_directory || spec.boot_rights))) { return S_INVALID; }
       for (u32 i = sizeof(spec); i < b; ++i) {
         if (reinterpret_cast<const u8*>(a)[i]) { return S_INVALID; }
       }

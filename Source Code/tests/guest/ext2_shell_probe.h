@@ -103,6 +103,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
     char elapsed[16];number(StreamTicks()-ticks,elapsed);Log("EXT2 COPY ticks=");Log(elapsed);Log("\n");
   }else if(cold){
     if(streq(mode,"ext2-cold")){int h=OpenAtV2(directory,"wide",FS_READ);FileStatV2 stat{};char data[6]{};require(h>0&&FileGetStatV2(h,&stat)==0&&stat.length==0x100000008ull&&FileReadAtV2(h,0x100000003ull,data,5)==5&&streq(data,"wideA"),"cold wide offset and append");Close(h);}
+    if(streq(mode,"ext2-cold")) command("cat cwd-saved\n","first\n");
     command("cat bootcopy\n",nullptr);command("ls -l .\n","large-copy.bin");
   }else{
   command("cat \"spa\t\n","COMPLETION space\n");
@@ -137,6 +138,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("ls -l lab\n","moved");
   command("cd lab\n",nullptr);
   command("pwd\n","/lab\n");
+  command("/boot/hello.snx persist\n","cwd saved");
   command("cd missing/..\n","cd failed");
   command("pwd\n","/lab\n");
   command("cd /\n",nullptr);

@@ -86,6 +86,20 @@ static inline int AnonUnmapRange(void *base, u32 bytes) {
 static inline int CreateProcess(const ProcessCreateSpec* spec, u32* pid) {
   return api(SYS_PROCESS_CREATE, (u32)spec, spec ? spec->size : 0, (u32)pid);
 }
+// Raw CreateProcess retains the explicit-grant ABI. Ordinary applications
+// use this entry for child processes sharing their directory snapshot.
+static inline int CreateChild(const ProcessCreateSpec* input, u32* pid) {
+  if (!input || input->size != sizeof(*input)) return S_INVALID;
+  SystemInfo info{};
+  int status = QuerySystemInfo(&info);
+  if (status < 0) return status;
+  if (!(info.features & FEATURE_PROCESS_FS)) return S_NOTSUPPORTED;
+  ProcessCreateSpec spec = *input;
+  spec.startup_flags |= INHERIT_FS;
+  return CreateProcess(&spec, pid);
+}
+static inline int Chdir(const char* path) { return api(SYS_CHDIR, (u32)path, 0, 0); }
+static inline int GetCwd(char* path, u32 capacity) { return api(SYS_GETCWD, (u32)path, capacity, 0); }
 static inline int ManageProcess(u32 pid) { return api(SYS_PROCESS_MANAGE, pid, (u32)ProcessManageOp::Cancel, 0); }
 static inline int ContinueJob(u32 leader, u32 flags) {
   return api(SYS_PROCESS_MANAGE, leader, (u32)ProcessManageOp::Continue, flags);
@@ -272,6 +286,20 @@ static inline int FileCommitV2(int stage, CommitInfoV2* output) {
 }
 static inline int DirectoryCommitV2(int directory, CommitInfoV2* output) {
   sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).commit_directory(directory, output);
+}
+
+static inline int Open(const char* path, u32 rights, u32 flags = 0) {
+  return OpenAtV2(FS_AT_CWD, path, rights, flags);
+}
+static inline int Remove(const char* path, bool directory = false) {
+  return RemoveAt(FS_AT_CWD, path, directory);
+}
+static inline int Rename(const char* from, const char* to) {
+  return RenameAt(FS_AT_CWD, from, FS_AT_CWD, to);
+}
+static inline int CommitWorkspace(CommitInfoV2* result) {
+  int root = StartDirectory();
+  return root < 0 ? root : DirectoryCommitV2(root, result);
 }
 
 namespace sino::event {

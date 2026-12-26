@@ -5,7 +5,7 @@
 #include "sdk.h"
 #include "thread_probe.h"
 static_assert(SYS_DIR_GRANT == 0x13b && SYS_FILE_COMMIT == 0x146, "file object wire IDs");
-static_assert(sizeof(ProcessCreateSpec) == 76, "creation ABI");
+static_assert(sizeof(ProcessCreateSpec) == 80, "creation ABI");
 static u8 bytes[8192], output[8192];
 static int held[24];
 static u32 checks;
