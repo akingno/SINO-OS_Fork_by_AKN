@@ -170,7 +170,8 @@ static void external(u32 rights, const char* image = nullptr, bool search=false)
     code = reason == PROCESS_CANCELED  ? 130
            : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
                                        : 137;
-    if (result.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
+    if (reason == PROCESS_STOPPED) { put("stopped job "); integer(result.pid); put("\n"); code=148; }
+    else if (result.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
     else if (reason==PROCESS_FAULTED) {
       const char* why=result.detail==PROCESS_DETAIL_STACK?"stack exhausted":
         result.vector==0?"divide error":result.vector==6?"illegal instruction":

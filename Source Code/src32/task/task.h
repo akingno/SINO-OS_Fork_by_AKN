@@ -41,6 +41,7 @@ namespace task {
 ObjectCleanup* objectCleanupOwner();
 void threadStorageSelfTest();
 void endSession(u32 identity);
+void jobStopped(u32 record, u32 detail);
 void setGroupStopped(u32 session, u32 group, bool stopped);
 int cancelGroup(u32 session, u32 group);
 #ifdef SINO_SHELL_BRIDGE

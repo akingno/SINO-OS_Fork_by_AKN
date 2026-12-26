@@ -162,6 +162,8 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 调度/主循环空闲决策变化选 process 8 项、shell-waits 4 项、普通启动 1 项；后台待办查询涉及网络与 RTC 时各加对应 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.snx /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
 
+作业表、Ctrl+Z 和等待任意结果用 `node "Source Code/tests/host/test-job-events.js" <ShellBridge 目录>`，先 --list，5 项。覆盖按键、暂停通知、组长先退出、作业上限和子进程等待。
+
 作业暂停与返回用户态边界用 `node "Source Code/tests/host/test-job-stop.js" <ShellBridge 目录>`，先 --list，6 项。覆盖计算和阻塞、文件写入、新成员、退出回收、睡眠期限与范围事务。
 
 就绪、对象等待或定时队列的公共路径变更时，选 `process,completion-waits,pipe-waits,terminal-waits,shell-waits`，共 38 项；普通启动追加 1 项。真实集合算法另运行 `node 'Source Code/tests/host/test-task-queues.js'`（6 项，先 `--list`）：96 节点 FIFO/撤销、定时堆容量/取消、tick 回绕/同期限次序、移除重插。启动自检覆盖对象代数复用、重复通知及到期优先；`probe.snx /schedule` 覆盖通知后条件失效重试和剩余数据交接。宿主统计布局为 68 字节，含目标队列遍历、有限唤醒、广播和定时到期计数，不是用户 ABI。

@@ -288,8 +288,12 @@ int main(void) {
       }
       require(h>0,"direct command");
       u32 duplicate=0;
-      require(CreateProcess(&s,&duplicate)==S_BUSY,"one job per session");
+      int other=CreateProcess(&s,&duplicate);
+      require(other>0 && duplicate!=pid,"second parked job");
       require(ContinueJob(pid,PROCESS_FOREGROUND)==S_OK,"foreground handoff");
+      ProcessCompletion canceled{};
+      require(!ManageProcess(duplicate) && !WaitJob(other,&canceled,500) &&
+              canceled.reason==PROCESS_CANCELED && !Close(other),"cancel independent job");
       ProcessCompletion result{};
       if (GetProcessResult(h,&result)==S_AGAIN && TerminalMode(t,0)==S_DENIED)
         require(TerminalWrite(t,"x",1)==S_DENIED,"background output denied");

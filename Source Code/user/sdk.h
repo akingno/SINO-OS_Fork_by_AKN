@@ -120,6 +120,7 @@ static inline int ManageProcess(u32 pid) { return api(SYS_PROCESS_MANAGE, pid, (
 static inline int ContinueJob(u32 leader, u32 flags) {
   return api(SYS_PROCESS_MANAGE, leader, (u32)ProcessManageOp::Continue, flags);
 }
+// A zero WAIT handle selects any retained child or job. A stop is consumed once.
 static inline int WaitJob(int leader, ProcessCompletion* out, u32 timeout) {
   return api_wait(SYS_PROCESS_RESULT, leader, out, RESULT_BLOCK_FLAG | RESULT_JOB_FLAG, timeout);
 }

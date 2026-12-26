@@ -14,7 +14,7 @@ int terminal_call(Handle*, u32, u32, const TerminalRequest*, u32* user_pd);
 namespace terminal {
 int reserveJob(u32 session, u32 shell, void*& binding);
 void abortJob(void* binding);
-int startJob(u32 session, u32 shell, u32 group);
+int startJob(u32 session, u32 shell, u32 group, bool foreground);
 void commitJob(void* binding, u32 group, u32 record);
 int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, void*& session, u32& id, u32& manager);
 int prepareChild(Handle*, const ProcessCreateSpec&, u32 session, u32 group, void*& binding, u32& roles);

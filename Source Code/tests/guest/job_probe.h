@@ -39,7 +39,7 @@ static void directJob(int terminal) {
   s.in = pipe.read; s.out = cli.out; s.err = cli.err;
   int h = CreateProcess(&s, &pid);
   require(h > 0 && Close(pipe.read) == S_OK, "mixed job");
-  require(ContinueJob(pid, 0) == S_INVALID && ContinueJob(pid, PROCESS_FOREGROUND) == S_OK,
+  require(ContinueJob(pid, 2) == S_INVALID && ContinueJob(pid, PROCESS_FOREGROUND) == S_OK,
           "explicit foreground start");
   ProcessCompletion r{};
   require(WaitProcess(h, &r, 500) == S_OK && r.code == 23, "direct leader exits first");
@@ -52,8 +52,10 @@ static void directJob(int terminal) {
   require(WaitJob(h, &r, 1) == S_OK && Close(h) == S_OK, "repeat job result");
   require(TerminalGetInfo(terminal, &info) == S_OK && info.foreground != pid && !info.mode, "direct job restores Shell");
 }
+#include "job_events.h"
 static int run(const char* mode) {
   StartInfo info{}; require(QueryStartInfo(&info)==S_OK,"policy");
+  if(mode[5]=='z') return events(mode+6,info.policy==PROCESS_STRICT);
   if(info.policy==PROCESS_STRICT) {
     require(QueryCliInfo(&cli)==S_OK,"structured arguments");
     int t=TerminalCurrent();

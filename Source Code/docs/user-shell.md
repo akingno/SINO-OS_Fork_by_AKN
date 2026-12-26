@@ -81,7 +81,7 @@ retained result unchanged. Ctrl+D commits an unfinished line, executes it, then
 exits with the retained code. The console host starts a new session when the Shell exits.
 
 stdin, stdout and stderr are atomically bound directional session handles.
-Display output shares one terminal stream. The Shell observes the leader's result with `WaitJob` and closes its WAIT handle.
+Display output shares one terminal stream. The Shell calls `WaitJob` and closes its WAIT handle. On Ctrl+Z in processed mode it reports the stopped group ID and returns to the prompt. The kernel supports resuming a group via ContinueJob. Shell job tracking and the fg and bg commands are planned for phase B.
 
 ## Verification
 

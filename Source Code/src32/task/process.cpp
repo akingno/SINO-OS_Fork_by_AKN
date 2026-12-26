@@ -153,7 +153,8 @@ namespace task {
   }
   static struct {
     int used, complete;
-    bool leader, jobComplete;
+    bool leader, jobComplete, processReported, jobReported;
+    u32 parent, stopCount, stopDetail;
     ProcessCompletion result;
     RunData* run;
   } completions[PROCESS_COMPLETIONS];
@@ -182,6 +183,18 @@ namespace task {
     if (slot < 0) { return nullptr; }
     Process& p = processes[slot];
     return p.life != ProcessLife::Empty && p.pid == pid ? &p : nullptr;
+  }
+  static void notifyParent(u32 pid) {
+    auto* parent = findProcess(pid);
+    if (parent && parent->life == ProcessLife::Live)
+      notify((u32)(parent-processes)+1, WaitReason::ANY_CHILD, true);
+  }
+  void jobStopped(u32 record, u32 detail) {
+    auto& c = completions[objects[record-1].value];
+    c.stopDetail = detail;
+    ++c.stopCount;
+    notify(record, WaitReason::COMPLETION, true);
+    notifyParent(c.parent);
   }
   static WaitQueue processCleanupWait{};
   void waitForProcessCleanup(u32 pid) {
@@ -375,11 +388,14 @@ namespace task {
       if (job) {
         auto& leader = completions[objects[job - 1].value];
         leader.jobComplete = true;
+        leader.stopCount = 0;
+        if (job != record) notifyParent(leader.parent);
         if (job != record) { notify(job, WaitReason::COMPLETION, true); }
         object_unref(job - 1);
       }
       if (completions[slot].run && p.reason != PROCESS_EXITED) { completions[slot].run->incomplete = 1; }
       notify(record, WaitReason::COMPLETION, true);
+      notifyParent(completions[slot].parent);
       terminal::completionPublished(p.consoleCompletion, p.pid);
     }
     object_unref((int)record - 1);
@@ -1183,6 +1199,7 @@ namespace task {
     // 提交之后不再执行会失败的资源分配；完整 PID 先绑定完成记录，再进入就绪队列。
     p->pid = processIds.commit((u32)reserved);
     if (!p->pid) { panic("PID commit state", reserved, 0); }
+    childQueueCreated(reserved, p->pid);
     p->group_id = parent ? parent->group_id : p->pid;
     p->parentPid = run ? run->parent : 0;
     p->sessionId = run ? run->sessionId : 0;
@@ -1208,6 +1225,7 @@ namespace task {
     p->completion_object = (u32)(completion + 1);
     if (completion >= 0) {
       completions[objects[completion].value].result.pid = p->pid;
+      completions[objects[completion].value].parent = p->parentPid;
     }
     p->policy = policy;
     p->workspace_frontend = console;
@@ -1564,22 +1582,38 @@ namespace task {
     return selector == RESULT_BLOCK_FLAG || selector == (RESULT_BLOCK_FLAG | RESULT_JOB_FLAG);
   }
   static int user_completion_result(Frame* f, const Object* object) {
-    if (!object) {
-      return S_BADHANDLE;
-    }
-    u32 bytes = sizeof(ProcessCompletion);
-    if (blockingResult(f->edx) ? f->esi > STREAM_WAIT_MAX : f->edx < bytes) {
-      return S_INVALID;
-    }
-    UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
-    object = handle_get(current->handles, f->ebx, ObjType::PROCESS, PROCESS_WAIT);
-    if (!object) { return S_BADHANDLE; }
-    const auto& record = completions[object->value];
+    const bool blocking = blockingResult(f->edx);
+    const bool any = blocking && !f->ebx;
     const bool job = f->edx == (RESULT_BLOCK_FLAG | RESULT_JOB_FLAG);
-    if (job && !record.leader) { return S_INVALID; }
-    if (!(job ? record.jobComplete : record.complete)) { return S_AGAIN; }
-    memcpy((void*)f->ecx, &record.result, bytes);
-    return S_OK;
+    if (!any && !object) return S_BADHANDLE;
+    const u32 bytes = sizeof(ProcessCompletion);
+    if (blocking ? f->esi > STREAM_WAIT_MAX : f->edx < bytes) return S_INVALID;
+    // Preparing the output can sleep. Select and consume only afterwards.
+    UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
+    int pending = S_NOTFOUND;
+    for (u32 i=0; i<(any ? HANDLES : 1u); ++i) {
+      const u32 handle = any ? (current->handles[i].cookie << 8) | (i+1) : f->ebx;
+      object = handle_get(current->handles, handle, ObjType::PROCESS, PROCESS_WAIT);
+      if (!object) { if (any) continue; return S_BADHANDLE; }
+      auto& c = completions[object->value];
+      if (job && !c.leader) { if (any) continue; return S_INVALID; }
+      bool& reported = job ? c.jobReported : c.processReported;
+      if (any && (c.parent != current->pid || reported)) continue;
+      if (job ? c.jobComplete : c.complete) {
+        memcpy((void*)f->ecx, &c.result, bytes);
+        if (blocking) reported = true;
+        return S_OK;
+      }
+      if (job && c.stopCount) {
+        ProcessCompletion stopped{sizeof(ProcessCompletion),2,c.result.pid,PROCESS_STOPPED};
+        stopped.detail = c.stopDetail;
+        memcpy((void*)f->ecx, &stopped, bytes);
+        --c.stopCount;
+        return S_OK;
+      }
+      pending = S_AGAIN;
+    }
+    return pending;
   }
   static bool threadCode(u32 address) {
     if (address < USER_BASE + sizeof(NativeHeader)) { return false; }
@@ -1746,7 +1780,7 @@ namespace task {
       int result = S_TIMEOUT;
       // 超时裁决的重审见 expireTimers() 中的 TODO；当前仍保持到期优先。
       if (!t->waitExpired(now)) {
-        if (t->waitOp == WaitReason::COMPLETION) {
+        if (t->waitOp == WaitReason::COMPLETION || t->waitOp == WaitReason::ANY_CHILD) {
           Object* object = handle_get(current->handles, f->ebx, ObjType::PROCESS, PROCESS_WAIT);
           result = user_completion_result(f, object);
         } else if (t->waitOp == WaitReason::JOIN) {
@@ -2074,16 +2108,8 @@ namespace task {
       }
     case SYS_PROCESS_MANAGE:
       if (b == (u32)ProcessManageOp::Continue) {
-        if (!a || c != PROCESS_FOREGROUND) { return S_INVALID; }
-        Process* leader = findProcess(a);
-        if (!leader || leader->life != ProcessLife::Live) { return S_CLOSED; }
-        if (leader->parentPid != current->pid || leader->sessionId != current->sessionId ||
-            leader->group_id != a) { return S_DENIED; }
-        if (!leader->jobStopped) { return S_BUSY; }
-        int status = terminal::startJob(current->sessionId, current->pid, a);
-        if (status != S_OK) { return status; }
-        setGroupStopped(leader->sessionId, a, false);
-        return S_OK;
+        if (!a || (c & ~PROCESS_FOREGROUND)) return S_INVALID;
+        return terminal::startJob(current->sessionId, current->pid, a, c != 0);
       }
       if (b != (u32)ProcessManageOp::Cancel || c) { return S_INVALID; }
       return manage(a);
@@ -2250,6 +2276,7 @@ namespace task {
         o = handle_get(current->handles, a, ObjType::PROCESS, PROCESS_WAIT);
         r = user_completion_result(f, o);
         if (blockingResult(c) && waitNeeded(r)) {
+          if (!a) return blockWait(f, (u32)(current-processes)+1, WaitReason::ANY_CHILD, f->esi, r);
           r = blockWait(f, (u32)(o - objects) + 1, WaitReason::COMPLETION, f->esi, r, a);
         }
         return r;

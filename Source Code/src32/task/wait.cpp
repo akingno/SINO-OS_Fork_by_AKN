@@ -15,11 +15,13 @@ struct WaitBucket {
   IntrusiveQueue<Thread> waiters;
   IntrusiveQueue<MemoryWatch> memory;
 };
+WaitBucket childBuckets[MaxProcesses];
 WaitBucket joinBuckets[GlobalThreads];
 WaitBucket buckets[OBJECTS][(u32)WaitReason::Count];
 IntrusiveQueue<HandleWatch> handleWatches[OBJECTS];
 
 WaitBucket& bucket(WaitKey key) {
+  if (key.reason == WaitReason::ANY_CHILD && key.object && key.object <= MaxProcesses) return childBuckets[key.object-1];
   if (key.reason == WaitReason::JOIN && key.object && key.object <= GlobalThreads) { return joinBuckets[key.object - 1]; }
   if (!key.object || key.object > OBJECTS || key.reason == WaitReason::NONE ||
       key.reason >= WaitReason::Count) {
@@ -181,15 +183,21 @@ void objectCreated(u32 object) {
     b.generation = objects[object - 1].generation;
   }
 }
+void childQueueCreated(u32 slot, u32 pid) {
+  auto& b = childBuckets[slot];
+  if (!b.waiters.empty() || !b.memory.empty() || b.inFlight) panic("Process slot has waiters", slot, pid);
+  b = {}; b.generation = pid;
+}
 void threadPublished(Thread& t) {
   auto& b = joinBuckets[t.index];
   if (!b.waiters.empty() || !b.memory.empty()) { panic("Thread slot has waiters", t.index, t.tid); }
   b = {}; b.generation = t.tid;
 }
 void notify(u32 object, WaitReason reason, bool all) {
-  if (!object || object > (reason == WaitReason::JOIN ? GlobalThreads : OBJECTS)) { return; }
+  if (!object || object > (reason == WaitReason::ANY_CHILD ? MaxProcesses : reason == WaitReason::JOIN ? GlobalThreads : OBJECTS)) { return; }
   sync::IrqGuard guard;
-  WaitKey key{object, reason == WaitReason::JOIN ? joinBuckets[object - 1].generation : objects[object - 1].generation, reason};
+  WaitKey key{object, reason == WaitReason::ANY_CHILD ? childBuckets[object-1].generation :
+                      reason == WaitReason::JOIN ? joinBuckets[object - 1].generation : objects[object - 1].generation, reason};
   WaitBucket& b = bucket(key);
   if (b.generation != key.generation || (!all && b.inFlight)) { return; }
   task_schedule_stats.notifications++;
@@ -219,6 +227,9 @@ void objectClosed(u32 object) {
 }
 void handleClosed(Handle* table, u32 handle, u32 object) {
   sync::IrqGuard guard;
+  if (objects[object-1].type == ObjType::PROCESS && current && current->handles == table) {
+    notify((u32)(current-processes)+1, WaitReason::ANY_CHILD, true);
+  }
   HandleWatch* matches[MaxThreads];
   u32 count = 0;
   // Finishing a wait can unlink several watches from this same object bucket.
@@ -249,7 +260,7 @@ void observeMemoryWait(Thread& thread) {
   // request cannot wake itself repeatedly and bypass the memory retry budget.
   handoff(thread.waitKey());
   auto& b = bucket(thread.waitKey());
-  if (b.generation == thread.waitGeneration && (thread.waitOp == WaitReason::JOIN || objects[thread.waitObject - 1].refs)) {
+  if (b.generation == thread.waitGeneration && (thread.waitOp == WaitReason::JOIN || thread.waitOp == WaitReason::ANY_CHILD || objects[thread.waitObject - 1].refs)) {
     thread.memoryWatch.thread = &thread;
     b.memory.push(thread.memoryWatch);
   }
@@ -260,7 +271,7 @@ bool waitOccupied(WaitKey key) {
   return b.generation == key.generation && (!b.waiters.empty() || b.inFlight || !b.memory.empty());
 }
 void handoff(WaitKey key) {
-  if (key.reason == WaitReason::JOIN || !key.object || key.object > OBJECTS) { return; }
+  if (key.reason == WaitReason::ANY_CHILD || key.reason == WaitReason::JOIN || !key.object || key.object > OBJECTS) { return; }
   const Object& o = objects[key.object - 1];
   if (!o.refs || o.generation != key.generation) { return; }
   if (key.reason == WaitReason::PIPE_READ || key.reason == WaitReason::PIPE_WRITE) {
@@ -274,13 +285,14 @@ void handoff(WaitKey key) {
 void Thread::block(u32 object, WaitReason op, u32 timeout, u32 handle) {
   sync::IrqGuard guard;
   if (state != ThreadState::RUNNING || waitOp != WaitReason::NONE ||
-      !object || (op == WaitReason::JOIN ? object > GlobalThreads || !threads[object - 1] :
+      !object || (op == WaitReason::ANY_CHILD ? object > MaxProcesses || process != &processes[object-1] :
+      op == WaitReason::JOIN ? object > GlobalThreads || !threads[object - 1] :
       object > OBJECTS || !objects[object - 1].refs)) {
     panic("Invalid wait registration", object, (u32)state);
   }
   waitResult = S_AGAIN;
   waitObject = object;
-  waitGeneration = op == WaitReason::JOIN ? threads[object - 1]->tid : objects[object - 1].generation;
+  waitGeneration = op == WaitReason::ANY_CHILD ? process->pid : op == WaitReason::JOIN ? threads[object - 1]->tid : objects[object - 1].generation;
   waitOp = op;
   if (op == WaitReason::CONSOLE) {
     watchHandle(*this, waitConsole.control, S_CLOSED);

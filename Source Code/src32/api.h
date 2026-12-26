@@ -372,7 +372,9 @@ enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1 };
 #define RESULT_JOB_FLAG 2u
 #define PROCESS_FOREGROUND 1u
 enum { PROCESS_EXITED = 1, PROCESS_FAULTED, PROCESS_CANCELED, PROCESS_KILLED,
-       PROCESS_OUTPUT_LIMIT, PROCESS_TIMEOUT };
+       PROCESS_OUTPUT_LIMIT, PROCESS_TIMEOUT, PROCESS_STOPPED };
+enum { STOP_CTRL_Z = 1, STOP_BACKGROUND_INPUT = 2 };
+#define SESSION_JOB_LIMIT 8u
 enum { PROCESS_WAIT = 1 };
 typedef struct {
   u32 size, version, pid, reason;

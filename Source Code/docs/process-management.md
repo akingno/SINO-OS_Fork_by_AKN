@@ -56,17 +56,17 @@ conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 
 
 父进程退出清理时，逐槽将子进程 parent_pid 改为零（内核收养），不移交管理权。会话身份非回绕，与进程组独立；普通子进程继承会话。控制端最后引用关闭或挂断终止全部会话成员，内核等待持锁/设备线程解栈并分批清理。完成仅在全部执行资源释放后发布。会话最后成员退出不会隐式创建 Shell；conhost 发现根退出后关闭旧控制端、重新创建会话。
 
-`GetProcessResult` / `WaitProcess` 返回 72 字节、version=2 的 ProcessCompletion：原32字节原因前缀后接 elapsed_us、cpu_us、user_us、system_us、children_us 五个 u64。结果重复可读，等待超时不取消目标、不改输出，关闭精确等待句柄只撤销该观察者。SYS_PROCESS_RESULT 的 EDX=1 选择阻塞，ESI=0..60000 tick；EDX=3 等待直接作业整组完成，其他 EDX 为至少72的容量。完成记录定稿后不再变更。
+`GetProcessResult` / `WaitProcess` 返回 72 字节、version=2 的 ProcessCompletion：原32字节原因前缀后接 elapsed_us、cpu_us、user_us、system_us、children_us 五个 u64。结果重复可读，等待超时不取消目标、不改输出，关闭精确等待句柄只撤销该观察者。SYS_PROCESS_RESULT 的 EDX=1 选择阻塞，ESI=0..60000 tick；EDX=3 等待作业暂停或整组完成，其他 EDX 为至少72的容量。指定句柄的最终结果可重复读取。阻塞等待传入句柄 0 按当前持有的 WAIT 选择任意子进程或作业，消费规则见 [作业控制](job-control.md)。
 
 ## 查询与计费
 
 `ListProcesses` 接收24字节 version=2 的 ProcessList，输出 stride 至少152的 ProcessInfoV2 前缀；`ProcessDetails(pid, info)` 要求父进程或会话管理者。列表可见不代表详细权限：普通调用者仅见本会话，零会话不见任何列表项；可信 conhost 可列全部。没有自身详细信息特例。
 
-ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接受152..4096容量，写入已知前缀、保留尾部。字段含完整 PID/父 PID/会话、状态、线程数、开始tick与RTC、四项CPU微秒、VMA派生映像大小/栈预留/匿名与栈驻留、总驻留、名称及清零保留字段。状态0空、1活动、2清理、3构建、4终止、5等待。附加调度类别、进程最高有效级别、级别总数及清零保留字，保留152字节前缀协商。
+ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接受152..4096容量，写入已知前缀、保留尾部。字段含完整 PID/父 PID/会话、状态、线程数、开始tick与RTC、四项CPU微秒、VMA派生映像大小/栈预留/匿名与栈驻留、总驻留、名称及清零保留字段。状态0空、1活动、2清理、3构建、4终止、5等待、6停止。停止包括创建后尚未放行的作业。附加调度类别、进程最高有效级别、级别总数及清零保留字，保留152字节前缀协商。
 
 总CPU时间复用PIT校准TSC和线程 runCycles；线程释放前累计到进程历史，不丢失退出工作线程。运行中的IRQ计入当前线程；调度主循环和空闲不归进程。用户/内核划分按10ms tick采样比例缩放，总和等于CPU时间；没有样本时全部归内核。elapsed_us 按10ms tick计墙钟时间，CPU字段单位微秒但不承诺微秒采样精度。子进程清理发布时把自身及子孙CPU累计给当时父进程；孤儿累计给内核，已定稿父完成记录不会追溯改写。
 
-内存从活动VMA及residentPages派生，不把稀疏工作栈预留算为物理驻留。gcmd ps 显示PID、父PID、状态、开始时间、CPU和驻留；gsh status 读取上一命令完成记录显示 elapsed_us/user_us/system_us。
+内存从活动VMA及residentPages派生，不把稀疏工作栈预留算为物理驻留。gcmd ps 显示PID、父PID、文字状态、开始时间、CPU和驻留；gsh status 读取上一命令完成记录显示 elapsed_us/user_us/system_us。
 
 验证入口与分步组合见 tests/TESTING.md；新增 test-process.js management 9项和create 4项，真实控制台用例核对ps/status消费。
 

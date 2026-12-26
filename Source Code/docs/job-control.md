@@ -1,10 +1,18 @@
 # 前台作业与终端输入
 
-## 直接创建前台作业（11.1 B）
+## 暂停、继续与任意等待（11.3 A）
+
+每个会话最多同时保留 8 个作业，最多一个占用前台。第 9 个创建请求返回 S_LIMIT。会话根 Shell 用 ContinueJob(group, PROCESS_FOREGROUND) 启动或恢复到前台，也可将正在运行的后台作业调入前台。flags 为 0 时只放行停放的作业，终端留给 Shell。查找使用完整组号，不依赖组长仍然存活。
+
+Ctrl+Z 对应 TERM_KEY 26。提示符下忽略，原始模式交给程序。PROCESSED 开启时记录输入模式、暂停整组并立即归还前台。返回用户态前的停放边界见 [task 子系统](task-subsystem.md)。WaitJob 返回 PROCESS_STOPPED（7），detail 为 STOP_CTRL_Z。STOP_BACKGROUND_INPUT 预留给后台读键盘。每次暂停只报告一次，整组结束优先。
+
+WaitJob(0, out, timeout) 和 WaitProcess(0, out, timeout) 分别选择调用者仍有 WAIT 权限的作业和子进程。每个进程有独立等待队列。按句柄表顺序选择，重复句柄共用结果消费标记。具体句柄的等待也消费对应变化，最终结果仍可按具体句柄重复读取。GetProcessResult 查询不消费。没有可等对象返回 S_NOTFOUND。等待期间关闭句柄会唤醒调用者重查。
+
+## 直接创建前台作业
 
 根 Shell 可用 ProcessCreateSpec.job=PROCESS_NEW_JOB 预留一个作业。组长获得独立主客户端，标准流逐项显式选同一 Shell 的终端角色、管道或零。主线程发布到单独的停放队列，前台仍归 Shell。取消、挂断和内存回收沿正常终止路径移除停放线程。
 
-ContinueJob(pid, PROCESS_FOREGROUND) 由根 Shell 调用，一次切前台并放行，重复放行不再入队。WaitProcess 观察组长本身，WaitJob(leader_wait, out, timeout) 等最后成员发布并返回组长历史结果。非组长 WAIT 返回 S_INVALID。超时不改输出，结果可重复读取。作业持有组长完成对象和终端引用，提前关闭观察句柄不会取消作业。最后成员发布时自动归还前台并恢复 Shell 模式 0，未放行的作业结束不改变输入状态。
+ContinueJob(pid, PROCESS_FOREGROUND) 由根 Shell 调用，一次切前台并放行，重复放行不再入队。WaitProcess 观察组长本身，WaitJob(leader_wait, out, timeout) 报告暂停，或等最后成员发布并返回组长历史结果。非组长 WAIT 返回 S_INVALID。超时不改输出，最终结果可重复读取。作业持有组长完成对象和终端引用，提前关闭观察句柄不会取消作业。最后成员发布时自动归还前台并恢复 Shell 模式 0，未放行的作业结束不改变输入状态。
 
 生产 gsh 和无界面 gsh 都使用上述路径。见[交互启动时序图](interactive-runs.md)。
 
@@ -12,7 +20,7 @@ ContinueJob(pid, PROCESS_FOREGROUND) 由根 Shell 调用，一次切前台并放
 
 交互命令通过SYS_PROCESS_CREATE的job字段各自建立新进程组，组号是组长的完整PID；根Shell单独一组。普通后代继承父进程的会话与组，父进程先退出的内核收养不改变组归属。终端以会话身份和完整组号判断前台，TerminalInfo.foreground表示组号；组长退出或PID槽被其他进程复用，不改变仍存活的作业身份。
 
-每个会话的当前作业拥有独立完成状态：组号、已发布成员数、组长结果。成功提交PID时计入成员，所有执行资源、内核调用栈及等待节点清理完毕、发布进程完成时才减去成员。创建失败不计入；计数操作只访问两个固定会话槽，不扫描全局线程。组长结果保留到整组结束，最后一个成员完成时唤醒整组等待者。结果仍取组长；不会把最后退出的后代结果覆盖上去。
+每个作业拥有独立完成状态：组号、已发布成员数、组长结果。成功提交PID时计入成员，所有执行资源、内核调用栈及等待节点清理完毕、发布进程完成时才减去成员。创建失败不计入；计数操作只访问两个固定会话槽，不扫描全局线程。组长结果保留到整组结束，最后一个成员完成时唤醒整组等待者。结果仍取组长；不会把最后退出的后代结果覆盖上去。
 
 ConsoleWait 只观察根 Shell 完成及终端与键盘事件。关闭最后一个控制句柄会结束整个会话。
 
@@ -39,4 +47,4 @@ gsh编辑和创建作业时使用0；终端在交接给命令时恢复7。原始
 
 ## 验证
 
-按修改范围在tests/TESTING.md选择对应组合。test-jobs.js的5项覆盖整组Ctrl+C、原始按键、组长先退、多个成员读等待、持卷锁等待慢磁盘期间取消。普通console9内检查空提示符/草稿/运行命令的Ctrl+C。回收9内仅用ShellBridge的mmtest-reclaim-harness保护无会话brokerqa控制器，Shell和命令均使用生产评分及选择规则。构建仍检查8KiB内核栈的6KiB预算。
+按修改范围在 tests/TESTING.md 选择对应组合。test-job-stop.js 6 项和 test-job-events.js 5 项分别覆盖停放安全点与会话事件。test-jobs.js的5项覆盖整组Ctrl+C、原始按键、组长先退、多个成员读等待、持卷锁等待慢磁盘期间取消。普通console9内检查空提示符/草稿/运行命令的Ctrl+C。回收9内仅用ShellBridge的mmtest-reclaim-harness保护无会话brokerqa控制器，Shell和命令均使用生产评分及选择规则。构建仍检查8KiB内核栈的6KiB预算。

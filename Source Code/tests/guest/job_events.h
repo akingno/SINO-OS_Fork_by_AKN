@@ -1,0 +1,107 @@
+// Included in jobprobe. The session controller drives only the terminal.
+static int events(const char* kind,bool strict) {
+  ProcessCompletion r{};
+  if (strict) {
+    require(!QueryCliInfo(&cli),"event arguments");
+    int t=TerminalCurrent();
+    if (streq(kind,"exit")) return 21;
+    if (streq(kind,"wait")) { Yield(1000); return 25; }
+    if (streq(kind,"raw")) {
+      require(!TerminalMode(t,0),"raw mode");
+      checkpoint('R');
+      TerminalEvent ev{}; u32 begin=ticks();
+      while(TerminalNextEvent(t,&ev)==S_AGAIN) { require(ticks()-begin<500,"raw Z"); Yield(1); }
+      require(ev.type==TERM_KEY && ev.value==26,"raw key preserved");
+      return 22;
+    }
+    if (streq(kind,"leader")) {
+      require(!TerminalMode(t,TERM_ECHO|TERM_PROCESSED),"leader mode");
+      child("/j17-zwait");
+      return 23;
+    }
+    if (streq(kind,"active")) {
+      require(!TerminalMode(t,TERM_PROCESSED),"processed mode");
+      checkpoint('P');
+      for (;;) Yield(10);
+    }
+    if (streq(kind,"many")) {
+      int h[SESSION_JOB_LIMIT]; bool reported[SESSION_JOB_LIMIT]{};
+      for(int& v:h) v=start(0,"/j17-zexit",true,0);
+      ProcessCreateSpec extra{}; u32 ignored=0;
+      extra.size=sizeof(extra); extra.version=1; extra.policy=PROCESS_STRICT;
+      extra.job=PROCESS_NEW_JOB; extra.image_directory=StartDirectory(); extra.path=(u32)"boot/hello.snx";
+      require(CreateProcess(&extra,&ignored)==S_LIMIT && !ignored,"ninth job rejected");
+      for(int v:h) require(!ContinueJob(pidOf(v),0),"background start");
+      for(u32 i=0;i<SESSION_JOB_LIMIT;++i) {
+        require(!WaitJob(0,&r,500) && r.code==21,"any job exits");
+        u32 j=0; while(j<SESSION_JOB_LIMIT && pidOf(h[j])!=r.pid) ++j;
+        require(j<SESSION_JOB_LIMIT && !reported[j],"unique job"); reported[j]=true;
+      }
+      require(WaitJob(0,&r,1)==S_NOTFOUND,"all changes consumed");
+      for(int v:h) require(!Close(v),"close job");
+      return 0;
+    }
+    bool leader=streq(kind,"orphan");
+    if (streq(kind,"keys")) {
+      require(!TerminalMode(t,0),"prompt mode");
+      checkpoint('S'); readByte();
+      int raw=start(0,"/j17-zraw",true,0);
+      require(!ContinueJob(pidOf(raw),PROCESS_FOREGROUND) && !WaitJob(raw,&r,500) && r.code==22,"raw result");
+      Close(raw);
+    }
+    const int h=start(0,leader?"/j17-zleader":"/j17-zactive",true,0);
+    u32 group=pidOf(h);
+    require(!ContinueJob(group,PROCESS_FOREGROUND),"foreground");
+    if(leader) require(!WaitProcess(h,&r,500) && r.code==23,"leader exited");
+    require(!WaitJob(0,&r,500) && r.reason==PROCESS_STOPPED && r.detail==STOP_CTRL_Z && r.pid==group,"stop result");
+    require(WaitJob(h,&r,3)==S_TIMEOUT,"stop once");
+    require(!ContinueJob(group,PROCESS_FOREGROUND),"resume group");
+    require(!WaitJob(h,&r,500) && r.pid==group &&
+      (leader ? r.code==23 : r.reason==PROCESS_CANCELED),"finish after stop");
+    require(!WaitJob(h,&r,1) && WaitJob(0,&r,1)==S_NOTFOUND,"repeat specific result only");
+    Close(h);
+    return 0;
+  }
+  if (streq(kind,"children")) {
+    require(WaitProcess(0,&r,10)==S_NOTFOUND,"no child");
+    int h=TestSpawn("/boot/probe.snx","/j17-zexit");
+    int duplicate=api(SYS_DUP,h,PROCESS_WAIT,0);
+    require(duplicate>0 && !Close(h) && !WaitProcess(0,&r,500) && r.pid==pidOf(h) && r.code==21,"ordinary any child");
+    require(WaitProcess(0,&r,1)==S_NOTFOUND && !GetProcessResult(duplicate,&r),"deduplicated");
+    Close(duplicate);
+  } else {
+    int owner=TerminalCreate(80,25); char mode[32]; copy(mode,"/j17-z"); copy(mode+6,kind);
+    int shell=start(owner,mode,false,0);
+    auto marker=[&](char expected) {
+      char c=0; u32 begin=ticks();
+      while(TerminalDrain(owner,&c,1)==S_AGAIN) { require(ticks()-begin<500,"checkpoint"); Yield(1); }
+      require(c==expected,"checkpoint byte");
+    };
+    auto key=[&](u32 value){ require(!TerminalFeed(owner,TERM_KEY,nullptr,0,value),"control key"); };
+    if (streq(kind,"keys")) {
+      marker('S'); key(26);
+      require(!TerminalFeed(owner,TERM_TEXT,"X",1,0),"prompt still running");
+      marker('R'); key(26);
+    }
+    if(!streq(kind,"many")) {
+      bool orphan=streq(kind,"orphan");
+      TerminalInfo view{};
+      if (orphan) {
+        u32 begin=ticks();
+        do { require(!TerminalGetInfo(owner,&view) && ticks()-begin<500,"leader transition"); Yield(1); }
+        while(view.mode!=(TERM_ECHO|TERM_PROCESSED));
+        ProcessInfoV2 p{sizeof(ProcessInfoV2),2};
+        while(ProcessDetails(view.foreground,&p)!=S_NOTFOUND) { require(ticks()-begin<500,"leader reaped"); Yield(1); }
+      } else marker('P');
+      key(26);
+      require(!TerminalGetInfo(owner,&view) && view.foreground==pidOf(shell) && !view.mode,"prompt immediately restored");
+      u32 begin=ticks();
+      do { require(!TerminalGetInfo(owner,&view) && ticks()-begin<500,"foreground restored"); Yield(1); }
+      while(view.foreground==pidOf(shell));
+      require(view.mode==(orphan ? TERM_ECHO|TERM_PROCESSED : TERM_PROCESSED),"mode restored");
+      key(3);
+    }
+    require(!done(shell).code && !Close(owner),"Shell complete");
+  }
+  Log("JOB EVENT PASS "); Log(kind); Log("\n"); return 0;
+}

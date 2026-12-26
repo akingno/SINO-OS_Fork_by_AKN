@@ -107,10 +107,12 @@ static int run(const char* mode) {
     int leader = CreateProcess(&spec, &pid);
     require(leader > 0 && pid, "park mixed-stream leader");
     u32 ignored = 0;
-    require(CreateProcess(&spec, &ignored) == S_BUSY && !ignored, "one pending job");
+    int second=CreateProcess(&spec, &ignored);
+    require(second>0 && ignored!=pid && !ManageProcess(ignored) && done(second).reason==PROCESS_CANCELED,
+            "independent parked jobs");
     Yield(3);
     ProcessCompletion result{};
-    require(GetProcessResult(leader, &result) == S_AGAIN && details(pid).state == PROCESS_STATE_WAITING,
+    require(GetProcessResult(leader, &result) == S_AGAIN && details(pid).state == PROCESS_STATE_STOPPED,
             "unstarted leader cannot execute hello");
     require(ManageProcess(pid) == S_OK && done(leader).reason == PROCESS_CANCELED, "cancel parked leader");
     Close(pipe.read); Close(pipe.write);
@@ -152,7 +154,10 @@ static int run(const char* mode) {
     return 0;
   }
   if (streq(mode, "/p16-visible")) {
-    Yield(10); static ProcessInfoV2 rows[64];
+    static ProcessInfoV2 rows[64];
+    require(!QueryCliInfo(&cli),"list streams");
+    char gate;
+    require(StreamReadBlocking(cli.in,&gate,1,500)==1 && gate=='X',"list snapshot gate");
     ProcessList list{sizeof(list), 2, (u32)rows, 64, sizeof(ProcessInfoV2), 0};
     require(ListProcesses(&list) == S_OK && list.count == 1 && rows[0].session, "one visible session member"); return 0;
   }
@@ -217,6 +222,8 @@ static int run(const char* mode) {
     require(details(pidOf(first)).session != details(pidOf(second)).session, "unique session identities");
     ProcessInfoV2 row; ProcessList list{sizeof(list), 2, (u32)&row, 1, sizeof(row), 0};
     require(ListProcesses(&list) == S_OK && !list.count, "sessionless untrusted caller has no global list");
+    const int controls[]={one,two};
+    for (int t : controls) require(!TerminalFeed(t,TERM_TEXT,"X\n",2,0),"release list snapshot");
     require(!done(first).code && !done(second).code, "session lists isolated"); Close(one); Close(two);
   } else if (streq(mode, "/p16-account")) {
     auto user = done(child("/p16-cpu")), kernel = done(child("/p16-kernel")), thread = done(child("/p16-thread-time"));
