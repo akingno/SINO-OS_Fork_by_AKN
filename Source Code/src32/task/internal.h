@@ -64,7 +64,15 @@ struct HandleWatch {
   int result;
   QueueLink<HandleWatch>& queueLink() { return link; }
 };
+// 32-bit protected-mode FNSAVE image. Keep the hardware format private.
+struct X87State {
+  u32 control, status, tags, ip, opcodeSelector, data, dataSelector;
+  unsigned char registers[80];
+};
+static_assert(sizeof(X87State) == 108);
 struct Thread {
+  X87State x87;
+  bool usedX87;
   void (*kernelEntry)();
   WaitQueue* kernelWait;
   Thread* waitPrevious;

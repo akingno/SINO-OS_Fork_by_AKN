@@ -16,9 +16,14 @@ The old thread calls `0x111` and `0x112`, `SYS_LEASE`, and the GUI window, scene
 event, clipboard, open-path and drop-zone calls all remain reserved. Live calls
 still require their normal policy and rights checks.
 
-Ring 3 programs use integer or software-emulated arithmetic. x87 instructions
-fault with vector 7 (#NM), and MMX and SSE register instructions fault with
-vector 6 (#UD). The fault terminates the process through the normal fault path.
+Ring 3 uses x87 for float and double. The scheduler requires CPUID FPU and TSC.
+A first #NM enables the clean state for that thread. Subsequent dispatches
+restore its 108-byte state and save and scrub it on return. The initial control
+word is 0x027f (53-bit precision, nearest-even, all exceptions masked).
+Unmasked #MF terminates the faulting process with vector 16. SSE register
+instructions remain disabled (#UD, vector 6). The SDK emits no MMX. On CPUs
+with MMX its registers alias the saved x87 stack. Kernel code stays soft-float.
+See [floating-point SDK](floating-point.md).
 
 进程创建、管理、ProcessInfoV2 状态和CPU记账见[进程契约](process-management.md)。旧创建/取消/枚举及有限运行编号全部退役。
 

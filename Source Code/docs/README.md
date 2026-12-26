@@ -32,6 +32,7 @@
 | 文件与 IPC | [network.md](network.md) | 回环网络、DNS 与 HTTP 客户端边界 |
 | 控制台与应用 | [text-console.md](text-console.md) | 开机文字控制台和自动保存验收 |
 | 控制台与应用 | [user-shell.md](user-shell.md) | Shell 解析、路径与命令结果 |
+| 控制台与应用 | [floating-point.md](floating-point.md) | x87 线程状态、小数读写、数学函数和 calc |
 | 控制台与应用 | [shell-tools.md](shell-tools.md) | 命令发现、只读工具和日历查询 |
 | 控制台与应用 | [file-tools.md](file-tools.md) | 文本显示、分页与文件一致性 |
 | 控制台与应用 | [workspace-shell.md](workspace-shell.md) | 工作区写入、目录提交和持久化 |

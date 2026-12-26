@@ -50,6 +50,15 @@ namespace task {
     __asm__ volatile("xorl %%eax,%%eax; cpuid; rdtsc" : "=a"(low), "=d"(high) :: "ebx", "ecx", "memory");
     return (static_cast<u64>(high) << 32) | low;
   }
+  static_assert(sizeof(Thread) <= 512, "Thread exceeds slab class");
+  // Empty tags alone do not erase physical registers visible through FNSAVE.
+  static const X87State cleanX87{0x027f, 0, 0xffff, 0, 0, 0, 0, {}};
+  static constexpr u32 TaskSwitched = 1u << 3;
+  static void resetX87() {
+    __asm__ volatile("frstor %0" :: "m"(cleanX87) : "memory");
+    write_cr0(read_cr0() | TaskSwitched);
+  }
+
   void calibrateClock() {
     u32 before, changed;
     __asm__ volatile("pushfl; popl %0" : "=r"(before));
@@ -59,7 +68,13 @@ namespace task {
     u32 a = 1, b, c, d;
     __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
     if (!(d & (1u << 4))) { panic("CPU requires TSC", d, 0); }
-    cli(); u32 edge = ticks;
+    if (!(d & 1)) { panic("CPU requires x87", d, 0); }
+    cli();
+    // Clear EM/TS, set MP (WAIT observes TS) and NE (native #MF).
+    write_cr0((read_cr0() & ~0x0cu) | 0x22u);
+    __asm__ volatile("fninit");
+    resetX87();
+    u32 edge = ticks;
     do { idle_halt(); cli(); } while (ticks == edge);
     const u64 start = cycleClock(); edge = ticks;
     do { idle_halt(); cli(); } while (static_cast<u32>(ticks - edge) < 4);
@@ -441,6 +456,11 @@ namespace task {
       panic("Orphan user frame", f->eip, 0);
     }
     if (f->vector < 32) {
+      if (f->vector == 7 && (read_cr0() & TaskSwitched)) {
+        threads[currentThread]->usedX87 = true;
+        __asm__ volatile("clts" ::: "memory");
+        return 1; // Retry the instruction with the already sanitized registers.
+      }
       const u32 faultAddress = f->vector == 14 ? read_cr2() : 0;
       // User faults retire a dynamic thread list. Let each cancellation use its
       // own short IRQ guard; kernel execution is still nonpreemptible.
@@ -583,7 +603,15 @@ namespace task {
       prepareSchedule(*t);
       const u64 sliceStarted = cycleClock();
       dispatchStarted = sliceStarted;
+      if (t->usedX87) {
+        __asm__ volatile("clts; frstor %0" :: "m"(t->x87) : "memory");
+      }
       task_switch(&schedulerContext, t->context);
+      if (t->usedX87) {
+        // Never FWAIT here. A pending user exception belongs to that thread.
+        __asm__ volatile("fnsave %0" : "=m"(t->x87) :: "memory");
+        resetX87();
+      }
       const u64 finished = cycleClock();
       previousDispatchCycles = finished - sliceStarted;
       const u64 used = finished - dispatchStarted;

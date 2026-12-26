@@ -126,7 +126,11 @@ static int run(const char* mode) {
       require(false,"canceled lock owner returned to user"); return 1;
     }
     int one=child("/j17-read"),two=child("/j17-read");
-    if(streq(kind,"cancel")) { checkpoint('C'); for(;;) Yield(1); }
+    if(streq(kind,"cancel")) {
+      __asm__ volatile("fldpi");
+      checkpoint('C');
+      for (;;) { __asm__ volatile("fchs"); Yield(1); }
+    }
     require(done(one).reason==PROCESS_EXITED && done(two).reason==PROCESS_EXITED,"all group readers progress"); return 17;
   }
   const char* kind=mode+5; // /j17-<case>

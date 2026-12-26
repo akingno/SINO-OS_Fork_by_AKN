@@ -1,5 +1,12 @@
 # 按模块选择测试
 
+浮点与计算器（独立稳定专项，均先以 `--list` 替换目录或追加到无参命令预览）：
+
+- 调度器 x87 状态、首次使用、异常与回收：`node 'Source Code/tests/host/test-floating.js' '<ShellBridge 构建目录>'` 7 项。修改用户编译选项时合并 thread-waits 8、process 8、shell-waits 4、普通控制台 9、images 7、kernel-sleep 3、kernel-stack 1、普通启动 1，共 48 项。
+- SDK 十进制转换：`node 'Source Code/tests/host/test-decimal.js'` 4 项，宿主 GCC 和 Node，无需镜像。数学与表达式：`node 'Source Code/tests/host/test-calc.js' '<ShellBridge 构建目录>'` 1 项，使用真实 gsh/gcmd。合并 shell-commands 2 和普通启动 1 共 8 项。
+- 使用本次输出的准确 JSON 路径运行 `test-summary.ps1 -ReportFile`。独立专项不加入固定 ID 注册表。
+
+
 10.2 C 已将 ext2 设为唯一生产文件系统；不再设置候选宏。C 审查修正已按分步验收完成，报告和源码身份见 docs/ext2-c-implementation.md。正式 Shell 用 `regression.ps1 -Suite shell-commands`（2 项真实 gsh/gcmd），宿主控制通道为 shell-transport（6 项）；稳定注册表 24 组 / 95 项（core 86、stress 9）。
 
 C 选测：文件对象/旧入口删除用 files 2、persistence 4、policy 2；加载/RunSession 改动追加 process 8、managed-cli 12、interactive 1。宿主工具/注册表改动用 test-regression-plan.js 12、test-report-summary.js --group selections 4、test-vm-config.js 4、test-vfs.js selection 4。每步仍至多 50、专项至多 20，先预览。

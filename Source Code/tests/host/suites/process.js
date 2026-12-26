@@ -60,7 +60,7 @@ async function run(api) {
     });
     for (const [app, vector] of [['fault', 14], ['iofault', 13], ['udfault', 6]]) {
         await check(`${app} fault is contained and resources are reclaimed`, async () => {
-            const faults = app === 'udfault' ? [['', vector], ['x87', 7], ['mmx', 6], ['sse', 6]] : [['', vector]];
+            const faults = app === 'udfault' ? [['', vector], ['sse', 6]] : [['', vector]];
             for (const [args, expected] of faults) {
                 const before = await value('process_faults');
                 const offset = guestLog().length;

@@ -103,7 +103,23 @@ static int ext2_shell(const char* mode="ext2-shell") {
     }
     require(false,"ext2 shell deadline");
   };
-  if(streq(mode,"ext2-commit-failure")){
+  if(streq(mode,"calc")){
+    command("calc '2*(3+0.5)'\n","7\n");
+    command("calc 0.1+0.2\n","0.3\n");
+    command("calc '2^3^2-4/2+1e-2'\n","510.01\n");
+    command("calc '-2^2 + 2^-2'\n","-3.75\n");
+    command("calc 'sqrt(2)'\n","1.4142135623731\n");
+    command("calc 'sin(pi/6)+cos(pi/3)+tan(pi/4)'\n","2\n");
+    command("calc 'atan(1)+atan2(1,1)+acos(0)+asin(1)'\n","4.71238898038469\n");
+    command("calc 'log(exp(1))+ln(1)+log10(100)+log2(8)+exp2(3)+pow(3,2)'\n","23\n");
+    command("calc '1/0'\n","Infinity\n");
+    command("calc 'sqrt(-1)'\n","NaN\n");
+    command("calc '2+*3'\n","calc: column 3: expected number");
+    command("calc '(1+2'\n","calc: column 5: expected ')'");
+    command("calc '1e9999'\n","calc: column 1: number out of range");
+    Close(control);Close(shell);Close(directory);
+    Log("CALC PASS\n");return 0;
+  }else if(streq(mode,"ext2-commit-failure")){
     command("touch published\n","save failed",false,true);require(includes(shell_output,"published changes are not confirmed durable"),"commit failure remains distinct from publication");
   }else if(streq(mode,"ext2-cp-change")){
     command("cp change-source changed-target\n","file error -11",false,true);int h=OpenAtV2(directory,"changed-target",FS_READ);char bytes[5]{};require(h>0&&FileReadAtV2(h,0,bytes,4)==4&&streq(bytes,"keep"),"changed source never replaces target");Close(h);

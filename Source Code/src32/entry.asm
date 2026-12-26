@@ -4,7 +4,7 @@ global _start
 extern _kmain, ___bss_start, ___bss_end
 _start:
     cli
-    ; CR0.EM prevents Ring 3 from using floating-point state the kernel does not save.
+    ; Keep x87 disabled until the scheduler verifies CPU support.
     mov eax, cr0
     or eax, 1 << 2
     mov cr0, eax

@@ -10,6 +10,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
 | ps | Show processes in the session. |
+| calc | Evaluate a quoted expression with 15 significant digits. See [floating-point SDK and examples](floating-point.md). |
 | help, pwd, cd, clear, history, status, exit | Shell builtins; cd changes a path beneath the workspace anchor. Exiting restarts the console Shell. |
 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
