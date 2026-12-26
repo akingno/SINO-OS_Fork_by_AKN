@@ -33,7 +33,7 @@ for(const [name,capacityBytes,files] of [
     [`system-${variant}.ext2`,layout.BOOT_SYSTEM_SECTORS*512,systemEntries],
     ['empty-data.ext2',16*1024*1024,[{path:'/user',directory:true},{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12*1024}]]]) {
     const target=path.join(build,name),temporary=target+'.new-'+crypto.randomBytes(8).toString('hex');
-    try { generate({output:temporary,capacityBytes,entries:files});fs.renameSync(temporary,target); }
+    try { generate({output:temporary,capacityBytes,entries:files,system:files===systemEntries});fs.renameSync(temporary,target); }
     finally { if(fs.existsSync(temporary))fs.unlinkSync(temporary); }
     console.log(`Built ext2 sidecar ${name}: ${capacityBytes} bytes`);
 }

@@ -144,7 +144,7 @@ async function run(directory) {
     }
     if (!fs.statSync(dataFile).isFile()) throw Error('Expected an ext2 data image.');
     // Non-clean ext2 requires an explicit host e2fsck -p gate before QEMU opens it.
-    require('./check-data')(dataFile,path.join(directory,'disk-check'));
+    require('./check-data')(dataFile,path.join(directory,'disk-check'),build.iso);
     const volumeMap = volumes.plan(build.iso, dataFile);
     const port = await availablePort();
     const name = `SINO Dev ${build.buildId}`;

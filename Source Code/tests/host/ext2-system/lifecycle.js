@@ -59,7 +59,7 @@ async function vm(name,input,argument,timeout){
   try{for(let i=0;i<1280;i++){for(let j=0;j<block.length;j++)block[j]=(j*31+(j>>>16)+i)&255;fs.writeSync(fd,block);digest.update(block);}}finally{fs.closeSync(fd);}
   fs.writeFileSync(path.join(folder,'source.sha256'),digest.digest('hex'));
   linux(folder,`truncate -s 4G input.img
-mke2fs -q -F -t ext2 -b 4096 -I 256 -m 0 -O none,filetype,sparse_super,large_file,ext_attr -E lazy_itable_init=0 input.img
+mke2fs -q -F -t ext2 -L SINO -b 4096 -I 256 -m 0 -O none,filetype,sparse_super,large_file,ext_attr -E lazy_itable_init=0 input.img
 debugfs -w -R 'mkdir /user' input.img > prepare.txt 2>&1
 debugfs -w -R 'write source.bin /user/large.bin' input.img >> prepare.txt 2>&1
 e2fsck -fn input.img > input-fsck.txt 2>&1

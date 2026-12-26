@@ -40,6 +40,8 @@ See Source Code/docs/testing.md for targeted validation commands.
 Project code is MIT. Bundled NASM uses BSD-2-Clause. See Documentation/Licenses
 and Source Code/SOURCES.md for the notices and source information.
 
+Only a single ext2 volume labelled SINO is eligible for repair. SINO-SYSTEM and copies with the boot system UUID are protected. For an unlabelled ext2 disk, verify its identity offline before assigning the SINO label with e2label.
+
 An existing unclean ext2 data image is checked with WSL Debian e2fsck -p before startup. Clean disks need no WSL. Set SINO_WSL_DISTRO to select another installed distribution. Errors stop startup; inspect Data/disk-check. Automatic -y is never used.
 
 Existing Data/data.img is preserved; it is not migrated or formatted.

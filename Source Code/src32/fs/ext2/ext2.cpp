@@ -28,12 +28,34 @@ struct Buffer {
   Buffer& operator=(const Buffer&) = delete;
 };
 u32 block_shift(const Filesystem& f) { return f.block_size == 1024 ? 10 : f.block_size == 2048 ? 11 : 12; }
-Status super(const block::Volume& v, Filesystem& f, u32& reserved) {
+bool label_is(const u8* field, const char* expected) {
+  for (u32 i = 0; i < 16; ++i) {
+    if (field[i] != (u8)*expected) return false;
+    if (*expected) ++expected;
+  }
+  return true;
+}
+Status super(const block::Volume& v, Filesystem& f, u32& reserved, BootVolumes* boot) {
   if (v.capacity_bytes() < 2048) { return Status::NotFound; }
   Buffer buffer(1024); if (!buffer.data) { return Status::NoMemory; }
   u8* b = buffer.data;
   Status s = exact(v, 1024, b, 1024); if (s != Status::Ok) { return s; }
   if (le16(b + 56) != 0xef53) { return Status::NotFound; }
+  if (boot) {
+    volume::Uuid id;
+    for (u32 i = 0; i < 16; ++i) id.bytes[i] = b[104 + i];
+    if (!volume::valid_uuid(boot->system)) {
+      if (!v.readonly() || !label_is(b + 120, "SINO-SYSTEM") || !volume::valid_uuid(id))
+        return Status::Corrupt;
+    } else {
+      if (volume::equal_uuid(id, boot->system) || label_is(b + 120, "SINO-SYSTEM"))
+        return Status::NotFound;
+      if (!label_is(b + 120, "SINO")) {
+        boot->other_label = true;
+        return Status::NotFound;
+      }
+    }
+  }
   f.revision = le32(b + 76); f.creator = le32(b + 72);
   if (f.revision > 1 || f.creator != 0) { return Status::NotSupported; }
   f.compat = le32(b + 92); f.incompat = le32(b + 96); f.ro_compat = le32(b + 100);
@@ -228,9 +250,9 @@ Status parent_cb(void* c, u64 key, u64& out) {
   return s != Status::Ok ? s : stat.kind == NodeKind::Directory && (key != 2 || out == 2) ? Status::Ok : Status::Corrupt;
 }
 }
-Status open(const block::Volume& v, Filesystem& f) {
+Status open(const block::Volume& v, Filesystem& f, BootVolumes* boot) {
   if (f.groups || !v.valid()) { return Status::Invalid; }
-  u32 reserved = 0; Status s = super(v, f, reserved); if (s != Status::Ok) { return s; }
+  u32 reserved = 0; Status s = super(v, f, reserved, boot); if (s != Status::Ok) { return s; }
   u32 descriptors = (u32)(((u64)f.group_count * 32 + f.block_size - 1) >> block_shift(f));
   u32 table_blocks = (f.inodes_per_group * f.inode_size) >> block_shift(f);
   u32 first_group = f.blocks - f.first;
@@ -271,8 +293,8 @@ Status open(const block::Volume& v, Filesystem& f) {
   if (s != Status::Ok) { close(f); } return s;
 }
 void close(Filesystem& f) { write::stop(f); kfree(f.groups); f.groups = nullptr; }
-Status inspect(void*, const block::Volume& v, volume::ProbeInfo& info) {
-  Filesystem f; u32 reserved = 0; Status s = super(v, f, reserved); if (s != Status::Ok) { return s; }
+Status inspect(void* context, const block::Volume& v, volume::ProbeInfo& info) {
+  Filesystem f; u32 reserved = 0; Status s = super(v, f, reserved, static_cast<BootVolumes*>(context)); if (s != Status::Ok) { return s; }
   info = {volume::FilesystemKind::Ext2, f.revision != 0 && volume::valid_uuid(f.uuid), f.uuid, (u64)f.blocks * f.block_size};
   close(f); return Status::Ok;
 }

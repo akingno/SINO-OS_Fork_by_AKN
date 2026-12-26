@@ -25,8 +25,8 @@ void skip_cb(void*, u32 slot, Status reason) {
   (void)slot; (void)reason;
 #endif
 }
-Status probe_cb(void*, const block::Volume& view, volume::ProbeInfo& info) {
-  Status s = inspect(nullptr, view, info);
+Status probe_cb(void* context, const block::Volume& view, volume::ProbeInfo& info) {
+  Status s = inspect(context, view, info);
 #ifndef SINO_VFS_HOST
   pr_debug("EXT2 probe device="); hex64(view.device_identity());
   pr_debug(" start="); hex64(view.start_sector());
@@ -35,13 +35,13 @@ Status probe_cb(void*, const block::Volume& view, volume::ProbeInfo& info) {
   return s;
 }
 }
-Status mount(const volume::Inventory& inventory, const volume::Policy& policy, volume::Claims& claims, Mounted& out, const PathRef* covered) {
+Status mount(const volume::Inventory& inventory, const volume::Policy& policy, volume::Claims& claims, Mounted& out, const PathRef* covered, BootVolumes* boot) {
   if (out.mount.valid() || out.selected.claim || out.filesystem.groups) { return Status::Invalid; }
   volume::Selected selected;
-  Status s = volume::select(inventory, {nullptr, probe_cb, skip_cb}, policy, claims, selected);
+  Status s = volume::select(inventory, {boot, probe_cb, skip_cb}, policy, claims, selected);
   if (s != Status::NotFound && s != Status::Busy) { phase(s, "select"); }
   if (s != Status::Ok) { return s; }
-  s = phase(open(selected.view, out.filesystem), "parse");
+  s = phase(open(selected.view, out.filesystem, boot), "parse");
   if (s == Status::Ok) { s = phase(register_backend(operations(), &out.filesystem, selected.view.readonly(), out.mount), "register"); }
   if (s == Status::Ok) { s = phase(covered ? attach_mount(out.mount, *covered) : attach_root(out.mount), "attach"); }
   if (s != Status::Ok) {

@@ -27,6 +27,18 @@ int main(int argc,char** argv){
     ext::Startup state;OK(ext::prepare_startup(system,{&data,Writable::device,variant==0?0u:variant==2?2u:1u},policy,claims,state));assert(state.data_status!=Status::Ok);assert(!state.data.mount.valid());workspace_status(true);
     OK(ext::release_startup(claims,state));baseline();assert(data.bytes==before&&!data.writes);
   }
+  for (int variant=0; variant<3; ++variant) {
+    Writable data{load(dir,"no-user.img").bytes};
+    if (variant==0) std::memcpy(data.bytes.data()+1128,sys.bytes.data()+1128,16);
+    if (variant==1) std::memcpy(data.bytes.data()+1144,"SINO-SYSTEM",11);
+    if (variant==2) std::memset(data.bytes.data()+1144,0,16);
+    const auto before=data.bytes;
+    ext::Startup state;
+    OK(ext::prepare_startup(system,{&data,Writable::device,1},policy,claims,state));
+    EQ(state.data_status,variant==2 ? Status::BadLabel : Status::NotFound);
+    assert(!state.data.mount.valid() && !data.writes && data.bytes==before);
+    OK(ext::release_startup(claims,state));baseline();
+  }
   std::puts("PASS ext2.startup.fallback");
   {
     Writable data{load(dir,"empty-data.ext2").bytes};data.readonly=true;ext::Startup state;OK(ext::prepare_startup(system,{&data,Writable::device,1},policy,claims,state));OK(state.data_status);workspace_status(true);assert(state.data.mount.valid()&&!data.writes);OK(ext::release_startup(claims,state));baseline();

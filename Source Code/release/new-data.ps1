@@ -70,6 +70,7 @@ public static class SinoData {
             U32(sb,76,1); U32(sb,84,11); U16(sb,88,128);
             U32(sb,96,2); U32(sb,100,3); // filetype, sparse_super, large_file
             Guid.NewGuid().ToByteArray().CopyTo(sb,104);
+            System.Text.Encoding.ASCII.GetBytes("SINO").CopyTo(sb,120);
             for (int i=0; i<groups; i++) if (Backup(i)) {
                 U16(sb,90,i);
                 if (i==0) { f.Position=1024; f.Write(sb,0,1024); }

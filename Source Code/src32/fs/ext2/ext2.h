@@ -25,8 +25,13 @@ struct Filesystem {
   Filesystem(const Filesystem&) = delete;
   Filesystem& operator=(const Filesystem&) = delete;
 };
+// Boot-only filter. The same policy is checked on probe and on final open.
+struct BootVolumes {
+  volume::Uuid system{};
+  bool other_label = false;
+};
 Status inspect(void*, const block::Volume&, volume::ProbeInfo&);
-Status open(const block::Volume&, Filesystem&);
+Status open(const block::Volume&, Filesystem&, BootVolumes* boot = nullptr);
 // Only after unregistering the backend; performs no I/O.
 void close(Filesystem&);
 const BackendOps& operations();

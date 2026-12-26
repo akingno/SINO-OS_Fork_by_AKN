@@ -9,7 +9,7 @@ try{
  const saved=require('../../../tools/ext2-artifacts').read(path.resolve(process.argv[2]),identity);report.buildId=saved.build.buildId;
  for(const [name,bytes] of Object.entries(saved.images))fs.writeFileSync(path.join(dir,name),bytes);
  generate({output:path.join(dir,'no-user.img'),capacityBytes:16*1024**2,entries:[{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12288}]});
- generate({output:path.join(dir,'no-program.img'),capacityBytes:256*1024,entries:[{path:'/boot',directory:true},{path:'/home/user',directory:true}]});
+ generate({output:path.join(dir,'no-program.img'),system:true,capacityBytes:256*1024,entries:[{path:'/boot',directory:true},{path:'/home/user',directory:true}]});
  const units=['fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','fs/block_device','fs/memory_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)].map(n=>path.join(root,'Source Code/src32',n+'.cpp'));
  const exe=path.join(dir,'startup.exe'),options={encoding:'utf8',windowsHide:true,timeout:120000};
  fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),['-DSINO_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'host.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...units,'-o',exe],options));

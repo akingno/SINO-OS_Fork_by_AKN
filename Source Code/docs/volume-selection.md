@@ -47,6 +47,10 @@ Policy由启动/挂载调用者提供，包含UniqueValidFilesystem或MatchUuid�
 
 可选的 Probe.skipped 回调即时报告槽位与跳过原因，因此选卷失败、不发布 Selected 时也保留启动诊断；同一槽可报告多次，最终 skip_reason 仍按上述优先级归并。回调仅供诊断，不改变选择结果。
 
+启动时 ext2 从只读根卷读取非零 UUID，并要求卷标为 `SINO-SYSTEM`。数据卷探测和最终打开时都排除相同 UUID 和系统卷标，只有精确卷标 `SINO` 的候选才能进入数据挂载。多个候选拒绝使用。UUID 是卷身份，复制镜像和修改卷标都可能保留它，不能用它证明文件内容相同。
+
+宿主 check-data.ps1 从当前启动镜像读取系统 UUID，扫描完目标盘的分区后才允许修复。系统卷、同 UUID 副本、无卷标和其他卷标的卷不进入修复。旧的无卷标 ext2 需先离线确认为个人数据盘，再用 e2label 设置 SINO。SINODSK1 需要提取文件后写入新 ext2，不能直接修改卷标。
+
 选择先枚举和验证全部设备/候选，再取得唯一结果的claim；失败不发布候选claim，不修改Selected。缺少probe回调时返回NotSupported，普通镜像已接入真实只读 ext2 后端。只读标记、UUID与格式大小的宿主脚本报告只验证接口，不代表真实ext2兼容性。
 
 ## 区间归属

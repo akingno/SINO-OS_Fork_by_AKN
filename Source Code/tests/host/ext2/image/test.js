@@ -11,7 +11,7 @@ const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const checks=require('./checks');
 const pass=n=>report.cases.push({id:'ext2.image.'+n,result:'PASS'});
 function image(name,capacityBytes,entries) {
-  generate({output:path.join(dir,name+'.img'),capacityBytes,entries});
+  generate({output:path.join(dir,name+'.img'),capacityBytes,entries,system:name==='system'});
   const rows=new Map([['','']]);let serial=0;
   for(const e of entries) {
     const filename=e.path.slice(1);let source='';
@@ -39,6 +39,7 @@ try {
     return {path:'/boot/'+f.name.toLowerCase(),mode:f.name.endsWith('.SNX')?0o755:0o644,data};
   })];
   if(manifest.ext2System)assert.equal(hash(boot.subarray(layout.BOOT_SYSTEM_START_SECTOR*512)),hash(saved.images['system.ext2']));
+  assert.equal(saved.images['system.ext2'].toString('hex',1144,1160),Buffer.from('SINO-SYSTEM\0\0\0\0\0').toString('hex'));
   image('system',layout.BOOT_SYSTEM_SECTORS*512,entries);image('data',16*1024**2,[{path:'/user',directory:true},{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12288}]);
   assert.equal(hash(fs.readFileSync(path.join(dir,'system.img'))),hash(saved.images['system.ext2']));
   assert.equal(hash(fs.readFileSync(path.join(dir,'data.img'))),hash(saved.images['empty-data.ext2']));
@@ -46,7 +47,7 @@ try {
   const many=[{path:'/深目录/large.bin',data:large},{path:'/empty',data:Buffer.alloc(0)},{path:'/'+ 'x'.repeat(255),data:Buffer.from('long')}];
   for(let i=0;i<300;++i)many.push({path:'/many/f'+i,data:Buffer.from(String(i))});
   image('large',300*1024**2,many);
-  generate({output:path.join(dir,'repeat.img'),capacityBytes:layout.BOOT_SYSTEM_SECTORS*512,entries:[...entries].reverse()});
+  generate({output:path.join(dir,'repeat.img'),system:true,capacityBytes:layout.BOOT_SYSTEM_SECTORS*512,entries:[...entries].reverse()});
   assert.equal(hash(fs.readFileSync(path.join(dir,'repeat.img'))),hash(fs.readFileSync(path.join(dir,'system.img'))));checks.uuid(dir);pass('deterministic');
   const failed=path.join(dir,'overflow.img');assert.throws(()=>generate({output:failed,capacityBytes:64*1024,entries:[{path:'/big',data:Buffer.alloc(64*1024)}]}),/capacity/);assert(!fs.existsSync(failed));
   assert.throws(()=>generate({output:failed,capacityBytes:8194*1024}),/metadata/);assert(!fs.existsSync(failed));pass('overflow');

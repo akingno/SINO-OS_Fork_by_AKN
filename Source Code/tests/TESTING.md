@@ -11,7 +11,7 @@
 
 C 选测：文件对象/旧入口删除用 files 2、persistence 4、policy 2；加载/RunSession 改动追加 process 8、managed-cli 12、interactive 1。宿主工具/注册表改动用 test-regression-plan.js 12、test-report-summary.js --group selections 4、test-vm-config.js 4、test-vfs.js selection 4。每步仍至多 50、专项至多 20，先预览。
 
-稳定真实 ext2 集成位于 tests/host/ext2-system：vm 2、linux 1、matrix 8（readonly 2）、faults memory/cleanup 各 2、io 2、review 6、commit-failure 1、recovery 2、host-check 7、lifecycle cold 2/performance 3、test 4。每次显式传本轮目录，先 --list。1280 MiB performance 仅基线实现变化时运行，不自动重跑。原固定隔离夹具由 matrix 的选卷/全盘哈希与 faults cleanup 的资源寿命覆盖接管。
+稳定真实 ext2 集成位于 tests/host/ext2-system：vm 2、linux 1、matrix 8（readonly 2）、faults memory/cleanup 各 2、io 2、review 6、commit-failure 1、recovery 2、host-check 11、lifecycle cold 2/performance 3、test 4。每次显式传本轮目录，先 --list。1280 MiB performance 仅基线实现变化时运行，不自动重跑。原固定隔离夹具由 matrix 的选卷/全盘哈希与 faults cleanup 的资源寿命覆盖接管。
 
 
 这是 AI 日常选测入口。先匹配本次修改的模块及符号，只读对应行；完整目录见 [test-catalog.md](../docs/test-catalog.md)，环境和操作说明见 [testing.md](../docs/testing.md)。不为查找命令逐个阅读测试实现。
@@ -217,7 +217,7 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 
 10.2 B 复查命令：`ext2-system/review.js <本轮 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。普通控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
 
-宿主 ext2 检查变更选 `tests/host/ext2-system/host-check.js` 7 项，先 --list；Shell 提交错误提示选同目录 `commit-failure.js <本轮构建>` 1 项。数据盘检查只在明确恢复入口运行，普通正常磁盘验收禁止自动修复。
+宿主 ext2 检查变更选 `tests/host/ext2-system/host-check.js` 11 项，先 --list；Shell 提交错误提示选同目录 `commit-failure.js <本轮构建>` 1 项。数据盘检查只在明确恢复入口运行，普通正常磁盘验收禁止自动修复。
 
 宿主恢复与屏幕诊断追加 `ext2-system/recovery.js <本轮构建>` 2 项、`test-console.js <普通本轮构建> --fallback` 1 项，均先 --list；只在停止后的私有原盘修复。
 

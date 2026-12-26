@@ -10,7 +10,7 @@ struct Mounted {
 // Quiescent boot context, before namespace consumers are published.
 // Empty target, optional covered directory (null means namespace root).
 // Successful ownership lasts until boot shutdown; failure releases the claim.
-Status mount(const volume::Inventory&, const volume::Policy&, volume::Claims&, Mounted&, const PathRef* covered = nullptr);
+Status mount(const volume::Inventory&, const volume::Policy&, volume::Claims&, Mounted&, const PathRef* covered = nullptr, BootVolumes* boot = nullptr);
 }
 extern "C" { extern volatile i32 ext2_boot_status; }
 #endif

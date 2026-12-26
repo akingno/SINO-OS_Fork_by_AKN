@@ -37,7 +37,7 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 
 ## 发行启动器
 
-`release/Start SINO.cmd`、`release/launch.ps1`、`release/check-data.ps1` 与 `SINO.iso` 放在同一目录。
+`release/Start SINO.cmd`、`release/launch.ps1`、`release/check-data.ps1`、`release/new-data.ps1` 与 `SINO.iso` 放在同一目录。
 启动器从 ISO 启动，首次运行通过 new-data.ps1 创建默认 1 GiB 的稀疏 ext2 盘（4 KiB 块，首次启动前可设置 SINO_DATA_MIB，范围 16–524288 MiB），路径为 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
 
 ## 环境要求
@@ -191,4 +191,4 @@ B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image
 
 正常镜像使用 e2fsck -fn，任何错误失败，不靠修复通过。stage/发布后旧引用两种中断单列修复前 -fn、-p 退出码和修复后 -fn，核对无关已提交字节。逐写/flush 故障专项验证后端隔离与资源交接，正常基线也做 fsck；不宣称它的每个错误镜像均经 Linux 修复。
 
-现有 ext2 数据盘非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`SINO_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录>`。开发默认使用 `Build Output/dev/data-ext2.img`，旧 data.img 保留且不自动迁移。
+先从本次启动镜像取得系统 UUID，排除同 UUID 的卷及所有 SINO-SYSTEM 卷。仅当唯一的 SINO 数据卷非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`SINO_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录> <本轮 SINO.iso 或 system.ext2>`。开发默认使用 `Build Output/dev/data-ext2.img`，旧 data.img 保留且不自动迁移。

@@ -2,7 +2,7 @@
 // Deterministic revision-1 ext2 writer. No mount, WSL or external formatter.
 const fs = require('node:fs'), path = require('node:path');
 const BLOCK = 1024, PER_GROUP = 8192;
-function generate({output, capacityBytes, entries = []}) {
+function generate({output, capacityBytes, entries = [], system = false}) {
   if (!Number.isSafeInteger(capacityBytes) || capacityBytes % BLOCK || capacityBytes < 64 * BLOCK || capacityBytes / BLOCK > 0xffffffff) throw Error('Invalid ext2 capacity');
   if (fs.existsSync(output)) throw Error('Output already exists');
   const nodes = new Map();
@@ -111,7 +111,7 @@ function generate({output, capacityBytes, entries = []}) {
   // Content-derived UUID and fixed zero timestamps make host paths/mtime irrelevant.
   const digest = require('node:crypto').createHash('sha256').update(String(capacityBytes));
   for (const n of ordered) digest.update(n.path+'\0'+n.mode+'\0'+Number(n.directory)+'\0'+n.data.length+'\0').update(n.data);
-  digest.digest().copy(sb,104,0,16); sb.write('SINO',120,'ascii');
+  digest.digest().copy(sb,104,0,16); sb.write(system ? 'SINO-SYSTEM' : 'SINO',120,'ascii');
   groups.forEach((g,i) => {
     const offset = i*32; gdt.writeUInt32LE(g.start+1+gdtBlocks,offset); gdt.writeUInt32LE(g.start+2+gdtBlocks,offset+4); gdt.writeUInt32LE(g.start+3+gdtBlocks,offset+8);
     gdt.writeUInt16LE(g.free,offset+12); gdt.writeUInt16LE(g.ifree,offset+14); gdt.writeUInt16LE(g.dirs,offset+16);

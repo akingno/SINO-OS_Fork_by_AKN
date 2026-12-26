@@ -13,8 +13,15 @@ const directory=path.resolve(process.argv[2]),build=JSON.parse(fs.readFileSync(p
   if(name==='bad')data.writeUInt32LE(0xffffffff,1028);
   if(name==='unsupported')data.writeUInt32LE(data.readUInt32LE(1120)|0x40,1120);
   if(name==='unclean')data.writeUInt16LE(2,1082);
+  if(name==='slot3'){
+    // A system clone relabelled SINO must not compete with the real data disk.
+    const clone=fs.readFileSync(path.join(directory,'system.ext2'));
+    clone.fill(0,1144,1160);clone.write('SINO',1144);
+    fs.writeFileSync(path.join(folder,'clone.img'),clone);
+  }
   if(name==='slot3'){const disk=Buffer.alloc(data.length+2048*512);data.copy(disk,2048*512);disk[510]=0x55;disk[511]=0xaa;disk[450]=0x83;disk.writeUInt32LE(2048,454);disk.writeUInt32LE(data.length/512,458);data=disk;}
   fs.writeFileSync(file,data);const volumes=[{file,ideIndex:name==='slot3'?3:1,readonly:false,verifyUnchanged:readonly||!success}];
+  if(name==='slot3')volumes.push({file:path.join(folder,'clone.img'),ideIndex:1,readonly:false,verifyUnchanged:true});
   if(name==='ambiguous')volumes.push({file,ideIndex:3,readonly:false,verifyUnchanged:true});return volumes;
  },async run(api){await api.check(name,async item=>{assert.equal(api.build.ext2System,true);assert.equal(api.build.ext2Readonly,readonly);const status=(await api.value('ext2_boot_status'))|0;item.dataStatus=status;assert.equal(status===0,success);assert.match(api.guestLog(),/EXT2 system root ready/);await api.native('brokerqa',success&&!readonly?'ext2-mounted':'ext2-fallback','EXT2 MATRIX PASS');});}},directory);
  const r=JSON.parse(fs.readFileSync(path.join(directory,label+'-report.json')));report.cases.push({...r.cases[0],vmReport:r.vmReport});

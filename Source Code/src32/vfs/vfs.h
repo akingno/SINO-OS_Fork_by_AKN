@@ -10,7 +10,7 @@ enum class Status : i32 {
   Exists = -10, Changed = -11, Closed = -12, Timeout = -13,
   NoSpace = -14, NotSupported = -15, CrossDevice = -16, ReadOnly = -17,
   NotDirectory = -18, IsDirectory = -19, NotEmpty = -20,
-  NameTooLong = -21, Corrupt = -22, FileTooLarge = -23, Loop = -24, UnsupportedSector = -25
+  NameTooLong = -21, Corrupt = -22, FileTooLarge = -23, Loop = -24, UnsupportedSector = -25, BadLabel = -26
 };
 // Unknown is an enumeration hint only; load/stat cannot create an Unknown inode.
 enum class NodeKind : u32 { Unknown = 0, Regular = 1, Directory = 2, Symlink = 3, Other = 4 };

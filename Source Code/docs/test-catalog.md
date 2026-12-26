@@ -163,7 +163,7 @@ VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence
 
 可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 19 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 95 项；不替代正式调用者和 PIO 时序验收。
 
-10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（与 shell-commands 二选一，linux 和 lifecycle cold 均复用本轮已停止的 VM 磁盘）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 7、recovery 2。除 shell-commands 外不加入统一 95 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
+10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（与 shell-commands 二选一，linux 和 lifecycle cold 均复用本轮已停止的 VM 磁盘）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6、commit-failure 1、host-check 11、recovery 2。除 shell-commands 外不加入统一 95 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
 
 大盘专项 `node "Source Code/tests/host/ext2-system/large-disk.js" <ShellBridge 目录>` 共 4 项，先 --list，使用私有稀疏镜像验证边界分区、512 GiB 整盘、首次建盘和旧盘扩容。
 

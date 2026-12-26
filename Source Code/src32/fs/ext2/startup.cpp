@@ -46,7 +46,12 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
                        const volume::Policy& policy, volume::Claims& claims, Startup& state) {
   if (!system.valid() || !system.readonly() || state.system.groups || state.system_mount.valid() ||
       state.data.mount.valid() || state.data.selected.claim) { return Status::Invalid; }
-  Status s = open(system,state.system);
+  BootVolumes boot;
+  Status s = open(system,state.system,&boot);
+  if (s == Status::Ok) {
+    boot.system = state.system.uuid;
+    if (!volume::valid_uuid(boot.system)) { close(state.system); return Status::Corrupt; }
+  }
   if (s == Status::Ok) { s = register_backend(operations(),&state.system,true,state.system_mount); }
   if (s == Status::Ok) {
     s = attach_root(state.system_mount);
@@ -63,7 +68,8 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   }
   if (s != Status::Ok) { Status rollback = release_startup(claims,state); return rollback == Status::Ok ? s : rollback; }
   PathRef covered; s = resolve(ResolveMode::KernelAbsolute,nullptr,{"/home",5},covered);
-  if (s == Status::Ok) { s = mount(inventory,policy,claims,state.data,&covered); }
+  if (s == Status::Ok) { s = mount(inventory,policy,claims,state.data,&covered,&boot); }
+  if (s == Status::NotFound && boot.other_label) s = Status::BadLabel;
   release(covered);
   if (s == Status::Ok) { s = workspace(state.data.selected.view.readonly()); }
   state.data_status = s;
