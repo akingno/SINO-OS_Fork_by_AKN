@@ -103,14 +103,21 @@ int main(void) {
         if (status < 0) { cleanup(); return 1; }
         pending = 0;
       }
+      bool redraw = false;
       u8 bytes[256];
       for (int i = 0; i < 16; i++) {
         int n = TerminalDrain(control, bytes, sizeof(bytes));
         if (n <= 0) break;
+        if (view.active) {
+          terminal_edit_restore(&model,&view);
+          view.active=0;
+          redraw=true;
+        }
         terminal_model_write(&model, bytes, (u32)n); dirty = 1;
       }
       const bool edited = TerminalCall(TERM_EDIT_VIEW, control, &edit, sizeof(edit), 0, 0) == S_OK;
-      if (edited) {
+      if (edited || redraw) {
+        if (!edited) edit.action=0;
         terminal_edit_apply(&model, &view, &edit); dirty = 1;
       }
       if (dirty && !edited && !inputChanged &&

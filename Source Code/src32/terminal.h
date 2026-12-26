@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 int terminal_bind_interactive(void*,Handle*,u32,u32,CliInfo*,bool,u32,bool direct = false);
-int terminal_call(Handle*, u32, u32, const TerminalRequest*, u32* user_pd);
+int terminal_call(Handle*, u32, u32, const TerminalRequest*, u32* user_pd, bool blockingRead = false);
 #ifdef __cplusplus
 }
 #endif

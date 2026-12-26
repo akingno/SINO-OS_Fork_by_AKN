@@ -18,7 +18,8 @@ const memoryMiB = oom ? 1012 : vm.memoryMiB;
 const startup=process.argv.includes('--startup');
 const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
-const cases = namespace?['navigation','completion','path','data'].map(n=>'console.namespace.'+n):roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
+const background=process.argv.includes('--background');
+const cases = background?['console.background-edit','console.background-command']:namespace?['navigation','completion','path','data'].map(n=>'console.namespace.'+n):roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
     'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -44,6 +45,13 @@ async function main(arg) {
     if (roots) {
         assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
         bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.SNX':rootProbe,'GSH.SNX':rootProbe});
+    } else if (background) {
+        const fixture=name=>{
+            const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));
+            assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);
+            return bytes;
+        };
+        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GSH.SNX':fixture('shlaudit')},null,{'bg.snx':fixture('outaudit')});
     } else if (startup || namespace) {
         const hello=fs.readFileSync(path.join(buildDir,'hello.snx'));
         assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures.hello);
@@ -130,6 +138,18 @@ async function main(arg) {
             assert(log().includes('SINO BUILD ID: '+build.buildId));
             assert(!log().includes('SINO SHELL BRIDGE'));
             for(const id of cases) await check(id,async()=>assert(log().includes('ROOT '+id.split('.').pop()+'\n')));
+        } else if(background) {
+            await until(()=>log().includes('CONSOLE SHELL ready'),'background Shell');
+            await check(cases[0],async()=>{
+                await type('echo helo'); await key('left');
+                await until(async()=>{const s=await screen();return s.includes('background row') && s.endsWith('gsh:~ $ echo helo');},'redrawn draft');
+                await key('l');
+                await until(async()=>(await screen()).endsWith('gsh:~ $ echo hello'),'caret preserved');
+            });
+            await check(cases[1],async()=>{
+                await key('ret');
+                await until(async()=>{const s=await screen();return s.includes('\nhello\n') && s.endsWith('gsh:~ $');},'command during background output');
+            });
         } else if(namespace) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'namespace console');
             await until(async()=>(await screen()).endsWith('gsh:~ $'),'home prompt');

@@ -58,3 +58,7 @@ conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消�
 审计补充入口：`test-console.js <普通目录> --audit`共5项，使用hash登记的私有conaudit/outaudit替换；仅私有conhost将Ctrl+R映射为退出。`--oom`和`--oom-large-shell`各1项，1012 MiB私有VM，后一项Shell先驻留750 MiB；验证OOM提示、原会话与后续命令。预览使用`--list`加相同选项，原始启动镜像和正式数据盘不改写。
 
 10.2 C 正式：ConsoleOp::WorkspaceStatus=3 仅允许既有可信 conhost，两个参数必须为零，返回数据挂载状态。不改普通进程权限。控制台显示只读回退原因并说明文件未被擦除；输入 S_NOMEM 拒绝当前键并记录日志，保持会话存活。
+
+## 后台输出与行编辑
+
+conhost 在输出前收起编辑行，保留输出解码状态，并在输出后恢复编辑内容和光标。提交编辑请求时记录当时排队的输出字节数，排完这部分后先处理编辑请求，避免连续写入阻塞键盘回显。

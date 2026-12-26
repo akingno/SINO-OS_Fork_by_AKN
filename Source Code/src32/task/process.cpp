@@ -1811,7 +1811,7 @@ namespace task {
             // A terminal condition requiring no transfer needs no output page.
             result = ready >= 0 && (ready & STREAM_HANGUP) &&
               (t->waitOp == WaitReason::TERM_WRITE || !(ready & STREAM_READABLE)) ? S_CLOSED :
-              terminal_call(current->handles, current->pid, current->policy, &t->waitTerminal, current->space.pd);
+              terminal_call(current->handles, current->pid, current->policy, &t->waitTerminal, current->space.pd, true);
           } else {
             int reading = t->waitOp == WaitReason::PIPE_READ;
             Object* endpoint = pipe_handle(f->ebx, reading);
@@ -2012,6 +2012,8 @@ namespace task {
         if (request.op == TERM_READ && request.value == TERM_READ_BLOCK) {
           waitOp = WaitReason::TERM_READ;
           request.value = 0;
+        } else if (request.op == TERM_MODE && !request.extra) {
+          waitOp = WaitReason::TERM_INPUT;
         } else if (request.op == TERM_WAIT_INPUT) {
           waitOp = WaitReason::TERM_INPUT;
         } else if ((request.op == TERM_EDIT || request.op == TERM_EDIT_STATUS) &&
@@ -2026,7 +2028,7 @@ namespace task {
           request.extra = 0;
         }
         threads[currentThread]->deferMemory = waitOp != WaitReason::NONE;
-        r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd);
+        r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd, waitOp == WaitReason::TERM_READ);
         if (waitOp != WaitReason::NONE && waitNeeded(r)) {
           o = handle_get(current->handles, request.handle, ObjType::TERM_CLIENT, 0);
           if (o) { r = blockTerminal(f, o, request, waitOp, timeout, r); }
@@ -2201,7 +2203,7 @@ namespace task {
             return S_INVALID;
           }
           TerminalRequest request{reading ? TERM_READ : TERM_WRITE, a, b, c & ~STREAM_BLOCK_FLAG, 0, 0};
-          r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd);
+          r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd, blocking);
           if (blocking && waitNeeded(r)) {
             r = blockTerminal(f, o, request, reading ? WaitReason::TERM_READ : WaitReason::TERM_WRITE, f->esi, r);
           }

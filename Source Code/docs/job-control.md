@@ -4,7 +4,7 @@
 
 每个会话最多同时保留 8 个作业，最多一个占用前台。第 9 个创建请求返回 S_LIMIT。会话根 Shell 用 ContinueJob(group, PROCESS_FOREGROUND) 启动或恢复到前台，也可将正在运行的后台作业调入前台。flags 为 0 时只放行停放的作业，终端留给 Shell。查找使用完整组号，不依赖组长仍然存活。
 
-Ctrl+Z 对应 TERM_KEY 26。提示符下忽略，原始模式交给程序。PROCESSED 开启时记录输入模式、暂停整组并立即归还前台。返回用户态前的停放边界见 [task 子系统](task-subsystem.md)。WaitJob 返回 PROCESS_STOPPED（7），detail 为 STOP_CTRL_Z。STOP_BACKGROUND_INPUT 预留给后台读键盘。每次暂停只报告一次，整组结束优先。
+Ctrl+Z 对应 TERM_KEY 26。提示符下忽略，原始模式交给程序。PROCESSED 开启时记录输入模式、暂停整组并立即归还前台。返回用户态前的停放边界见 [task 子系统](task-subsystem.md)。WaitJob 返回 PROCESS_STOPPED（7），detail 为 STOP_CTRL_Z。后台阻塞读、等待输入或修改模式触发 STOP_BACKGROUND_INPUT，原调用在前台继续，后台恢复后仍需输入会再次暂停。每次暂停只报告一次，整组结束优先。
 
 WaitJob(0, out, timeout) 和 WaitProcess(0, out, timeout) 分别选择调用者仍有 WAIT 权限的作业和子进程。每个进程有独立等待队列。按句柄表顺序选择，重复句柄共用结果消费标记。具体句柄的等待也消费对应变化，最终结果仍可按具体句柄重复读取。GetProcessResult 查询不消费。没有可等对象返回 S_NOTFOUND。等待期间关闭句柄会唤醒调用者重查。
 
@@ -28,7 +28,7 @@ ConsoleWait 只观察根 Shell 完成及终端与键盘事件。关闭最后一�
 
 同组成员可通过ProcessCreateSpec显式传递自己持有的终端stdin/stdout/stderr角色，内核建立归属于孩子完整PID的Client；验证会话、组、方向，且不继承主终端客户端权限。部分角色可与管道混合，零角色不隐式绑定。需要原始模式的作业由持有主客户端的组长设置模式。
 
-终端维护实际Client链表。输入、事件和输出空间变化按前台组广播到相关对象等待桶；多个成员及同一对象的多个等待者都能重新检查条件。普通访问仍检查调用者PID、会话和组。后台成员不能读取、写入或修改模式；终端流委派不会给后台组前台回收评分。关闭一个成员Client不使仍有成员的作业丢失前台。
+终端维护实际Client链表。输入和事件按前台组通知，输出空间释放通知所有可写成员；多个成员及同一对象的多个等待者都能重新检查条件。普通访问仍检查调用者PID、会话和组。后台成员可写，轮询输入返回 S_AGAIN，Ready 隐藏读就绪；终端流委派不会给后台组前台回收评分。关闭一个成员Client不使仍有成员的作业丢失前台。
 
 ## Ctrl+C与模式交接
 

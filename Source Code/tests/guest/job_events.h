@@ -4,6 +4,30 @@ static int events(const char* kind,bool strict) {
   if (strict) {
     require(!QueryCliInfo(&cli),"event arguments");
     int t=TerminalCurrent();
+    if (streq(kind,"input") || streq(kind,"mode")) {
+      char c;
+      require(StreamRead(cli.in,&c,1)==S_AGAIN && !(StreamReady(cli.in)&STREAM_READABLE),"background poll");
+      if (streq(kind,"mode")) require(!TerminalMode(t,TERM_PROCESSED),"mode resumed");
+      else require(StreamReadBlocking(cli.in,&c,1,500)==1 && c=='Y',"original read resumed");
+      return 34;
+    }
+    if (streq(kind,"resume") || streq(kind,"epoch")) {
+      const bool epoch=streq(kind,"epoch");
+      require(!TerminalMode(t,0),"Shell input");
+      if (epoch) checkpoint('E');
+      if (epoch) { while (!(StreamReady(cli.in)&STREAM_READABLE)) Yield(1); }
+      for(int i=0;i<(epoch?1:2);++i) {
+        int h=start(0,i?"/j17-zmode":"/j17-zinput",true,0);
+        u32 group=pidOf(h);
+        for(int k=0;k<2;++k) {
+          require(!ContinueJob(group,0),"bg");
+          require(!WaitJob(h,&r,500) && r.reason==PROCESS_STOPPED && r.detail==STOP_BACKGROUND_INPUT,"input stop");
+        }
+        require(!ContinueJob(group,PROCESS_FOREGROUND),"fg");
+        require(!WaitJob(h,&r,500) && r.code==34 && !Close(h),"resumed result");
+      }
+      return 0;
+    }
     if (streq(kind,"exit")) return 21;
     if (streq(kind,"wait")) { Yield(1000); return 25; }
     if (streq(kind,"raw")) {
@@ -83,7 +107,15 @@ static int events(const char* kind,bool strict) {
       require(!TerminalFeed(owner,TERM_TEXT,"X",1,0),"prompt still running");
       marker('R'); key(26);
     }
-    if(!streq(kind,"many")) {
+    if(streq(kind,"resume") || streq(kind,"epoch")) {
+      if(streq(kind,"epoch")) {
+        marker('E'); require(!TerminalFeed(owner,TERM_TEXT,"X",1,0),"old input");
+      }
+      TerminalInfo view{}; u32 begin=ticks();
+      do { require(!TerminalGetInfo(owner,&view) && ticks()-begin<500,"new reader"); Yield(1); }
+      while(view.foreground==pidOf(shell));
+      require(!TerminalFeed(owner,TERM_TEXT,"Y\n",2,0),"fresh input");
+    } else if(!streq(kind,"many")) {
       bool orphan=streq(kind,"orphan");
       TerminalInfo view{};
       if (orphan) {

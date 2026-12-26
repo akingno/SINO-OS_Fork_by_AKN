@@ -7,8 +7,21 @@ extern "C" {
 #endif
 typedef struct {
   u32 active, line, column, used, wrapped, max_rows, caret_line, caret_column;
+  u32 pending, minimum, need;
   u32 saved[TERMINAL_COLUMNS];
 } TerminalEditView;
+static void terminal_edit_restore(TerminalModel* m, const TerminalEditView* v) {
+  m->line = v->line;
+  m->column = v->column > m->columns ? m->columns : v->column;
+  u32 evicted = v->used + v->max_rows > TERMINAL_HISTORY
+                    ? v->used + v->max_rows - TERMINAL_HISTORY
+                    : 0;
+  m->used = v->used > evicted ? v->used - evicted : 1;
+  m->wrapped[m->line] = (u8)v->wrapped;
+  m->pending=v->pending; m->minimum=v->minimum; m->need=v->need;
+  for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
+    m->cells[m->line][i] = v->saved[i];
+}
 static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
                                 const TerminalEdit *e) {
   u32 browsing = m->scroll;
@@ -18,6 +31,7 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
     browsing = 0;
   }
   if (!v->active) {
+    v->pending=m->pending; v->minimum=m->minimum; v->need=m->need;
     v->line = m->line;
     v->column = m->column;
     v->used = m->used;
@@ -27,16 +41,8 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
       v->saved[i] = m->cells[m->line][i];
     v->active = 1;
   }
-  m->line = v->line;
-  m->column = v->column > m->columns ? m->columns : v->column;
-  u32 evicted = v->used + v->max_rows > TERMINAL_HISTORY
-                    ? v->used + v->max_rows - TERMINAL_HISTORY
-                    : 0;
-  m->used = v->used > evicted ? v->used - evicted : 1;
-  m->wrapped[m->line] = (u8)v->wrapped;
+  terminal_edit_restore(m,v);
   m->need = 0;
-  for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
-    m->cells[m->line][i] = v->saved[i];
   terminal_model_write(m, (const u8 *)e->text, e->cursor);
   terminal_model_finish(m);
   v->caret_line = m->line;

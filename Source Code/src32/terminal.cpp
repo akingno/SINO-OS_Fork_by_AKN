@@ -36,6 +36,7 @@ struct Terminal {
   TerminalEvent event[8];
   u32 shell, manager, identity, inputEpoch;
   ClientIdentity shell_client;
+  u32 beforeEdit; // Undrained bytes already queued when the edit was posted.
   TerminalEdit edit;
   bool closed, eof, edit_pending, editing;
 };
@@ -105,10 +106,11 @@ void terminal::wakeWaiter(u32 object, task::WaitReason reason) {
   const Client* c = (const Client*)objects[object - 1].value;
   const Terminal* t = c->terminal;
   const bool writing = reason == task::WaitReason::TERM_WRITE;
-  if (t->closed || t->foreground != c->group || (!writing && t->eof)) {
+  if (t->closed || (!writing && t->foreground == c->group && t->eof)) {
     task::notify(object, reason, true);
     return;
   }
+  if (!writing && t->foreground != c->group) return;
   const bool ready = writing ? t->output_size < BufferBytes
                              : input_ready(*t, reason == task::WaitReason::TERM_INPUT);
   if (ready) {
@@ -117,7 +119,7 @@ void terminal::wakeWaiter(u32 object, task::WaitReason reason) {
 }
 static void wake_group(Terminal* t, task::WaitReason reason) {
   for (Client* c = t->clients; c; c = c->next) {
-    if (c->group == t->foreground) { task::notify(c->object, reason, true); }
+    if (t->closed || c->group == t->foreground || reason == task::WaitReason::TERM_WRITE) { task::notify(c->object, reason, true); }
   }
 }
 static void wake_readers(Terminal* t) { wake_group(t, task::WaitReason::TERM_READ); wake_group(t, task::WaitReason::TERM_INPUT); }
@@ -204,6 +206,12 @@ int terminal::startJob(u32 session, u32 shell, u32 group, bool foreground) {
       }
       set_foreground(t, group, object);
       t->mode = job->mode;
+    }
+    // Wake suspended reads and mode changes even for bg. They must recheck
+    // ownership before touching the input or stopping the group again.
+    for (auto* c=t->clients; c; c=c->next) if (c->group == group) {
+      task::notify(c->object, task::WaitReason::TERM_READ, true);
+      task::notify(c->object, task::WaitReason::TERM_INPUT, true);
     }
     job->stopped = false;
     task::setGroupStopped(session, group, false);
@@ -685,7 +693,7 @@ void terminal::created(void* session, u32 pid) {
 }
 
 int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
-                  u32* user_pd) {
+                  u32* user_pd, bool blockingRead) {
   if (r->op < TERM_CREATE || r->op > TERM_WAIT_INPUT || r->op == TERM_RETIRED_FOREGROUND ||
       (r->op >= 12 && r->op < TERM_EDIT))
     return S_INVALID;
@@ -736,7 +744,7 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
       if(!control)return S_DENIED;
       if (r->value || r->extra || r->bytes!=sizeof(TerminalEdit)) return S_INVALID;
       UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(TerminalEdit), UserAccess::WRITE));
-      if(!t->edit_pending||t->output_size)return S_AGAIN;memcpy((void*)r->buffer,&t->edit,sizeof(t->edit));return 0;
+      if(!t->edit_pending||t->beforeEdit)return S_AGAIN;memcpy((void*)r->buffer,&t->edit,sizeof(t->edit));return 0;
     }
     if (r->op == TERM_EDIT_ACK) {
       if (!control) { return S_DENIED; }
@@ -760,6 +768,7 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     const u32 serial = t->edit.serial + 1;
     memcpy(&t->edit, e, sizeof(t->edit));
     t->edit.serial = serial ? serial : 1;
+    t->beforeEdit = t->output_size;
     t->edit_pending = t->editing = true;
     wake_console(*t);
     return S_OK;
@@ -791,8 +800,30 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
   } else {
     if (!c)
       return S_BADHANDLE;
-    if (t->foreground != c->group)
-      return S_DENIED;
+    if (t->foreground != c->group) {
+      Job* job = t->job(c->group);
+      if (!job) return S_DENIED; // The supervising Shell is not a background job.
+      if (r->op == TERM_EVENT) return t->closed ? S_CLOSED : S_AGAIN;
+      if (r->op == TERM_READ || r->op == TERM_WAIT_INPUT || r->op == TERM_MODE) {
+        if (t->closed) return S_CLOSED;
+        if (r->op == TERM_READ) {
+          if (r->bytes>BufferBytes || r->value || r->extra) return S_INVALID;
+          if (handle_get(owner,r->handle,ObjType::TERM_CLIENT,8) &&
+              !handle_get(owner,r->handle,ObjType::TERM_CLIENT,2)) return S_DENIED;
+          if (!r->bytes) return 0;
+          if (!blockingRead) return S_AGAIN;
+        } else if (r->buffer || r->bytes || r->extra ||
+                   (r->op == TERM_MODE ? r->value & ~(TERM_LINE|TERM_ECHO|TERM_PROCESSED) : r->value)) {
+          return S_INVALID;
+        }
+        if (!job->stopped) {
+          job->stopped = true;
+          task::setGroupStopped(t->identity,job->group,true);
+          task::jobStopped(job->record,STOP_BACKGROUND_INPUT);
+        }
+        return S_AGAIN;
+      }
+    }
   }
   if (r->op == TERM_MODE) {
     if (r->buffer || r->bytes || r->extra || (r->value & ~(TERM_LINE | TERM_ECHO | TERM_PROCESSED)))
@@ -827,7 +858,7 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
         (!t->closed && t->output_size < BufferBytes ? STREAM_WRITABLE : 0) |
         (!t->closed && t->eof ? STREAM_EOF : 0) |
         (t->closed ? STREAM_HANGUP : 0);
-    if (role && !handle_get(owner, r->handle, ObjType::TERM_CLIENT, 2))
+    if (t->foreground != c->group || (role && !handle_get(owner, r->handle, ObjType::TERM_CLIENT, 2)))
       ready &= ~(STREAM_READABLE | STREAM_EOF);
     if (role && !handle_get(owner, r->handle, ObjType::TERM_CLIENT, 4))
       ready &= ~STREAM_WRITABLE;
@@ -868,7 +899,11 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     if (!t->output_size) {
       return t->closed ? 0 : S_AGAIN;
     }
-    const int drained = pop(t->output, &t->output_size, (void*)r->buffer, r->bytes);
+    u32 limit = r->bytes;
+    if (t->edit_pending && limit > t->beforeEdit) limit = t->beforeEdit;
+    if (!limit) return S_AGAIN;
+    const int drained = pop(t->output, &t->output_size, (void*)r->buffer, limit);
+    if (t->edit_pending) t->beforeEdit -= drained;
     wake_writers(t);
     wake_console(*t);
     return drained;

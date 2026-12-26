@@ -56,6 +56,7 @@
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
+| `test-job-events.js --background` 和 `test-console.js --background` | 各 2 | 后台输入暂停及编辑重画 |
 | `test-job-events.js <ShellBridge 目录>` | 5 | Ctrl+Z、恢复模式、作业上限及任意等待 |
 | `test-job-stop.js <ShellBridge 目录>` | 6 | 暂停边界、新成员、等待期限和退出回收 |
 | `test-console.js <普通 BuildOnly 目录> --namespace` | 4 | 单根 Shell 导航、跨卷补全、PATH 与已有数据冷启动 |

@@ -4,6 +4,13 @@ int main() {
   CliInfo info{}; char* argv[32 + 1];
   if(CliArguments(&info,argv,32 + 1)<0) return 1;
   u32 written;
+  if(info.argc>1 && streq(argv[1],"noise")) {
+    Yield(60);
+    for (;;) {
+      if (StreamWriteAllFor(info.out,"background row\n",15,500,&written)) return 8;
+      Yield(1);
+    }
+  }
   if(info.argc>1 && streq(argv[1],"oom")) {
     const u32 bytes=1300u*1024*1024;
     const u32 base=AnonMap(bytes);

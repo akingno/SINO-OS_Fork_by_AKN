@@ -1,7 +1,9 @@
 const assert=require('node:assert/strict');
-const cases=['keys','once','orphan','many','children'].map(name=>({name,id:'job.events.'+name}));
+const background=process.argv.includes('--background');
+if(background) process.argv.splice(process.argv.indexOf('--background'),1);
+const cases=(background?['resume','epoch']:['keys','once','orphan','many','children']).map(name=>({name,id:'job.events.'+name}));
 require('../support/specialty').runSpecialty({
-  name:'job-events',cases,
+  name:background?'job-background':'job-events',cases,
   async run(api) {
     for (const {name} of cases) await api.check(name,async()=>{
       const before=await api.resources(),offset=api.guestLog().length;
