@@ -110,6 +110,7 @@ namespace task {
     CliInfo cli;
     StartupSnapshot startup;
     bool capture, newGroup, directJob;
+    u32 joinGroup;
     u32 pidOutput;
     void* session;
     void* childTerminal;
@@ -337,6 +338,16 @@ namespace task {
     for (auto& p : processes) {
       if (p.pid && p.sessionId == identity) { p.retire(PROCESS_CANCELED, 0, 0, Process::TerminationSource::Session); }
     }
+  }
+  // A canceled member still counts until its final cleanup publication.
+  // Never release a partial pipeline in that interval.
+  bool groupReadyToStart(u32 session, u32 group, u32 members) {
+    u32 parked=0;
+    for (const auto& p : processes) {
+      if (p.sessionId==session && p.group_id==group &&
+          p.life==ProcessLife::Live && p.jobStopped) ++parked;
+    }
+    return parked && parked==members;
   }
   // No blocking operations here. Existing kernel activations keep their
   // wait links and deadlines. Ready users park when dequeued for dispatch.
@@ -1183,11 +1194,12 @@ namespace task {
     }
     if (run && (run->session || run->childTerminal)) {
       const u32 prospective = ((processIds.slots[reserved].generation.value + 1) << 7) | (reserved + 1);
+      const u32 group=run->joinGroup ? run->joinGroup : parent ? parent->group_id : prospective;
       int bound = terminal_bind_interactive(run->session ? run->session : run->childTerminal, p->handles, prospective,
-        parent ? parent->group_id : prospective, &run->cli, run->session != nullptr, run->session ? 7u : run->terminalRoles, run->directJob);
+        group, &run->cli, run->session != nullptr, run->session ? 7u : run->terminalRoles, run->directJob);
       if (bound < 0) { abortBuild(*p); return bound; }
       if (run->session) { p->consoleCompletion = terminal::controlIdentity(run->session); }
-      if (run->session || terminal::isForeground(run->childTerminal, parent ? parent->group_id : prospective)) {
+      if (run->session || terminal::isForeground(run->childTerminal, group)) {
         p->reclaimScore = (i16)ReclaimClass::Foreground;
       }
     }
@@ -1202,7 +1214,7 @@ namespace task {
     p->pid = processIds.commit((u32)reserved);
     if (!p->pid) { panic("PID commit state", reserved, 0); }
     childQueueCreated(reserved, p->pid);
-    p->group_id = parent ? parent->group_id : p->pid;
+    p->group_id = run && run->joinGroup ? run->joinGroup : parent ? parent->group_id : p->pid;
     p->parentPid = run ? run->parent : 0;
     p->sessionId = run ? run->sessionId : 0;
     p->sessionManager = run ? run->manager : 0;
@@ -1216,8 +1228,12 @@ namespace task {
     p->jobStopped = parent && parent->jobStopped;
     if (run && run->directJob) {
       p->jobStopped = true;
-      completions[objects[completion].value].leader = true;
-      terminal::commitJob(run->childTerminal, p->pid, p->completion_object);
+      if (run->joinGroup) {
+        terminal::abortJob(run->childTerminal); // drop only the temporary reservation
+      } else {
+        completions[objects[completion].value].leader = true;
+        terminal::commitJob(run->childTerminal, p->pid, p->completion_object);
+      }
     }
     terminal::processStarted(p->sessionId, p->group_id);
     p->startedTick = ticks;
@@ -1422,7 +1438,8 @@ namespace task {
     }
     void* reservation = nullptr;
     if (spec.job) {
-      status = terminal::reserveJob(current->sessionId, current->pid, reservation);
+      data->joinGroup = spec.job == PROCESS_NEW_JOB ? 0 : spec.job;
+      status = terminal::reserveJob(current->sessionId, current->pid, data->joinGroup, reservation);
       data->childTerminal = reservation;
       data->directJob = true;
     }
@@ -2166,7 +2183,7 @@ namespace task {
       ProcessCreateSpec spec{};
       UACCESS_TRY(uaccess_prepare(user_pd, a, b, UserAccess::READ));
       memcpy(&spec, (const void*)a, b < sizeof(spec) ? b : sizeof(spec));
-      if (spec.size != b || spec.job > PROCESS_NEW_JOB || spec.request_id || (spec.job && spec.control)) { return S_INVALID; }
+      if (spec.size != b || (spec.job > PROCESS_NEW_JOB && spec.job < 129) || spec.request_id || (spec.job && spec.control)) { return S_INVALID; }
       if (spec.reserved[0] || spec.reserved[1] || (spec.startup_flags & ~(INHERIT_FS | STARTUP_VECTOR)) ||
           ((spec.startup_flags & INHERIT_FS) && (spec.control || spec.directory || spec.directory_rights))) { return S_INVALID; }
       for (u32 i = sizeof(spec); i < b; ++i) {

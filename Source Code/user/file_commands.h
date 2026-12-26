@@ -106,7 +106,7 @@ inline int execute(const CommandView& cli) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
   bool cp=streq(cmd,"cp"),mv=streq(cmd,"mv");
   bool echo=streq(cmd,"echo>")||streq(cmd,"echo>>");
-  bool recognized=cp||mv||echo||streq(cmd,"ls")||streq(cmd,"cat")||streq(cmd,"touch")||streq(cmd,"mkdir")||streq(cmd,"rm")||streq(cmd,"rmdir");
+  bool recognized=cp||mv||echo||streq(cmd,"ls")||streq(cmd,"touch")||streq(cmd,"mkdir")||streq(cmd,"rm")||streq(cmd,"rmdir");
   if(!recognized){return NotAFileCommand;}
   if(root<=0){return root<0?root:S_BADHANDLE;}
   if(streq(cmd,"ls")){return list(cli,root);}
@@ -129,10 +129,7 @@ inline int execute(const CommandView& cli) {
     bool dir=streq(cmd,"mkdir");Handle file(OpenAtV2(root,path,dir?FS_LOOKUP:FS_WRITE,OPEN_CREATE|(dir?OPEN_EXCLUSIVE|OPEN_DIRECTORY:0)));
     return file.value<0?file.value:S_OK;
   }
-  Handle file(OpenAtV2(root,path,FS_READ));if(file.value<0){return file.value;}
-  u64 offset=0;for(;;){int n=FileReadAtV2(file.value,offset,buffer,sizeof(buffer));if(n<0){return n;}if(!n){return S_OK;}
-    for(int i=0;i<n;++i){if((buffer[i]<32&&buffer[i]!='\n'&&buffer[i]!='\t')||buffer[i]==127){buffer[i]='?';}}
-    for(u32 at=0;at<(u32)n;){u32 count=(u32)n-at;if(count>4096)count=4096;u32 written;int s=StreamWriteAllFor(cli.out,buffer+at,count,300,&written);if(s<0){return s;}at+=written;}offset+=(u32)n;}
+  return S_INVALID;
 }
 }
 #endif

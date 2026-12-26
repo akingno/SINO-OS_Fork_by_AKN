@@ -17,10 +17,7 @@ static inline bool shell_name_char(char c, bool first) {
 }
 /* Explicit input length rejects embedded NUL. Quotes concatenate, and an empty
  * quoted word still has an argv slot. Failed parses never execute a prefix. */
-/* 【简化实现：Shell 命令组合】这里只解析单命令 argv，主动拒绝未引用的管道
- * 等运算符；内核已有管道并不意味着当前 Shell 能执行 a | b | c。
- * 替换方向：在 argv 解析之上增加保留引用语义的分词与管线结构，配合启动代理
- * 绑定各段标准流、先启动后等待，并统一处理取消/失败回滚；不能仅取消字符拒绝。 */
+// Parse a single stage after splitting unquoted operators.
 static int shell_parse(const char *input, u32 length, ShellWords *words,
                        char* storage=nullptr, u32 capacity=SHELL_LINE,
                        char* (*lookup)(const char*)=nullptr) {
@@ -105,6 +102,30 @@ static inline u32 shell_output_operator(const char* input, u32 length, char symb
     }
   }
   return length;
+}
+struct ShellPipeline {
+  u32 count, start[8], sizes[8], end;
+  bool background;
+};
+static inline bool shell_pipeline(const char* text,u32 size,ShellPipeline& p) {
+  p={};
+  p.end=shell_output_operator(text,size,'&');
+  p.background=p.end<size;
+  if (p.background)
+    for (u32 i=p.end+1;i<size;++i) if (text[i]!=' ' && text[i]!='\t') return false;
+  for (u32 pos=0;;) {
+    if (p.count==8) return false;
+    u32 n=shell_output_operator(text+pos,p.end-pos,'|');
+    u32 first=0;
+    while (first<n && (text[pos+first]==' ' || text[pos+first]=='\t')) ++first;
+    if (first==n && (p.count || p.background || n!=p.end)) return false;
+    p.start[p.count]=pos;
+    p.sizes[p.count++]=n;
+    pos+=n;
+    if (pos==p.end) break;
+    ++pos;
+  }
+  return p.count==1 || shell_output_operator(text,p.end)==p.end;
 }
 /* Normalize within an explicit grant root. Absolute syntax denotes that root.
  */

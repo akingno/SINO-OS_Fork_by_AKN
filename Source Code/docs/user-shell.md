@@ -48,7 +48,9 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
 | `ls [-a\|-l\|-la\|-al] [path]` | List cwd or another granted directory |
-| `cat path` | Display a file as safe text, without pagination |
+| `cat [file]` | Copy a file or stdin, preserving binary bytes in pipes |
+| `grep text [file]` | Print lines containing literal text, return 1 for no match |
+| `wc [file]` | Count newlines, whitespace-separated words and bytes |
 
 Input lines contain at most 1023 bytes. Expanded arguments and environment
 share the [128 KiB startup budget](process-management.md).
@@ -63,6 +65,18 @@ An escaped dollar sign is literal. Missing variables expand to empty strings.
 Values are never split into words or parsed as shell operators.
 For example, `args "" "a b"` passes two arguments after
 the command name, one empty and one containing a space.
+
+## Pipelines
+
+Use up to eight stages, for example `ls | grep txt | wc` or `ps | wc &`.
+Quote or escape literal operators. Builtins and echo file redirection require
+a single stage. The Shell validates every stage before construction, creates
+the last stage as group leader and attaches earlier stages in reverse order.
+All start together. A failed launch cancels the parked group. Each stage keeps
+its own terminal client and stderr. The Shell closes intermediate WAIT handles
+and pipe endpoints immediately after delegation. The last stage determines
+the result once all members finish. If any stage received write rights, the
+Shell commits on group completion even if another stage failed.
 
 ## Input and task results
 

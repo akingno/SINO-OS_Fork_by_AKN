@@ -20,7 +20,8 @@ const startup=process.argv.includes('--startup');
 const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
-const cases = jobOOM?['console.jobs.oom']:jobs?['control','durable','deferred','limit','exit'].map(n=>'console.jobs.'+n):background?['console.background-edit','console.background-command']:namespace?['navigation','completion','path','data'].map(n=>'console.namespace.'+n):roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
+const pipeline=process.argv.includes('--pipeline');
+const cases = pipeline?['quotes','syntax','binary','early','rollback','control','result','slow'].map(n=>'console.pipeline.'+n):jobOOM?['console.jobs.oom']:jobs?['control','durable','deferred','limit','exit'].map(n=>'console.jobs.'+n):background?['console.background-edit','console.background-command']:namespace?['navigation','completion','path','data'].map(n=>'console.namespace.'+n):roots?['noexec','confined','readonly','crossing'].map(n=>'console.root.'+n):startup?['console.startup-vector']:fallback?['console.ext2-fallback-reason']:oom ? [oomLarge ? 'console.oom-larger-shell' : 'console.oom-command'] : audit ? ['console.rejected-keys','console.full-line','console.host-supervision','console.bulk-output','console.handoff-cancel'] : persistence ? ['console.persist-create', 'console.persist-update', 'console.persist-delete'] : ['console.autostart', 'console.edit-history', 'console.workspace',
     'console.cancel', 'console.ascii-input', 'console.restart', 'console.scrollback', 'console.scroll-input', 'console.scroll-output'];
 async function main(arg) {
     if (arg === '--list') { console.log(cases.join('\n') + '\n' + cases.length + ' cases'); return; }
@@ -46,7 +47,7 @@ async function main(arg) {
     if (roots) {
         assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
         bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.SNX':rootProbe,'GSH.SNX':rootProbe});
-    } else if (background || jobs || jobOOM) {
+    } else if (background || jobs || jobOOM || pipeline) {
         const fixture=name=>{
             const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));
             assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);
@@ -123,7 +124,7 @@ async function main(arg) {
     }
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
     async function type(text){const codes={' ':'spc','\n':'ret','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash'};
-        for(const c of text){if(c==='&')await key('shift','7');else if(c==='~')await key('shift','grave_accent');else if(c==='\t')await key('tab');else if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
+        for(const c of text){if(c==='|')await key('shift','backslash');else if(c==='&')await key('shift','7');else if(c==='~')await key('shift','grave_accent');else if(c==='\t')await key('tab');else if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
     async function command(text,expected,prompt='gsh:~ $'){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith(prompt);},text);}
     async function reboot() {
         await stop(); launch();
@@ -140,6 +141,57 @@ async function main(arg) {
             assert(log().includes('SINO BUILD ID: '+build.buildId));
             assert(!log().includes('SINO SHELL BRIDGE'));
             for(const id of cases) await check(id,async()=>assert(log().includes('ROOT '+id.split('.').pop()+'\n')));
+        } else if(pipeline) {
+            const exe=path.join(directory,'parse.exe');
+            execFileSync(tool('g++'),['-std=c++17','-O2',path.join(__dirname,'test-gsh.cpp'),'-o',exe],{windowsHide:true});
+            for(const [i,arg] of ['quotes','syntax'].entries())
+                await check(cases[i],async()=>execFileSync(exe,[arg],{windowsHide:true}));
+            const prompt=async()=> (await screen()).endsWith('gsh:~ $');
+            await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
+            await until(prompt,'pipeline prompt');
+            await check(cases[2],async()=>{
+                await type('a send|cat|a check\n');
+                await until(async()=>log().includes('PIPE DATA OK') && await prompt(),'binary transfer');
+                await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
+                await command('echo red > colors','');
+                await command('grep red colors|cat','\nred\n');
+                await command('wc colors','\n1 1 4\n');
+            });
+            await check(cases[3],async()=>{
+                await type('a send|a seven\n');
+                await until(async()=>log().includes('PIPE EARLY CLOSE') && await prompt(),'writer observed close');
+            });
+            await check(cases[4],async()=>{
+                await command('a mark|cd|a mark','builtins cannot run in pipelines');
+                for(let i=0;i<9;i++) await command('a mark|bad|a mark','unknown command: bad');
+                assert(!log().includes('PIPE MARK RAN'));
+                await command('echo eight|cat|cat|cat|cat|cat|cat|cat','\neight\n');
+            });
+            await check(cases[5],async()=>{
+                const holds=()=> (log().match(/JOB HOLD/g)||[]).length;
+                await command('a|a &','[1] running a|a &');
+                await until(()=>holds()===2,'both running');
+                await type('fg\n');await key('ctrl','z');
+                await until(async()=> (await screen()).includes('[1] stopped a|a &') && await prompt(),'pipeline stopped');
+                await sleep(200);
+                const at=log().length;await sleep(1100);
+                assert(!log().slice(at).includes('JOB ALIVE'));
+                await type('fg\n');
+                await until(()=>log().slice(at).includes('JOB ALIVE'),'continued');
+                await key('ctrl','c');await until(prompt,'pipeline canceled');
+                const end=log().length;await sleep(1100);
+                assert(!log().slice(end).includes('JOB ALIVE'));
+            });
+            await check(cases[6],async()=>{
+                await command('echo x|a seven','');
+                await command('status','status code=7');
+                await command('a seven|wc','\n0 0 0\n');
+                await command('status','status code=0');
+            });
+            await check(cases[7],async()=>{
+                await type('a send|cat|a slow\n');
+                await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
+            });
         } else if(jobs || jobOOM) {
             const prompt=async()=> (await screen()).endsWith('gsh:~ $');
             const held=()=> (log().match(/JOB HOLD/g)||[]).length;

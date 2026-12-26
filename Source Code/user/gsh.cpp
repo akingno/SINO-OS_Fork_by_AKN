@@ -32,12 +32,7 @@ static LineEditor editor;
 static int clear_next, recall = -1, rejected;
 static char draft[SHELL_LINE];
 static void put(const char *text) {
-  u32 left=strlen(text);
-  while (left) {
-    u32 written=0;
-    if (StreamWriteAllFor(cli.out,text,left>RUN_IO_MAX?RUN_IO_MAX:left,300,&written)<0 || !written) Exit(1);
-    text+=written; left-=written;
-  }
+  if (StreamWriteAll(cli.out,text,strlen(text))<0) Exit(1);
 }
 static void integer(i32 value) {
   u32 magnitude = (u32)value;
@@ -162,7 +157,7 @@ static int writable_session(void) {
   status(1, PROCESS_EXITED, 0);
   return 0;
 }
-static void redirect_echo(u32 op_pos) {
+static void redirect_echo(PipelineLaunch& build,u32 op_pos) {
   int append = line[op_pos + 1] == '>';
   u32 start = op_pos + 1 + (u32)append;
   static ShellWords target;
@@ -184,7 +179,7 @@ static void redirect_echo(u32 op_pos) {
   args[0]=append?"echo>>":"echo>";
   args[1]=path;
   words.argc++;
-  external(FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
+  build.launch(FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
 }
 static void help_catalog(void) {
   put("Commands: help NAME for purpose, parameters and options.\n");
@@ -205,41 +200,16 @@ static void help_catalog(void) {
     put("\n");
   }
   put("echo text > path / >> path: replace / append to a file.\n");
+  put("Connect up to eight workers with |. Try ps | wc.\n");
   put("cmd & runs a worker in background. Ctrl+Z stops the foreground job.\n");
   put("Aliases: DIR/dir/LS=ls TYPE/type/CAT=cat VER=ver cls=clear\n");
   put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
 }
-static void execute(void) {
-  if (!length)
-    return;
-  if (history_total == 0xffffffffu)
-    history_total = history_count;
-  copy(history[history_total % 16], line);
-  history_total++;
-  if (history_count < 16)
-    history_count++;
-  pollJobs();
-  const bool confirmed=exitWarning;
-  exitWarning=false;
-  u32 amp=shell_output_operator(line,length,'&');
-  background=amp<length;
-  if (background) {
-    u32 tail=amp+1;
-    while (tail<length && (line[tail]==' ' || line[tail]=='\t')) ++tail;
-    if (tail!=length) { put("syntax error\n"); status(2,PROCESS_EXITED,0); return; }
-    length=amp;
-  }
-  u32 output_operator = shell_output_operator(line, length);
-  int parsed=shell_parse(line,output_operator,&words,expanded,STARTUP_MAX,getenv);
-  if (parsed) {
-    put(parsed==-2?"argument limit\n":"syntax error\n");
-    status(2,PROCESS_EXITED,0);
-    return;
-  }
+static void stage(PipelineLaunch& build,bool pipeline,u32 output_operator,bool confirmed) {
   for (u32 i=0;i<words.argc;++i) args[i]=words.bytes+words.offsets[i];
-  if (output_operator < length) {
-    redirect_echo(output_operator);
+  if (!pipeline && output_operator < length) {
+    redirect_echo(build,output_operator);
     return;
   }
   if (!words.argc) {
@@ -253,12 +223,12 @@ static void execute(void) {
     if (!image) { start_error(S_NAMETOOLONG); return; }
     const char* p=image;
     while (*p && *p!='/') ++p;
-    external(0,image,!*p);
+    build.launch(0,image,!*p);
     return;
   }
   args[0]=command;
-  if (background && !entry->kind) {
-    put("Shell builtins cannot run in background\n"); status(2,PROCESS_EXITED,0); return;
+  if ((background || pipeline) && !entry->kind) {
+    put("Shell builtins cannot run in pipelines or background\n"); status(2,PROCESS_EXITED,0); return;
   }
   if (streq(command,"jobs")) {
     if (usage(1,1)) return;
@@ -370,7 +340,7 @@ static void execute(void) {
       put("\n");
     }
   } else if (entry && entry->kind == 1) {
-    external(0);
+    build.launch(0);
     return;
   } else if (entry && entry->kind == 5) {
     if (!writable_session())
@@ -410,7 +380,7 @@ static void execute(void) {
       rights |= FS_REMOVE | FS_CREATE;
     else
       rights |= FS_READ | FS_WRITE | FS_CREATE;
-    external(rights);
+    build.launch(rights);
     return;
   } else if (entry && entry->kind == 2) {
     int ls = streq(command, "ls");
@@ -424,6 +394,8 @@ static void execute(void) {
         return;
       }
     }
+    if (streq(command,"grep")) ++index;
+    if (!ls && words.argc==index) { build.launch(0); return; }
     u32 maximum = index + 1;
     if (words.argc > maximum || (!ls && words.argc != index + 1) ||
         words.argc < index) {
@@ -446,7 +418,7 @@ static void execute(void) {
      * command/options. No ambient cwd or global path enters the worker. */
     args[index]=path;
     words.argc=index+1;
-    external(FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0));
+    build.launch(FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0));
     return;
   } else {
     put("unknown command: ");
@@ -456,6 +428,53 @@ static void execute(void) {
     return;
   }
   status(0, PROCESS_EXITED, 0);
+}
+static void execute(void) {
+  if (!length)
+    return;
+  if (history_total == 0xffffffffu)
+    history_total = history_count;
+  copy(history[history_total % 16], line);
+  history_total++;
+  if (history_count < 16)
+    history_count++;
+  pollJobs();
+  const bool confirmed=exitWarning;
+  exitWarning=false;
+  ShellPipeline plan{};
+  if (!shell_pipeline(line,length,plan)) {
+    put("syntax error\n"); status(2,PROCESS_EXITED,0); return;
+  }
+  background=plan.background;
+  length=plan.end;
+  const u32 redirect=shell_output_operator(line,length);
+  // Validate all stages before reserving a job. Reuse the expansion buffer
+  // on the launch pass so eight stages do not require eight startup arenas.
+  if (plan.count>1) {
+    for (u32 i=0;i<plan.count;++i) {
+      int rc=shell_parse(line+plan.start[i],plan.sizes[i],&words,expanded,STARTUP_MAX,getenv);
+      if (rc || !words.argc) {
+        put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
+      }
+      const auto* entry=shell_command(words.bytes);
+      if (entry && !entry->kind) {
+        put("Shell builtins cannot run in pipelines\n"); status(2,PROCESS_EXITED,0); return;
+      }
+    }
+  }
+  PipelineLaunch build{};
+  for (u32 i=plan.count;i--;) {
+    const u32 bytes=plan.count==1 ? redirect : plan.sizes[i];
+    int rc=shell_parse(line+plan.start[i],bytes,&words,expanded,STARTUP_MAX,getenv);
+    if (rc) {
+      build.rollback();
+      put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
+    }
+    build.needsInput=i!=0;
+    stage(build,plan.count>1,redirect,confirmed);
+    if (build.count!=plan.count-i) { build.rollback(); return; }
+  }
+  build.start();
 }
 static int starts(const char *s, const char *prefix) {
   while (*prefix)

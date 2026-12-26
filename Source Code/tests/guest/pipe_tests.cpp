@@ -182,6 +182,11 @@ static int child(void) {
   require(QueryStartInfo(&info) == 0 && info.policy == PROCESS_STRICT && !info.caps,
           "pipe binding does not downgrade policy");
   if (mode[0] == 'b' && mode[1] == ':') return blocking_case(mode + 2);
+  if (streq(mode,"quota")) {
+    for (auto& p : quota) require(make(1,&p)==0,"reserve eight pipes");
+    require(StreamWrite(cli.out,"R",1)==1,"quota ready");
+    return StreamReadBlocking(cli.in,data,1,2000)==0 ? 0 : 1;
+  }
   if (streq(mode, "close-reader")) { require(Close((int)cli.in) == 0, "early reader close"); return 0; }
   if (streq(mode, "shared-writer")) {
     require(StreamWrite((int)cli.out, "X", 1) == 1 && Close((int)cli.out) == 0,
@@ -237,7 +242,7 @@ int main(void) {
   if (!streq(Arguments(), "suite")) return child();
   u32 limits[9]; for (u32 i = 0; i < 9; i++) limits[i] = 0xccccccccu;
   require(api(PIPE_LIMITS_CALL, (u32)limits, 36, 0) == 0 && limits[0] == 32 &&
-          limits[1] == 1 && limits[2] == 8 && limits[3] == 4096 && limits[4] == 65536 &&
+          limits[1] == 1 && limits[2] == 64 && limits[3] == 4096 && limits[4] == 65536 &&
           limits[5] == 60000 && !limits[7] && limits[8] == 0xccccccccu, "pipe limits wire contract");
   SystemInfo system;
   require(QuerySystemInfo(&system) == 0 && (system.features & 64), "pipe feature advertised");
@@ -277,10 +282,21 @@ int main(void) {
   require(make(1, &pair) == 0 && Close((int)pair.read) == 0 && ready(pair.write) == 8 &&
           transfer(0, pair.write, data, 1) == PEER_CLOSED && transfer(0, pair.write, 0, 0) == 0 &&
           Close((int)pair.write) == 0, "last reader close is explicit peer error");
-  for (u32 i = 0; i < 8; i++) require(make(1, &quota[i]) == 0, "bounded pipe quota");
+  // Exercise the global cap across address spaces without hitting 24 local handles.
+  Pair gate{}, signal{};
+  require(!make(1,&gate) && !make(8,&signal),"quota synchronization");
+  int holders[7];
+  for (auto& h : holders) {
+    h=start("quota",gate.read,signal.write,0);
+    require(h>0 && StreamReadBlocking(signal.read,data,1,500)==1,"quota holder ready");
+  }
+  Close(gate.read); Close(signal.write);
+  for (u32 i=0;i<6;++i) require(!make(1,&quota[i]),"remaining quota");
   pair.read = pair.write = 0xccccccccu;
-  require(make(1, &pair) == S_LIMIT && pair.read == 0xccccccccu, "quota failure is transactional");
-  for (u32 i = 0; i < 8; i++) require(Close((int)quota[i].read) == 0 && Close((int)quota[i].write) == 0, "quota release");
+  require(make(1,&pair)==S_LIMIT && pair.read==0xccccccccu,"65th pipe rolls back");
+  Close(gate.write); Close(signal.read);
+  for (auto h : holders) { wait_result(h,PROCESS_EXITED); Close(h); }
+  for (u32 i=0;i<6;++i) { Close(quota[i].read); Close(quota[i].write); }
   for (u32 i = 0; i < 22; i++) { held[i] = api(SYS_EVENT_CREATE, 0, 0, 0); require(held[i] > 0, "fill local handles"); }
   require(make(1, &pair) == S_LIMIT && pair.read == 0xccccccccu, "second endpoint allocation rolls back first");
   for (u32 i = 0; i < 22; i++) require(Close(held[i]) == 0, "release handle pressure");

@@ -8,17 +8,21 @@ static int put(const char*);
 #include "file_commands.h"
 #include "calc.h"
 #include "dmesg.h"
+#include "stream_commands.h"
 static CommandView cli;
 static int put(const char *text) {
-  u32 written;
-  return StreamWriteAllFor(cli.out, text, strlen(text), 300, &written);
+  int rc=StreamWriteAll(cli.out,text,strlen(text));
+  if (rc==S_CLOSED) Exit(1);
+  return rc;
 }
 int main(int argc, char** argv) {
-  if (const auto* d=StartupVector()) cli={(u32)argc,d->out,argv};
+  u32 input;
+  if (const auto* d=StartupVector()) { cli={(u32)argc,d->out,argv}; input=d->in; }
   else {
     static CliInfo legacy;
     static char* args[RUN_ARGC+1];
     if (CliArguments(&legacy,args,RUN_ARGC+1)<0) return 2;
+    input=legacy.in;
     cli={legacy.argc,legacy.out,args};
   }
   StartInfo start;
@@ -26,9 +30,12 @@ int main(int argc, char** argv) {
       !cli.argc || TerminalCurrent() < 0
       )
     return 2;
-  int fileStatus=file_commands::execute(cli);
-  if(fileStatus!=file_commands::NotAFileCommand){if(fileStatus<0){char text[12];number(0u-(u32)fileStatus,text);put("file error -");put(text);put("\n");}return fileStatus<0?1:0;}
   const char *command = cli.argv[0];
+  const bool filter=streq(command,"cat") || streq(command,"grep") || streq(command,"wc");
+  int fileStatus=filter ? stream_commands::execute(cli,input) : file_commands::execute(cli);
+  if (filter && fileStatus>=0) return fileStatus;
+  if (fileStatus==S_CLOSED) return 1;
+  if(fileStatus!=file_commands::NotAFileCommand){if(fileStatus<0){char text[12];number(0u-(u32)fileStatus,text);put("file error -");put(text);put("\n");}return fileStatus<0?1:0;}
   if (streq(command, "dmesg")) return dmesg(cli.argc,cli.argv);
   if (streq(command, "calc")) return calc::execute(cli.argc,cli.argv);
   if (streq(command, "ps")) {
@@ -61,13 +68,7 @@ int main(int argc, char** argv) {
       put("echo: unsupported escape\n");
       return 2;
     }
-    u32 written;
-    for (u32 pos=0;pos<(u32)bytes;pos+=written) {
-      u32 chunk=bytes-pos;
-      if (chunk>RUN_IO_MAX) chunk=RUN_IO_MAX;
-      if (StreamWriteAllFor(cli.out,out.data+pos,chunk,300,&written)<0 || !written) return 1;
-    }
-    return 0;
+    return StreamWriteAll(cli.out,out.data,bytes)<0 ? 1 : 0;
   }
   put("unknown command\n"); return 127;
 }

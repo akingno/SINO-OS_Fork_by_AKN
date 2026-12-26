@@ -19,10 +19,10 @@ leaves it unchanged. Reserve both objects and local handles transactionally;
 even failure to allocate the second handle must release the first and all pages.
 PipeCreate is allowed in either policy; it creates only process-local authority.
 
-PipeLimits is eight u32 words: size=32, version=1, pipes=8, capacity=4096,
+PipeLimits is eight u32 words: size=32, version=1, pipes=64, capacity=4096,
 io_bytes=65536, timeout_ticks=60000, ready_flags=31, reserved=0. The pipe pool is
 global; capacity is chosen per pipe in 1..4096, including non-powers of two.
-Each live pipe allocates one data page. Its metadata is a small kernel heap
+The object table holds 512 entries. At the pipe limit 128 entries hold endpoints, leaving room for 64 completion records, terminal clients and other object types. Each live pipe allocates one data page. Its metadata is a small kernel heap
 object that shares slab pages with other objects.
 Closing only one endpoint does not free a pipe held by its other endpoint.
 
@@ -104,6 +104,8 @@ sets WRITABLE; no readers sets HANGUP. Full/empty-but-connected can return zero.
 Finite stdin is always READABLE and sets EOF when consumed; finite captures are
 WRITABLE with space and LIMIT when full. Readiness queries never consume data
 or terminate a capture-overflowing run.
+
+`StreamWriteAll` waits indefinitely on backpressure, retries only the remaining bytes and returns S_CLOSED when the last reader closes. It limits transfers to 4096 bytes for terminal compatibility.
 
 `user/stream.h` supplies bounded helpers for pipe and terminal transfers
 and for completion records. The caller suspends when a transfer is blocked.

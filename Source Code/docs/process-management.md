@@ -48,7 +48,7 @@ conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 
 
 普通完成记录独立于 RUN_COUNT；仅 ShellBridge 有限捕获占用 8 个捕获槽。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，FEATURE_PROCESS_FS=33554432，FEATURE_STARTUP_VECTOR=67108864，总掩码134217711。
 
-创建规格的 size 必须等于系统调用长度，按 4 字节对齐，范围 72–4096。缺省 job 为 0，超过 92 字节的尾部必须全零。job=1 只接受会话根 Shell，control 和 request_id 必须为零。其他 job 值拒绝。加载后复查 PID 输出，成功前 WAIT 句柄保持预留。详见[前台作业](job-control.md)。
+创建规格的 size 必须等于系统调用长度，按 4 字节对齐，范围 72–4096。缺省 job 为 0，超过 92 字节的尾部必须全零。job=1 只接受会话根 Shell，control 和 request_id 必须为零。同一根 Shell 还可以填入本会话未首次放行的作业组长完整 PID，把新进程停放在该组。已放行的作业即使再次暂停也不能加入。2 至 128 保留。加载后复查 PID 输出，成功前 WAIT 句柄保持预留。详见[前台作业](job-control.md)。
 
 ## 管理、会话与完成
 
@@ -56,7 +56,7 @@ conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 
 
 父进程退出清理时，逐槽将子进程 parent_pid 改为零（内核收养），不移交管理权。会话身份非回绕，与进程组独立；普通子进程继承会话。控制端最后引用关闭或挂断终止全部会话成员，内核等待持锁/设备线程解栈并分批清理。完成仅在全部执行资源释放后发布。会话最后成员退出不会隐式创建 Shell；conhost 发现根退出后关闭旧控制端、重新创建会话。
 
-`GetProcessResult` / `WaitProcess` 返回 72 字节、version=2 的 ProcessCompletion：原32字节原因前缀后接 elapsed_us、cpu_us、user_us、system_us、children_us 五个 u64。结果重复可读，等待超时不取消目标、不改输出，关闭精确等待句柄只撤销该观察者。SYS_PROCESS_RESULT 的 EDX=1 选择阻塞，ESI=0..60000 tick；EDX=3 等待作业暂停或整组完成，其他 EDX 为至少72的容量。指定句柄的最终结果可重复读取。阻塞等待传入句柄 0 按当前持有的 WAIT 选择任意子进程或作业，消费规则见 [作业控制](job-control.md)。
+`GetProcessResult` / `WaitProcess` 返回 72 字节、version=2 的 ProcessCompletion：原32字节原因前缀后接 elapsed_us、cpu_us、user_us、system_us、children_us 五个 u64。结果重复可读，等待超时不取消目标、不改输出，关闭精确等待句柄只撤销该观察者。SYS_PROCESS_RESULT 的 EDX=1 选择阻塞，ESI=0..60000 tick；EDX=2 配合句柄 0 轮询任意作业，EDX=3 等待作业暂停或整组完成，其他 EDX 为至少72的容量。指定句柄的最终结果可重复读取。阻塞等待传入句柄 0 按当前持有的 WAIT 选择任意子进程或作业，消费规则见 [作业控制](job-control.md)。
 
 ## 查询与计费
 

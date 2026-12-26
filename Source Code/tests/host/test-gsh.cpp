@@ -2,7 +2,25 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../user/gsh_parse.h"
-int main(void) {
+int main(int argc,char** argv) {
+  if (argc==2) {
+    ShellPipeline p{};
+    auto split=[&](const char* text){return shell_pipeline(text,strlen(text),p);};
+    if (!strcmp(argv[1],"quotes")) {
+      const char* text="echo 'a|b' \"c&d\" \\| \\& | cat & ";
+      assert(split(text) && p.count==2 && p.background);
+      ShellWords w{};
+      assert(!shell_parse(text,p.sizes[0],&w) && w.argc==5);
+      assert(!strcmp(w.bytes+w.offsets[1],"a|b") && !strcmp(w.bytes+w.offsets[2],"c&d"));
+      assert(!strcmp(w.bytes+w.offsets[3],"|") && !strcmp(w.bytes+w.offsets[4],"&"));
+    } else {
+      assert(!strcmp(argv[1],"syntax"));
+      assert(split("a|b|c|d|e|f|g|h") && p.count==8);
+      const char* invalid[]={"|a","a|","a| |b","a||b","a|&","a&b","a&&","a|b>f","a|b|c|d|e|f|g|h|i"};
+      for (auto* text : invalid) assert(!split(text));
+    }
+    return 0;
+  }
   ShellWords w;
   const char *input = "echo '' \"a b\" c\\ d 你好";
   assert(shell_parse(input, (u32)strlen(input), &w) == 0 && w.argc == 5);

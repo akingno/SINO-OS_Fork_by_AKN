@@ -243,3 +243,5 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 发行启动器专项：`node "Source Code/tests/host/test-release.js" <本轮普通 BuildOnly 目录>`，2 项，先 `--list`。直接运行发行 launch.ps1 的无窗口测试模式，覆盖新目录实际盘映射、中文路径非清洁盘修复及可写屏幕；使用私有目录和独立 QMP 端口。该入口必须运行真实启动器，不能由 specialty.js 的 ShellBridge VM 启动替代。
 
 Shell 作业控制用 `test-console.js <普通目录> --jobs` 5 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 43 项。
+
+Shell 管道用 `test-console.js <普通目录> --pipeline` 8 项（先 --list --pipeline），含宿主语法 2 项和控制台 6 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 45 项。对象表容量调整时加 policy 2 项。

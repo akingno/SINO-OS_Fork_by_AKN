@@ -12,7 +12,7 @@ int terminal_call(Handle*, u32, u32, const TerminalRequest*, u32* user_pd, bool 
 }
 #endif
 namespace terminal {
-int reserveJob(u32 session, u32 shell, void*& binding);
+int reserveJob(u32 session, u32 shell, u32 join, void*& binding);
 void abortJob(void* binding);
 int startJob(u32 session, u32 shell, u32 group, bool foreground);
 void commitJob(void* binding, u32 group, u32 record);

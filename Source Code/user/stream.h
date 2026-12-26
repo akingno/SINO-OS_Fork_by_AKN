@@ -45,6 +45,18 @@ static inline int StreamWriteAllFor(int handle, const void* data, u32 bytes, u32
   }
   return 0;
 }
+// A downstream reader may be suspended indefinitely. Preserve partial progress.
+static inline int StreamWriteAll(int handle,const void* data,u32 bytes) {
+  const auto* p=static_cast<const u8*>(data);
+  while (bytes) {
+    const u32 chunk=bytes>4096 ? 4096 : bytes;
+    int n=StreamWrite(handle,p,chunk);
+    if (n==S_AGAIN) n=StreamWriteBlocking(handle,p,chunk,0);
+    if (n<=0) return n ? n : S_IO;
+    p+=n; bytes-=n;
+  }
+  return S_OK;
+}
 static inline int ResultWaitFor(u32 call, int handle, void* out, u32 bytes, u32 timeout) {
   if (timeout > STREAM_WAIT_MAX) return S_INVALID;
   u32 begin = StreamTicks();

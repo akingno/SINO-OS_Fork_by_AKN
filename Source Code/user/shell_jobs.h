@@ -3,7 +3,7 @@
 struct ShellJob {
   u32 group;
   int handle;
-  bool save, stopped, notice;
+  bool save, pipeline, stopped, notice;
   u64 order;
   int saveError;
   ProcessCompletion result;
@@ -42,7 +42,7 @@ static ShellJob& collectJob(const ProcessCompletion& result) {
     else {
       Close(j.handle);
       j.handle=0;
-      if (j.save && result.reason==PROCESS_EXITED && !result.code) {
+      if (j.save && (j.pipeline || (result.reason==PROCESS_EXITED && !result.code))) {
 #ifdef SINO_SHELL_BRIDGE
         if (streq(shellMode, "shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
 #endif
@@ -124,55 +124,79 @@ static void resumeJob(bool foreground) {
   if (foreground) { position=available; waitForeground(j); }
   else { j.order=++jobOrder; showJob(j); status(0,PROCESS_EXITED,0); }
 }
-static void external(u32 rights, const char* image = nullptr, bool search=false) {
-  ShellJob* slot=nullptr;
-  for (auto& j : jobs) if (!j.group) { slot=&j; break; }
-  if (!slot) { put("job limit (8)\n"); status(1,PROCESS_EXITED,S_LIMIT); return; }
-  ProcessCreateSpec spec{};
-  spec.size = sizeof(spec);
-  spec.version = 1;
-  spec.policy = PROCESS_STRICT;
-  spec.job = PROCESS_NEW_JOB;
-  spec.image_directory = FS_AT_CWD;
-  spec.path = (u32)(image ? image : "/boot/gcmd.snx");
-  spec.in = cli.in;
-  spec.out = cli.out;
-  spec.err = cli.err;
-  if (rights) {
-    spec.directory = root;
-    spec.directory_rights = rights;
-  }
-  u32 pid=0;
-  if (image) spec.startup_flags=INHERIT_FS;
-  int handle=search ? searchPath(spec,pid) : CreateProcessVector(&spec,&pid,words.argc,args);
-  if (search && handle==S_NOTFOUND) {
-    put("unknown command: "); put(image); put("\n"); status(127,PROCESS_EXITED,handle); return;
-  }
-  if (handle < 0) { start_error(handle); return; }
+// Reverse construction keeps only the leader WAIT and one upstream writer
+// between stages. All children are parked until the final ContinueJob.
+struct PipelineLaunch {
+  u32 pids[8], count, writer;
+  int leader;
+  bool save, needsInput;
+  ShellJob* slot;
 
-  ShellJob& j=*slot;
-  j.group=pid;
-  j.handle=handle;
-  j.save=writable && (rights & (FS_WRITE | FS_CREATE | FS_REMOVE));
-  j.saveError=0;
-  j.stopped=false;
-  copy(j.command,line);
-  const int started=ContinueJob(pid,background ? 0 : PROCESS_FOREGROUND);
-  if (started<0 && started!=S_CLOSED) {
-    ManageProcess(pid);
+  void rollback() {
+    if (writer) Close(writer);
+    if (!count) return;
+    for (u32 i=0;i<count;++i) ManageProcess(pids[i]);
     ProcessCompletion ignored{};
-    WaitJob(handle,&ignored,0);
-    Close(handle);
-    j.group=0;
-    start_error(started);
-    return;
+    if (WaitJob(leader,&ignored,0)<0) Exit(1);
+    Close(leader);
   }
-  if (background) {
-    j.order=++jobOrder;
-    showJob(j);
-    status(0,PROCESS_EXITED,0);
-  } else {
-    position=available;
-    waitForeground(j);
+  void launch(u32 rights,const char* image=nullptr,bool search=false) {
+    if (!slot) {
+      for (auto& j : jobs) if (!j.group) { slot=&j; break; }
+      if (!slot) { put("job limit (8)\n"); status(1,PROCESS_EXITED,S_LIMIT); return; }
+    }
+    PipePair pipe{};
+    if (needsInput) {
+      int rc=PipeCreate(PIPE_BYTES,&pipe);
+      if (rc<0) { start_error(rc); return; }
+    }
+    ProcessCreateSpec spec{};
+    spec.size = sizeof(spec);
+    spec.version = 1;
+    spec.policy = PROCESS_STRICT;
+    spec.job = count ? pids[0] : PROCESS_NEW_JOB;
+    spec.image_directory = FS_AT_CWD;
+    spec.path = (u32)(image ? image : "/boot/gcmd.snx");
+    spec.in = needsInput ? pipe.read : cli.in;
+    spec.out = count ? writer : cli.out;
+    spec.err = cli.err;
+    if (rights) {
+      spec.directory = root;
+      spec.directory_rights = rights;
+    }
+    u32 pid=0;
+    if (image) spec.startup_flags=INHERIT_FS;
+    int handle=search ? searchPath(spec,pid) : CreateProcessVector(&spec,&pid,words.argc,args);
+    if (writer) Close(writer);
+    if (pipe.read) Close(pipe.read);
+    writer=pipe.write;
+    if (search && handle==S_NOTFOUND) {
+      put("unknown command: "); put(image); put("\n"); status(127,PROCESS_EXITED,handle); return;
+    }
+    if (handle < 0) { start_error(handle); return; }
+    if (!count) leader=handle;
+    else Close(handle);
+    pids[count++]=pid;
+    save |= writable && (rights & (FS_WRITE | FS_CREATE | FS_REMOVE));
   }
-}
+  void start() {
+    const int rc=ContinueJob(pids[0],background ? 0 : PROCESS_FOREGROUND);
+    if (rc<0) { rollback(); start_error(rc); return; }
+    ShellJob& j=*slot;
+    j.group=pids[0];
+    j.handle=leader;
+    j.save=save;
+    j.pipeline=count>1;
+    j.saveError=0;
+    j.stopped=false;
+    copy(j.command,line);
+    if (background) {
+      j.order=++jobOrder;
+      showJob(j);
+      status(0,PROCESS_EXITED,0);
+    } else {
+      position=available;
+      waitForeground(j);
+    }
+  }
+};

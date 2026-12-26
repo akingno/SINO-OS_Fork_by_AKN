@@ -18,7 +18,7 @@ struct ClientIdentity {
 struct Client;
 struct Job {
   u32 group, members, record, mode;
-  bool leaderDone, stopped;
+  bool leaderDone, stopped, started, broken;
 };
 struct Terminal {
   Client* clients;
@@ -162,6 +162,7 @@ u32 terminal::processFinished(u32 session, u32 group, const ProcessCompletion& r
     Job* job = t->job(group);
     if (!job) continue;
     if (!job->members) { panic("Job member accounting", group, result.pid); }
+    if (!job->started) job->broken = true;
     if (result.pid == group) { job->leaderDone = true; }
     if (--job->members) {
       if (job->leaderDone && t->foreground == group) { t->mode |= TERM_PROCESSED; }
@@ -179,12 +180,16 @@ u32 terminal::processFinished(u32 session, u32 group, const ProcessCompletion& r
   }
   return 0;
 }
-int terminal::reserveJob(u32 session, u32 shell, void*& binding) {
+int terminal::reserveJob(u32 session, u32 shell, u32 join, void*& binding) {
   for (auto* t : sessions) {
     if (!t || !session || t->identity != session || t->shell != shell) { continue; }
     if (t->closed || !t->shell_client.index) { return S_CLOSED; }
     if (t->reservingJob || t->foreground != shell) { return S_BUSY; }
-    if (!t->job(0)) return S_LIMIT;
+    if (join) {
+      auto* job=t->job(join);
+      if (!job || job->broken) return S_CLOSED;
+      if (job->started) return S_BUSY;
+    } else if (!t->job(0)) return S_LIMIT;
     t->reservingJob = true;
     ++t->refs;
     binding = t;
@@ -197,7 +202,9 @@ int terminal::startJob(u32 session, u32 shell, u32 group, bool foreground) {
     if (!t || !session || t->identity != session || t->shell != shell) continue;
     Job* job = t->job(group);
     if (t->closed || !t->shell_client.index || !job || !job->members) return S_CLOSED;
-    if (t->foreground != shell || (!foreground && !job->stopped)) return S_BUSY;
+    if (job->broken || (!job->started &&
+        !task::groupReadyToStart(session,group,job->members))) return S_CLOSED;
+    if (t->reservingJob || t->foreground != shell || (!foreground && !job->stopped)) return S_BUSY;
     if (foreground) {
       // The original client may have disappeared with the leader.
       u32 object = 0;
@@ -213,6 +220,7 @@ int terminal::startJob(u32 session, u32 shell, u32 group, bool foreground) {
       task::notify(c->object, task::WaitReason::TERM_READ, true);
       task::notify(c->object, task::WaitReason::TERM_INPUT, true);
     }
+    job->started = true;
     job->stopped = false;
     task::setGroupStopped(session, group, false);
     return S_OK;
@@ -646,7 +654,12 @@ int terminal_bind_interactive(void* session, Handle* handles, u32 pid, u32 group
   if (t->closed)
     return S_CLOSED;
   if (direct && (!t->reservingJob || !t->shell_client.index || !process_alive(t->shell) ||
-                 t->foreground != t->shell || !t->job(0))) { return S_CLOSED; }
+                 t->foreground != t->shell)) { return S_CLOSED; }
+  // Loading can sleep. A reserved group may have been canceled meanwhile.
+  if (direct) {
+    Job* job=t->job(group==pid ? 0 : group);
+    if (!job || job->started || job->broken) return S_CLOSED;
+  }
   auto* c = static_cast<Client*>(kzalloc(sizeof(Client)));
   if (!c)
     return S_NOMEM;

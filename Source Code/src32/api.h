@@ -232,7 +232,7 @@ typedef struct { u32 type, value, width, height; } TerminalEvent;
 #define RUN_IO_MAX 65536u
 #define RUN_TIMEOUT_MAX 60000u
 
-#define PIPE_COUNT 8u
+#define PIPE_COUNT 64u
 #define PIPE_BYTES 4096u
 #define STREAM_WAIT_MAX 60000u
 /* Pipe stream calls: set in EDX alongside the byte count; ESI is the timeout. */
@@ -349,7 +349,7 @@ struct ProcessCreateSpec {
   u32 argc, argv_bytes, argv, offsets;
   u32 in, out, err, directory, directory_rights;
   u32 policy, control, request_id, reserved[2]; // request_id and reserved must be zero.
-  u32 job; // zero inherits the group; one reserves a stopped job for the session Shell.
+  u32 job; // zero inherits the group; one creates a parked job; a full leader PID joins it before first start.
   u32 startup_flags;
   u32 envc, env_bytes, env_offsets;
 };
