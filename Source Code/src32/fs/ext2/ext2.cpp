@@ -7,7 +7,7 @@
 
 extern "C" { volatile u32 ext2_temporary_buffers = 0, ext2_inode_pins = 0; }
 #ifdef SINO_SHELL_BRIDGE
-extern "C" { u32 system_read_counts[3], data_read_counts[3]; }
+extern "C" { u32 system_read_counts[4], data_read_counts[4]; }
 #endif
 namespace fs::ext2 {
 bool power(u32 n, u32 base) { while (n > 1 && n % base == 0) { n /= base; } return n == 1; }
@@ -141,7 +141,8 @@ struct Reader {
   Buffer indirect[3];
   u32 cached[3]{};
   explicit Reader(Filesystem& fs) : f(fs) {}
-  Status map(const Inode& in, u64 logical, u32& result) {
+  // Lookahead must not allocate or issue metadata I/O ahead of pending data.
+  Status map(const Inode& in, u64 logical, u32& result, bool cachedOnly = false) {
     u64 n = f.block_size / 4; u32 level = 0, block;
     if (logical < 12) { block = in.pointers[logical]; }
     else {
@@ -153,6 +154,7 @@ struct Reader {
       block = in.pointers[11 + level];
       for (u32 depth = 0; depth < level && block; ++depth) {
         if (!data_block(f, block)) { return Status::Corrupt; }
+        if (cachedOnly && cached[depth] != block) { return Status::Again; }
         if (!indirect[depth].allocate(f.block_size)) { return Status::NoMemory; }
         u8* p = indirect[depth].data;
         if (cached[depth] != block) {
@@ -196,9 +198,20 @@ IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
     if (count > bytes - done) { count = bytes - done; }
     s = reader.map(in, offset >> block_shift(f), block); if (s != Status::Ok) { return {s, done}; }
     if (block) {
+      // Extend only through already mapped, physically adjacent blocks.
+      // bytes was clipped to IoMax and EOF. done advances only on transfer.
+      u32 last = block;
+      while (count < bytes - done) {
+        u32 next = 0;
+        s = reader.map(in, (offset + count) >> block_shift(f), next, true);
+        if (s != Status::Ok || !next || next != last + 1) break;
+        last = next;
+        const u32 left = bytes - done - count;
+        count += left < f.block_size ? left : f.block_size;
+      }
 #ifdef SINO_SHELL_BRIDGE
       u32* counts = f.writer ? data_read_counts : system_read_counts;
-      ++counts[1]; counts[2] += count;
+      counts[1] += last - block + 1; counts[2] += count; ++counts[3];
       if (f.writer) {
         counts[0] = f.block_size;
         const u64 id = f.volume.device_identity();
@@ -212,6 +225,9 @@ IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
       IoResult r = f.volume.read((u64)block * f.block_size + within, dst + done, count);
       done += r.bytes;
       if (r.status != Status::Ok || r.bytes != count) { return {r.status == Status::Ok ? Status::Io : r.status, done}; }
+      // Again defers a new index block to the next iteration. A bad mapping
+      // follows the confirmed run, never superseding an earlier read error.
+      if (s != Status::Ok && s != Status::Again) return {s, done};
     } else { for (u32 i = 0; i < count; ++i) { dst[done + i] = 0; } done += count; }
     offset += count;
   }

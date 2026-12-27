@@ -11,17 +11,18 @@ runSpecialty({name:'writable-cache', cases, async run(api) {
             const words = (await api.command('mmtest-cache-write ' + (i+1))).trim().split(/\s+/).map(Number);
             assert.equal(words.shift(), 0, 'writable_read_test.inc line (actual number)');
             if (!i) {
-                assert.equal(words.length,21);
+                assert.equal(words.length,24);
                 [item.blockSize,item.pages,item.capacity] = words.splice(0,3);
                 assert([1024,2048,4096].includes(item.blockSize));
                 assert(item.pages && item.pages <= Math.min(64,item.capacity/2));
-                const fields = ['commands','blocks','bytes','hits','bypasses','checksum'];
+                const fields = ['commands','blocks','bytes','hits','bypasses','checksum','runs'];
                 for (const phase of ['cold','hot','reopen']) {
                     const sample = item[phase] = Object.fromEntries(fields.map(k=>[k,words.shift()]));
                     assert.equal(sample.bypasses,0);
                     assert.equal(sample.checksum,item.cold.checksum);
                     assert.equal(sample.bytes,phase === 'cold' ? item.pages*4096 : 0);
                     assert.equal(sample.blocks,sample.bytes/item.blockSize);
+                    assert.equal(sample.runs,phase === 'cold' ? item.pages : 0);
                     if (phase !== 'cold') { assert.equal(sample.hits,item.pages); }
                 }
                 assert(item.cold.commands > item.hot.commands);

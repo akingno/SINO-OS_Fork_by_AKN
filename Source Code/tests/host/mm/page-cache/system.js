@@ -10,7 +10,7 @@ runSpecialty({name:'system-cache', cases, async run(api) {
     const session = new RunSession(channel);
     await session.hello();
     const baseline = await api.resources();
-    const fields = ['ticks','commands','inodes','blocks','bytes','hits','misses','bypasses','high','low','metadata'];
+    const fields = ['ticks','commands','inodes','blocks','bytes','hits','misses','bypasses','high','low','metadata','runs'];
     async function sample() {
         const words = (await command('mmtest-cache-stats')).trim().split(/\s+/).map(Number);
         assert.equal(words.length, fields.length);
@@ -30,6 +30,8 @@ runSpecialty({name:'system-cache', cases, async run(api) {
         assert(item.cold.bytes > 0 && item.cold.blocks > 0 && item.cold.high > 0);
         assert.equal(item.hot.bytes, 0);
         assert.equal(item.hot.blocks, 0);
+        assert(item.cold.runs > 0 && item.cold.runs <= item.cold.blocks);
+        assert.equal(item.hot.runs,0);
         assert(item.hot.hits > 0 && item.hot.misses === 0);
         assert(item.hot.inodes < item.cold.inodes && item.hot.commands < item.cold.commands);
     });

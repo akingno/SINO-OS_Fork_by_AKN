@@ -33,6 +33,48 @@ static std::vector<u32> directory_blocks(Media& medium,ext::Filesystem& fs,u64 k
   for(u32 i=0;i<count;++i){u32 block=i<12?le(in+40+i*4):le(medium.bytes.data()+(u64)le(in+88)*fs.block_size+(i-12)*4);assert(block);blocks.push_back(block);}
   return blocks;
 }
+// Exercise raw backend reads on the disposable 4 KiB copy in partial-io.
+static void check_run_errors(Media& m) {
+  m.fail=~0ull;
+  ext::Filesystem f; OK(ext::open(view(m),f));
+  const u64 key=lookup(f,"continuous");
+  u8* in=inode_bytes(m,f,key);
+  const u32 b=f.block_size, first=le(in+40);
+  assert(b==4096 && le(in+44)==first+1);
+  u8 data[4*4096];
+  auto read=[&](u32 offset,u32 count) {
+    m.requests.clear();
+    return ext::operations().read_at(&f,key,offset,data,count);
+  };
+  m.trace=true;
+  put(in+48,f.blocks);
+  auto r=read(0,3*b);
+  EQ(r.status,Status::Corrupt);assert(r.bytes==2*b);
+  // Error in the pending run takes priority. Do not retry the failed sector.
+  m.fail_at=(u64)(first+1)*8+2;
+  m.hits.clear();
+  r=read(0,3*b);
+  EQ(r.status,Status::Io);assert(r.bytes==b+1024 && m.hits[m.fail_at]==1);
+  assert(m.requests.back()==std::make_pair((u64)first*8,16u));
+  m.fail_at=~0ull;
+  // First two blocks continuous, then a hole and a non-adjacent block.
+  put(in+48,0);put(in+52,first);
+  put(in+4,3*b+37);
+  std::memset(data,0xff,sizeof(data));
+  r=read(17,sizeof(data));
+  OK(r.status);assert(r.bytes==3*b+20 && data[r.bytes]==0xff);
+  const auto* src=m.bytes.data()+(u64)first*b;
+  assert(!std::memcmp(data,src+17,2*b-17));
+  for(u32 j=2*b-17;j<3*b-17;++j) assert(data[j]==0);
+  assert(!std::memcmp(data+3*b-17,src,37));
+  put(in+48,first); // fragment without a hole
+  r=read(0,3*b);
+  OK(r.status);assert(r.bytes==3*b && !std::memcmp(data+2*b,src,b));
+  assert(m.requests.size()>=2);
+  assert(m.requests[m.requests.size()-2]==std::make_pair((u64)first*8,16u));
+  assert(m.requests.back()==std::make_pair((u64)first*8,8u));
+  ext::close(f);
+}
 static void advanced(const std::string& dir,Media& a,Media& b,Media& c) {
   if(enabled("plain")) {
     auto plain=load(dir,"plain.img");ext::Filesystem f;OK(ext::open(view(plain),f));assert(!(f.ro_compat&1)&&!(f.incompat&2)&&!(f.compat&0x30));ext::close(f);
@@ -46,9 +88,12 @@ static void advanced(const std::string& dir,Media& a,Media& b,Media& c) {
       for(u32 sector=0;sector<sectors;++sector){assert(m->hits[gdt+sector]==1);}
       MountRef mount;OK(register_backend(ext::operations(),&f,true,mount,false,cachedFixture));NodeRef root,file,gaps;OK(vfs::root(mount,root));OK(vfs::lookup(root,{"continuous",10},file));
       auto key=lookup(f,"continuous");u32 indirect=le(inode_bytes(*m,f,key)+88);assert(indirect);u64 inode_offset=(u64)f.groups[(key-1)/f.inodes_per_group].table*f.block_size+((key-1)%f.inodes_per_group)*f.inode_size;
+      const u64 start=(u64)le(m->bytes.data()+(u64)indirect*f.block_size)*f.block_size/512;
+      m->trace=true;m->requests.clear();
       m->hits.clear();m->reads=0;u8 data[65536];auto r=vfs::read_at(file,12ull*f.block_size,data,sizeof(data));OK(r.status);assert(r.bytes==sizeof(data));
       for(u32 sector=0;sector<f.block_size/512;++sector)assert(m->hits[indirect*(f.block_size/512)+sector]==1);
       assert(m->hits[(u32)(inode_offset/512)]==1);
+      assert(m->requests.size()==3 && m->requests.back()==std::make_pair(start,128u));
       u32 reads=m->reads;u8 warm[65536];
       r=vfs::read_at(file,12ull*f.block_size,warm,sizeof(warm));OK(r.status);
       assert(r.bytes==sizeof(warm)&&m->reads==reads&&!std::memcmp(data,warm,sizeof(data)));
@@ -56,8 +101,11 @@ static void advanced(const std::string& dir,Media& a,Media& b,Media& c) {
       fixture_pages.pages.clear();
       const u64 first = 12ull * f.block_size;
       r = vfs::read_at(file, first+4096, warm, 4096); OK(r.status);
+      m->hits.clear();
       r = vfs::read_at(file, first+3, warm, 12279); OK(r.status);
       assert(r.bytes==12279 && !std::memcmp(data+3,warm,r.bytes));
+      for (u32 j=8;j<16;++j) assert(!m->hits[start+j]);
+      m->trace=false;
       reads = m->reads;
       r = vfs::read_at(file, first, warm, 12288); OK(r.status);
       assert(r.bytes==12288 && m->reads==reads && !std::memcmp(data,warm,r.bytes));

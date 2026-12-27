@@ -6,7 +6,7 @@
 #include "../kernel.h"
 #include "../disk.h"
 #include "../mm/kmalloc.h"
-extern "C" u32 disk_io_counts[3], data_read_counts[3];
+extern "C" u32 disk_io_counts[3], data_read_counts[4];
 extern "C" u64 task_cycles_per_tick;
 static vfs::FileIdentity benchmarkBypass;
 #endif

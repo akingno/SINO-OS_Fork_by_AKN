@@ -69,6 +69,8 @@ ext2 镜像生成与内存块设备（10.2 B0）：`node 'Source Code/tests/host
 
 ext2 可写后端（10.2 A）：稳定 `node 'Source Code/tests/host/test-ext2.js' write` 19 项、`write-faults` 8 项、`write-order` 14 项，均先加 `--list`。write 合并状态基础，覆盖正式显式可写挂载、分配/三级映射、文件/目录/发布、flags/HTree/属性、OOM/ENOSPC、回收与 WSL Debian 双向往返；write-faults 遍历 create/mkdir/remove/rename/truncate/stage/reclaim/commit 的实际写/flush 失败边界。仅使用本轮私有镜像，Linux e2fsck -fn 正常基线不允许修复掩盖错误；中断场景单列 -fn/-p/修复后 -fn。Linux 不可用记失败。修改读解析器加 read/reject；回收核心改动加 reclaim；新增单元构建两种镜像并审计实际回调栈。后端宿主覆盖不冒充正式 Shell/PIO 集成，调用者切换仍按阶段计划验收。
 
+ext2 普通文件连续读取合并使用 read 16（含三种块大小、热页分隔、跨间接索引）和 reject 9（含 partial-io 的前缀、碎片与错误顺序），另选 ext2-system/io 2、system-cache 5、writable-cache 7、disk-waits 4、普通 boot 1、large-read 两种块大小各 1，共 46 项。
+
 只读 ext2 后端（`src32/fs/ext2/`）：稳定 `node 'Source Code/tests/host/test-ext2.js' <read/reject>`，读取 16 项、拒绝与回滚 9 项，先 `--list`；真实 Linux 镜像覆盖三种块大小、revision 0/1、大文件、目录和回滚。新增编译单元构建普通/ShellBridge 两种镜像；初始化变化加普通 boot 1，卷选择变化加 matrix 8。此宿主入口不验证正式 syscall；真实接入见下方 Ring 3 专项，C 故障验收见下方专项。
 
 ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式、歧义及槽位；faults.js memory/cleanup 各 2 项，io.js 2 项，先 --list。memory 验证真实匿名页/页表 OOM 与同名非可信程序拒绝注入；cleanup 验证设备/锁/深路径等待的退出接管；io 验证已确认前缀与后续 S_IO。普通启动追加 boot 1；权限变化追加 policy 2。原 ext2qa 与固定 test_fixture 已删除，探针仅编入 ShellBridge 的 fstest/brokerqa。

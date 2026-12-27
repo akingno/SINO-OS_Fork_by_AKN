@@ -67,11 +67,15 @@ async function scan(command, mode) {
     if (mode === 'cold' || mode === 'direct') { assert.equal(sample.content,size); }
     assert.equal(sample.blocks*blockSize,sample.content);
     assert.equal(sample.contentReads,sample.len1K+sample.len4K+sample.len64K+sample.other);
-    assert.equal(sample.contentReads,sample.blocks);
-    assert.equal(four ? sample.len4K : sample.len1K,sample.blocks);
+    // Fixed scan.img layout: split on 64 KiB boundaries, index and group gaps.
+    const active = mode !== 'hot';
+    assert.equal(sample.contentReads,active ? (four ? 260 : 322) : 0);
+    assert.equal(sample.len64K,active ? (four ? 252 : 190) : 0);
+    assert.equal(sample.len1K+sample.len4K,0);
+    assert.equal(sample.metadataReads,active ? (four ? 451 : 571) : 0);
     assert.equal(sample.readyIRQs,sample.sectors);
     assert.equal(sample.commands,sample.contentReads+sample.metadataReads);
-    assert.equal(sample.sectors,sample.commands*blockSize/512);
+    assert.equal(sample.sectors,(sample.content+sample.metadataReads*blockSize)/512);
     if (mode === 'hot') assert.equal(sample.commands,0);
     return sample;
 }

@@ -44,7 +44,18 @@ struct Media {
   }
   static Status write(void*, u32, const u8*) { ++writes; return Status::Io; }
   static Status flush(void*) { ++flushes; return Status::Io; }
-  fs::block::Device device(u64 identity=1) { return {identity, size()/512, 512, false, this, fs::block::test_ops<read, write, flush>()}; }
+  // Record the original request before the fixture splits it for fault injection.
+  bool trace = false;
+  std::vector<std::pair<u64,u32>> requests;
+  fs::block::Device device(u64 identity=1) {
+    auto ops = fs::block::test_ops<read, write, flush>();
+    ops.read = [](void* p,u64 first,u32 count,u8* data) {
+      auto& m = *static_cast<Media*>(p);
+      if (m.trace) m.requests.emplace_back(first,count);
+      return fs::block::test_ops<read, write, flush>().read(p,first,count,data);
+    };
+    return {identity, size()/512, 512, false, this, ops};
+  }
 };
 static void expect(Status a, Status b, int line) {
   if (a != b) { std::fprintf(stderr, "line %d status %d expected %d\n", line, (int)a, (int)b); std::abort(); }
@@ -90,6 +101,15 @@ static void sparse(Media& m,const char* id) {
     u8 out[12]{};auto r=ext::operations().read_at(&f,k,off,out,12);OK(r.status);assert(r.bytes==12);
     u8 expected[12]{};for(u64 p:positions)for(u32 i=0;i<4;++i)if(p+i>=off&&p+i<off+12)expected[p+i-off]=(u8)"EXT2"[i];
     assert(!std::memcmp(out,expected,12));
+  }
+  // The preceding byte must be returned even if the next index block fails.
+  for (u32 level=0;level<3;++level) {
+    const u64 boundary=(12+(level ? n : 0)+(level==2 ? n*n : 0))*b;
+    m.fail_at=(u64)le(inode_bytes(m,f,k)+88+level*4)*b/512;
+    u8 edge[2]{};
+    auto part=ext::operations().read_at(&f,k,boundary-1,edge,2);
+    EQ(part.status,Status::Io);assert(part.bytes==1 && edge[0]=='E');
+    m.fail_at=~0ull;
   }
   u8 zeros[8192];std::memset(zeros,1,sizeof(zeros));auto r=ext::operations().read_at(&f,k,1024*1024,zeros,sizeof(zeros));OK(r.status);for(u8 v:zeros)assert(v==0);
   r=ext::operations().read_at(&f,k,st.size-2,zeros,32);OK(r.status);assert(r.bytes==2);
@@ -180,6 +200,7 @@ int main(int argc,char** argv) {
   if(enabled("partial-io")) {
     auto m=c;ext::Filesystem f;OK(ext::open(view(m),f));auto k=lookup(f,"sparse");u32 block=le(inode_bytes(m,f,k)+40);m.fail=(u64)block*f.block_size+512;
     u8 out[1024];auto r=ext::operations().read_at(&f,k,0,out,sizeof(out));EQ(r.status,Status::Io);assert(r.bytes==512);ext::close(f);
+    check_run_errors(m);
     auto failed=c;ext::Filesystem fs;OK(ext::open(view(failed),fs));MountRef mount;OK(register_backend(ext::operations(),&fs,true,mount));NodeRef root,dir;OK(vfs::root(mount,root));OK(vfs::lookup(root,{"indexed",7},dir));auto blocks=directory_blocks(failed,fs,lookup(fs,"indexed"));assert(blocks.size()>2);failed.fail_at=(u64)blocks[2]*fs.block_size/512;
     std::vector<u8> page(65536);DirectoryProgress p{};OK(read_directory(dir,0,page.data(),page.size(),p));assert(p.count>0&&!p.done);EQ(read_directory(dir,p.cursor,page.data(),page.size(),p),Status::Io);
     release(dir);release(root);OK(unregister_backend(mount));ext::close(fs);pass("partial-io");

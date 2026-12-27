@@ -13,7 +13,7 @@
 #ifdef SINO_SHELL_BRIDGE
 #include "mm/maintenance.h"
 #include "mm/kmap.h"
-extern "C" u32 disk_io_counts[3], system_read_counts[3];
+extern "C" u32 disk_io_counts[3], system_read_counts[4];
 namespace vfs { u32 measure_read(u32 offset, bool bypass, u32* report); u32 test_immutable(u32 id); u32 test_writable(u32 id, u32* report); }
 #endif
 #include "mm/test_fault.h"
@@ -168,7 +168,7 @@ static int command(Context* c,int argc,char** argv) {
     for (const auto& drive : disk_reads) commands += drive.commands;
     const u32 values[] = {ticks, commands, system_read_counts[0], system_read_counts[1],
                           system_read_counts[2], s.hits, s.misses, mm::cache::bypasses, s.high.resident,
-                          s.low.resident, s.metadataPages};
+                          s.low.resident, s.metadataPages, system_read_counts[3]};
     for (u32 n : values) { num(out, n); put(out, " "); }
     put(out, "\n");
     return 0;
@@ -196,7 +196,7 @@ static int command(Context* c,int argc,char** argv) {
     return 0;
   }
   if (streq(cmd, "mmtest-cache-write")) {
-    u32 id, report[21]{};
+    u32 id, report[24]{};
     if (argc != 2 || !parse_number(argv[1], &id) || id < 1 || id > 7) { return 1; }
     num(out, vfs::test_writable(id, report));
     if (id == 1) { for (u32 word : report) { put(out, " "); num(out, word); } }

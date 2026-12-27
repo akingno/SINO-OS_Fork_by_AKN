@@ -3,7 +3,7 @@ namespace {
 #define CACHE_CHECK(expr) do { if (!(expr)) { return __LINE__; } } while (false)
 bool transferred(IoResult r, u32 size) { return r.status == Status::Ok && r.bytes == size; }
 constexpr u32 samplePages = 4;
-struct ReadSample { u32 commands, blocks, bytes, hits, bypasses, checksum; };
+struct ReadSample { u32 commands, blocks, bytes, hits, bypasses, checksum, runs; };
 ReadSample samples[3];
 u32 scanFile(NodeRef& file, u8* buf, ReadSample& sample) {
   for (u32 page = 0; page < samplePages; ++page) {
@@ -19,7 +19,7 @@ ReadSample snapshot() {
   u32 commands = 0;
   for (const auto& drive : disk_reads) commands += drive.commands;
   return {commands, data_read_counts[1], data_read_counts[2],
-          mm::cache::stats().hits, mm::cache::bypasses, 0};
+          mm::cache::stats().hits, mm::cache::bypasses, 0, data_read_counts[3]};
 }
 u32 repeatFile(ParentPath& path, NodeRef& a, NodeRef& b, u8* buf) {
   for (u32 page = 0; page < samplePages; ++page) {
@@ -36,6 +36,7 @@ u32 repeatFile(ParentPath& path, NodeRef& a, NodeRef& b, u8* buf) {
     auto end = snapshot();
     sample.commands = end.commands - sample.commands;
     sample.blocks = end.blocks - sample.blocks;
+    sample.runs = end.runs - sample.runs;
     sample.bytes = end.bytes - sample.bytes;
     sample.hits = end.hits - sample.hits;
     sample.bypasses = end.bypasses - sample.bypasses;
@@ -230,7 +231,7 @@ u32 test_writable(u32 id, u32* report) {
     *report++ = s.high.limit + s.low.limit;
     for (const auto& sample : samples) {
       *report++ = sample.commands; *report++ = sample.blocks; *report++ = sample.bytes;
-      *report++ = sample.hits; *report++ = sample.bypasses; *report++ = sample.checksum;
+      *report++ = sample.hits; *report++ = sample.bypasses; *report++ = sample.checksum; *report++ = sample.runs;
     }
   }
   return error;
