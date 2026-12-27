@@ -1,6 +1,5 @@
 const assert = require('node:assert/strict');
 const {runSpecialty} = require('../../../support/specialty');
-const trim = require('../../../support/trim-cache');
 const cases = ['handles','truncate','names','stage','reuse','fault','interleaving']
     .map(name => ({id:'memory.writable-cache.' + name, name}));
 
@@ -8,7 +7,7 @@ runSpecialty({name:'writable-cache', cases, async run(api) {
     const baseline = await api.resources();
     for (const [i,c] of cases.entries()) {
         await api.check(c.name, async item => {
-            await trim(api.command);
+            // resources() drains the cache before the first case and after each case.
             const words = (await api.command('mmtest-cache-write ' + (i+1))).trim().split(/\s+/).map(Number);
             assert.equal(words.shift(), 0, 'writable_read_test.inc line (actual number)');
             if (!i) {

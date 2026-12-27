@@ -6,6 +6,8 @@
 #include "../kernel.h"
 #include "../mm/kmalloc.h"
 extern "C" u32 disk_io_counts[3], data_read_counts[3];
+extern "C" u64 task_cycles_per_tick;
+static vfs::FileIdentity benchmarkBypass;
 #endif
 
 namespace vfs {
@@ -38,11 +40,15 @@ void invalidate_file(FileIdentity file) {
 // reference pins this identity, including unlinked files and replaced stages.
 IoResult read_cached(const BackendOps& ops, void* context, FileIdentity file, u64 size,
                         u64 offset, void* buffer, u32 bytes) {
+#ifdef SINO_SHELL_BRIDGE
+  if (file == benchmarkBypass) { return ops.read_at(context, file.object_key, offset, buffer, bytes); }
+#endif
   FilePages cache{{file.mount_id, file.object_key}};
   return detail::read_pages(cache, ops, context, file, size, offset, buffer, bytes);
 }
 #ifdef SINO_SHELL_BRIDGE
 #include "immutable_read_test.inc"
 #include "writable_read_test.inc"
+#include "read_benchmark.inc"
 #endif
 }

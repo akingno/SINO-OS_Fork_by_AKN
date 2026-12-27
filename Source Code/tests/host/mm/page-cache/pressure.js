@@ -6,7 +6,7 @@ const {RunSession} = require('../../../../tools/run-channel');
 
 const fields = ('free lowFree highFree lowLimit low lowIdle lowHeld highLimit high highIdle highHeld ' +
     'meta turns deferred releasedLow releasedHigh metadata admissions maxUnits slots cold hot').split(' ');
-const cases = ['fallback','low-only','metadata','priority','pinned','budget','admission']
+const cases = ['fallback','low-only','metadata','priority','budget','admission']
     .map(name => ({id:'memory.cache-pressure.' + name, name}));
 
 async function runCase(api, item) {
@@ -48,27 +48,21 @@ async function runCase(api, item) {
         await command('mmtest-watermark reset');
     }
     switch (item.name) {
-    case 'fallback': {
-        assert(start.highLimit > 0 && start.highLimit < start.lowLimit);
-        await fill(start.highLimit + 16);
+    case 'fallback':
+    case 'low-only': {
+        const fallback = item.name === 'fallback';
+        if (fallback) { assert(start.highLimit > 0 && start.highLimit < start.lowLimit); }
+        else { assert.equal(start.highLimit, 0); }
+        const lowPages = fallback ? 16 : 128, release = fallback ? 4 : 8;
+        await fill(start.highLimit + lowPages);
         const s = item.before = await stats();
         assert.equal(s.high, start.highLimit);
-        assert.equal(s.low, 16);
-        await command('mmtest-watermark 0 ' + (s.lowFree+3) + ' 0 0');
-        await recover(a => a.lowFree > s.lowFree+3);
+        assert.equal(s.low, lowPages);
+        const limit = s.lowFree + release - 1;
+        await command('mmtest-watermark 0 ' + limit + ' 0 0');
+        await recover(a => a.lowFree > limit);
         assert.equal(item.after.high, s.high);
-        assert.equal(item.after.low, 12);
-        await gone(await launch('cache-admit', 'CACHE ADMITTED PASS'));
-        break;
-    }
-    case 'low-only': {
-        assert.equal(start.highLimit, 0);
-        await fill(128);
-        const s = item.before = await stats();
-        assert.equal(s.low, 128);
-        await command('mmtest-watermark 0 ' + (s.lowFree+7) + ' 0 0');
-        await recover(a => a.lowFree > s.lowFree+7);
-        assert.equal(item.after.high, 0);
+        assert.equal(item.after.low, lowPages - release);
         await gone(await launch('cache-admit', 'CACHE ADMITTED PASS'));
         break;
     }
@@ -100,12 +94,6 @@ async function runCase(api, item) {
         assert.doesNotMatch(guestLog().slice(mark), /MEM (purge|reclaim) pid=/);
         await api.stop(requester);
         await api.stop(pid);
-        break;
-    }
-    case 'pinned': {
-        assert.equal((await command('mmtest-cache-held')).trim(), '0');
-        const s = await stats();
-        assert(s.deferred > start.deferred && s.free === start.free && !s.meta);
         break;
     }
     case 'budget': {

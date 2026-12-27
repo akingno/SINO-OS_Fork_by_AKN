@@ -102,8 +102,19 @@ u32 exercise(u32 id) {
     for (u32 i = 0; i < 4; ++i) { CACHE_CHECK(add(a, i) && touch(a, i)); }
     CACHE_CHECK(store.high.cold.tail && store.high.cold.tail->key.second == 0);
     for (u32 i = 0; i < 4; ++i) { CACHE_CHECK(try_get(a, i, held[i]) == Probe::Hit); }
-    CACHE_CHECK(!evict(true) && !add(b, 0));
-    CACHE_CHECK(held[1].release() && !store.high.cold.count && evict(true) && !touch(a, 1));
+    CACHE_CHECK(!evict(true) && !add(b, 0) && stats().high.held() == 4);
+    MaintenanceBudget budget{};
+    budget.begin(memory_maintenance_stats);
+    budget.turn();
+    CACHE_CHECK(reclaim(Pressure::Global, budget) == Progress::Empty &&
+                reclaim(Pressure::Low, budget) == Progress::Empty &&
+                reclaim(Pressure::High, budget) == Progress::Empty && !budget.used);
+    CACHE_CHECK(held[1].release() && !store.high.cold.count);
+    const u32 deferred = reclaimed.deferred;
+    CACHE_CHECK(budget.tree(29) && reclaim(Pressure::High, budget) == Progress::Pending);
+    CACHE_CHECK(reclaimed.deferred > deferred && stats().high.resident == 4);
+    budget.finish();
+    CACHE_CHECK(evict(true) && !touch(a, 1));
     CACHE_CHECK(add(b, 0));
   } else {
     CACHE_CHECK(add(a, 3));
@@ -165,28 +176,4 @@ bool testFill(u32 count) {
     if (!add(file, base + i)) { return false; }
   }
   return true;
-}
-u32 testHeld() {
-  if (!testWindow(4)) { return __LINE__; }
-  const File file{~0ull, 1};
-  Pin held[4];
-  if (!testFill(4)) { return __LINE__; }
-  for (u32 i = 0; i < 4; ++i) {
-    if (try_get(file, i, held[i]) != Probe::Hit) { return __LINE__; }
-  }
-  MaintenanceBudget b{};
-  b.begin(memory_maintenance_stats);
-  b.turn();
-  if (add(file, 5) || stats().high.held() != 4 || reclaim(Pressure::Global, b) != Progress::Empty ||
-      reclaim(Pressure::Low, b) != Progress::Empty || reclaim(Pressure::High, b) != Progress::Empty ||
-      b.used) { return __LINE__; }
-  b.finish();
-  for (auto& pin : held) { pin.release(); }
-  b.begin(memory_maintenance_stats);
-  b.turn();
-  if (!b.tree(29) || reclaim(Pressure::High, b) != Progress::Pending ||
-      stats().high.resident != 4) { return __LINE__; }
-  b.finish();
-  while (evict(true)) {}
-  return testWindow(0) && !stats().metadataPages ? 0 : __LINE__;
 }

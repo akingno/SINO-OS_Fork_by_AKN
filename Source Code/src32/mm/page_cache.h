@@ -62,7 +62,6 @@ extern u32 bypasses;
 u32 test(u32 id);
 bool testWindow(u32 limit);
 bool testFill(u32 count);
-u32 testHeld();
 #endif
 }
 #endif

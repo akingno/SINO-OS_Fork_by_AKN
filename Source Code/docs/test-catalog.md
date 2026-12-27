@@ -82,7 +82,8 @@
 | `test-cleanup.js <ShellBridge 目录>` | 4 | 统一分批清理、嵌套对象先于完成发布、门禁内通知/绝对超时、准备取消与提交退出接管、磁盘等待时 HLT/内存回收及延后完成发布；支持 --list，不自动加入 core |
 | `mm/page-cache/test.js <ShellBridge 目录>` | 6 | 文件页身份、AVL、SLRU 与持有 |
 | `mm/page-cache/system.js <ShellBridge 目录>` | 5 | 不可变卷冷热读取、并发与故障 |
-| `mm/page-cache/pressure.js <ShellBridge 目录>` | 7 | 分池压力、预算与后台准入，分三份报告 |
+| `mm/page-cache/large-read.js <ShellBridge 目录>` | 1 | 按需测量 16 MiB 顺序读，比较旁路、冷读、热读与小窗口 |
+| `mm/page-cache/pressure.js <ShellBridge 目录>` | 6 | 分池压力、预算与后台准入，分三份报告 |
 | `mm/page-cache/writable.js <ShellBridge 目录>` | 7 | 可写卷缓存、整文件失效与隔离，见[专项说明](../tests/host/mm/page-cache/README.md) |
 | `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、XQTB 启动与稀疏驻留、线程栈复用 |
 | `test-memory.js anonymous <ShellBridge 目录>` | 7 | 匿名映射、整窗稀疏预留、跨页 I/O、定向 OOM/首次触页故障及可写副本注入隔离 |

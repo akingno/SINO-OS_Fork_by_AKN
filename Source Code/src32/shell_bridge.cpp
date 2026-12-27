@@ -14,7 +14,7 @@
 #include "mm/maintenance.h"
 #include "mm/kmap.h"
 extern "C" u32 disk_io_counts[3], system_read_counts[3];
-namespace vfs { u32 test_immutable(u32 id); u32 test_writable(u32 id, u32* report); }
+namespace vfs { u32 measure_read(u32 offset, bool bypass, u32* report); u32 test_immutable(u32 id); u32 test_writable(u32 id, u32* report); }
 #endif
 #include "mm/test_fault.h"
 #define LINE_SIZE 256
@@ -145,10 +145,7 @@ static int command(Context* c,int argc,char** argv) {
     bool ok = streq(cmd, "mmtest-cache-fill") ? mm::cache::testFill(count) : mm::cache::testWindow(count);
     return ok ? 0 : 1;
   }
-  if (streq(cmd, "mmtest-cache-held")) {
-    num(out, mm::cache::testHeld()); put(out, "\n");
-    return 0;
-  }
+
   if (streq(cmd, "mmtest-cache-trim")) {
     using namespace mm::cache;
     const auto before = stats();
@@ -178,6 +175,14 @@ static int command(Context* c,int argc,char** argv) {
     u32 mode;
     if (argc != 2 || !parse_number(argv[1], &mode) || mode > 2) { return 1; }
     mm::cache::failure = static_cast<mm::cache::Failure>(mode);
+    return 0;
+  }
+  if (streq(cmd, "mmtest-cache-scan")) {
+    u32 offset, bypass, sample[10]{};
+    if (argc != 3 || !parse_number(argv[1], &offset) || !parse_number(argv[2], &bypass) || bypass > 1) { return 1; }
+    num(out, vfs::measure_read(offset, bypass, sample));
+    for (u32 word : sample) { put(out, " "); num(out, word); }
+    put(out, "\n");
     return 0;
   }
   if (streq(cmd, "mmtest-cache-write")) {

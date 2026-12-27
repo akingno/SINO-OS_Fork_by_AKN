@@ -2,7 +2,9 @@
 
 11.5 D 可写卷读取、修改和失效用 `node 'Source Code/tests/host/mm/page-cache/writable.js' '<ShellBridge 构建目录>'` 7 项，先用 `--list`。组合 VFS range 6、concurrency 12、cleanup 3、files 2、persistence 4、disk-waits 4、普通 boot 1，共 39 项。详见[文件缓存专项](host/mm/page-cache/README.md)。
 
-11.5 C 文件缓存分池回收、内存等待和后台准入用 `node 'Source Code/tests/host/mm/page-cache/pressure.js' '<ShellBridge 构建目录>'` 7 项，先用 `--list`。组合 pools 5、reclaim 9、purgeable 5、maintenance 4、memory-waits 13、普通 boot 1，共 44 项。
+大文件顺序读按需单独运行 `node 'Source Code/tests/host/mm/page-cache/large-read.js' '<ShellBridge 构建目录>'` 1 项，先用 `--list`。同内核比较旁路、冷读、热读、容量不足。详见[测量说明](host/mm/page-cache/README.md)。
+
+11.5 C 文件缓存分池回收、内存等待和后台准入用 `node 'Source Code/tests/host/mm/page-cache/pressure.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list`。组合 pools 5、reclaim 9、purgeable 5、maintenance 4、memory-waits 13、普通 boot 1，共 43 项。全持有与预算耗尽的独立探针已合入基础组 pins，改动此路径另加基础组 6 项。
 
 11.5 B 不可变系统卷读取（`vfs/immutable_read.cpp`、`node.cpp`、ext2 启动注册及加载器）：`node 'Source Code/tests/host/mm/page-cache/system.js' '<ShellBridge 构建目录>'` 5 项，先用 `--list`。组合 VFS reference 6、range 6、ext2 read 16、process 8、普通 boot 1，共 42 项。资源基线以测试通道分批清空后为准，测量冷/热读取之间不清空。
 

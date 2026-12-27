@@ -90,7 +90,8 @@ SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发
 | ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
 | 物理页分配、启动页表 | src32/mm/page.cpp:page_init / kpage_alloc_contiguous、page_internal.h:BuddyZone、src32/mm/paging.cpp:paging_bootstrap / init_kernel_page_tables | 普通镜像无窗口启动，核对启动日志 |
 | 可写文件缓存（11.5 D） | src32/vfs/io.cpp、mount.cpp、fs/ext2/mount.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/writable.js' <ShellBridge 目录>` 7 项，先 --list，组合 39 项见 TESTING.md |
-| 文件缓存回收（11.5 C） | src32/mm/page_cache.cpp、task/scheduler.cpp、process.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/pressure.js' <ShellBridge 目录>` 7 项，先 --list，组合 44 项见 TESTING.md |
+| 大文件顺序读取测量 | src32/vfs/read_benchmark.inc | 按需 `node 'Source Code/tests/host/mm/page-cache/large-read.js' <ShellBridge 目录>` 1 项，先 --list |
+| 文件缓存回收（11.5 C） | src32/mm/page_cache.cpp、task/scheduler.cpp、process.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/pressure.js' <ShellBridge 目录>` 6 项，先 --list，组合 43 项见 TESTING.md |
 | 文件页缓存基础（11.5 A） | src32/mm/page_cache.h/.cpp、page.cpp:tryCacheFrame | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/test.js' <ShellBridge 目录>` 6 项，先 --list，页归属组合 34 项见 TESTING.md |
 | 不可变系统卷缓存（11.5 B） | src32/vfs/immutable_read.cpp、node.cpp、fs/ext2/startup.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/system.js' <ShellBridge 目录>` 5 项，先 --list，组合 42 项见 TESTING.md |
 | 内核 slab 缓存 | src32/mm/slab.h、src32/mm/slab.cpp、src32/mm/page.h:PageFrame | 普通启动与 process 核对启动自检；页归属变更加 images、anonymous，详见 TESTING.md |
