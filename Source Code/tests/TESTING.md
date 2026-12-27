@@ -1,5 +1,7 @@
 # 按模块选择测试
 
+11.4 C 的宿主 ELF 校验器、入口汇编、链接脚本、应用发现与构建工具用 `node 'Source Code/tests/host/test-xqtb.js' --list` 预览，去掉 `--list` 运行 18 项。需要 WSL Debian 的 Clang/LLD、宿主 C++ 头和库、NASM、Binutils、GDB、tar。用 `test-summary.ps1 -ReportFile` 查看本轮精确 xqtb-report.json。此专项不启动 VM，改到 SNX 共用的线程探针或映像检查时另选 thread-waits 8 和 images 7。
+
 映像整页 BSS 按需清零用 `node 'Source Code/tests/host/test-bss.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖稀疏驻留、跨文件页尾复制、缺页 OOM 重试和隔离。配合 images、anonymous、vma、reclaim、process、policy 和普通启动共 39 项。
 
 主栈按需分配用 `node 'Source Code/tests/host/test-main-stack.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖递归与启动向量、保护区溢出隔离、重复退出对账。配合 images、vma、stack-memory、thread-waits、process、policy、crash 和普通启动，共 41 项。

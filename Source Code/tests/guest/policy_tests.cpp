@@ -79,7 +79,7 @@ static int paging_tests() {
           api(SYS_TIME, USER_MAIN_STACK_TOP - 4, 12, 0) == S_INVALID &&
           api(SYS_TIME, USER_MAIN_STACK_BASE - 4, 12, 0) == S_INVALID,
           "read-only argument page and stack gap rejected");
-  require(sino::thread::create(reinterpret_cast<sino::thread::Entry>(&paging_cookie), nullptr,
+  require(sino::thread::create(reinterpret_cast<sino::thread::Entry>((u32)&paging_cookie), nullptr,
                                ThreadCreateFlags::Detached) == S_INVALID,
           "writable page rejected as a thread entry");
   for (int i = 0; i < 2; i++) {

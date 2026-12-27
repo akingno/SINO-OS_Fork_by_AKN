@@ -2,7 +2,25 @@
 
 用户态应用是独立运行在 Ring 3 的程序，包括 Shell、控制台宿主、文件工具等，并非 Shell 的专用名称。
 
-## 基本环境
+## Phase C 的 Pavonis ELF 构建
+
+从仓库根目录运行以下任一命令。当前内核仍加载 SNX v2。XQTB 输出只供宿主检查，构建过程不写入启动盘。
+
+```powershell
+node 'Source Code/tools/build-xqtb.js' hello
+node 'Source Code/tools/build-xqtb.js' --all
+```
+
+单程序输出为 `Build Output/xqtb/hello/hello.xqtb`，批量输出在 `Build Output/xqtb/all/`。每个目标目录由构建器管理，个人文件请另存。检查文件时直接用 readelf、nm 或 GDB 打开 .xqtb。完整 DWARF 在同名 .debug 中，另有链接映射、段摘要和 readelf 报告。manifest.json 记录输入清单摘要、源文件和交付文件 SHA256，inputs.sha256、flags.txt、versions.txt 保存具体输入、编译参数与工具版本。
+
+Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 端需要 bash、tar、Clang/LLD、宿主 C++ 开发库、NASM、Binutils，专项还使用 GDB。批量构建只调用一次 WSL，使用默认用户的临时目录，无需盘符映射或 root。原生 Linux 可用 Node 和相同 Debian 工具直接运行。宿主校验器使用本机 C++ 库，目标程序只使用项目 SDK。
+
+- 在 `Source Code/apps/` 添加 `name.cpp` 或 `name/`，后者编译该目录第一层全部 .cpp，头文件可放在子目录。无需登记。名称限 1–26 个小写 ASCII 字母、数字、下划线或连字符，首字符为字母。拒绝重名、Windows 设备名、entry、runtime 和 all。
+- 参考 [hello.cpp](../apps/hello.cpp)。推荐 `extern "C" int main()`。同时支持已有的 C++ main 无参、argc/argv 或 argc/argv/envp 形式。入口调用 sino_startup，按现有启动向量传参，返回值交给 SYS_EXIT。工作线程沿用 SDK 的 sino_thread_start。gsh-bridge 和 hello-fixture 分别是测试 Shell 变体和旧的 hello 探针。
+- Clang 使用 i386 裸机目标、4 字节调用栈对齐、x87 和 4 KiB 栈探测。LLD 直接生成静态 ELF32。PT_NOTE 的 owner 是 Pavonis，type 和 ABI 均为 1。GDB 可能提示 .note.pavonis 位于 LOAD 外，因首个文件页仅供校验。调试符号和反汇编仍可使用。
+- [共享校验器](../src32/task/xqtb.h) 仅读首个文件页，以完整文件长度检查段范围。RX 起始地址为 0x40000000，文件和内存长度相同。可选 RW 段允许纯 BSS。段地址与文件偏移都按 4096 对齐。符号表和节名由宿主另查，内核不依赖它们。缺少 Pavonis 声明、动态链接或不支持的程序头均拒绝。
+
+## 现行 SNX 基本环境
 
 使用 w64devkit GCC/GNU Binutils 和源码包含的 NASM 3.02 交叉编译。不链接宿主 CRT。应用入口为 `int main(void)` 或 `int main(int argc, char** argv)`，退出或返回终止进程并释放句柄和地址空间。
 
@@ -11,7 +29,7 @@
 ## 构建流程
 
 1. 在 `user/` 下编写应用源码
-2. 在 `tools/build-user.js` 中登记产物名、源文件和 MODE
+2. 在 `tools/user-programs.js` 中登记产物名、源文件和 MODE
 3. `dev.ps1 -BuildOnly` 构建内核和所有用户应用
 
 构建检查包括必需的链接符号和 16 MiB 的 SNX v2 内存映像上限；64 KiB 仅限制单次文件 I/O，不限制程序文件长度。

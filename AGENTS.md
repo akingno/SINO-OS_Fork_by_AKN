@@ -84,6 +84,7 @@ SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
 | 开机文字 Shell | user/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
+| 11.4 C 宿主 XQTB | tools/build-xqtb.js、tools/xqtb/、user/elf/、src32/task/xqtb.h、apps/；docs/app-dev-guide.md | `node 'Source Code/tests/host/test-xqtb.js'` 18 项，先 --list。WSL Debian 独立 ELF 输出，未接入启动 |
 | 构建、引导 | build32.ps1、build-image32.js、src32/loader.asm、src32/kernel.cpp:kmain | `tests/host/test-boot.js <普通 BuildOnly 目录>`；1 项 |
 | ext2 系统卷 | src32/fs/ext2/startup.cpp、memory_device.cpp、boot-layout.h | 普通 boot 1；稳定 test-ext2.js image 8 |
 | ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |

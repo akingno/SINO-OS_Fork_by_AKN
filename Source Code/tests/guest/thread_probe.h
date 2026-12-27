@@ -19,7 +19,12 @@ static_assert(sizeof(StackSample) == 16, "thread probe sample layout");
 __attribute__((naked, noinline)) inline void thread_probe_capture() {
   __asm__ volatile("movl 8(%esp),%edx; movl (%esp),%eax; movl %eax,4(%edx);"
                    "movl 4(%esp),%eax; movl %eax,8(%edx); movl %edx,12(%edx);"
-                   "movl %esp,(%edx); jmp _sino_thread_start");
+                   "movl %esp,(%edx); jmp "
+#ifdef __ELF__
+                   "sino_thread_start");
+#else
+                   "_sino_thread_start");
+#endif
 }
 
 inline int createCaptured(sino::thread::Entry entry, StackSample& sample,

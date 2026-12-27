@@ -64,7 +64,7 @@ int main(void) {
   image[sizeof(image) - 1] = 0x5a;
   require(QueryStartInfo((StartInfo*)(imagePdeBoundary - 8)) == S_OK,
           "copy crosses a PDE inside the wide image");
-  stacks::checkDetached(reinterpret_cast<thread::Entry>(image));
+  stacks::checkDetached(reinterpret_cast<thread::Entry>((u32)image));
 
   const u32 size = 13 * 1024 * 1024;
   volatile u8* heap = (volatile u8*)malloc(size);
