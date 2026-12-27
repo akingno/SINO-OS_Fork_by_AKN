@@ -10,6 +10,7 @@ static int root;
 #include "../../user/shell_echo.h"
 static int put(const char* text){int n=CliWriteAll(cli.out,text,strlen(text));return n<0?n:S_OK;}
 #include "../../user/file_commands.h"
+#include "../../user/stream_commands.h"
 static bool same(const void* a,const void* b,u32 n){for(u32 i=0;i<n;++i){ if(((const u8*)a)[i]!=((const u8*)b)[i]){ return false; } }return true;}
 static DirPageV2 DirectoryPageV2(void* buffer,u32 capacity){DirPageV2 p{sizeof(p),2};p.buffer=(u32)buffer;p.capacity=capacity;return p;}
 static void check(bool ok,const char* why){if(!ok){Log("EXT2 QA FAIL: ");Log(why);Log("\n");CliWriteAll(cli.err,why,strlen(why));Exit(1);}}
@@ -76,9 +77,11 @@ int file_io_probe() {
   int argc = CliArguments(&cli, argv, 17);
   check(argc > 0, "arguments"); root = StartDirectory(); check(root > 0, "start directory");
   if(streq(argv[0],"fixture")){
-    for(u32 i=1;i<cli.argc;++i)cli.offsets[i-1]=cli.offsets[i];--cli.argc;
-    int result=cli.argc&&streq(cli.bytes+cli.offsets[0],"sync")?S_OK:file_commands::execute({cli.argc,cli.out,argv+1});
-    if(result==S_OK&&cli.argc&&streq(cli.bytes+cli.offsets[0],"sync")){
+    const CommandView args{cli.argc-1,cli.out,argv+1};
+    const bool sync=args.argc && streq(argv[1],"sync");
+    int result=sync ? S_OK : args.argc && streq(argv[1],"cat") ?
+      stream_commands::execute(args,cli.in) : file_commands::execute(args);
+    if(sync){
       int home=OpenAtV2(root,"home/user",FS_COMMIT,OPEN_DIRECTORY);CommitInfoV2 saved{};result=home<0?home:DirectoryCommitV2(home,&saved);if(home>0)Close(home);if(result==0)put("Home data saved\n");
     }
     if(result==file_commands::NotAFileCommand){result=S_INVALID;}

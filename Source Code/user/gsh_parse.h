@@ -106,6 +106,7 @@ static inline u32 shell_output_operator(const char* input, u32 length, char symb
 struct ShellPipeline {
   u32 count, start[8], sizes[8], end;
   bool background;
+  const char* error;
 };
 static inline bool shell_pipeline(const char* text,u32 size,ShellPipeline& p) {
   p={};
@@ -114,7 +115,7 @@ static inline bool shell_pipeline(const char* text,u32 size,ShellPipeline& p) {
   if (p.background)
     for (u32 i=p.end+1;i<size;++i) if (text[i]!=' ' && text[i]!='\t') return false;
   for (u32 pos=0;;) {
-    if (p.count==8) return false;
+    if (p.count==8) { p.error="pipeline limit (8 stages)\n"; return false; }
     u32 n=shell_output_operator(text+pos,p.end-pos,'|');
     u32 first=0;
     while (first<n && (text[pos+first]==' ' || text[pos+first]=='\t')) ++first;
@@ -125,7 +126,10 @@ static inline bool shell_pipeline(const char* text,u32 size,ShellPipeline& p) {
     if (pos==p.end) break;
     ++pos;
   }
-  return p.count==1 || shell_output_operator(text,p.end)==p.end;
+  if (p.count>1 && shell_output_operator(text,p.end)!=p.end) {
+    p.error="output redirection unavailable in pipelines\n"; return false;
+  }
+  return true;
 }
 /* Normalize within an explicit grant root. Absolute syntax denotes that root.
  */

@@ -26,7 +26,7 @@ async function boot(executable, directory, buildId, options = {}) {
     let child;
     try {
         child = spawn(executable, [
-            '-L', firmware, '-machine', 'pc,vmport=on', '-accel', 'tcg', ...vm.args(options.memory,true),
+            '-L', firmware, '-machine', 'pc', '-accel', 'tcg', ...vm.args(options.memory,true),
             '-vga', 'std', '-nic', 'none', '-display', 'none', '-monitor', 'none',
             '-serial', 'none', '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
             ...(options.transport || require('../../tools/vm-volumes').bootArgs('SINO.img')),

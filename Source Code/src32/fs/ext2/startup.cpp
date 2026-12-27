@@ -1,7 +1,7 @@
 #include "startup.h"
 #ifndef SINO_VFS_HOST
 #include "../memory_device.h"
-#include "../../boot-ramdisk.h"
+#include "../../boot-handoff.h"
 #include "../../vfs/authority.h"
 #include "../../lib/kstring.h"
 #include "../../panic.h"

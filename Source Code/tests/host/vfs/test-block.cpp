@@ -239,12 +239,6 @@ int main() {
   assert(!ata::identify(words, ext, disks[1].unsupported_sector));
   EXPECT(ata_device(1, dev), Status::UnsupportedSector);
   dev = {1, 2, 2048, true, nullptr, {}};
-  dev.ops.read = [](void*, u64 first, u32 count, u8* out) -> IoResult {
-    for (u32 i=0; i<count; ++i) std::memset(out+i*2048, (int)(first+i), 2048);
-    return {Status::Ok, count*2048};
-  };
-  OK(Volume::create(dev, 0, 2, true, VolumePurpose::Filesystem, view));
-  IO(view.read(2047, data, 2), Status::Ok, 2);
-  assert(data[0] == 0 && data[1] == 1);
+  EXPECT(Volume::create(dev, 0, 2, true, VolumePurpose::Filesystem, view), Status::NotSupported);
   std::puts("PASS vfs.block.logical");
 }

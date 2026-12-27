@@ -150,7 +150,7 @@ namespace task {
   static struct {
     int used, complete;
     bool leader, jobComplete, processReported, jobReported;
-    u32 parent, stopCount, stopDetail;
+    u32 parent, stopDetail;
     ProcessCompletion result;
     RunData* run;
   } completions[PROCESS_COMPLETIONS];
@@ -184,10 +184,12 @@ namespace task {
       if (parent->sessionId) terminal::jobChanged(parent->sessionId, pid);
     }
   }
+  void jobResumed(u32 record) {
+    completions[objects[record-1].value].stopDetail = 0;
+  }
   void jobStopped(u32 record, u32 detail) {
     auto& c = completions[objects[record-1].value];
     c.stopDetail = detail;
-    ++c.stopCount;
     notify(record, WaitReason::COMPLETION, true);
     notifyParent(c.parent);
   }
@@ -198,11 +200,13 @@ namespace task {
       if (!processCleanupWait.wait(observed)) { return; }
     }
   }
+#ifdef SINO_SHELL_BRIDGE
   static Process* completionProcess(const Object& object) {
     Process* process = findProcess(completions[object.value].result.pid);
     const u32 index = (u32)(&object - objects) + 1;
     return process && process->completion_object == index ? process : nullptr;
   }
+#endif
   struct Tss {
     u32 backlink, esp0, ss0, esp1, ss1, esp2, ss2, cr3, eip, eflags;
     u32 eax, ecx, edx, ebx, esp, ebp, esi, edi, es, cs, ss, ds, fs, gs, ldt;
@@ -393,7 +397,7 @@ namespace task {
       if (job) {
         auto& leader = completions[objects[job - 1].value];
         leader.jobComplete = true;
-        leader.stopCount = 0;
+        leader.stopDetail = 0;
         if (job != record) notifyParent(leader.parent);
         if (job != record) { notify(job, WaitReason::COMPLETION, true); }
         object_unref(job - 1);
@@ -902,24 +906,20 @@ namespace task {
       }
     }
   }
+  static int launch_policy(const char*, u32, const char*, u32, int, bool console = false,
+                           bool* adopted = nullptr);
+#ifdef SINO_SHELL_BRIDGE
   int launch(const char* path, u32 caps) {
     return launchArgs(path, caps, "");
   }
-  static int launch_policy(const char*, u32, const char*, u32, int, bool console = false,
-                           bool* adopted = nullptr);
   int launchArgs(const char* path, u32 caps, const char* arguments) {
     return launch_policy(path, caps, arguments, PROCESS_COMPAT, -1);
   }
   int launchStrict(const char* path, const char* arguments) {
     return launch_policy(path, 0, arguments, PROCESS_STRICT, -1);
   }
-  int workspaceFrontend(u32 pid) {
-    Process* p = findProcess(pid);
-    return p ? p->workspace_frontend : 0;
-  }
-  // SNX 加载工作区仅归创建路径所有。依赖单核、内核不可抢占、装载不挂起且不递归
-  // 进入来保证串行，禁止 IRQ/回调重入。读取、校验和全部映像复制完成前不能复用。
-  // 若增加内核线程、异步 I/O 或可挂起加载，应先改成每次加载独占并负责回收的缓冲。
+#endif
+  // Each launch owns its executable source across sleeping VFS reads.
   static int launch_policy(const char* path, u32 caps, const char* arguments,
     u32 policy, int completion, bool console, bool* adopted) {
     RunData* sourceRun=completion>=0?completions[objects[completion].value].run:nullptr;
@@ -1294,6 +1294,7 @@ namespace task {
     handle_publish(owner, (u32)handle);
     return handle;
   }
+#ifdef SINO_SHELL_BRIDGE
   void runLimits(RunLimits* out) {
     *out = (RunLimits){
       sizeof(RunLimits), 2, HANDLES < PIPE_COUNT/3 ? HANDLES : PIPE_COUNT/3,
@@ -1374,12 +1375,11 @@ namespace task {
       if (object < 0) { run_free(run); return object; }
       run->pending_directory = (u32)object + 1;
       run->directory_rights = rights;
-      int status = filesys_pin_root(object, rights, run->cwd, false);
+      int status = filesys_pin_root(object, rights, run->cwd);
       if (status < 0) { run_free(run); return status; }
     }
     return tracked_launch(owner, run->path, "", run);
   }
-#ifdef SINO_SHELL_BRIDGE
   bool testStopGroup(u32 pid, bool stop) {
     auto* p = findProcess(pid);
     if (!p || !p->stopProbe || p->life != ProcessLife::Live || p->group_id != pid || p->jobStopped == stop) return false;
@@ -1454,8 +1454,7 @@ namespace task {
     if (!status && (spec.startup_flags & INHERIT_FS)) {
       data->cwd = vfs::share_cwd(current->cwd);
     } else if (!status && (spec.directory_rights & FS_LOOKUP)) {
-      const bool home = spec.control && current->workspace_frontend;
-      status = filesys_pin_root(data->pending_directory - 1, data->directory_rights, data->cwd, home);
+      status = filesys_pin_root(data->pending_directory - 1, data->directory_rights, data->cwd);
     }
     if (!status) {
       const bool at_cwd = spec.image_directory == FS_AT_CWD;
@@ -1490,6 +1489,7 @@ namespace task {
     if (session && status >= 0) { terminal::created(session, pid); }
     return status;
   }
+#ifdef SINO_SHELL_BRIDGE
   static int run_result(const Object* object, RunResult* out) {
     int slot = object->value;
     RunData* run = completions[slot].run;
@@ -1541,6 +1541,7 @@ namespace task {
     process->retire(PROCESS_CANCELED, 0);
     return S_OK;
   }
+#endif
   void terminalForeground(u32 pid, bool foreground) {
     for (auto& process : processes) {
     Process* p = &process;
@@ -1559,12 +1560,14 @@ namespace task {
     }
     }
   }
+#ifdef SINO_SHELL_BRIDGE
   int kill(u32 pid) {
     Process* p = findProcess(pid);
     if (!p) { return S_NOTFOUND; }
     p->retire(PROCESS_KILLED, 0);
     return S_OK; // First terminal event wins, including pending reaping.
   }
+#endif
   void leave() {
     Thread* t = threads[currentThread];
     t->switchRequested = true;
@@ -1597,7 +1600,7 @@ namespace task {
       if (!o) continue;
       const auto& c = completions[o->value];
       if (c.parent == current->pid && c.leader && !c.jobReported &&
-          (c.jobComplete || c.stopCount)) return true;
+          (c.jobComplete || c.stopDetail)) return true;
     }
     return false;
   }
@@ -1628,11 +1631,11 @@ namespace task {
         if (blocking || poll) reported = true;
         return S_OK;
       }
-      if (job && c.stopCount) {
+      if (job && c.stopDetail) {
         ProcessCompletion stopped{sizeof(ProcessCompletion),2,c.result.pid,PROCESS_STOPPED};
         stopped.detail = c.stopDetail;
         memcpy((void*)f->ecx, &stopped, bytes);
-        --c.stopCount;
+        c.stopDetail = 0;
         return S_OK;
       }
       pending = S_AGAIN;
@@ -2503,6 +2506,7 @@ namespace task {
     __builtin_unreachable();
   }
 
+#ifdef SINO_SHELL_BRIDGE
   int list(ProcessSnapshot* out, u32 cap) {
     u32 count = 0;
     for (int i = 0; i < MaxProcesses && count < cap; i++) {
@@ -2524,6 +2528,7 @@ namespace task {
     }
     return (int)count;
   }
+#endif
 
   static void information(const Process& p, ProcessInfoV2& out, bool detail) {
     out = {}; out.size = sizeof(out); out.version = 2;

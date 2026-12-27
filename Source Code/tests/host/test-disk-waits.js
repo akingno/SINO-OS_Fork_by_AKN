@@ -29,7 +29,7 @@ async function diskless(directory, normal) {
   const exe = qemuPath(); let firmware = path.join(path.dirname(exe), 'share');
   if (fs.existsSync(path.join(firmware, 'qemu/bios-256k.bin'))) firmware = path.join(firmware, 'qemu');
   const stderr = fs.openSync(path.join(folder, 'stderr.log'), 'wx');
-  const child = spawn(exe, ['-L',firmware,'-machine','pc,vmport=on','-accel','tcg',...vm.args(),
+  const child = spawn(exe, ['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(),
     '-display','none','-monitor','none','-serial','none','-nic','none','-no-reboot',
     ...require('../../tools/vm-volumes').bootArgs('SINO.img'),
     '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',

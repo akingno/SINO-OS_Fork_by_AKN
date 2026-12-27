@@ -81,12 +81,12 @@ struct Parser {
 };
 
 inline int execute(u32 argc,char** argv) {
-  if (argc<2) { put("usage: calc 'expression'\n"); return 2; }
+  if (argc<2) { diagnostic("usage: calc 'expression'"); return 2; }
   static char input[1024];
   u32 used=0;
   for (u32 i=1;i<argc;++i) {
     u32 n=strlen(argv[i]);
-    if (n>=sizeof(input)-used-(i>1)) { put("calc: expression too long\n"); return 2; }
+    if (n>=sizeof(input)-used-(i>1)) { diagnostic("calc: expression too long"); return 2; }
     if (i>1) input[used++]=' ';
     memcpy(input+used,argv[i],n);
     used+=n;
@@ -98,7 +98,7 @@ inline int execute(u32 argc,char** argv) {
   char text[32];
   if (parser.error) {
     number((u32)(parser.error-input)+1,text);
-    put("calc: column "); put(text); put(": "); put(parser.reason); put("\n");
+    diagnostic("calc: column ",text,": ",parser.reason);
     return 2;
   }
   if (sino::decimal::format(value,text,sizeof(text),15)!=sino::decimal::Status::Ok) return 1;

@@ -55,7 +55,7 @@ static int gsh_smoke(int scenario) {
   if (scenario == GSH_HELLO) { command = "cd cwd-test\n"; marker = ""; }
   if (testing_sleep || scenario == GSH_HANGUP || scenario == GSH_RECLAIM) {
     command = scenario==GSH_SLEEP_ZERO ? "/boot/brokerqa.snx echo probe-wait-zero\n" : "/boot/brokerqa.snx echo probe-wait-11\n";
-    marker = scenario==GSH_RECLAIM ? "stopped: not enough memory" : "sleep done";
+    marker = scenario==GSH_RECLAIM ? "ended: not enough memory" : "sleep done";
   }
   u32 command_bytes = strlen(command);
   u32 step = 0;

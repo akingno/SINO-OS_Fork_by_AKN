@@ -94,10 +94,11 @@ maps to code130/reason3, fault to 128+vector/reason2 (#UD gives134), other
 termination to137. Syntax/usage errors use2, unknown commands or missing images 127, other startup
 failures 126 with reason0 and the negative startup status. `status` leaves the
 retained result unchanged. Ctrl+D commits an unfinished line, executes it, then
-exits with the retained code. The console host starts a new session when the Shell exits.
+requests exit with the retained code. With active jobs, both Ctrl+D and
+exit warn once. Repeat either to confirm. Another command resets confirmation. The console host starts a new session when the Shell exits.
 
 stdin, stdout and stderr are atomically bound directional session handles.
-Display output shares one terminal stream.
+Display output shares one terminal stream. Commands write data to stdout and diagnostics to stderr, including usage errors in a pipeline.
 
 ## Job control
 

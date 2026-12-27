@@ -15,6 +15,6 @@ A user-mode fault terminates the affected process.
 
 VFS supports 255-byte names, 4096-byte path buffers and 64-bit file lengths
 and offsets. Successful Shell modifications commit data and metadata and
-flush the device. The block driver addresses up to 128 GiB; this limit is
-not a claim of testing at that capacity. Linux ext2 images interoperate
+flush the device. ATA uses 512-byte sectors. Access beyond 128 GiB
+requires LBA48 support. Linux ext2 images interoperate
 within the supported feature set. Network services are loopback only.

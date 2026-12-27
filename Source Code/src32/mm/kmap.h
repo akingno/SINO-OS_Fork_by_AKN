@@ -11,7 +11,6 @@ extern "C" {
 void kmap_init(u32* table);
 void* kmap(phys_t page);
 void kunmap(void* pointer);
-u32 kmap_free_slots(void);
 void kmap_selftest(void);
 
 #ifdef __cplusplus

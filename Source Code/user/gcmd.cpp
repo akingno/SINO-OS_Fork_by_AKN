@@ -1,11 +1,21 @@
 #include "process_info.h"
-/* Small strict text tools used to exercise G3 argv and final-state contracts.
- */
+// Shell commands keep diagnostics separate from pipeline data.
 #include "stream.h"
 #include "gsh_parse.h"
 #include "shell_echo.h"
 static int put(const char*);
 #include "file_commands.h"
+static u32 errorStream;
+// Each diagnostic fits in one short write, including its trailing newline.
+template<class... Parts> static void diagnostic(Parts... parts) {
+  char line[256];
+  u32 used=0;
+  const char* fragments[]={parts...};
+  for (const char* part : fragments)
+    while (*part && used<sizeof(line)-1) line[used++]=*part++;
+  line[used++]='\n';
+  StreamWriteAll(errorStream,line,used);
+}
 #include "calc.h"
 #include "dmesg.h"
 #include "stream_commands.h"
@@ -17,12 +27,12 @@ static int put(const char *text) {
 }
 int main(int argc, char** argv) {
   u32 input;
-  if (const auto* d=StartupVector()) { cli={(u32)argc,d->out,argv}; input=d->in; }
+  if (const auto* d=StartupVector()) { cli={(u32)argc,d->out,argv}; input=d->in; errorStream=d->err; }
   else {
     static CliInfo legacy;
     static char* args[RUN_ARGC+1];
     if (CliArguments(&legacy,args,RUN_ARGC+1)<0) return 2;
-    input=legacy.in;
+    input=legacy.in; errorStream=legacy.err;
     cli={legacy.argc,legacy.out,args};
   }
   StartInfo start;
@@ -33,17 +43,25 @@ int main(int argc, char** argv) {
   const char *command = cli.argv[0];
   const bool filter=streq(command,"cat") || streq(command,"grep") || streq(command,"wc");
   int fileStatus=filter ? stream_commands::execute(cli,input) : file_commands::execute(cli);
-  if (filter && fileStatus>=0) return fileStatus;
+  if (filter && fileStatus>=0) {
+    if (fileStatus==2) diagnostic("usage: ",command,streq(command,"grep") ? " pattern [file]" : " [file]");
+    return fileStatus;
+  }
   if (fileStatus==S_CLOSED) return 1;
-  if(fileStatus!=file_commands::NotAFileCommand){if(fileStatus<0){char text[12];number(0u-(u32)fileStatus,text);put("file error -");put(text);put("\n");}return fileStatus<0?1:0;}
+  if (fileStatus<0) {
+    char text[12]; number(0u-(u32)fileStatus,text);
+    diagnostic(command,": file error -",text);
+    return 1;
+  }
+  if (fileStatus!=file_commands::NotAFileCommand) return 0;
   if (streq(command, "dmesg")) return dmesg(cli.argc,cli.argv);
   if (streq(command, "calc")) return calc::execute(cli.argc,cli.argv);
   if (streq(command, "ps")) {
-    if (cli.argc != 1) { return 2; }
+    if (cli.argc != 1) { diagnostic("usage: ps"); return 2; }
     auto* entries = static_cast<ProcessInfoV2*>((void*)AnonMap(64 * sizeof(ProcessInfoV2)));
-    if (AnonMapStatus((u32)entries) != S_OK) { return 1; }
+    if (AnonMapStatus((u32)entries) != S_OK) { diagnostic("ps: not enough memory"); return 1; }
     ProcessList list{sizeof(ProcessList), 2, (u32)entries, 64, sizeof(ProcessInfoV2), 0};
-    if (ListProcesses(&list)) { AnonUnmap(entries); return 1; }
+    if (ListProcesses(&list)) { diagnostic("ps: list failed"); AnonUnmap(entries); return 1; }
     put("PID PPID STATE CLASS LEVEL START CPU_US RESIDENT_KIB NAME\n");
     for (u32 i = 0; i < list.count; ++i) {
       const auto& p = entries[i]; char text[21];
@@ -65,10 +83,10 @@ int main(int argc, char** argv) {
     file_commands::EchoText out{};
     int bytes = out.render(cli.argv+1,cli.argc-1);
     if (bytes < 0) {
-      put("echo: unsupported escape\n");
+      diagnostic("echo: unsupported escape");
       return 2;
     }
     return StreamWriteAll(cli.out,out.data,bytes)<0 ? 1 : 0;
   }
-  put("unknown command\n"); return 127;
+  diagnostic("unknown command"); return 127;
 }

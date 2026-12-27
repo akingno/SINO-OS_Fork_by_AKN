@@ -45,14 +45,6 @@ void kunmap(void* pointer) {
   invlpg(addr);
 }
 
-u32 kmap_free_slots(void) {
-  u32 count = 0;
-  for (u32 i = 0; i < KMAP_SLOTS; i++)
-    if (!kmap_slot[i])
-      count++;
-  return count;
-}
-
 void kmap_selftest(void) {
   u32 before = free_pages;
   phys_t pages[KMAP_SLOTS];

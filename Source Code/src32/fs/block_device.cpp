@@ -1,6 +1,5 @@
 #include "block_device.h"
 #include "../disk.h"
-#include "../mm/kmalloc.h"
 
 namespace fs::block {
 Status Volume::create(const Device& device, u64 start, u64 sectors, bool readonly,
@@ -9,9 +8,9 @@ Status Volume::create(const Device& device, u64 start, u64 sectors, bool readonl
       (purpose != VolumePurpose::Filesystem && purpose != VolumePurpose::Fixture)) {
     return Status::Invalid;
   }
-  if (device.sector_bytes != 512 && !(device.sector_bytes == 2048 && device.readonly))
+  if (device.sector_bytes != ata::SectorBytes)
     return Status::NotSupported;
-  if (sectors > (~0ull >> (device.sector_bytes == 512 ? 9 : 11)) || sectors > ~0ull - start)
+  if (sectors > ~0ull / ata::SectorBytes || sectors > ~0ull - start)
     return Status::FileTooLarge;
   if (start >= device.sectors || sectors > device.sectors - start) return Status::Invalid;
   Volume result;
@@ -35,35 +34,29 @@ Status Volume::preflight(u64 offset, u32 bytes, const void* buffer, bool write) 
   return Status::Ok;
 }
 namespace {
-// Keep the optical scratch buffer off the ATA call path.
-template<u32 Size>
 __attribute__((noinline)) IoResult partial(const Device& device, u64 lba, u32 within, u8* out, u32 bytes) {
-  u8 local[Size == 512 ? 512 : 1];
-  u8* sector = Size == 512 ? local : static_cast<u8*>(kmalloc(Size));
-  if (!sector) return {Status::NoMemory, 0};
+  u8 sector[ata::SectorBytes];
   auto r = device.ops.read(device.context, lba, 1, sector);
-  if (r.status == Status::Ok && r.bytes != Size) r.status = Status::Io;
+  if (r.status == Status::Ok && r.bytes != sizeof(sector)) r.status = Status::Io;
   if (r.status == Status::Ok) {
     for (u32 i = 0; i < bytes; ++i) out[i] = sector[within + i];
   }
-  if constexpr (Size != 512) kfree(sector);
   return {r.status, r.status == Status::Ok ? bytes : 0};
 }
 }
 IoResult Volume::read(u64 offset, void* buffer, u32 bytes) const {
   Status status = preflight(offset, bytes, buffer, false);
   if (status != Status::Ok || !bytes) return {status, 0};
-  const u32 size = sector_bytes(), shift = size == 512 ? 9 : 11;
+  constexpr u32 size = ata::SectorBytes;
   u32 done = 0;
   while (done < bytes) {
     u8* out = static_cast<u8*>(buffer) + done;
-    u64 lba = start_ + ((offset + done) >> shift);
+    u64 lba = start_ + ((offset + done) / size);
     u32 within = (u32)(offset + done) & (size - 1), left = bytes - done;
     u32 n = within || left < size ? (left < size - within ? left : size - within)
-                                  : (left >> shift) << shift;
-    auto r = n >= size ? device_.ops.read(device_.context, lba, n >> shift, out)
-             : size == 512 ? partial<512>(device_, lba, within, out, n)
-                           : partial<2048>(device_, lba, within, out, n);
+                                  : left / size * size;
+    auto r = n >= size ? device_.ops.read(device_.context, lba, n / size, out)
+             : partial(device_, lba, within, out, n);
     if (r.bytes > n) return {Status::Io, done};
     done += r.bytes;
     if (r.status != Status::Ok) return {r.status, done};

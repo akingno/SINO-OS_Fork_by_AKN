@@ -220,6 +220,8 @@ int terminal::startJob(u32 session, u32 shell, u32 group, bool foreground) {
       task::notify(c->object, task::WaitReason::TERM_READ, true);
       task::notify(c->object, task::WaitReason::TERM_INPUT, true);
     }
+    // A stop is observable only until this successful continuation.
+    task::jobResumed(job->record);
     job->started = true;
     job->stopped = false;
     task::setGroupStopped(session, group, false);
@@ -787,6 +789,8 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     memcpy(&t->edit, e, sizeof(t->edit));
     t->edit.serial = serial ? serial : 1;
     t->beforeEdit = t->output_size;
+    // A new editable prompt starts another input cycle. Plain readers keep EOF.
+    if (e->action != 1) t->eof = false;
     t->edit_pending = t->editing = true;
     wake_console(*t);
     return S_OK;

@@ -23,10 +23,14 @@ will not create a bootable drive.
 SINO opens an 80 by 25 text console. Type help for commands. The US keyboard
 layout supplies ASCII input. Use arrow keys to edit or recall commands, Tab
 to complete names, and Shift+PageUp or Shift+PageDown to browse output.
-Ctrl+C cancels the foreground command. Ctrl+D ends input.
+Ctrl+C cancels the foreground command. Ctrl+Z suspends it. Ctrl+D ends input.
+Use jobs, fg and bg to manage jobs. End a command with & to run it in the
+background. Use | to connect up to eight commands. With active jobs, repeat
+exit or Ctrl+D to confirm ending the session.
 
-The Shell workspace maps to /home/user. Successful file changes are saved
-before the next prompt. Commit errors report unconfirmed persistence. /boot is read-only. File contents and UTF-8 filenames are preserved.
+Start in /home/user (~). / is the root. /boot and /apps are read-only.
+Successful file changes are saved
+before the next prompt. Commit errors report unconfirmed persistence. File contents and UTF-8 filenames are preserved.
 
 3. Build from source
 

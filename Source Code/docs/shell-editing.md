@@ -11,7 +11,7 @@ Delete and Backspace edit codepoints; Up/Down recall the 16-entry history and
 restore the unfinished draft when returning below the newest entry. Enter
 commits the rendered command before parsing/executing it. Ctrl+C clears the
 unfinished input and retains canceled status without killing the Shell.
-Ctrl+D executes an unfinished valid line, then exits, following the EOF contract. Workers continue to use their own canonical/raw mode; foreground
+Ctrl+D executes an unfinished valid line, then requests exit. Active jobs require a second exit or Ctrl+D. A new editable prompt clears EOF. Workers continue to use their own canonical/raw mode; foreground
 restore is followed by a new raw editor frame. There is no duplicate editing
 by the frontend or kernel canonical buffer.
 
@@ -32,8 +32,8 @@ control embedded in stdout. Other sessions are unaffected.
 ## Bounded repaint protocol
 
 SYS_TERMINAL uses EDIT=17, EDIT_VIEW=18, EDIT_STATUS=19 and EDIT_ACK=20.
-The 416-byte TerminalEdit contains four u32 fields (bytes, cursor, action and
-serial) followed by 400 text bytes. bytes<=400, cursor<=bytes, action0 redraw/1 commit
+The 1176-byte TerminalEditV2 contains six u32 fields (size, version, bytes, cursor, action and
+serial) followed by 1152 text bytes. bytes<=1152, cursor<=bytes, action0 redraw/1 commit
 line/2 clear history and redraw. Client sends serial0; the backend assigns a
 nonzero sequence. Embedded controls/NUL and cursors inside UTF-8 continuations
 are rejected. Only the foreground interactive root's primary client can submit

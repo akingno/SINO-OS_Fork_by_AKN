@@ -47,7 +47,8 @@ int main() {
     readable("published");
     return 39;
   }
-  if (at("/")) {
+  require(at("/"),"directory grant starts at its root");
+  if (TerminalCurrent()==S_NOTFOUND) {
     readable("/local");
     require(Chdir("..")==S_DENIED && Chdir("/..")==S_DENIED,"confined parent");
     require(Open("/boot/gsh.snx",FS_READ)==S_NOTFOUND &&
@@ -58,7 +59,7 @@ int main() {
     return 37;
   }
 
-  require(at("/home/user"),"initial cwd");
+  require(!Chdir("/home/user") && at("/home/user"),"Shell chooses home");
   require(launch("program.snx")==S_DENIED && launch("/home/user/program.snx")==S_DENIED,
           "data execution");
   require(!Rename("program.snx","renamed"),"rename data");

@@ -193,8 +193,7 @@ static inline int RenameAt(int source_dir, const char *source, int target_dir, c
   RenameSpec spec = {(u32)source_dir, (u32)source, (u32)target_dir, (u32)target};
   return api(SYS_RENAME_AT, (u32)&spec, sizeof(spec), 0);
 }
-/* Once the stage handle is valid, result is filled even on publish/commit
-   failure. Always inspect published/durable as well as the return code. */
+/* Fixed-size argument block used by legacy launchers. */
 static inline int QueryCliInfo(CliInfo *out) {
   return api(SYS_CLI_INFO, (u32)out, sizeof(*out), 0);
 }
@@ -230,23 +229,26 @@ static inline int CliArguments(CliInfo *info, char **argv, u32 capacity) {
   argv[info->argc] = 0;
   return (int)info->argc;
 }
-static inline int CliWriteAll(int handle, const void *data, u32 bytes) {
-  if (!bytes) return StreamWrite(handle, data, 0);
-  const u8 *p = (const u8*)data; u32 written = 0;
-  while (written < bytes) {
-    const u32 chunk=bytes-written>PIPE_BYTES ? PIPE_BYTES : bytes-written;
-    int count = StreamWrite(handle,p+written,chunk);
-    if (count==S_AGAIN) count=StreamWriteBlocking(handle,p+written,chunk,0);
-    if (count <= 0) return count ? count : S_IO;
-    written += (u32)count;
+// Keep the CLI byte-count convention while sharing blocking writes.
+static inline int StreamWriteAll(int handle, const void* data, u32 bytes) {
+  const u8* p = (const u8*)data;
+  while (bytes) {
+    u32 chunk = bytes > PIPE_BYTES ? PIPE_BYTES : bytes;
+    int n = StreamWrite(handle,p,chunk);
+    if (n==S_AGAIN) n=StreamWriteBlocking(handle,p,chunk,0);
+    if (n<=0) return n ? n : S_IO;
+    p+=n; bytes-=n;
   }
-  return (int)written;
+  return S_OK;
+}
+static inline int CliWriteAll(int handle, const void* data, u32 bytes) {
+  if (!bytes) return StreamWrite(handle,data,0);
+  int rc=StreamWriteAll(handle,data,bytes);
+  return rc<0 ? rc : (int)bytes;
 }
 static inline const char *Arguments(void) {
   return (const char *)USER_ARGUMENTS;
 }
-/* A failed snapshot leaves the previous committed bank intact. Retry transient
-   device completion failures, never acknowledge until DirectoryCommitV2 confirms. */
 static inline int Calendar(CalendarTime *value) {
   return api(SYS_CALENDAR, (u32)value, sizeof(*value), 0);
 }

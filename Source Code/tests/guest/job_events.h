@@ -25,6 +25,16 @@ static int events(const char* kind,bool strict) {
           require(!ContinueJob(group,0),"bg");
           require(!WaitJob(h,&r,500) && r.reason==PROCESS_STOPPED && r.detail==STOP_BACKGROUND_INPUT,"input stop");
         }
+        if (!i) {
+          // Observe the stop without consuming the job notification.
+          require(!ContinueJob(group,0),"background again");
+          ProcessInfoV2 state{sizeof(ProcessInfoV2),2};
+          u32 since=ticks();
+          do {
+            Yield(1);
+            require(!ProcessDetails(group,&state) && ticks()-since<500,"background stopped");
+          } while (state.state!=PROCESS_STATE_STOPPED);
+        }
         require(!ContinueJob(group,PROCESS_FOREGROUND),"fg");
         require(!WaitJob(h,&r,500) && r.code==34 && !Close(h),"resumed result");
       }

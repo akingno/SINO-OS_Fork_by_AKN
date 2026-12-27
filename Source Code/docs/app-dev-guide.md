@@ -4,7 +4,7 @@
 
 ## 基本环境
 
-使用 w64devkit GCC/GNU Binutils 和源码包含的 NASM 3.02 交叉编译。不链接宿主 CRT。应用入口为 `int main(void)`，退出或返回终止进程并释放句柄和地址空间。
+使用 w64devkit GCC/GNU Binutils 和源码包含的 NASM 3.02 交叉编译。不链接宿主 CRT。应用入口为 `int main(void)` 或 `int main(int argc, char** argv)`，退出或返回终止进程并释放句柄和地址空间。
 
 `user/sdk.h` 和 `user/runtime.cpp` 定义原生 ABI 的文件、进程、流和文本会话包装函数。INT 0x80 进入内核，所有用户指针经过页表权限检查。
 
@@ -24,7 +24,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 ## ABI 限制
 
-- 使用 freestanding C++17 和整数指令，无 FPU/SIMD、宿主 libc、异常或动态链接
+- 使用 freestanding C++17 ，支持 x87 浮点，无 SIMD、宿主 libc、异常或动态链接
 - 64 个用户进程槽，另设内核进程槽；全局 1024 个线程槽，每进程最多 64 条线程记录
 - 每进程 24 个本地句柄
 - 用户主栈 16 KiB；工作栈默认 16 KiB，可选 4 KiB–1 MiB 并按需填页。两者下方均有 16 KiB 无映射保护区；工作栈由内核选址
@@ -63,7 +63,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 - `CreateProcess(spec, &pid)`：凭映像目录执行权启动严格孩子，返回WAIT完成句柄及完整PID
 - `GetProcessResult(handle, out)`：非阻塞查询进程结果（正常退出/故障/取消/外部终止）
 - `ManageProcess(pid)`：父进程或会话管理者按完整PID取消活动进程
-- `WaitProcess(handle, out, timeout)` / `WaitRun(handle, out, timeout)`：阻塞等待完成结果
+- `WaitProcess(handle, out, timeout)` / `WaitJob(handle, out, timeout)`：阻塞等待完成结果
 - `ListProcesses`/`ProcessDetails`：按会话可见范围列举，父进程/会话管理者查看详情；旧自身组查询退役
 - `QueryReclaimScore(out)` / `SetReclaimScore(priority)`：查询自身回收评分，或在 0–400 内调高；仅限持有能力位的兼容进程，严格进程返回 `S_DENIED`
 
@@ -91,7 +91,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 - `GrantDirectory(path, rights)`：兼容启动者获取目录句柄
 - `OpenAt(dir, name, rights, flags)`：相对打开文件
 - `FileReadAt(file, offset, buf, len)` / `FileWriteAt(...)`：区间读写
-- `FileStage(dir, name, expected_revision)` / `FilePublish(stage, out)` / `FileCommit(stage, out)`：暂存、发布、提交单文件；`DirectoryCommit(dir, out)` 提交 home 快照
+- `FileStageV2`、`FilePublishV2` 和 `FileCommitV2` 用于暂存、发布和提交单文件。`DirectoryCommitV2` 提交目录所在卷
 
 ### 管道
 
@@ -124,8 +124,9 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 `user/stream.h` 提供有截止时间的等待辅助函数：
 
+- 用 `StreamWriteAll` 持续写出正常数据到 stdout，错误和用法提示写入 stderr。下游暂停时等待，不设置三秒期限。
 - `StreamReadFor` / `StreamWriteFor` / `StreamWriteAllFor`：带超时的流操作
-- `RunWaitFor` / `ProcessWaitFor`：按截止时间等待进程完成
+- `ProcessWaitFor`：按截止时间等待进程完成
 
 流和完成等待在条件未就绪时挂起调用线程。`S_TIMEOUT` 不自动取消子进程。
 

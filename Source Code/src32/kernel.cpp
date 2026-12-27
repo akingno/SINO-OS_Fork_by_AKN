@@ -25,21 +25,10 @@
 #include "console.h"
 #include "terminal.h"
 
-#define SCREEN_WIDTH 1024
-#define SCREEN_HEIGHT 768
-
-volatile u32 ticks, keyboard_irqs, mouse_irqs, mouse_packets;
-volatile i32 mouse_x = 512, mouse_y = 384;
-volatile u8 mouse_buttons, mouse_dirty;
-int mouse_present;
-int mouse_absolute;
+volatile u32 ticks, keyboard_irqs;
 u32 fault_resume, fault_expected, fault_count;
 static volatile u8 keys[128];
 static volatile u32 key_head, key_tail;
-static volatile MouseEvent mouse_events[128];
-static volatile u32 mouse_head, mouse_tail;
-volatile u32 mouse_overflows;
-static u8 packet[3], packet_pos;
 typedef struct PACKED {
   u16 low, selector;
   u8 zero, flags;
@@ -64,128 +53,17 @@ static void data(u8 v) {
   wait_input();
   outb(0x60, v);
 }
-static int device_command(int mouse, u8 cmd) {
-  if (mouse)
-    controller(0xd4);
+static int keyboard_command(u8 cmd) {
   data(cmd);
   for (u32 n = 0; n < 200000; n++) {
     u8 s = inb(0x64);
     if (s & 1) {
       u8 v = inb(0x60);
-      if (!!(s & 0x20) == mouse)
+      if (!(s & 0x20))
         return v == 0xfa;
     }
   }
   return 0;
-}
-static void mouse_emit(i32 x, i32 y, u8 buttons, i8 wheel) {
-  u8 changed = mouse_buttons ^ buttons;
-  mouse_buttons = buttons;
-  mouse_x = x < 0 ? 0 : x >= SCREEN_WIDTH ? SCREEN_WIDTH - 1 : x;
-  mouse_y = y < 0 ? 0 : y >= SCREEN_HEIGHT ? SCREEN_HEIGHT - 1 : y;
-  u32 previous = (mouse_head - 1) & 127, next = (mouse_head + 1) & 127;
-  if (!changed && !wheel && mouse_head != mouse_tail &&
-      !mouse_events[previous].changed && !mouse_events[previous].wheel &&
-      mouse_events[previous].buttons == buttons) {
-    mouse_events[previous].x = mouse_x;
-    mouse_events[previous].y = mouse_y;
-    mouse_events[previous].time = ticks;
-  } else {
-    if (next == mouse_tail) {
-      mouse_tail = (mouse_tail + 1) & 127;
-      mouse_overflows++;
-    }
-    volatile MouseEvent* slot = &mouse_events[mouse_head];
-    slot->x = mouse_x;
-    slot->y = mouse_y;
-    slot->time = ticks;
-    slot->buttons = buttons;
-    slot->changed = changed;
-    slot->wheel = wheel;
-    mouse_head = next;
-  }
-  mouse_dirty = 1;
-}
-typedef struct {
-  u32 a, b, c, d;
-} VmReply;
-static VmReply vm_call(u32 command, u32 argument) {
-  u32 a = 0x564d5868, b = argument, c = command, d = 0x5658;
-  __asm__ volatile("inl %%dx,%%eax"
-                   : "+a"(a), "+b"(b), "+c"(c), "+d"(d)::"memory");
-  return (VmReply){a, b, c, d};
-}
-static void vm_mouse_init(void) {
-  VmReply r = vm_call(10, 0);
-  if (r.b != 0x564d5868)
-    return;
-  (void)vm_call(41, 0x45414552);
-  r = vm_call(40, 0);
-  if ((r.a >> 16) || !(r.a & 65535))
-    return;
-  r = vm_call(39, 1);
-  if (r.a != 0x3442554a)
-    return;
-  (void)vm_call(41, 0x53424152);
-  mouse_absolute = 1;
-  pr_debug("VMMOUSE absolute pointer ready\n");
-}
-void mouse_poll(void) {
-  if (!mouse_absolute)
-    return;
-  u32 flags;
-  __asm__ volatile("pushfl; popl %0" : "=r"(flags));
-  cli();
-  for (int i = 0; i < 64; i++) {
-    VmReply r = vm_call(40, 0);
-    if ((r.a >> 16) || (r.a & 65535) < 4)
-      break;
-    r = vm_call(39, 4);
-    u8 buttons =
-        (r.a & 0x20 ? 1 : 0) | (r.a & 0x10 ? 2 : 0) | (r.a & 8 ? 4 : 0);
-    mouse_packets++;
-    mouse_emit((i32)((r.b & 65535) * (SCREEN_WIDTH - 1) / 65535),
-               (i32)((r.c & 65535) * (SCREEN_HEIGHT - 1) / 65535), buttons,
-               (i8)r.d);
-  }
-  if (flags & 0x200)
-    sti();
-}
-static void mouse_byte(u8 v) {
-  if (!packet_pos && !(v & 8))
-    return;
-  packet[packet_pos++] = v;
-  if (packet_pos != 3)
-    return;
-  packet_pos = 0;
-  mouse_packets++;
-  i32 x = mouse_x, y = mouse_y;
-  if (!(packet[0] & 0xc0)) {
-    x += packet[1] - ((packet[0] & 0x10) ? 256 : 0);
-    y -= packet[2] - ((packet[0] & 0x20) ? 256 : 0);
-  }
-  /* Coalesce motion only. Preserve button edges even during a slow repaint. */
-  mouse_emit(x, y, packet[0] & 7, 0);
-}
-int mouse_read(MouseEvent* event) {
-  u32 flags;
-  __asm__ volatile("pushfl; popl %0" : "=r"(flags));
-  cli();
-  int ready = mouse_head != mouse_tail;
-  if (ready) {
-    const volatile MouseEvent* src = &mouse_events[mouse_tail];
-    event->x = src->x;
-    event->y = src->y;
-    event->time = src->time;
-    event->buttons = src->buttons;
-    event->changed = src->changed;
-    event->wheel = src->wheel;
-    mouse_tail = (mouse_tail + 1) & 127;
-  }
-  mouse_dirty = mouse_head != mouse_tail;
-  if (flags & 0x200)
-    sti();
-  return ready;
 }
 [[gnu::noinline]] static void dispatch_device_irq(Frame* f) {
   u32 irq = f->vector - 32;
@@ -198,17 +76,11 @@ int mouse_read(MouseEvent* event) {
   if (irq == 4)
     shell_bridge_irq();
 #endif
-  if (irq == 1 || irq == 12) {
+  if (irq == 1) {
     u8 s = inb(0x64);
     if (s & 1) {
       u8 v = inb(0x60);
-      if (s & 0x20) {
-        mouse_irqs++;
-        if (mouse_absolute)
-          mouse_poll();
-        else
-          mouse_byte(v);
-      } else {
+      if (!(s & 0x20)) {
         keyboard_irqs++;
         u32 next = (key_head + 1) & 127;
         if (next != key_tail) {
@@ -252,9 +124,6 @@ extern "C" void irq_dispatch(Frame* f) {
       f->eax = 32;
       return;
     }
-#if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
-    f->eax = S_INVALID;
-#endif
     f->eax = 0xffffffffu;
     return;
   }
@@ -301,19 +170,13 @@ void arch_init(void) {
   for (u32 i = 0; i < 64 && (inb(0x64) & 1); i++)
     (void)inb(0x60);
   controller(0x60);
-  data(0x43);
+  data(0x61); // Translate keyboard scan codes, enable IRQ1, keep AUX disabled.
   controller(0xae);
-  controller(0xa8);
-  if (!device_command(0, 0xf4))
+  if (!keyboard_command(0xf4))
     pr_debug("Keyboard ACK unavailable; continuing\n");
-  mouse_present = device_command(1, 0xf6) && device_command(1, 0xf4);
   outb(0x21, 0xf8);
-  outb(0xa1, mouse_present ? 0xef : 0xff);
+  outb(0xa1, 0xff);
   pr_debug("IDT 256 gates, PIC remapped, PIT 100 Hz\n");
-  pr_debug(mouse_present ? "32-bit PS/2 mouse IRQ12 ready\n"
-                         : "PS/2 mouse unavailable\n");
-  if (mouse_present)
-    vm_mouse_init();
 }
 bool key_pending(void) {
   return key_head != key_tail;
@@ -327,12 +190,6 @@ int key_read(void) {
       return key;
   }
   return 0;
-}
-void ps2_byte(int aux, u8 value) {
-  controller(aux ? 0xd3 : 0xd2);
-  data(value);
-  for (u32 n = 0; n < 200000 && (inb(0x64) & 1); n++)
-    __asm__ volatile("nop");
 }
 
 void kernel_tests(void) {
@@ -419,8 +276,6 @@ extern "C" void kmain(void) {
   net_init();
   kernel_tests();
   net_tests();
-#if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
-#endif
   rtc_init();
   sti();
   sync::selfTest();

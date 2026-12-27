@@ -2,7 +2,7 @@
 
 公共内核接口在 `src32/vfs/vfs.h`，后端操作表和注册接口在 `backend.h`；挂载表、活节点链表、引用计数与序列属于 `internal.h`。公共引用隐藏实现指针，不暴露legacy Node、RAM页数组或磁盘私有结构。正式 filesys、Shell 和系统程序均使用 OpenFile 与 v2 syscall，旧归属分流已删除，见 [file-objects.md](file-objects.md)。
 
-磁盘后端使用独立 `src32/fs/block_device.h/cpp` 的设备/卷视图，原始设备身份、u64物理边界、LBA28收窄、对齐/只读、部分传输及flush契约见 [block-device.md](block-device.md)。`vfs/volume.h/cpp`负责运行时MBR/裸卷发现、只读probe接口、唯一候选/UUID选择及区间归属，见 [volume-selection.md](volume-selection.md)。卷视图不建立文件节点或隐含格式身份，格式校验由后端probe负责。
+磁盘后端使用独立 `src32/fs/block_device.h/cpp` 的设备/卷视图，原始设备身份、u64物理边界、LBA28/48 选择、对齐/只读、部分传输及flush契约见 [block-device.md](block-device.md)。`vfs/volume.h/cpp`负责运行时MBR/裸卷发现、只读probe接口、唯一候选/UUID选择及区间归属，见 [volume-selection.md](volume-selection.md)。卷视图不建立文件节点或隐含格式身份，格式校验由后端probe负责。
 
 ## 进程目录快照
 
@@ -236,3 +236,7 @@ ObjectCleanup 在 Objects/Final 只剩 pending 时登记进程唤醒并离开 re
 ## 进程根与挂载权限（11.3 0-4）
 
 挂载的 readonly 和 executable 独立设置。执行默认关闭，只有系统根显式开启。目录授权的 FS_EXECUTE 允许尝试查找程序，最终文件所属挂载决定能否执行。路径不提前折叠，跨挂载的 `..` 沿已验证的祖先链返回。进程路径使用带 base 的 PathView，绝对路径也要先核对 base 与授权根一致，然后从该根重新遍历。没有 base 的显式目录操作仍只接受相对路径。详见 [进程目录契约](file-objects.md)。
+
+## 宿主契约测试
+
+宿主 VFS 专项直接调用 `grant_workspace_root`、`delegate_authority` 和 `open_directory_authority`，隔离检查目录授权与委派。`prepare_change`、`check_observation` 和 `directory_move_status` 分别供节点变更、观察一致性和移动边界测试使用。这些入口不属于用户 ABI。

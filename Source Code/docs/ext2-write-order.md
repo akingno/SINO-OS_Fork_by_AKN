@@ -10,7 +10,7 @@
 
 只读解析继续由现有 ext2 入口提供；可写准入额外要求 clean=1、error=0、可写卷视图、Linux creator、revision 0/1 与共同契约的全部必选特性。准入不写盘。1/2/4 KiB、128/256/更大合法 inode 步长均保留；逐字段写回整个实际 inode，未知尾部不清零。已分配块包括数据、各级间接块及外部属性；i_blocks 的 512 字节计数独立检查，不能回绕。
 
-写入逻辑长度采用 Linux ext2_max_size 的密集文件上界算法（[Linux super.c](https://github.com/torvalds/linux/blob/master/fs/ext2/super.c)），所有中间运算用 u64；已有合法只读稀疏文件继续按映射树读出。新写/截断超过下表写入上界返回 FileTooLarge，实际分配另外受 128 GiB 设备边界及可用块限制；不把卷容量当稀疏逻辑长度。
+写入逻辑长度采用 Linux ext2_max_size 的密集文件上界算法（[Linux super.c](https://github.com/torvalds/linux/blob/master/fs/ext2/super.c)），所有中间运算用 u64；已有合法只读稀疏文件继续按映射树读出。新写/截断超过下表写入上界返回 FileTooLarge，实际分配另外受 设备寻址范围及可用块限制；不把卷容量当稀疏逻辑长度。
 
 | 块大小 | 每级指针数 | 映射树字节容量 | 可写最大长度（字节） |
 | --- | --- | --- | --- |

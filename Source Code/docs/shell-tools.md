@@ -14,7 +14,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | dmesg | Show the last 20 log lines or specify a positive count. See [crash reports](crash-reports.md). |
 | calc | Evaluate a quoted expression with 15 significant digits. See [floating-point SDK and examples](floating-point.md). |
 | jobs, fg, bg | List, foreground or resume a whole [pipeline](user-shell.md#pipelines). |
-| help, pwd, cd, clear, history, status, exit | Shell builtins; cd changes a path beneath the workspace anchor. Exiting restarts the console Shell. |
+| help, pwd, cd, clear, history, status, exit | Shell builtins; cd defaults to /home/user (~). / is the namespace root. Exiting restarts the console Shell. |
 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
 

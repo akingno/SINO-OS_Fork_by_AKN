@@ -289,20 +289,21 @@ extern "C" void task_thread_entry();
 // 仅供薄 C ABI 桥接与 task 内部调用。
 void init();
 int launchConsole();
+void completionRelease(int a0);
+void pipeWake(const Object* a0);
+#ifdef SINO_SHELL_BRIDGE
 int launch(const char * a0, u32 a1);
 int launchArgs(const char * a0, u32 a1, const char * a2);
 int launchStrict(const char * a0, const char * a1);
-int workspaceFrontend(u32 a0);
-void completionRelease(int a0);
-void pipeWake(const Object* a0);
 int runResult(Handle * a0, u32 a1, RunResult * a2);
 int runStart(Handle*, const RunSpec*, u32, u32);
 int runRead(Handle * a0, u32 a1, u32 a2, void * a3, u32 a4);
 int cancelOwned(Handle * a0, u32 a1);
 void runLimits(RunLimits * a0);
 int list(ProcessSnapshot * a0, u32 a1);
-int alive(u32 a0);
 int kill(u32 a0);
+#endif
+int alive(u32 a0);
 int interrupt(Frame * a0);
 void tick(Frame* frame);
 UserPageStatus resolveUserPage(Process& process, u32 page, bool write, bool populate = true);

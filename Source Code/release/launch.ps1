@@ -32,7 +32,7 @@ try {
     $bootDisk = Join-Path $packageRoot 'SINO.img'
     $baseData = Join-Path $packageRoot 'Data'
     $port=$QmpPort
-    $vmName='SINO Desktop'
+    $vmName='SINO Console'
     $dataRoot=$baseData
     if (-not (Test-Path -LiteralPath $qemuExe)) { throw 'QEMU is missing. Keep the QEMU folder beside this launcher.' }
     if (-not (Test-Path -LiteralPath $bootDisk)) { throw 'SINO.img is missing. Keep the boot image beside this launcher.' }
@@ -90,7 +90,7 @@ public static class SinoWindow {
                 if (-not [SinoWindow]::Reveal($window)) { continue }
                 $line = '{0:u} PID={1} HWND={2} visible=True minimized=False' -f [DateTime]::UtcNow,$process.Id,$window.ToInt64()
                 Add-Content -LiteralPath (Join-Path $dataRoot 'launcher.log') -Value $line
-                Write-Output 'The SINO Desktop window is open.'
+                Write-Output 'The SINO Console window is open.'
                 return
             }
             Start-Sleep -Milliseconds 100
@@ -120,7 +120,6 @@ public static class SinoWindow {
     & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -SystemImage $bootDisk -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:SINO_WSL_DISTRO){$env:SINO_WSL_DISTRO}else{'Debian'})
     # Standalone release has no Node dependency. Record the same explicit mapping
     # as the development/shared VM helper; this is attachment evidence, not UUID.
-    $bootDisk = Join-Path $packageRoot 'SINO.img'
     $volumeMap = @(
         @{file=[IO.Path]::GetFullPath($dataDisk);ideIndex=0;readonly=$false;purpose='data';bytes=$dataBytes;id='sino-volume-0'},
         @{file=[IO.Path]::GetFullPath($bootDisk);ideIndex=2;readonly=$false;purpose='boot';bytes=(Get-Item -LiteralPath $bootDisk).Length;id='sino-volume-2'}
@@ -131,7 +130,7 @@ public static class SinoWindow {
     $shareUri=New-Object Uri ([IO.Path]::GetFullPath($qemuShare)+'\')
     $sharePath=if($dataUri.Scheme-eq $shareUri.Scheme-and $dataUri.Host-eq $shareUri.Host-and $dataUri.Segments[1]-eq $shareUri.Segments[1]){[Uri]::UnescapeDataString($dataUri.MakeRelativeUri($shareUri).ToString())}else{$qemuShare}
     $arguments = @('-L',('"'+$sharePath+'"'),'-name',('"'+$vmName+'"'),
-        '-machine','pc,vmport=on','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga','std','-nic','none',
+        '-machine','pc','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga','std','-nic','none',
         '-drive','file=data-ext2.img,format=raw,if=ide,index=0,id=sino-volume-0',
         '-drive','file=../SINO.img,format=raw,if=none,id=sino-volume-2','-device','ide-hd,drive=sino-volume-2,bus=ide.1,unit=0,bootindex=1')
     $arguments+=@('-rtc','base=localtime','-display',$(if($HeadlessTest){'none'}else{'gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off'}),

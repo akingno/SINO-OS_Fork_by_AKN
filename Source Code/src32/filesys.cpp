@@ -40,7 +40,7 @@ int filesys_acquire_directory(Handle* owner, u32 h, u32 rights) {
   return (int)(o - objects);
 }
 
-int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd, bool start_home) {
+int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd) {
   using namespace vfs;
   Object* object = &objects[index]; // RunData holds the already delegated directory.
   RequestBinding binding;
@@ -49,7 +49,7 @@ int filesys_pin_root(u32 index, u32 rights, vfs::WorkingDirectory*& cwd, bool st
   auto status = open_file_binding(*(OpenFile*)object->value, rights, object, binding);
   if (status == Status::Ok) { status = authority_context(*binding.directory, rights, authority); }
   if (status == Status::Ok) { status = authority_resolve(authority, {".",1}, FS_LOOKUP, root); }
-  if (status == Status::Ok) { status = pin_directory(root, start_home ? PathView{"home/user",9} : PathView{".",1}, cwd); }
+  if (status == Status::Ok) { status = pin_directory(root, PathView{".",1}, cwd); }
   release(root);
   return (int)status;
 }

@@ -8,11 +8,11 @@ From the repository root, open the development launcher or run:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1
 ```
 
-This builds an ISO and opens a QEMU window at the SINO text Shell. Save any pending guest changes and close the previous development VM before starting another run.
+This builds a boot disk image and opens a QEMU window at the SINO text Shell. Save any pending guest changes and close the previous development VM before starting another run.
 
 | Command | Purpose |
 | --- | --- |
-| `.\dev.ps1 -BuildOnly` | Build an ordinary ISO without starting a VM |
+| `.\dev.ps1 -BuildOnly` | Build an ordinary boot disk image without starting a VM |
 | `.\dev.ps1 -VerifyOnly` | Run the eight process checks in a headless VM with a private disk |
 | `.\test.ps1 -Command 'uptime'` | Send one command to a private ShellBridge VM |
 
@@ -20,7 +20,7 @@ This builds an ISO and opens a QEMU window at the SINO text Shell. Save any pend
 
 - `SINO_TOOLCHAIN` points to the GCC/Binutils bin directory when the tools are outside PATH.
 - `SINO_QEMU_DIR` points to the QEMU directory. The launcher also searches PATH and the standard Windows installation directory.
-- `Build Output/dev/runs/<build-id>/` contains the ISO, source fingerprints, build metadata and any logs produced for that run.
+- `Build Output/dev/runs/<build-id>/` contains SINO.img, source fingerprints, build metadata and any logs produced for that run.
 - `Build Output/dev/data-ext2.img` is the persistent development disk. The release launcher uses its own `Data/data-ext2.img`.
 - `Source Code/build32/` contains shared build intermediates. Use the root entry points to serialize builds in the checkout.
 

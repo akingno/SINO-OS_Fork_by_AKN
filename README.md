@@ -53,7 +53,7 @@ SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态
 
 ## SI-SHELL
 
-可用命令包括 `cd`、`pwd`、`ls`、`cat`、`touch`、`mkdir`、`rm`、`rmdir`、`cp`、`mv`、`echo`、`ps`、`history`、`help`、`clear`、`status`、`exit`。
+可用命令包括 `cd`、`pwd`、`ls`、`cat`、`touch`、`mkdir`、`rm`、`rmdir`、`cp`、`mv`、`echo`、`ps`、`history`、`help`、`clear`、`status`、`exit`、`grep`、`wc`、`jobs`、`fg`、`bg`、`export`、`unset`、`env`、`dmesg`、`calc`。用 `|` 连接最多 8 级命令，用行尾 `&` 在后台运行。
 
 ## 当前限制
 

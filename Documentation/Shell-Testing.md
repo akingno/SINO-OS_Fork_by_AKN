@@ -10,7 +10,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Full
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite commands -Full
 ```
 
-每次调用会编译专用 ISO，启动无窗口 QEMU，在本轮新建的 16 MiB 私有磁盘上执行命令，然后关闭测试 VM。开发 VM 使用自己的磁盘。构建和测试期间持有当前 checkout 的 build.lock，以免其他开发入口覆盖共享中间产物。
+每次调用会编译专用启动盘镜像，启动无窗口 QEMU，在本轮新建的 16 MiB 私有磁盘上执行命令，然后关闭测试 VM。开发 VM 使用自己的磁盘。构建和测试期间持有当前 checkout 的 build.lock，以免其他开发入口覆盖共享中间产物。
 
 命令是单行 UTF-8，最大 255 字节。cwd 和 `$?` 在同一测试 VM 的连续请求中保留。命令由 ShellBridge 的 `src32/shell_bridge.cpp` 解释，支持变量、管道、脚本及重定向。交互式 Ring 3 Shell 的语法和授权见 [Shell 契约](<../Source Code/docs/user-shell.md>)。普通输出和错误使用现有合并语义。文件只保存在本轮私有盘中，需要跨请求验证时使用 SelfTest 或扩展同一测试会话。
 
@@ -24,7 +24,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 | 文件 | 内容 |
 | --- | --- |
-| SINO.iso、build.json、prepare.json | 本轮镜像、哈希、构建编号与输入指纹 |
+| SINO.img、build.json、prepare.json | 本轮镜像、哈希、构建编号与输入指纹 |
 | shell-job.json | 请求参数 |
 | shell-report.json | 阶段、逐项期望和实际、耗时、异常与清理结果 |
 | command-N.out | 精确的命令输出字节 |
@@ -40,7 +40,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 构建脚本的显式 -ShellBridge 开关定义 SINO_SHELL_BRIDGE。启用后，内核主循环通过 COM1 轮询收发，每轮最多推进 128 个字节，发送端就绪前会返回主循环。命令执行在正常内核环境中进行。
 
-宿主只在 127.0.0.1 的临时端口监听，QEMU 串口作为客户端接入。测试框架核对客户机构建编号、协议启用日志、ISO 哈希和私有磁盘挂载。传输是本机开发控制接口，具备当前内核 Shell 的能力，应仅在自己的测试 VM 中启用。
+宿主只在 127.0.0.1 的临时端口监听，QEMU 串口作为客户端接入。测试框架核对客户机构建编号、协议启用日志、启动盘镜像哈希和私有磁盘挂载。传输是本机开发控制接口，具备当前内核 Shell 的能力，应仅在自己的测试 VM 中启用。
 
 所有整数字段为 little-endian，版本编码在 magic 中。
 

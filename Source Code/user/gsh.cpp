@@ -129,6 +129,12 @@ static int searchPath(ProcessCreateSpec& spec,u32& pid) {
   return denied ? S_DENIED : S_NOTFOUND;
 }
 #include "shell_jobs.h"
+static void requestExit(int code, bool confirmed) {
+  pollJobs();
+  if (!hasJobs() || confirmed) Exit(code);
+  put("active jobs; repeat exit or Ctrl+D to end them\n");
+  exitWarning=true;
+}
 static int path_prefix(const char *path, const char *prefix) {
   while (*prefix)
     if (*path++ != *prefix++)
@@ -289,10 +295,8 @@ static void stage(PipelineLaunch& build,bool pipeline,u32 output_operator,bool c
       status(2, PROCESS_EXITED, 0);
       return;
     }
-    if (hasJobs() && !confirmed) {
-      put("active jobs; repeat exit to end them\n"); exitWarning=true; return;
-    }
-    Exit(code);
+    requestExit(code,confirmed);
+    return;
   }
   if (streq(command, "clear")) {
     if (usage(1, 1))
@@ -443,7 +447,7 @@ static void execute(void) {
   exitWarning=false;
   ShellPipeline plan{};
   if (!shell_pipeline(line,length,plan)) {
-    put("syntax error\n"); status(2,PROCESS_EXITED,0); return;
+    put(plan.error ? plan.error : "syntax error\n"); status(2,PROCESS_EXITED,0); return;
   }
   background=plan.background;
   length=plan.end;
@@ -600,6 +604,17 @@ int main(int argc,char** argv) {
   prompt();
   char utf[4];
   u32 utf_used = 0, utf_need = 0;
+  auto endInput = [&]() {
+    render_edit(1);
+    if (length && !rejected) {
+      execute();
+      // An explicit exit in the final line may already have warned.
+      if (!exitWarning) requestExit(last_code,false);
+    } else requestExit(last_code,exitWarning);
+    line_set(&editor, "");
+    recall=-1; rejected=0; utf_used=utf_need=0;
+    prompt();
+  };
   for (;;) {
     pollJobs();
     TerminalEvent event;
@@ -611,10 +626,8 @@ int main(int argc,char** argv) {
         goto consume;
       }
       if (event.type == TERM_EOF) {
-        render_edit(1);
-        if (length && !rejected)
-          execute();
-        return last_code;
+        endInput();
+        continue;
       }
       if (event.type == TERM_KEY && event.value == 3) {
         render_edit(1);
@@ -624,6 +637,7 @@ int main(int argc,char** argv) {
         draft[0] = 0;
         utf_used = utf_need = 0;
         rejected = 0;
+        exitWarning=false;
         status(130, PROCESS_CANCELED, 0);
         prompt();
       } else if (event.type == TERM_KEY) {
@@ -646,10 +660,8 @@ int main(int argc,char** argv) {
         continue;
       }
       if (n == 0) {
-        render_edit(1);
-        if (length && !rejected)
-          execute();
-        return last_code;
+        endInput();
+        continue;
       }
       if (n == S_CLOSED)
         return last_code;

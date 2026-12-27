@@ -108,9 +108,9 @@ and for completion records. The caller suspends when a transfer is blocked.
   across the whole bounded operation. It returns 0 only after every byte is
   accepted, and always records accepted progress even on error/timeout. Retry
   only the remaining suffix. It accepts total bytes <=65536.
-- RunWaitFor and ProcessWaitFor wait on owned completion objects and preserve
-  the output on S_TIMEOUT. A wait timeout does not automatically cancel a run;
-  use CancelProcess explicitly when required, then wait for its final result.
+- ProcessWaitFor waits on owned completion objects and preserves
+  the output on S_TIMEOUT. A timeout leaves the process running. Authorized
+  callers can request cancellation with ManageProcess(pid) and wait again.
 
 Timeouts are 0..60000 guest ticks at the current 100 Hz. Zero permits an immediate
 attempt; it is not an infinite wait. Unsigned elapsed differences handle tick

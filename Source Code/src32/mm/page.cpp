@@ -1,6 +1,6 @@
 #include "page_internal.h"
 #include "addr.h"
-#include "../boot-ramdisk.h"
+#include "../boot-handoff.h"
 #include "e820.h"
 #include "kmap.h"
 #include "paging.h"

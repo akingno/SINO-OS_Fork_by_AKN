@@ -147,7 +147,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         let firmware = path.join(path.dirname(exe), 'share');
         if (fs.existsSync(path.join(firmware, 'qemu', 'bios-256k.bin'))) firmware = path.join(firmware, 'qemu');
         const args = ['-L', firmware, '-name', 'SINO Shell '+build.buildId,
-            '-machine','pc,vmport=on','-accel','tcg',...vm.args(memoryMiB),'-vga','std','-nic','none',
+            '-machine','pc','-accel','tcg',...vm.args(memoryMiB),'-vga','std','-nic','none',
             '-display','none','-monitor','none','-rtc','base=localtime',
             ...volumes.args(volumeMap, directory),
             '-serial',`tcp:127.0.0.1:${serialPort}`,

@@ -8,26 +8,12 @@ extern "C" {
 typedef struct {
   u32 edi, esi, ebp, esp, ebx, edx, ecx, eax, vector, error, eip, cs, eflags;
 } Frame;
-extern volatile u32 ticks, keyboard_irqs, mouse_irqs, mouse_packets;
-extern volatile i32 mouse_x, mouse_y;
-extern volatile u8 mouse_buttons, mouse_dirty;
+extern volatile u32 ticks, keyboard_irqs;
 extern u32 fault_resume, fault_expected, fault_count;
-extern int mouse_present;
 void arch_init(void);
 void arch_double_fault_gate(u16 selector);
 int key_read(void);
 bool key_pending(void);
-typedef struct {
-  i32 x, y;
-  u32 time;
-  u8 buttons, changed;
-  i8 wheel;
-} MouseEvent;
-int mouse_read(MouseEvent*);
-void mouse_poll(void);
-extern int mouse_absolute;
-extern volatile u32 mouse_overflows;
-void ps2_byte(int, u8);
 void test_page_fault(void);
 void test_invalid_opcode(void);
 void shell_bridge_init(void);

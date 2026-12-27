@@ -1,5 +1,4 @@
 #include "memory_device.h"
-#include "../boot-layout.h"
 namespace fs::block {
 
 Status MemoryDevice::initialize(const void* bytes, u32 size, u64 identity, Device& out) {

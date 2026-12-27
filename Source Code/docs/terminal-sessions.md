@@ -18,9 +18,9 @@ have been removed.
 
 Controllers can feed text/events, resize, drain output and cancel only that
 session's foreground job. Strict tasks cannot create controls. Client handles
-cannot impersonate controllers. Clients are PID-bound and all input, output,
-event and mode operations require current foreground ownership; background
-clients receive S_DENIED. Metadata queries on an owned client remain permitted.
+cannot impersonate controllers. Clients are PID-bound and job clients may write from the background.
+Background nonblocking reads return S_AGAIN. Blocking reads, input waits
+and mode changes suspend the job until foreground access is available. Metadata queries on an owned client remain permitted.
 No arbitrary client/control inheritance or global keyboard access is provided.
 
 Switching foreground clears pending input, the edit line, EOF and queued events,
@@ -42,7 +42,7 @@ events. Dimensions are 1..240 columns and 1..100 rows. Default mode is LINE|ECHO
 TEXT feeds accept <=256 bytes atomically. In LINE mode, data is withheld until
 newline; backspace/delete removes the last UTF-8 byte sequence from the edit
 line. Input is transported as bytes, not validated/normalized Unicode. EOF
-commits an unfinished line, then reads return 0 after draining. RAW mode exposes
+commits an unfinished line, then reads return 0 after draining. The root Shell starts a new input cycle by posting an editable frame after an EOF warning. The root Shell starts a new input cycle by posting an editable frame after an EOF warning. RAW mode exposes
 bytes immediately, including NUL. Mode changes with a partial edit line return
 S_BUSY so no input silently disappears. RAW ECHO appends the original input
 bytes. Canonical ECHO appends accepted text and effective backspaces only:
@@ -87,7 +87,7 @@ keeps its existing error contract. See [memory waits](mm-access.md#对象等待�
 | --- | --- | --- | --- | --- |
 | 1 | CREATE | 0 | 0 / 0 | width / height; returns control handle |
 | 2 | CURRENT | 0 | 0 / 0 | 0 / 0; returns client or S_NOTFOUND |
-| 3 | FOREGROUND | control | 0 / 0 | owned task handle / 0 |
+| 3 | retired | — | — | S_INVALID |
 | 4 | FEED | control | TEXT bytes / length, otherwise 0 / 0 | event type / event value |
 | 5 | INFO | either | TerminalInfo* / capacity >=32 | 0 / 0 |
 | 6 | MODE | client | 0 / 0 | mode flags / 0 |
@@ -123,7 +123,7 @@ remain on their respective event paths.
 The kernel saves the request and revalidates its client handle, foreground
 ownership and output range on wake. If another reader takes the bytes first,
 the wait continues with its original deadline. A foreground change wakes the
-previous foreground reader so it can receive S_DENIED. Closing the exact local
+previous foreground reader to recheck job ownership. Closing the exact local
 client handle from a sibling thread completes the read with S_BADHANDLE.
 Expiry returns S_TIMEOUT without writing to the destination. EOF, buffered
 data and S_CLOSED follow the same ordering as a nonblocking read. Existing
@@ -135,8 +135,7 @@ interactive-shell cancellation on controller loss still applies.
 event, readable bytes or EOF. It returns S_OK without consuming input. The
 caller retries its existing EVENT and READ operations in that order. A
 queued event or buffered bytes remain available after hangup. Once neither
-is pending, hangup returns S_CLOSED. Foreground loss and local handle close
-return S_DENIED and S_BADHANDLE respectively. The timeout is 0..60000 guest
+is pending, hangup returns S_CLOSED. A background job rechecks input ownership. Closing the local handle returns S_BADHANDLE. The timeout is 0..60000 guest
 ticks, with zero selecting an indefinite wait.
 
 The root Shell may pass TERM_WAIT_JOBS as the third TerminalWaitInput
@@ -152,17 +151,18 @@ original deadline.
 
 ### Blocking terminal output
 
-Flagged `SYS_STREAM_WRITE` on a foreground client transfers up to 4096
+Flagged `SYS_STREAM_WRITE` on an authorized foreground or background job client transfers up to 4096
 bytes per call and returns the accepted byte count. If the output queue is
 full, only the calling thread parks. A controller drain wakes a writer
 after taking bytes out. If space remains after a writer completes,
-times out, or is canceled, another waiter can use it. Hangup, client
-closure and loss of foreground wake the affected writers to recheck
+times out, or is canceled, another waiter can use it. Hangup and client
+closure wake the affected writers to recheck
 their handles and permissions.
 
 Wakeup retries under the writer's address space and revalidates the source
 buffer before copying. Partial progress returns to the caller.
-`StreamWriteAllFor` submits the remaining suffix using the original
+Shell commands use `StreamWriteAll` without a time limit.
+The optional bounded helper `StreamWriteAllFor` submits the remaining suffix using the original
 deadline and reports accepted bytes even when the operation times out.
 
 ### Edit frame acknowledgement

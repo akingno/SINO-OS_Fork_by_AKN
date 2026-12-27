@@ -8,7 +8,7 @@
 
 管道从右向左创建。最后一级为组长，其余各级由根 Shell 用 job=组长 PID 加入，同样持有主终端客户端。加载期间禁止放行，加载后复查组状态。首次放行前有成员退出则禁止继续创建和放行。Shell 在失败时逐 PID 取消并等待整组收尾，成功时只保留组长 WAIT。作业状态取最后一级，整组退出后才发布。
 
-Ctrl+Z 对应 TERM_KEY 26。提示符下忽略，原始模式交给程序。PROCESSED 开启时记录输入模式、暂停整组并立即归还前台。返回用户态前的停放边界见 [task 子系统](task-subsystem.md)。WaitJob 返回 PROCESS_STOPPED（7），detail 为 STOP_CTRL_Z。后台阻塞读、等待输入或修改模式触发 STOP_BACKGROUND_INPUT，原调用在前台继续，后台恢复后仍需输入会再次暂停。每次暂停只报告一次，整组结束优先。
+Ctrl+Z 对应 TERM_KEY 26。提示符下忽略，原始模式交给程序。PROCESSED 开启时记录输入模式、暂停整组并立即归还前台。返回用户态前的停放边界见 [task 子系统](task-subsystem.md)。WaitJob 返回 PROCESS_STOPPED（7），detail 为 STOP_CTRL_Z。后台阻塞读、等待输入或修改模式触发 STOP_BACKGROUND_INPUT，原调用在前台继续，后台恢复后仍需输入会再次暂停。每次暂停最多报告一次，成功继续时清除未取走的暂停通知，整组结束优先。
 
 WaitJob(0, out, timeout) 和 WaitProcess(0, out, timeout) 分别选择调用者仍有 WAIT 权限的作业和子进程。每个进程有独立等待队列。按句柄表顺序选择，重复句柄共用结果消费标记。具体句柄的等待也消费对应变化，最终结果仍可按具体句柄重复读取。GetProcessResult 查询不消费。没有可等对象返回 S_NOTFOUND。等待期间关闭句柄会唤醒调用者重查。
 

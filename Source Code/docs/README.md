@@ -18,7 +18,7 @@
 | 内核与 ABI | [identifier-lifetime.md](identifier-lifetime.md) | PID/TID/Object/Handle 编码与寿命 |
 | 文件与 IPC | [file-objects.md](file-objects.md) | 目录授权、文件对象、发布与提交 |
 | 文件与 IPC | [vfs-core.md](vfs-core.md) | 新 VFS 引用、路径、授权、请求准备/执行、范围 I/O、文件/目录 v2 与 SDK、修改/发布、打开状态与预算清理 |
-| 文件与 IPC | [block-device.md](block-device.md) | 有界卷视图、LBA28/字节范围、对齐/只读与部分传输/刷新错误、同步循环上界 |
+| 文件与 IPC | [block-device.md](block-device.md) | 有界卷视图、LBA28/48 与字节范围、对齐/只读与部分传输/刷新错误、同步循环上界 |
 | 文件与 IPC | [volume-selection.md](volume-selection.md) | MBR/裸卷发现、只读probe与UUID选择、区间归属、旧IDE0准入和宿主磁盘映射 |
 | 文件与 IPC | [volume-isolation.md](volume-isolation.md) | 私有多盘VM、完整镜像校验、受控夹具寿命和构建身份，启用限制 |
 | 文件与 IPC | [ext2-write-order.md](ext2-write-order.md) | 10.2 A 写后端、具体写入/刷新边界、状态、容量、flags、属性与磁盘回收 |

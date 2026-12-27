@@ -174,6 +174,9 @@ async function main(arg) {
             await until(prompt,'pipeline prompt');
             await check(cases[2],async()=>{
                 await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
+                await command('cat nofile|wc','\ncat: file error -4\n0 0 0\n');
+                await command('echo x|wc > out','output redirection unavailable in pipelines');
+                await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
                 await command('echo red > colors','');
                 await command('grep red colors|cat','\nred\n');
                 await command('wc colors','\n1 1 4\n');
@@ -275,7 +278,11 @@ async function main(arg) {
                     await command('a &','job limit (8)');
                     const before=shells();
                     await command('exit','repeat exit'); assert.equal(shells(),before);
-                    await type('exit\n');
+                    await command('pwd','\n/home/user\n');
+                    await key('ctrl','d');
+                    await until(async()=> (await screen()).endsWith('active jobs; repeat exit or Ctrl+D to end them\ngsh:~ $'),'EOF warns again');
+                    assert.equal(shells(),before);
+                    await key('ctrl','d');
                     await until(()=>log().includes('CONSOLE SHELL restarting') && shells()>before,'new Shell');
                     await until(async()=>await prompt() && !(await screen()).includes('repeat exit'),'new prompt');
                     const offset=log().length;
@@ -342,7 +349,7 @@ async function main(arg) {
                 if(oomLarge) assert(log().includes('LARGE SHELL READY'));
                 const before=(log().match(/CONSOLE SHELL ready/g)||[]).length;
                 await type('echo oom\n');
-                await until(async()=>{const s=await screen();return s.includes('stopped: not enough memory')&&s.endsWith('gsh:~ $');},'OOM returns to surviving Shell',60000);
+                await until(async()=>{const s=await screen();return s.includes('ended: not enough memory')&&s.endsWith('gsh:~ $');},'OOM returns to surviving Shell',60000);
                 assert.equal((log().match(/CONSOLE SHELL ready/g)||[]).length,before,'same Shell survives');
                 assert(!log().includes('CONSOLE OOM UNEXPECTED SUCCESS'));
                 await command('echo bulk','OUTPUT DONE');

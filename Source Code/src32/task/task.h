@@ -13,23 +13,21 @@ extern u32 process_faults, process_switches, process_exits;
 extern u32 process_retirements[PROCESS_TIMEOUT + 1];
 void process_init(void);
 int process_launch_console(void);
-int process_launch(const char *, u32);
-int process_launch_args(const char *, u32, const char *);
-/* Trusted kernel launch only. No user syscall can select compatibility mode. */
-int process_launch_strict(const char *, const char *);
-int process_workspace_frontend(u32);
 void process_completion_release(int);
 void process_pipe_wake(const Object*);
-/* Trusted kernel entry points; the user syscall validates all pointers first. */
+#ifdef SINO_SHELL_BRIDGE
+int process_launch(const char *, u32);
+int process_launch_args(const char *, u32, const char *);
+int process_launch_strict(const char *, const char *);
 int process_run_result(Handle *, u32, RunResult *);
 int process_run_read(Handle *, u32, u32, void *, u32);
 int process_cancel_owned(Handle *, u32);
 int process_run_start(Handle*, const RunSpec*, u32, u32);
 void process_run_limits(RunLimits *);
 int process_list(ProcessSnapshot *, u32);
-int process_alive(u32);
 int process_kill(u32);
-void process_step(void);
+#endif
+int process_alive(u32);
 int process_interrupt(Frame *);
 void process_tick(Frame*);
 #ifdef __cplusplus
@@ -40,6 +38,7 @@ ObjectCleanup* objectCleanupOwner();
 void threadStorageSelfTest();
 void endSession(u32 identity);
 bool jobPending();
+void jobResumed(u32 record);
 void jobStopped(u32 record, u32 detail);
 bool groupReadyToStart(u32 session, u32 group, u32 members);
 void setGroupStopped(u32 session, u32 group, bool stopped);

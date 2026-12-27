@@ -154,7 +154,7 @@ async function run(directory) {
     const volumeMap = volumes.plan(build.bootDisk, dataFile);
     const port = await availablePort();
     const name = `SINO Dev ${build.buildId}`;
-    const args = ['-L',firmware,'-name',name,'-machine','pc,vmport=on','-accel','tcg',...vm.args(),'-vga','std','-nic','none',
+    const args = ['-L',firmware,'-name',name,'-machine','pc','-accel','tcg',...vm.args(),'-vga','std','-nic','none',
         ...volumes.args(volumeMap, directory),'-rtc','base=localtime',
         '-display','gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off',
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9','-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`];

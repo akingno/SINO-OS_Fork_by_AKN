@@ -76,7 +76,7 @@ THREAD_WAIT=16384.
 FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. FEATURE_PROCESS_FS=33554432 advertises INHERIT_FS, SYS_GETCWD (0x161) and SYS_CHDIR (0x162). FEATURE_STARTUP_VECTOR=67108864 enables the [92-byte create layout](process-management.md) with a shared 128 KiB argument and environment budget. The current feature mask is 134217711. Clients detect features by testing individual bits.
 These indicate implemented mechanisms, not grants to use every mechanism.
 Unknown feature bits must not be interpreted as authority. Unknown syscalls
-return S_INVALID. Add future syscall IDs before `SYS_CALL_END`, currently `0x15d`.
+return S_INVALID. Add future syscall IDs before `SYS_CALL_END` in api.h.
 Strict policy remains a default-deny allowlist.
 
 ## Reclaim priority
@@ -114,8 +114,8 @@ caller's reclaim score plus 100, clamped to 0–400. Interactive commands start 
 
 Group IDs remain stable if the original process exits. Full PID generations keep
 remaining group members separate from later occupants of the same process slot.
-Membership affects memory reclaim only. Ordinary termination and cancellation use
-the existing process and object rules, and completion records remain independent.
+Process groups participate in reclaim, foreground ownership, Ctrl+C cancellation,
+suspension and continuation. Process completion remains distinct from job completion.
 See [memory watermarks](mm-access.md#物理页水位与匿名回收).
 
 ## Thread-level waiting
@@ -155,7 +155,7 @@ I/O and owned completion results. FEATURE_FOREGROUND_JOB adds WaitJob. The SDK
 exposes `StreamReadBlocking` and `StreamWriteBlocking` for pipes and
 terminal byte transfers, `TerminalReadBlocking` for direct terminal byte
 reads, `TerminalWaitInput` for event or byte readiness, and `WaitProcess`
-and `WaitRun` for completion records. The timeout range is 0..60000 guest
+and `WaitJob` for process and job results. The timeout range is 0..60000 guest
 ticks. Explicit blocking calls use zero for an indefinite wait. The
 `stream.h` bounded helpers use zero for an immediate attempt.
 

@@ -1,5 +1,5 @@
-#ifndef SINO_BOOT_RAMDISK_H
-#define SINO_BOOT_RAMDISK_H
+#ifndef SINO_BOOT_HANDOFF_H
+#define SINO_BOOT_HANDOFF_H
 #include "boot-layout.h"
 #include "mm/layout.h"
 struct BootHandoff {

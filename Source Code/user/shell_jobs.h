@@ -80,7 +80,7 @@ static void waitForeground(ShellJob& j) {
            : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
                                        : 137;
     if (reason == PROCESS_STOPPED) { showJob(j); code=148; }
-    else if (result.detail == PROCESS_DETAIL_OOM) { put("stopped: not enough memory\n"); }
+    else if (result.detail == PROCESS_DETAIL_OOM) { put("ended: not enough memory\n"); }
     else if (reason==PROCESS_FAULTED) {
       const char* why=result.detail==PROCESS_DETAIL_STACK?"stack exhausted":
         result.vector==0?"divide error":result.vector==6?"illegal instruction":
@@ -90,6 +90,7 @@ static void waitForeground(ShellJob& j) {
       for (int i=0;i<8;++i) address[9-i]="0123456789ABCDEF"[(result.fault_eip>>(4*i))&15];
       put("crashed: "); put(why); put(" at "); put(address); put(" (details: dmesg)\n");
     }
+    else if (reason==PROCESS_CANCELED) put("canceled\n");
     else { put("task ended reason="); integer((i32)reason); put("\n"); }
   }
   if (j.saveError<0) {
@@ -114,6 +115,8 @@ static void resumeJob(bool foreground) {
   }
   if (!selected) { put("no such job\n"); status(1,PROCESS_EXITED,0); return; }
   ShellJob& j=*selected;
+  // Once foreground changes the Shell can no longer print.
+  if (foreground) { put(j.command); put("\n"); }
   int rc=ContinueJob(j.group,foreground ? PROCESS_FOREGROUND : 0);
   if (rc<0) {
     put(rc==S_BUSY ? "job already running\n" : "job unavailable\n");
