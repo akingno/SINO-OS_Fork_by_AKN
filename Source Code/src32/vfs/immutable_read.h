@@ -3,7 +3,8 @@
 #include "backend.h"
 
 namespace vfs {
-IoResult read_immutable(const BackendOps&, void*, FileIdentity, u64, u64, void*, u32);
+void invalidate_file(FileIdentity);
+IoResult read_cached(const BackendOps&, void*, FileIdentity, u64, u64, void*, u32);
 
 namespace detail {
 // The caller holds the node lock, has validated the range and clipped to EOF.

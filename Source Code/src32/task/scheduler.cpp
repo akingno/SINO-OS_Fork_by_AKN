@@ -443,7 +443,7 @@ namespace task {
     if (mm::page_watermark_high() != mm::PageWatermark::Normal) { highReclaimPending = true; }
   }
   bool hasWork(u32 now) {
-    return reclaimPending || lowReclaimPending || highReclaimPending ||
+    return mm::cache::cleanup_pending() || reclaimPending || lowReclaimPending || highReclaimPending ||
            victimPending[0] || victimPending[1] ||
            migrationState == MigrationState::Scanning || memoryHasWork() || transactionWork() || object_cleanup_work() || queuedWork(now);
   }
@@ -584,10 +584,12 @@ namespace task {
     reapAndExpireRuns();
     maintenanceCommitted = false;
     observeWatermark();
-    const u32 firstLane = maintenanceLane++ % 8;
-    for (u32 count = 0; count < 8; ++count) {
+    constexpr u32 lanes = 9;
+    const u32 firstLane = maintenanceLane++ % lanes;
+    for (u32 count = 0; count < lanes; ++count) {
       maintenanceBudget.turn();
-      switch ((firstLane + count) % 8) {
+      switch ((firstLane + count) % lanes) {
+        case 8: mm::cache::cleanup_step(maintenanceBudget); break;
         case 0: if (!urgentReady()) { serviceCleanup(); } break;
         case 1:
           object_cleanup_step(maintenanceBudget);

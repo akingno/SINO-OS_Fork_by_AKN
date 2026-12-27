@@ -50,6 +50,8 @@ void invalidate(File file);
 // One unpinned page per call. Stale records are detached in O(log n).
 bool evict(bool high);
 bool clean_stale();
+bool cleanup_pending();
+void cleanup_step(MaintenanceBudget&);
 // One optional low frame for edge reads, valid across backend waits.
 u8* try_scratch();
 void release_scratch(u8* page);

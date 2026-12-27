@@ -80,6 +80,10 @@
 | `test-pids.js <ShellBridge 目录>` | 8 | PID 槽复用/旧 kill 拒绝、容量/畸形标识、历史完成记录取消隔离、映像失败回滚；Shell/文件/管道/Event/线程实际编号消耗；支持 --list，不自动加入 core |
 | `test-ranges.js <ShellBridge 目录>` | 2 | 范围事务准备/提交/元数据替换、通知与原期限、回滚和退出接管；--list 预览，不自动加入 core |
 | `test-cleanup.js <ShellBridge 目录>` | 4 | 统一分批清理、嵌套对象先于完成发布、门禁内通知/绝对超时、准备取消与提交退出接管、磁盘等待时 HLT/内存回收及延后完成发布；支持 --list，不自动加入 core |
+| `mm/page-cache/test.js <ShellBridge 目录>` | 6 | 文件页身份、AVL、SLRU 与持有 |
+| `mm/page-cache/system.js <ShellBridge 目录>` | 5 | 不可变卷冷热读取、并发与故障 |
+| `mm/page-cache/pressure.js <ShellBridge 目录>` | 7 | 分池压力、预算与后台准入，分三份报告 |
+| `mm/page-cache/writable.js <ShellBridge 目录>` | 7 | 可写卷缓存、整文件失效与隔离，见[专项说明](../tests/host/mm/page-cache/README.md) |
 | `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、XQTB 启动与稀疏驻留、线程栈复用 |
 | `test-memory.js anonymous <ShellBridge 目录>` | 7 | 匿名映射、整窗稀疏预留、跨页 I/O、定向 OOM/首次触页故障及可写副本注入隔离 |
 | `test-memory.js heap <ShellBridge 目录>` | 7 | SDK 分配与容量、四线程、独立大块、`realloc`、预留失败重试、hot/cold 缓存及内核实际丢弃后的重建 |

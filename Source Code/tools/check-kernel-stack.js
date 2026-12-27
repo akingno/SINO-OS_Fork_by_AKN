@@ -75,6 +75,11 @@ function indirectBound(node) {
     }
     // Immutable page fills only call the backend reader. Count the planner
     // itself on the VFS read edge, never as one of its own callbacks.
+    // Writable cache invalidation has a single non-sleeping target. Follow
+    // its real AVL removal path, including when discard is inlined into io.
+    if (name.includes('vfs::detail::Mount::discard(')) {
+        return depth(find('vfs::invalidate_file(')).bytes;
+    }
     if (file.includes('/vfs/immutable_read.h:') || file.includes('/vfs/immutable_read.cpp:')) {
         const readers = [...graph.nodes.values()].filter(item =>
             item.name.includes('vfs::{anonymous}::testRead('));
@@ -82,7 +87,7 @@ function indirectBound(node) {
             ...readers.map(item => depth(item.id).bytes));
     }
     if (file.includes('/vfs/io.cpp:') && /vfs::(?:read_at|read_locked)\(/.test(name)) {
-        return Math.max(1024, depth(find('vfs::read_immutable(')).bytes,
+        return Math.max(1024, depth(find('vfs::read_cached(')).bytes,
             depth(find('fs::ext2::{anonymous}::read_cb(')).bytes);
     }
     if (file.includes('/vfs/') && file.includes('.cpp:')) {
@@ -91,7 +96,7 @@ function indirectBound(node) {
         // allowance alone no longer covers this production backend.
         const ext2 = [...graph.nodes.values()].filter(item => item.name.includes('fs::ext2::') &&
             /::(?:root_cb|load_cb|forget_cb|stat_cb|lookup_cb|iterate_cb|read_cb|parent_cb|probe_cb|skip_cb)\(|fs::ext2::inspect\(|fs::ext2::write::(?:create|remove|rename|data|truncate|stage|publish|volume_commit)\(/.test(item.name));
-        return Math.max(1024, ...ext2.map(item => depth(item.id).bytes));
+        return Math.max(1024, depth(find('vfs::invalidate_file(')).bytes, ...ext2.map(item => depth(item.id).bytes));
     }
     if (name.includes('range_step(')) return 256; // scheduler VMA reclaim index hooks
     throw Error('Unbudgeted indirect call from ' + name + ' at ' + source);

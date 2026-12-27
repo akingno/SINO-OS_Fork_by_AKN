@@ -35,7 +35,12 @@ struct ReferenceCount {
 struct Node;
 struct Mount {
   const BackendOps* ops;
-  ImmutableRead immutable;
+  CachedRead reader;
+  InvalidateFile invalidate;
+  bool immutable() const { return reader && !invalidate; }
+  void discard(u64 key) const {
+    if (invalidate && key) { invalidate({id, key}); }
+  }
   void* context;
   u64 id, root_key;
   Sequence changes;

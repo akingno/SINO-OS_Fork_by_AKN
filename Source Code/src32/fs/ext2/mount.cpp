@@ -1,4 +1,7 @@
 #include "mount.h"
+#ifndef SINO_VFS_HOST
+#include "../../vfs/immutable_read.h"
+#endif
 #include "../../klog.h"
 extern "C" { volatile i32 ext2_boot_status = (i32)vfs::Status::NotFound; }
 namespace fs::ext2 {
@@ -42,7 +45,15 @@ Status mount(const volume::Inventory& inventory, const volume::Policy& policy, v
   if (s != Status::NotFound && s != Status::Busy) { phase(s, "select"); }
   if (s != Status::Ok) { return s; }
   s = phase(open(selected.view, out.filesystem, boot), "parse");
-  if (s == Status::Ok) { s = phase(register_backend(operations(), &out.filesystem, selected.view.readonly(), out.mount), "register"); }
+  CachedRead reader = nullptr;
+  InvalidateFile invalidate = nullptr;
+#ifndef SINO_VFS_HOST
+  if (!selected.view.readonly()) { reader = read_cached; invalidate = invalidate_file; }
+#endif
+  if (s == Status::Ok) {
+    s = phase(register_backend(operations(), &out.filesystem, selected.view.readonly(), out.mount,
+                               false, reader, invalidate), "register");
+  }
   if (s == Status::Ok) { s = phase(covered ? attach_mount(out.mount, *covered) : attach_root(out.mount), "attach"); }
   if (s != Status::Ok) {
     if (out.mount.valid()) { unregister_backend(out.mount); }

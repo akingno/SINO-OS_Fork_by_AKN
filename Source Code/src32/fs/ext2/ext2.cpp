@@ -4,7 +4,7 @@
 
 extern "C" { volatile u32 ext2_temporary_buffers = 0, ext2_inode_pins = 0; }
 #ifdef SINO_SHELL_BRIDGE
-extern "C" { u32 system_read_counts[3]; }
+extern "C" { u32 system_read_counts[3], data_read_counts[3]; }
 #endif
 namespace fs::ext2 {
 bool power(u32 n, u32 base) { while (n > 1 && n % base == 0) { n /= base; } return n == 1; }
@@ -194,7 +194,9 @@ IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
     s = reader.map(in, offset >> block_shift(f), block); if (s != Status::Ok) { return {s, done}; }
     if (block) {
 #ifdef SINO_SHELL_BRIDGE
-      if (!f.writer) { ++system_read_counts[1]; system_read_counts[2] += count; }
+      u32* counts = f.writer ? data_read_counts : system_read_counts;
+      ++counts[1]; counts[2] += count;
+      if (f.writer) { counts[0] = f.block_size; }
 #endif
       IoResult r = f.volume.read((u64)block * f.block_size + within, dst + done, count);
       done += r.bytes;
@@ -202,7 +204,9 @@ IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
     } else { for (u32 i = 0; i < count; ++i) { dst[done + i] = 0; } done += count; }
     offset += count;
   }
-  return {Status::Ok, done};
+  // An unrelated writer can fault the volume while this thread waits for
+  // disk I/O. Keep confirmed bytes but do not publish a successful fill.
+  return {write::guard(f), done};
 }
 NodeKind kind(u32 type) {
   return type == 1 ? NodeKind::Regular : type == 2 ? NodeKind::Directory :

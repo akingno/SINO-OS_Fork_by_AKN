@@ -4,6 +4,8 @@ namespace {
 struct ReadTest {
   u32 calls[4], fail, shortAt, closedAt;
   bool pause, entered, other, completed, overlap;
+  bool faulted, missing, partial;
+  u8 version;
   NodeRef* file;
   IoResult result;
   task::WaitQueue wait;
@@ -33,6 +35,7 @@ IoResult testRead(void* context, u64 key, u64 offset, void* out, u32 size) {
   if (n == t.fail) { return {Status::Io, 0}; }
   if (n == t.shortAt) { size /= 2; }
   for (u32 i = 0; i < size; ++i) { static_cast<u8*>(out)[i] = expected(key, offset + i); }
+  if (!offset && size && t.version) { static_cast<u8*>(out)[0] = t.version; }
   return {n == t.shortAt ? Status::Io : Status::Ok, size};
 }
 void firstReader() {
@@ -108,7 +111,7 @@ u32 test_immutable(u32 id) {
   t.data = static_cast<u8*>(kmalloc(3 * PAGE_SIZE));
   if (!t.data) { return __LINE__; }
   u32 result = __LINE__;
-  if (register_backend(ops, &t, true, mount, false, read_immutable) == Status::Ok &&
+  if (register_backend(ops, &t, true, mount, false, read_cached) == Status::Ok &&
       root(mount, dir) == Status::Ok && lookup(dir, {"a", 1}, file) == Status::Ok &&
       lookup(dir, {"b", 1}, peer) == Status::Ok) {
     result = runReadTest(t, file, peer, id);

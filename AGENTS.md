@@ -89,9 +89,10 @@ SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发
 | ext2 系统卷 | src32/fs/ext2/startup.cpp、memory_device.cpp、boot-layout.h | 普通 boot 1；稳定 test-ext2.js image 8 |
 | ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
 | 物理页分配、启动页表 | src32/mm/page.cpp:page_init / kpage_alloc_contiguous、page_internal.h:BuddyZone、src32/mm/paging.cpp:paging_bootstrap / init_kernel_page_tables | 普通镜像无窗口启动，核对启动日志 |
-| 文件缓存回收（11.5 C） | src32/mm/page_cache.cpp、task/scheduler.cpp、process.cpp | 开发专项 `node 'Source Code/tests/development/mm/page-cache/pressure.js' <ShellBridge 目录>` 7 项，先 --list，组合 44 项见 TESTING.md |
-| 文件页缓存基础（11.5 A） | src32/mm/page_cache.h/.cpp、page.cpp:tryCacheFrame | 开发专项 `node 'Source Code/tests/development/mm/page-cache/test.js' <ShellBridge 目录>` 6 项，先 --list，页归属组合 34 项见 TESTING.md |
-| 不可变系统卷缓存（11.5 B） | src32/vfs/immutable_read.cpp、node.cpp、fs/ext2/startup.cpp | 开发专项 `node 'Source Code/tests/development/mm/page-cache/system.js' <ShellBridge 目录>` 5 项，先 --list，组合 42 项见 TESTING.md |
+| 可写文件缓存（11.5 D） | src32/vfs/io.cpp、mount.cpp、fs/ext2/mount.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/writable.js' <ShellBridge 目录>` 7 项，先 --list，组合 39 项见 TESTING.md |
+| 文件缓存回收（11.5 C） | src32/mm/page_cache.cpp、task/scheduler.cpp、process.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/pressure.js' <ShellBridge 目录>` 7 项，先 --list，组合 44 项见 TESTING.md |
+| 文件页缓存基础（11.5 A） | src32/mm/page_cache.h/.cpp、page.cpp:tryCacheFrame | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/test.js' <ShellBridge 目录>` 6 项，先 --list，页归属组合 34 项见 TESTING.md |
+| 不可变系统卷缓存（11.5 B） | src32/vfs/immutable_read.cpp、node.cpp、fs/ext2/startup.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/system.js' <ShellBridge 目录>` 5 项，先 --list，组合 42 项见 TESTING.md |
 | 内核 slab 缓存 | src32/mm/slab.h、src32/mm/slab.cpp、src32/mm/page.h:PageFrame | 普通启动与 process 核对启动自检；页归属变更加 images、anonymous，详见 TESTING.md |
 | 内核通用堆 | src32/mm/kmalloc.h、src32/mm/kmalloc.cpp、src32/mm/page.cpp:heap_page_alloc / heap_page_free | 普通启动与 process 核对大小类、清零、多页精确兜底、释放及页归属，基线见 TESTING.md |
 | 用户页表、权限和线程栈 | src32/mm/paging.cpp、src32/mm/uaccess.cpp:uaccess_prepare、src32/task/process.cpp:launch_policy / alloc_user_stack | `test-memory.js images <ShellBridge 构建目录>` 7 项，其中 `paging-a` 核对只读参数页、栈间隙和线程栈复用 |
@@ -215,6 +216,6 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 
 内存等待者参与受害者选择，选中申请者只失败其请求；有存活作业时Shell受保护，OOM完成detail=1（72字节不变）。普通范围在线程内分批合作让出；退出清理按前次实际派发时长配额，无就绪线程时放宽、上限5ms，批次至多256单位。conhost由内核init监督，短于1秒退出时退避1秒。新增控制台/性能/宿主分组选测与4项 diagnostics见tests/TESTING.md。
 
-10.2 C 当前入口：tests/host/ext2-system（各组先 --list，数量见 TESTING.md）；ext2qa、固定隔离夹具与 development/ext2* 已删除。ShellBridge 不提供内核文件 Shell，宿主文件准备由 fstest 显式 v2 夹具承担。原 10.3 的磁盘读写优化并入 11.5，未开始。
+10.2 C 当前入口：tests/host/ext2-system（各组先 --list，数量见 TESTING.md）；ext2qa、固定隔离夹具与 development/ext2* 已删除。ShellBridge 不提供内核文件 Shell，宿主文件准备由 fstest 显式 v2 夹具承担。11.5 已完成普通文件干净页缓存，写入与提交仍同步执行。
 
 发行启动器专项：`node "Source Code/tests/host/test-release.js" <本轮普通 BuildOnly 目录>`，2 项，先 `--list`。直接运行发行 launch.ps1 的无窗口测试模式，覆盖新目录实际盘映射、中文路径非清洁盘修复及可写屏幕；使用私有目录和独立 QMP 端口。该入口必须运行真实启动器，不能由 specialty.js 的 ShellBridge VM 启动替代。

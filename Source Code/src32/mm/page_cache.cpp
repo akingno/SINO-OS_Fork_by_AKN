@@ -527,6 +527,12 @@ bool publish(File f, u64 index, const void* bytes, u32 length) {
 void invalidate(File file) { store.retire(file); }
 bool evict(bool high) { return store.evictOne(store.pool(high)); }
 bool clean_stale() { return store.clean(); }
+bool cleanup_pending() { return store.stale != nullptr; }
+void cleanup_step(MaintenanceBudget& budget) {
+  // Retired records no longer need a file-tree mutation. One lower_bound
+  // and at most one page removal; the last pin owns any skipped entry.
+  if (store.stale && budget.tree(height(store.pages.root))) { store.clean(); }
+}
 u8* try_scratch() {
   const phys_t frame = tryCacheFrame(false);
   return frame ? static_cast<u8*>(phys_to_virt(frame)) : nullptr;

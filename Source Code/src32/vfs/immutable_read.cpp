@@ -5,12 +5,13 @@
 #ifdef SINO_SHELL_BRIDGE
 #include "../kernel.h"
 #include "../mm/kmalloc.h"
+extern "C" u32 disk_io_counts[3], data_read_counts[3];
 #endif
 
 namespace vfs {
 namespace {
-static_assert(PAGE_SIZE == 4096, "immutable file page size");
-struct SystemPages {
+static_assert(PAGE_SIZE == 4096, "file cache page size");
+struct FilePages {
   using Pin = mm::cache::Pin;
   mm::cache::File file;
   bool get(u64 index, Pin& pin) {
@@ -29,12 +30,19 @@ struct SystemPages {
 };
 }
 
-IoResult read_immutable(const BackendOps& ops, void* context, FileIdentity file, u64 size,
+void invalidate_file(FileIdentity file) {
+  mm::cache::invalidate({file.mount_id, file.object_key});
+}
+
+// NodeLocks excludes every content mutation across backend waits. The node
+// reference pins this identity, including unlinked files and replaced stages.
+IoResult read_cached(const BackendOps& ops, void* context, FileIdentity file, u64 size,
                         u64 offset, void* buffer, u32 bytes) {
-  SystemPages cache{{file.mount_id, file.object_key}};
+  FilePages cache{{file.mount_id, file.object_key}};
   return detail::read_pages(cache, ops, context, file, size, offset, buffer, bytes);
 }
 #ifdef SINO_SHELL_BRIDGE
 #include "immutable_read_test.inc"
+#include "writable_read_test.inc"
 #endif
 }

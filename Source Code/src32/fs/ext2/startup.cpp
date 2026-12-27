@@ -54,9 +54,9 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
     if (!volume::valid_uuid(boot.system)) { close(state.system); return Status::Corrupt; }
   }
   if (s == Status::Ok) {
-    ImmutableRead reader = nullptr;
+    CachedRead reader = nullptr;
 #ifndef SINO_VFS_HOST
-    reader = vfs::read_immutable;
+    reader = vfs::read_cached;
 #endif
     s = register_backend(operations(), &state.system, true, state.system_mount, true, reader);
   }

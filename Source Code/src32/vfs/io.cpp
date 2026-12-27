@@ -80,8 +80,8 @@ static IoResult read_locked(const NodeRef& ref, u64 offset, void* buffer, u32 by
   if (data.size - offset < bytes) { bytes = (u32)(data.size - offset); }
   Node* node = Access::get(ref);
   Mount& mount = *node->mount;
-  IoResult result = mount.immutable
-      ? mount.immutable(*mount.ops, mount.context, data.identity, data.size, offset, buffer, bytes)
+  IoResult result = mount.reader
+      ? mount.reader(*mount.ops, mount.context, data.identity, data.size, offset, buffer, bytes)
       : mount.ops->read_at(mount.context, node->key, offset, buffer, bytes);
   return result.bytes <= bytes ? result : IoResult{Status::Corrupt, 0};
 }
@@ -95,6 +95,8 @@ static IoResult write_locked(const NodeRef& ref, u64 offset, const void* buffer,
   Node* node = Access::get(ref);
   CallContext context(node->mount, call);
   WriteResult result = node->mount->ops->write_at(node->mount->context, node->key, offset, buffer, bytes, intent, context.value);
+  // A failed transfer may have altered bytes even without a confirmed prefix.
+  if (result.changed || result.bytes || result.status != Status::Ok) { node->mount->discard(node->key); }
   // A broken backend count makes output unusable, but must not leave an old
   // observation token apparently valid after a possible write.
   changes.finish(result.changed || result.bytes != 0);
@@ -144,6 +146,9 @@ Status create(const ParentPath& target, NodeKind kind, NodeReservation& reservat
   CallContext context(&mount, call);
   MutationResult result = mount.ops->create(mount.context, Access::get(target.parent.node)->key,
                                            target.name(), kind, created, context.value);
+  // Invalidate before any validation/adoption failure can leave a reused
+  // key visible. The existing-file branch above never reaches this point.
+  mount.discard(created.key);
   changes.finish(result.changed);
   status = changed_result(result);
   if (result.status == Status::Ok) {
@@ -170,6 +175,7 @@ Status truncate(const NodeRef& ref, u64 length, BackendCallContext* call) {
   Node* node = Access::get(ref);
   CallContext context(node->mount, call);
   MutationResult result = node->mount->ops->truncate(node->mount->context, node->key, length, context.value);
+  node->mount->discard(node->key);
   changes.finish(result.changed); return changed_result(result);
 }
 Status remove(const ParentPath& target, NodeKind expected, BackendCallContext* call) {
@@ -271,6 +277,7 @@ Status stage(const ParentPath& target, Expectation expectation, const NodeRef* o
   CreatedNode created{};
   CallContext context(&mount, call);
   status = mount.ops->stage(mount.context, Access::get(target.parent.node)->key, old_key, attrs, created, context.value);
+  mount.discard(created.key);
   if (status == Status::Ok) {
     if (created.stat.kind != NodeKind::Regular || created.stat.size || created.stat.links ||
         created.stat.uid != attrs.uid || created.stat.gid != attrs.gid || created.stat.mode != attrs.mode) {

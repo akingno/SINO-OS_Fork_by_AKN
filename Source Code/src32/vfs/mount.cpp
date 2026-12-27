@@ -10,8 +10,8 @@ namespace detail { Registry registry{}; Mutex topology{}; }
 using namespace detail;
 
 Status register_backend(const BackendOps& ops, void* context, bool readonly, MountRef& out, bool executable,
-                        ImmutableRead immutable) {
-  if (immutable && (!readonly || !ops.read_at)) { return Status::Invalid; }
+                        CachedRead reader, InvalidateFile invalidate) {
+  if ((reader && !ops.read_at) || (readonly ? invalidate != nullptr : !!reader != !!invalidate)) { return Status::Invalid; }
   Lock topology_lock(topology); if (!topology_lock) { return Status::Closed; }
   if (out.valid() || !ops.root || !ops.load || !ops.forget || !ops.stat) { return Status::Invalid; }
   u32 slot = 0;
@@ -27,7 +27,7 @@ Status register_backend(const BackendOps& ops, void* context, bool readonly, Mou
   }
   registry.mounts.take(1, mount->id);
   mount->root_key = key; mount->ops = &ops; mount->context = context;
-  mount->immutable = immutable;
+  mount->reader = reader; mount->invalidate = invalidate;
   mount->readonly = readonly; mount->executable = executable; mount->slot = slot;
   mount->refs.value = 2; // Registry plus returned reference.
   vfs_mount_references += 2;
