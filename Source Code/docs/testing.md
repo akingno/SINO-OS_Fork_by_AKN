@@ -21,7 +21,7 @@
 ## 测试源码位置
 
 - `tests/host/` 存放宿主 C++ 检查、Node.js 套件和 PowerShell 验证入口。
-- `tests/guest/` 存放编译为 SNX 的独立测试程序。`tools/build-user.js` 维护源码与镜像内程序名的对应关系。
+- `tests/guest/` 存放编译为 XQTB 的独立测试程序。`tools/user-programs.js` 维护源码与镜像内程序名的对应关系。
 - `tests/development/` 存放显式登记的开发中专项，不加入默认稳定回归；完成后逐项提升、合并、迁入压力或删除。
 - `tests/support/` 存放测试夹具和套件辅助模块。构建、发布与测试共用的宿主工具仍在 `tools/`。
 
@@ -42,12 +42,12 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 
 ## 环境要求
 
-- **宿主**：Windows，GCC/GNU Binutils（能生成 i386 目标），Node.js，源码包含 NASM 3.02
+- **宿主**：Windows，WSL Debian（见 [用户程序构建](app-dev-guide.md)），GCC/GNU Binutils（能生成 i386 目标），Node.js，源码包含 NASM 3.02
 - **环境变量**：`SINO_TOOLCHAIN`（GCC bin 目录）、`SINO_QEMU_DIR`（QEMU 目录）
 - **客户机**：32 位 x86，4096 MiB RAM、单核，标准 VGA 文字模式，PS/2，BIOS/MBR，ATA IDE
 - **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。只读样本解析可使用仓库压缩样本离线验证；Linux 互操作、fsck 和非清洁盘恢复检查要求 WSL；命令与二进制清单格式见 [ext2 专项](../tests/host/ext2-system/README.md)。
 
-构建检查内核不超过保留扇区推导的容量（当前 380 KiB，见 [boot-image.md](boot-image.md)）、BSS 在保留页表之前、内置 SNX v2 的内存映像不超过 16 MiB。
+构建检查内核不超过保留扇区推导的容量（当前 380 KiB，见 [boot-image.md](boot-image.md)）、BSS 在保留页表之前、用户程序通过 ELF32 和 Pavonis ABI 校验。
 
 ## Shell 命令通道测试
 
@@ -141,7 +141,7 @@ cleanup、maintenance、ranges、event-waits、thread-waits、memory-waits、pid
 ## 独立 CLI 运行
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Program /boot/clitest.snx -Arguments echo -InputFile .\input.bin
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -Program /boot/clitest.xqtb -Arguments echo -InputFile .\input.bin
 ```
 
 构建新 启动镜像，在严格进程中运行单个程序，取得独立 stdout/stderr 和最终状态。输入 ≤ 4 KiB，详见 [bounded-cli.md](bounded-cli.md)。
@@ -183,7 +183,7 @@ Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构
 
 ### 可写 ext2 的 Linux 验收环境
 
-B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项（先 --list），构建副产物的生成只需 Windows/Node；此专项还需要现有 GCC、WSL Debian root、e2fsprogs 和 drvfs 挂载权限。`tests/host/ext2/image/test.js` 仅挂载本轮私有输出目录，执行 `e2fsck -fn`，返回非零即失败，不修复、不挂载镜像、不修改用户数据盘。本轮保存检查脚本、Linux 版本、各镜像 fsck 日志及 SHA256。生成格式和容量边界见 [ext2-images.md](ext2-images.md)。
+B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项（先 --list），生成 ext2 结构使用 Windows/Node，用户程序编译需要 WSL Debian；此专项还需要现有 GCC、WSL Debian root、e2fsprogs 和 drvfs 挂载权限。`tests/host/ext2/image/test.js` 仅挂载本轮私有输出目录，执行 `e2fsck -fn`，返回非零即失败，不修复、不挂载镜像、不修改用户数据盘。本轮保存检查脚本、Linux 版本、各镜像 fsck 日志及 SHA256。生成格式和容量边界见 [ext2-images.md](ext2-images.md)。
 
 稳定 `node 'Source Code/tests/host/test-ext2.js' write`（20 项）、`write-faults`（8 项）与 `write-order`（14 项）需要本机 WSL Debian、root 运行权限、e2fsprogs（mke2fs/e2fsck/debugfs）、util-linux、acl/attr、Perl 基础解释器和 coreutils（含 sha256sum）。先对同一组加 `--list`。不自动安装软件或修改 WSL 配置；缺少环境即失败，不降为 SINO 自读自写。
 

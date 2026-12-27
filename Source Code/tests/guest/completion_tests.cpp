@@ -11,7 +11,7 @@ static constexpr u32 LocalHandleLimit = 23;
 static void require(int ok,const char *why) {
   if(!ok){Log("COMPLETION SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}
 }
-static int spawn(const char *arg) { return TestSpawn("/boot/comptest.snx",arg); }
+static int spawn(const char *arg) { return TestSpawn("/boot/comptest.xqtb",arg); }
 static int poll(int h,Result *r) { return api(RESULT,h,(u32)r,sizeof(*r)); }
 static void wait_result(int h,u32 reason,int code,u32 vector) {
   u32 begin=(u32)api(SYS_TICKS,0,0,0); int status;
@@ -71,7 +71,7 @@ static void check_process_limit() {
   SystemInfo system; require(QuerySystemInfo(&system) == S_OK && system.max_processes == 64, "process capacity");
   u32 children[63];
   for (u32 i = 0; i < 63; ++i) {
-    int pid = TestDetached("/boot/comptest.snx", "hold-process-slot");
+    int pid = TestDetached("/boot/comptest.xqtb", "hold-process-slot");
     require(pid > 0, "fill actual process slots without retaining parent handles"); children[i] = pid;
   }
   require(spawn("exit") == S_LIMIT, "process slot exhaustion");
@@ -264,7 +264,7 @@ int main(void) {
   require(spawn("exit")==S_LIMIT,"launch handle reservation rollback");
   close_handle_table();
   for(int i=0;i<40;i++){
-    require(TestSpawn("/boot/absent.snx", "")==S_NOTFOUND,"missing image rollback");
+    require(TestSpawn("/boot/absent.xqtb", "")==S_NOTFOUND,"missing image rollback");
   }
   check_process_limit();
   normal("exit",1,42,0);

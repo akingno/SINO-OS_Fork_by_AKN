@@ -60,7 +60,7 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   if (s != Status::Ok) { close(state.system); return s; }
   s = check_path("/boot",5,NodeKind::Directory);
   if (s == Status::Ok) { s = check_path("/home/user",10,NodeKind::Directory); }
-  const char* programs[] = {"/boot/conhost.snx","/boot/gsh.snx","/boot/gcmd.snx"};
+  const char* programs[] = {"/boot/conhost.xqtb","/boot/gsh.xqtb","/boot/gcmd.xqtb"};
   for (const char* program : programs) {
     if (s != Status::Ok) { break; }
     u32 length = 0; while (program[length]) { ++length; }
@@ -83,7 +83,11 @@ block::MemoryDevice boot_memory;
 u32 candidates;
 SystemSource trusted;
 struct TrustedProgram { const char* path; NodeRef node; FileIdentity identity{}; };
-TrustedProgram programs[] = {{"/boot/conhost.snx",{}},{"/boot/probe.snx",{}},{"/boot/memv2.snx",{}},{"/boot/fstest.snx",{}},{"/boot/reclaim.snx",{}},{"/boot/poltest.snx",{}}};
+TrustedProgram programs[] = {{"/boot/conhost.xqtb",{}},{"/boot/probe.xqtb",{}},{"/boot/imageprobe.xqtb",{}},{"/boot/fstest.xqtb",{}},{"/boot/reclaim.xqtb",{}},{"/boot/poltest.xqtb",{}}
+#ifdef SINO_SHELL_BRIDGE
+  ,{"/boot/elf-data.xqtb",{}}
+#endif
+};
 }
 // Limit resolution to the disk whose complete MBR matched the BIOS copy.
 // discover validates every partition before either mount can become writable.
@@ -132,14 +136,14 @@ void initialize_startup() {
   if (s == Status::Ok) { s = prepare_startup(system,volume::ata_inventory(),policy,volume::runtime_claims(),running); }
   if (s != Status::Ok) { panic("EXT2 system startup",(u32)s,0); }
   PathRef boot; s = resolve(ResolveMode::KernelAbsolute,nullptr,{"/boot",5},boot);
-  if (s == Status::Ok) { s = configure_system_source(boot,{"conhost.snx",11},trusted); }
+  if (s == Status::Ok) { s = configure_system_source(boot,{"conhost.xqtb",12},trusted); }
   release(boot);
   if (s != Status::Ok) { panic("EXT2 system authority",(u32)s,0); }
   // Resolve privileged identities once, before exposing any caller. The root is
   // immutable; each retained node pins the configured mount for boot lifetime.
   for (auto& program : programs) {
     PathRef resolved; const char* name = program.path + 6;
-    s = resolve_system_program(trusted,{name,strlen(name)},streq(name,"conhost.snx")?SystemProgram::ConsoleHost:SystemProgram::Program,resolved);
+    s = resolve_system_program(trusted,{name,strlen(name)},streq(name,"conhost.xqtb")?SystemProgram::ConsoleHost:SystemProgram::Program,resolved);
     if (s == Status::Ok) { s = retain(resolved.node,program.node); }
     if (s == Status::Ok) {
       NodeStat st{};

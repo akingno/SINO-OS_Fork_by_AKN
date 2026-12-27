@@ -9,7 +9,7 @@ async function run(api) {
               const faults = await value('process_faults');
               const offset = guestLog().length;
               const strict = !['completion', 'terminal-parent'].includes(mode) && !item.modes;
-              const output = await command('run ' + (strict ? '-s ' : '') + '/boot/reclaim.snx wait-' + mode);
+              const output = await command('run ' + (strict ? '-s ' : '') + '/boot/reclaim.xqtb wait-' + mode);
               const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
               assert(pid, output);
               await gone(pid);

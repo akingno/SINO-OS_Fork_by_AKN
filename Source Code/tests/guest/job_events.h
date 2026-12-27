@@ -65,7 +65,7 @@ static int events(const char* kind,bool strict) {
       for(int& v:h) v=start(0,"/j17-zexit",true,0);
       ProcessCreateSpec extra{}; u32 ignored=0;
       extra.size=sizeof(extra); extra.version=1; extra.policy=PROCESS_STRICT;
-      extra.job=PROCESS_NEW_JOB; extra.image_directory=StartDirectory(); extra.path=(u32)"boot/hello.snx";
+      extra.job=PROCESS_NEW_JOB; extra.image_directory=StartDirectory(); extra.path=(u32)"boot/hello-fixture.xqtb";
       require(CreateProcess(&extra,&ignored)==S_LIMIT && !ignored,"ninth job rejected");
       for(int v:h) require(!ContinueJob(pidOf(v),0),"background start");
       for(u32 i=0;i<SESSION_JOB_LIMIT;++i) {
@@ -101,7 +101,7 @@ static int events(const char* kind,bool strict) {
   }
   if (streq(kind,"children")) {
     require(WaitProcess(0,&r,10)==S_NOTFOUND,"no child");
-    int h=TestSpawn("/boot/probe.snx","/j17-zexit");
+    int h=TestSpawn("/boot/probe.xqtb","/j17-zexit");
     int duplicate=api(SYS_DUP,h,PROCESS_WAIT,0);
     require(duplicate>0 && !Close(h) && !WaitProcess(0,&r,500) && r.pid==pidOf(h) && r.code==21,"ordinary any child");
     require(WaitProcess(0,&r,1)==S_NOTFOUND && !GetProcessResult(duplicate,&r),"deduplicated");

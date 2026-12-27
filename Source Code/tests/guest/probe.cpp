@@ -36,18 +36,20 @@ static void check(int ok, const char *s) {
 }
 /* Text-only core contracts. */
 static u8 contracts_data[MAX_FILE+1];
-static int mark_legacy_snx(void) {
-  const char* path = "/home/user/abi-check.snx";
+static int mark_bad_abi(void) {
+  const char* path = "/home/user/abi-check.xqtb";
   const int size = TestRead(path, contracts_data, MAX_FILE);
-  check(size >= (int)sizeof(NativeHeader), "SNX fixture read");
-  NativeHeader header;
-  memcpy(&header, contracts_data, sizeof(header));
-  check(native_header_valid(&header, (u32)size) && header.memory_bytes <= 192u * 1024,
-        "SNX fixture header fits the old image size limit");
-  header.abi = 1;
-  memcpy(contracts_data, &header, sizeof(header));
-  check(TestWrite(path, contracts_data, (u32)size) == S_OK, "SNX fixture version changed");
-  Log("SNX V1 FIXTURE READY\n");
+  int i=0;
+  while (i+12<=size) {
+    u32 j=0;
+    while (j<8 && contracts_data[i+j]=="Pavonis"[j]) ++j;
+    if (j==8) break;
+    ++i;
+  }
+  check(i+12<=size && contracts_data[i+8]==1, "Pavonis fixture note");
+  contracts_data[i+8]=2;
+  check(TestWrite(path, contracts_data, (u32)size) == S_OK, "XQTB fixture version changed");
+  Log("BAD ABI FIXTURE READY\n");
   return 0;
 }
 static void contracts_files(int verify_only) {
@@ -175,8 +177,8 @@ int main(int argc, char** argv) {
   if (streq(arg, "/schedule")) {
     return schedulerprobe::run();
   }
-  if (streq(arg, "/mark-legacy-snx")) {
-    return mark_legacy_snx();
+  if (streq(arg, "/mark-bad-abi")) {
+    return mark_bad_abi();
   }
   if (streq(arg, "/contracts-fail"))
     check(0, "intentional core runner failure");

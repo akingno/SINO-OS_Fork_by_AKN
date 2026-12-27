@@ -8,33 +8,33 @@ async function run(api) {
     const baseline = await resources();
     try {
     await check('legacy versioned queries preserve compatibility', async () => {
-        assert.match(await command('run -s', 1), /run -s native.snx/);
+        assert.match(await command('run -s', 1), /run -s native.xqtb/);
         await native('poltest', 'legacy', 'POLICY LEGACY PASS');
         const session = new RunSession(channel);
         await session.hello();
-        const managed = await session.run('/boot/clitest.snx', ['exit']);
+        const managed = await session.run('/boot/clitest.xqtb', ['exit']);
         assert.equal(managed.reason, 1);
         assert.equal(managed.code, -17);
         const pid = managed.pid.toString(16).toUpperCase().padStart(8, '0');
-        assert(guestLog().includes(`PROCESS start clitest.snx pid=0x${pid} reclaim=0x00000190\n`));
+        assert(guestLog().includes(`PROCESS start clitest.xqtb pid=0x${pid} reclaim=0x00000190\n`));
         assert.deepEqual(await resources(), baseline);
     });
     await check('strict policy denies every ambient entry', async () => {
-        await command('cp /boot/poltest.snx /home/user/poltest.snx');
+        await command('cp /boot/poltest.xqtb /home/user/poltest.xqtb');
         const offset = guestLog().length;
         const faults = await value('process_faults');
         const exits = await value('process_exits');
-        assert.match(await command('run -s /BOOT/../boot/POLTEST.SNX strict',1),/native launch failed/);
-        const output = await command('run -s /boot/../boot/poltest.snx strict');
+        assert.match(await command('run -s /BOOT/../boot/POLTEST.XQTB strict',1),/native launch failed/);
+        const output = await command('run -s /boot/../boot/poltest.xqtb strict');
         const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid > 0);
         await until(() => guestLog().slice(offset).includes('POLICY STRICT PASS'), 'strict policy');
-        assert.match(guestLog().slice(offset), /PROCESS start poltest\.snx pid=0x[0-9A-F]{8} reclaim=0x00000190\n/);
+        assert.match(guestLog().slice(offset), /PROCESS start poltest\.xqtb pid=0x[0-9A-F]{8} reclaim=0x00000190\n/);
         await gone(pid);
         assert.equal(await value('process_faults'), faults);
         assert.equal(await value('process_exits'), exits + 1);
         const copyOffset = guestLog().length;
-        const copied = await command('run -s /home/user/poltest.snx strict');
+        const copied = await command('run -s /home/user/poltest.xqtb strict');
         const copyPid = Number(copied.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(copyPid > 0);
         await until(() => guestLog().slice(copyOffset).includes('POLICY STRICT PASS'), 'strict writable copy');
@@ -42,7 +42,7 @@ async function run(api) {
         assert.equal(await value('process_faults'), faults);
         assert.equal(await value('process_exits'), exits + 2);
         await native('poltest', 'legacy', 'POLICY LEGACY PASS');
-        await command('rm /home/user/poltest.snx');
+        await command('rm /home/user/poltest.xqtb');
         assert.deepEqual(await resources(), baseline);
         await command('cat /home/user/policy-escape', 1);
     });

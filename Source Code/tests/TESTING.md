@@ -1,10 +1,12 @@
 # 按模块选择测试
 
-11.4 C 的宿主 ELF 校验器、入口汇编、链接脚本、应用发现与构建工具用 `node 'Source Code/tests/host/test-xqtb.js' --list` 预览，去掉 `--list` 运行 18 项。需要 WSL Debian 的 Clang/LLD、宿主 C++ 头和库、NASM、Binutils、GDB、tar。用 `test-summary.ps1 -ReportFile` 查看本轮精确 xqtb-report.json。此专项不启动 VM，改到 SNX 共用的线程探针或映像检查时另选 thread-waits 8 和 images 7。
+11.4 的宿主 ELF 校验器、入口汇编、链接脚本、应用发现与构建工具用 `node 'Source Code/tests/host/test-xqtb.js' --list` 预览，去掉 `--list` 运行 10 项。需要 WSL Debian 的 Clang/LLD、宿主 C++ 头和库、NASM、Binutils、GDB、tar。用 `test-summary.ps1 -ReportFile` 查看本轮精确 xqtb-report.json。此专项不启动 VM，改到共用的线程探针或映像检查时另选 thread-waits 8 和 images 7。
 
-映像整页 BSS 按需清零用 `node 'Source Code/tests/host/test-bss.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖稀疏驻留、跨文件页尾复制、缺页 OOM 重试和隔离。配合 images、anonymous、vma、reclaim、process、policy 和普通启动共 39 项。
+11.4 系统专项用 `node 'Source Code/tests/host/test-xqtb-system.js' --list` 预览，以本轮 ShellBridge 构建目录替换 --list。共 11 项，复用一个私有 VM，报告为 xqtb-system-report.json。
 
-主栈按需分配用 `node 'Source Code/tests/host/test-main-stack.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖递归与启动向量、保护区溢出隔离、重复退出对账。配合 images、vma、stack-memory、thread-waits、process、policy、crash 和普通启动，共 41 项。
+- 加载 5 项覆盖格式、分配回滚、8 MiB 文件、384 MiB 纯 BSS 和只读权限。独立 ELF 和错误 ABI 副本归 process，实际并发改写归 ext2-system/review.js。
+- BSS 2 项覆盖跨页输出、缺页重试和持续 OOM。主栈 2 项覆盖递归、向量、循环回收和溢出隔离。稀疏驻留选 images，参数编码选 managed-cli。涉及主栈时按下表追加 stack-memory、thread-waits 或 crash。
+- Shell 2 项覆盖同名程序、符号回退、命令查找与补全。涉及回溯、作业或 Shell 命令时按下表选测。
 
 崩溃报告与日志（独立稳定专项，用 `--list` 替换目录预览）：
 
@@ -112,11 +114,11 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 匿名范围解除映射；`startRange / range_step` | `e2` 6 项，覆盖配额、空洞复用、定向分配失败和阻塞读输出缓冲区重校验 | 影响匿名预留或释放时加 `anonymous`，修改 syscall 准入时加 `policy` |
 | 显式匿名分配身份、预留/驻留配额；`VmAllocation / AddressPolicy` | `e1` 和 `e2` 各 6 项，覆盖分配身份、默认配额与空洞复用；匿名 ABI 边界选 `anonymous` 7 项 | 范围事务路径变化加 `test-ranges.js` 2 项（先 `--list`）；SDK 请求上界变化加 heap 7 项 |
 | 高地址匿名窗口及页表边界；`USER_DYNAMIC_BASE / USER_END / KMAP_BASE` | `images` 7 项、`anonymous` 7 项、`heap` 7 项、`e1` 和 `e2` 各 6 项、`reclaim` 9 项、`pools` 5 项、普通启动 1 项，共 48 项 | 核对匿名区可用容量、稀疏驻留、跨 PDE 与 KMAP 边界、高地址堆及落页失败回滚 |
-| 物理页、页表、高页、SNX、用户栈；`page_* / paging_*` | 下方内存命令的 `images`；7 项，覆盖 4 GiB 和 2 GiB，含 v2 clitest 参数与完成记录、v2 poltest 栈回收与复用 | 涉及匿名映射/OOM 时加 `anonymous`；启动页表/物理池初始化变化时加普通启动检查 |
+| 物理页、页表、高页、ELF、用户栈；`page_* / paging_*` | 下方内存命令的 `images`；7 项，覆盖 4 GiB 和 2 GiB，含 32 MiB BSS 稀疏驻留、ELF poltest 栈回收与复用 | 涉及匿名映射/OOM 时加 `anonymous`；启动页表/物理池初始化变化时加普通启动检查 |
 | E820 对齐/重叠、地址溢出、uaccess 复制契约 | `node 'Source Code/tests/host/test-mm-boundaries.js'`；10 项，`--list` 预览 | 替代页表与分配边界的宿主检查；系统路径仍按下列 images / anonymous 及追加条件选测 |
 | 用户缓冲区；`uaccess_*` | `anonymous`；7 项，含跨页文件/管道 I/O | 文件、管道或终端系统调用校验路径变化时，加对应 `files` 或 `terminal`，两者都含坏指针检查；新的非法指针边界补进对应套件 |
 | VMA 权限与匿名驻留统计；`uaccess_prepare / range_step` | `test-mm-boundaries.js` 10 项、`anonymous` 7 项、`e1` 和 `e2` 各 6 项、`files,policy` 4 项 | 跨 VMA 的映像、参数页及 PDE 探针变化时加 `images` 7 项，共 40 项 |
-| SNX 头和加载兼容性；`native_header_valid / launch_policy / linker.ld` | `images` 7 项、`process,policy` 10 项及普通启动 1 项 | process 现有 Ring 3 用例先运行 v2 副本，再修改同一文件的版本字段，验证 v1 拒绝和资源对账 |
+| ELF 头和加载兼容性；`xqtb::validate / launch_policy / user/elf/linker.ld` | `images` 7 项、`process,policy` 10 项及普通启动 1 项 | process 现有 Ring 3 用例先运行独立 ELF 副本，再修改 Note，验证不支持的 ABI 被拒绝和资源对账 |
 | 调度、进程/线程退出、故障回收；`task::step / serviceCleanup / entry.asm` | `.\regression.ps1 -Suite process`；8 项 | 完成通知/等待器变化加 `completion-waits`；管道/终端唤醒变化只加相应等待专项 |
 | 系统调用策略、权限、句柄授权；`launch_policy / syscall / object` | `.\regression.ps1 -Suite policy`；2 项 | 对象生命周期变化加受影响对象的套件；线程/进程资源变化加 `process` |
 | 内存回收优先级；`launch_policy / SYS_RECLAIM_SCORE / terminalForeground` | `.\regression.ps1 -Suite 'process,policy,shell-waits'`；14 项 | 进程启动与回收 8 项、评分 ABI/权限及 managed run 初始分 2 项、前台交接 4 项。另加普通启动 1 项，验证 conhost 与 gsh 的评分，共 15 项 |
@@ -126,7 +128,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 进程组继承与回收；`createProcess / terminal::prepareCreate / reclaimLowest` | `.\regression.ps1 -Suite 'process,cli,shell-waits'`；13 项，共用本次镜像执行 `test-memory.js reclaim` 9 项 | 进程生命周期 8 项、显式管道子进程 1 项、交互组继承与结果交付 4 项、回收专项 9 项、普通启动 1 项，共 23 项 |
 | 可丢弃匿名内存；`SYS_ANON_PURGEABLE / SYS_ANON_LOCK / SYS_ANON_UNLOCK / purgeOneRegion` | `node 'Source Code/tests/host/test-memory.js' purgeable '<ShellBridge 构建目录>'`；5 项，先用 `purgeable --list` 预览 | 匿名落页、解除映射和失效重建加 `anonymous` 7 项；水位回收及空闲待办变化加 `reclaim` 9 项、`process` 8 项、`shell-waits` 4 项；普通启动 1 项，共 34 项 |
 | 手动复位 Event、阻塞等待、Set/Reset/Close | `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 调度/等待接入加 process 8；ABI/授权变化加 policy 2；SDK/启动能力位变化加普通启动 1。Event 独立专项不自动加入 core，复用同次构建、共享 VM 工具和私有盘 |
-| 线程传参、返回、join/detach 与 TID | `node 'Source Code/tests/host/test-thread-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 创建/退出接入加 process 8；用户栈变化加 images 7；新 ABI/授权加 policy 2；公共等待撤销增加 join 占用清理时加 Event 8、completion-waits 6；普通启动 1。线程模式由 probe.snx（SNX v2）运行，独立专项不自动加入 core |
+| 线程传参、返回、join/detach 与 TID | `node 'Source Code/tests/host/test-thread-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 创建/退出接入加 process 8；用户栈变化加 images 7；新 ABI/授权加 policy 2；公共等待撤销增加 join 占用清理时加 Event 8、completion-waits 6；普通启动 1。线程模式由 probe.xqtb（XQTB）运行，独立专项不自动加入 core |
 | PID 槽位/代数、陈旧标识、Object/cookie/TID 寿命 | `node 'Source Code/tests/host/test-pids.js' '<ShellBridge 构建目录>'`；8 项；`node 'Source Code/tests/host/test-identifiers.js'`；6 项；均先 `--list` | 进程资源变化加 process 8、历史完成记录加 completion 5、终端归属查找加 interactive 1、句柄代数/选槽变化加 policy 2、Event 8、线程 8；普通启动 1，共 47 项。独立专项不自动加入 core。真实负载消耗写入 PID 专项 shell-report 的 identifierAudit；耗尽边界用同一分配器的缩小范围及 ShellBridge 启动自检，不能在运行中重置用户编号 |
 | 完成记录、取消、观察者 | `.\regression.ps1 -Suite completion`；5 项 | 阻塞/超时/唤醒变化加 `completion-waits`；6 项 |
 | 文件对象、目录授权、VFS 版本与发布 | `.\regression.ps1 -Suite files`；2 项，含自有冷启动 | 提交、Sync、磁盘快照或恢复变化加 `persistence`；4 项；故障注入路径另选针对性边界 |
@@ -162,11 +164,11 @@ task 子系统内部结构变化按实际接口选测：process 8 项、policy 2
 
 主栈或工作栈布局、线程创建/退出与系统调用准入同时变更时，选 `thread-waits` 8 项、`process,policy` 10 项、`images` 7 项、`vma` 2 项和普通启动 1 项，共 28 项。工作栈专项从线程入口 ESP 推导栈界限，覆盖 Guard 缺页、未领取记录时的地址复用，以及 Guard/Stack 登记、部分数据页和线程发布前失败后在同一进程内的资源对账。
 
-Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shell-waits` 12 项和普通控制台 9 项，共 29 项。线程专项覆盖现有 Guard 缺页和资源回收。用相同编译参数反汇编栈容量内的固定帧和动态分配样例，核对 4 KiB 步进和探测指令，并检查 freestanding 链接。SNX 代码/数据分界或内存映像边界变化时，加 `images` 7 项。
+Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shell-waits` 12 项和普通控制台 9 项，共 29 项。线程专项覆盖现有 Guard 缺页和资源回收。用相同编译参数反汇编栈容量内的固定帧和动态分配样例，核对 4 KiB 步进和探测指令，并检查 freestanding 链接。ELF 代码/数据分界或内存映像边界变化时，加 `images` 7 项。
 
 物理页 buddy 分配器、slab 缓存或内核通用堆（kmalloc/kfree）核心变化，选 process 8 项、images 7 项、anonymous 7 项及普通启动 1 项，共 23 项。启动自检覆盖 buddy 位压缩元数据、连续页分配、跨分配误释放和子段释放拒绝、守护页与空闲链一致性；images 核对 E820 和 8 字节/PFN 元数据预算。普通启动和 process 启动用例核对 slab（大小类、跨页扩容、对象隔离、非法/重复释放、空页归还）及堆自检标记（大小类边界、清零、多页释放、页归属拒绝、页计数恢复）。调用模块改换分配接口时按对应模块选测。
 
-调度/主循环空闲决策变化选 process 8 项、shell-waits 4 项、普通启动 1 项；后台待办查询涉及网络与 RTC 时各加对应 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.snx /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
+调度/主循环空闲决策变化选 process 8 项、shell-waits 4 项、普通启动 1 项；后台待办查询涉及网络与 RTC 时各加对应 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.xqtb /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
 
 后台终端用 `test-job-events.js <ShellBridge 目录> --background` 和 `test-console.js <普通目录> --background` 各 1 项，先 --list --background，覆盖后台读与改模式、输入隔离、编辑重画与持续输出。
 
@@ -174,7 +176,7 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 作业暂停与返回用户态边界用 `node "Source Code/tests/host/test-job-stop.js" <ShellBridge 目录>`，先 --list，6 项。覆盖计算和阻塞、文件写入、新成员、退出回收、睡眠期限与范围事务。
 
-就绪、对象等待或定时队列的公共路径变更时，选 `process,completion-waits,pipe-waits,terminal-waits,shell-waits`，共 38 项；普通启动追加 1 项。真实集合算法另运行 `node 'Source Code/tests/host/test-task-queues.js'`（6 项，先 `--list`）：96 节点 FIFO/撤销、定时堆容量/取消、tick 回绕/同期限次序、移除重插。启动自检覆盖对象代数复用、重复通知及到期优先；`probe.snx /schedule` 覆盖通知后条件失效重试和剩余数据交接。宿主统计布局为 68 字节，含目标队列遍历、有限唤醒、广播和定时到期计数，不是用户 ABI。
+就绪、对象等待或定时队列的公共路径变更时，选 `process,completion-waits,pipe-waits,terminal-waits,shell-waits`，共 38 项；普通启动追加 1 项。真实集合算法另运行 `node 'Source Code/tests/host/test-task-queues.js'`（6 项，先 `--list`）：96 节点 FIFO/撤销、定时堆容量/取消、tick 回绕/同期限次序、移除重插。启动自检覆盖对象代数复用、重复通知及到期优先；`probe.xqtb /schedule` 覆盖通知后条件失效重试和剩余数据交接。宿主统计布局为 68 字节，含目标队列遍历、有限唤醒、广播和定时到期计数，不是用户 ABI。
 
 ## VM 配置基线
 
@@ -193,7 +195,7 @@ node 'Source Code/tests/host/test-memory.js' anonymous --list
 node 'Source Code/tests/host/test-memory.js' anonymous $build
 ```
 
-高页/SNX 改用 `images`，水位回收使用 `reclaim`，可丢弃页使用 `purgeable`，双池水位和低端兜底使用 `pools`。按表中实际受影响的范围组合模式，不默认连续运行。普通启动检查使用 `dev.ps1 -BuildOnly` 的普通镜像。
+高页/ELF 改用 `images`，水位回收使用 `reclaim`，可丢弃页使用 `purgeable`，双池水位和低端兜底使用 `pools`。按表中实际受影响的范围组合模式，不默认连续运行。普通启动检查使用 `dev.ps1 -BuildOnly` 的普通镜像。
 
 ## 临时测试与收尾
 

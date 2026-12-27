@@ -14,11 +14,11 @@ static int exercise() {
   if (tid<=0 || sino::thread::join(tid,&joined,500) || joined.code ||
       GetCwd(path,sizeof(path)) || !streq(path,"/home/user/cwd-test/src")) return 20;
   if (Rename("/home/user/cwd-test","/home/user/moved")!=S_BUSY || Remove("../src",true)!=S_BUSY) return 14;
-  f=Open("/boot/hello.snx",FS_READ);
+  f=Open("/boot/hello-fixture.xqtb",FS_READ);
   if (f<=0 || Close(f)) return 15;
   ProcessCreateSpec spec{};
   spec.size=sizeof(spec); spec.version=1; spec.policy=PROCESS_STRICT;
-  spec.image_directory=StartDirectory(); spec.path=(u32)"boot/hello.snx";
+  spec.image_directory=StartDirectory(); spec.path=(u32)"boot/hello-fixture.xqtb";
   u32 pid=0;
   int child=CreateChild(&spec,&pid);
   ProcessCompletion result{};
@@ -40,7 +40,7 @@ int main(int argc,char** argv,char** envp) {
       if (setenv("A","child",1)) return 33;
       ProcessCreateSpec s{};
       s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
-      s.image_directory=StartDirectory(); s.path=(u32)"boot/hello.snx";
+      s.image_directory=StartDirectory(); s.path=(u32)"boot/hello-fixture.xqtb";
       const char* args[]={"grandchild"};
       u32 pid=0;
       int h=CreateProcessVector(&s,&pid,1,args);
@@ -64,7 +64,7 @@ int main(int argc,char** argv,char** envp) {
   }
   char initial[64];
   if (StartDirectory() > 0 && !GetCwd(initial,sizeof(initial)) && !streq(initial,"/")) {
-    if (argc==3 && streq(argv[0],"hello.snx") && streq(argv[1],"check-env") &&
+    if (argc==3 && streq(argv[0],"hello-fixture.xqtb") && streq(argv[1],"check-env") &&
         streq(argv[2],"a | b=x") && getenv("MSG") && streq(getenv("MSG"),argv[2]) &&
         !setenv("MSG","child",1)) {
       return StreamWrite(StartupVector()->out,"env received\n",13)==13 ? 42 : 39;
@@ -73,7 +73,7 @@ int main(int argc,char** argv,char** envp) {
     char cwd[64];
     if (GetCwd(cwd,sizeof(cwd)) || QueryCliInfo(&info)) return 5;
     if (StartupVector() && argc>0) {
-      if (!streq(argv[0],"app.snx") && !streq(argv[0],"/boot/hello.snx") && !streq(argv[0],"hello.snx")) return 38;
+      if (!streq(argv[0],"app.xqtb") && !streq(argv[0],"/boot/hello-fixture.xqtb") && !streq(argv[0],"hello-fixture.xqtb")) return 38;
       --argc; ++argv;
     }
     if (argc==1 && streq(argv[0],"persist")) {
@@ -81,7 +81,7 @@ int main(int argc,char** argv,char** envp) {
       const char mode[] = "after-parent";
       u32 offset=0,pid=0;
       spawn.size=sizeof(spawn); spawn.version=1; spawn.policy=PROCESS_STRICT;
-      spawn.image_directory=StartDirectory(); spawn.path=(u32)"boot/hello.snx";
+      spawn.image_directory=StartDirectory(); spawn.path=(u32)"boot/hello-fixture.xqtb";
       spawn.argc=1; spawn.argv_bytes=sizeof(mode); spawn.argv=(u32)mode; spawn.offsets=(u32)&offset;
       spawn.out=info.out;
       int child=CreateChild(&spawn,&pid);

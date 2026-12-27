@@ -10,7 +10,7 @@ static int control, directory, shell;
 static int startShell() {
   const char arguments[] = "shell-write"; const u32 offset = 0; u32 pid = 0;
   ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-  spec.image_directory = directory; spec.path = (u32)"boot/gsh.snx"; spec.control = control;
+  spec.image_directory = directory; spec.path = (u32)"boot/gsh.xqtb"; spec.control = control;
   spec.directory = directory; spec.directory_rights = FS_RIGHTS;
   spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset;
   return CreateProcess(&spec, &pid);

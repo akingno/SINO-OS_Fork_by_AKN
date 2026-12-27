@@ -18,7 +18,7 @@ static ProcessCompletion done(int handle) {
   require(Close(handle) == S_OK, "close observer"); return result;
 }
 static int child(const char* mode) {
-  int handle = TestSpawn("/boot/probe.snx", mode); require(handle > 0, "create child"); return handle;
+  int handle = TestSpawn("/boot/probe.xqtb", mode); require(handle > 0, "create child"); return handle;
 }
 static ProcessInfoV2 details(u32 pid) {
   ProcessInfoV2 info{sizeof(ProcessInfoV2), 2}; require(ProcessDetails(pid, &info) == S_OK, "parent or manager details"); return info;
@@ -31,7 +31,7 @@ static void absent(u32 pid) {
 static int session(int control, const char* mode) {
   ProcessCreateSpec spec{}; u32 pid = 0, offset = 0;
   spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-  spec.image_directory = StartDirectory(); spec.path = (u32)"boot/probe.snx";
+  spec.image_directory = StartDirectory(); spec.path = (u32)"boot/probe.xqtb";
   spec.control = control;
   spec.directory = spec.image_directory; spec.directory_rights = FS_READ | FS_LOOKUP | FS_ENUM | FS_EXECUTE | FS_DELEGATE;
   { spec.argc = 1; spec.argv_bytes = strlen(mode) + 1; spec.argv = (u32)mode; spec.offsets = (u32)&offset; }
@@ -96,9 +96,9 @@ static int run(const char* mode) {
     ProcessCreateSpec spec{};
     spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
     spec.job = PROCESS_NEW_JOB; spec.image_directory = StartDirectory();
-    spec.path = (u32)"boot/missing.snx"; u32 pid = 0;
+    spec.path = (u32)"boot/missing.xqtb"; u32 pid = 0;
     require(CreateProcess(&spec, &pid) == S_NOTFOUND && !pid, "release failed job reservation");
-    spec.path = (u32)"boot/hello.snx";
+    spec.path = (u32)"boot/hello-fixture.xqtb";
     PipePair pipe{};
     require(PipeCreate(64, &pipe) == S_OK, "job pipe");
     spec.in = pipe.write; spec.out = cli.out; spec.err = cli.err;
@@ -174,7 +174,7 @@ static int run(const char* mode) {
     for (u32 i=offsets[1]; i<3071; ++i) bytes[i]='X';
     ProcessCreateSpec s{};
     s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT; s.job=PROCESS_NEW_JOB;
-    s.path=(u32)"boot/probe.snx"; s.image_directory=StartDirectory();
+    s.path=(u32)"boot/probe.xqtb"; s.image_directory=StartDirectory();
     s.argc=2; s.argv_bytes=sizeof(bytes); s.argv=(u32)bytes; s.offsets=(u32)offsets;
     u32 pid=0; int h=CreateProcess(&s,&pid);
     ProcessCompletion result{};
@@ -251,7 +251,7 @@ static int run(const char* mode) {
     int image = StartDirectory(); int attenuated = api(SYS_DUP, image, FS_READ | FS_LOOKUP | FS_DELEGATE, 0);
     require(attenuated > 0, "attenuated image directory");
     ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-    spec.image_directory = attenuated; spec.path = (u32)"boot/hello.snx"; u32 pid = 0;
+    spec.image_directory = attenuated; spec.path = (u32)"boot/hello-fixture.xqtb"; u32 pid = 0;
     require(CreateProcess(&spec, &pid) == S_BADHANDLE && api(SYS_DUP, attenuated, FS_READ | FS_LOOKUP | FS_EXECUTE, 0) == S_BADHANDLE,
       "execute cannot be invented or bypassed");
     require(GrantDirectory("/home/user", FS_LOOKUP | FS_EXECUTE) == S_DENIED &&
@@ -286,7 +286,7 @@ static int run(const char* mode) {
     struct Extended { ProcessCreateSpec spec; u32 tail; } ext{};
     auto& s = ext.spec;
     s.version = 1; s.policy = PROCESS_STRICT; s.image_directory = StartDirectory();
-    s.path = (u32)"boot/hello.snx"; u32 pid = 0;
+    s.path = (u32)"boot/hello-fixture.xqtb"; u32 pid = 0;
     const u32 prefixes[]={72,76,80,sizeof(s)};
     for (u32 size : prefixes) {
       s.size=size;

@@ -41,7 +41,7 @@ volatile u8* reserveInNewPageTable() {
 }
 
 int startGroupChild(const char* mode, int control = 0) {
-  const int child = TestSpawn("/boot/reclaim.snx", mode, control);
+  const int child = TestSpawn("/boot/reclaim.xqtb", mode, control);
   require(child > 0, "start managed group child");
   return child;
 }

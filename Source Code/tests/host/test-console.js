@@ -54,31 +54,31 @@ async function main(arg) {
         ticksAddress = Number.parseInt(symbols.match(/^([0-9a-f]+) \w _ticks\s*$/m)?.[1],16);
         assert(Number.isInteger(scheduleStats) && Number.isInteger(ticksAddress),'scheduler inspection symbols');
     }
-    const rootProbe=roots && fs.readFileSync(path.join(buildDir,'rootqa.snx'));
+    const rootProbe=roots && fs.readFileSync(path.join(buildDir,'rootqa.xqtb'));
     if (roots) {
         assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
-        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.SNX':rootProbe,'GSH.SNX':rootProbe});
+        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.XQTB':rootProbe,'GSH.XQTB':rootProbe});
     } else if (background || jobs || jobOOM || pipeline) {
         const fixture=name=>{
-            const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));
+            const bytes=fs.readFileSync(path.join(buildDir,name+'.xqtb'));
             assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);
             return bytes;
         };
         if (!background) bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},null,{a:fixture('outaudit')});
-        else bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GSH.SNX':fixture('shlaudit')},null,{'bg.snx':fixture('outaudit')});
+        else bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GSH.XQTB':fixture('shlaudit')},null,{'bg.xqtb':fixture('outaudit')});
     } else if (startup || namespace) {
-        const hello=fs.readFileSync(path.join(buildDir,'hello.snx'));
-        assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures.hello);
+        const hello=fs.readFileSync(path.join(buildDir,'hello-fixture.xqtb'));
+        assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures['hello-fixture']);
         bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},hello,namespace ? {
-            'app.snx':hello, 'hello.snx':Buffer.from('invalid shadow image')
+            'app.xqtb':hello, 'hello-fixture.xqtb':Buffer.from('invalid shadow image')
         } : {});
     } else if (audit || oom) {
         const replacements=oom ? [['GCMD','outaudit'],...(oomLarge ? [['GSH','shlaudit']] : [])] : [['CONHOST','conaudit'],['GCMD','outaudit']];
-        {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.snx'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.SNX']=bytes;}bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,changed);}
+        {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.xqtb'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.XQTB']=bytes;}bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,changed);}
     }
     fs.writeFileSync(path.join(directory,'SINO.img'), bootDisk);
     {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:64*1024*1024,entries:namespace?[{path:'/user/existing',data:Buffer.from('old contents\n')}]:roots?[
-        {path:'/user/program.snx',mode:0o755,data:rootProbe},
+        {path:'/user/program.xqtb',mode:0o755,data:rootProbe},
         {path:'/user/box/local',data:Buffer.from('local')}
     ]:[{path:'/user/slow.bin',data:Buffer.alloc(4*1024*1024,0x5a)},{path:'/lost+found',directory:true,reserveBytes:12288,mode:0o700}]});}
     if(fallback){assert(build.ext2System);const disk=path.join(directory,'data.img'),bytes=fs.readFileSync(disk);bytes.writeUInt16LE(0,1082);fs.writeFileSync(disk,bytes);}
@@ -217,7 +217,7 @@ async function main(arg) {
         } else if(jobs || jobOOM) {
             const prompt=async()=> (await screen()).endsWith('gsh:~ $');
             const held=()=> (log().match(/JOB HOLD/g)||[]).length;
-            const shells=()=> (log().match(/PROCESS start gsh[.]snx /g)||[]).length;
+            const shells=()=> (log().match(/PROCESS start gsh[.]xqtb /g)||[]).length;
             const hold=async()=>{
                 const count=held(); await type('a\n');
                 await until(()=>held()>count,'foreground started');
@@ -322,8 +322,8 @@ async function main(arg) {
                 await until(async()=>(await screen()).endsWith('gsh:~ $'),'completed cd');
             });
             await check(cases[2],async()=>{
-                await command('app.snx one two','\nhello one two\n');
-                await command('hello.snx one two','gsh:~ $ hello.snx one two\nhello one two\n');
+                await command('app.xqtb one two','\nhello one two\n');
+                await command('hello-fixture.xqtb one two','gsh:~ $ hello-fixture.xqtb one two\nhello one two\n');
             });
             await check(cases[3],async()=>{
                 await command('cat existing','\nold contents\n');
@@ -338,7 +338,7 @@ async function main(arg) {
                 assert(log().includes(`SINO BUILD ID: ${build.buildId}`));
                 assert(!log().includes('SINO SHELL BRIDGE'));
                 await until(async()=> (await screen()).endsWith('gsh:~ $'),'startup shell');
-                await command('hello.snx one two','\nhello one two\n');
+                await command('hello-fixture.xqtb one two','\nhello one two\n');
                 await command('status','status code=42 ');
             });
         } else if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('~ = /home/user (read-only)')&&s.endsWith('gsh:~ $');},'visible fallback reason');await command('pwd','/');});

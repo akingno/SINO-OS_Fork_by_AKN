@@ -4,11 +4,11 @@ const {tool}=require('./host-tools');
 
 function decode(directory,log) {
     const reports=[];
-    const pattern=/^USER crash pid=(0x[\da-f]+) tid=(0x[\da-f]+) program=([a-z][a-z0-9_-]*)\.snx kind=([^\r\n]+)\r?\n eax=[^\r\n]+\r?\n trace:((?: 0x[\da-f]{8}){1,16})\r?$/gmi;
+    const pattern=/^USER crash pid=(0x[\da-f]+) tid=(0x[\da-f]+) program=([a-z][a-z0-9_-]*)\.xqtb kind=([^\r\n]+)\r?\n eax=[^\r\n]+\r?\n trace:((?: 0x[\da-f]{8}){1,16})\r?$/gmi;
     for (const [,pid,tid,name,reason,frames] of log.matchAll(pattern)) {
-        const file=path.join(directory,'user-symbols',name+'.exe');
+        const file=path.join(directory,'user-symbols',name+'.debug');
         const pcs=frames.trim().split(' ');
-        const lines=[name+'.snx pid='+pid+' tid='+tid+' '+reason];
+        const lines=[name+'.xqtb pid='+pid+' tid='+tid+' '+reason];
         if (fs.existsSync(file)) {
             // A saved return address points just past the call.
             const addresses=pcs.map((pc,i)=>'0x'+(Number(pc)-(i?1:0)).toString(16));

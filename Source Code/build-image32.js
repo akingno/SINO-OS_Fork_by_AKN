@@ -11,13 +11,41 @@ const bridge = (process.argv[3] || '').toLowerCase() === 'true';
 const entries=['README.TXT','ABOUT.TXT','KERNEL.TXT','SOURCES.TXT'].map(name=>[name,fs.readFileSync(path.join(root,'disk32',name))]);
 // Keep the full project copyright and MIT terms with bootable distributions.
 entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
-for(const [name] of require('./tools/user-programs').programs(bridge).images)
-    entries.push([name.toUpperCase()+'.SNX',fs.readFileSync(path.join(build,'user',name+'.snx'))]);
+const user=path.join(build,'user','all');
+const programs=JSON.parse(fs.readFileSync(path.join(user,'manifest.json')));
+for(const [name] of require('./tools/user-programs').programs(bridge).images) {
+    const target=bridge && name==='gsh'?'gsh-bridge':name;
+    entries.push([name.toUpperCase()+'.XQTB',fs.readFileSync(path.join(user,target+'.xqtb'))]);
+}
+for(const {name,sources} of programs.files) if(sources[0].startsWith('apps/'))
+    entries.push([name.toUpperCase()+'.XQTB',fs.readFileSync(path.join(user,name+'.xqtb')),'/apps/']);
 const manifest=[],systemEntries=[{path:'/apps',directory:true},{path:'/home/user',directory:true}];
 for(let i=0;i<entries.length;i++){
-    let [name,data]=entries[i];if(name.endsWith('.TXT'))data=Buffer.from(data.toString().replace(/\r?\n/g,'\r\n'),'utf8');
-    systemEntries.push({path:'/boot/'+name.toLowerCase(),data,mode:name.endsWith('.SNX')?0o755:0o644});
-    manifest.push({name,bytes:data.length,sha256:crypto.createHash('sha256').update(data).digest('hex'),payload: data.toString('base64')});
+    let [name,data,dir="/boot/"]=entries[i];if(name.endsWith('.TXT'))data=Buffer.from(data.toString().replace(/\r?\n/g,'\r\n'),'utf8');
+    systemEntries.push({path:dir+name.toLowerCase(),data,mode:name.endsWith('.XQTB')?0o755:0o644});
+    manifest.push({path:dir+name.toLowerCase(),name,bytes:data.length,sha256:crypto.createHash('sha256').update(data).digest('hex'),payload: data.toString('base64')});
+}
+if (bridge) {
+    const fixtures = path.join(user,'fixtures');
+    const put = (name,data)=>{
+        const path='/boot/'+name;
+        systemEntries.push({path,data,mode:0o755});
+        manifest.push({path,name:name.toUpperCase(),bytes:data.length,sha256:crypto.createHash('sha256').update(data).digest('hex'),payload:data.toString('base64')});
+    };
+    for (const name of fs.readdirSync(fixtures)) put(name,fs.readFileSync(path.join(fixtures,name)));
+    const bytes = fs.readFileSync(path.join(fixtures,'elf-independent.xqtb'));
+    put('elf-short.xqtb',bytes.subarray(0,51));
+    put('elf-other.xqtb',Buffer.alloc(4096));
+    // Same basename as the good fixture, with an invalid .symtab sh_link.
+    const broken = fs.readFileSync(path.join(fixtures,'elf-crash.xqtb'));
+    const table=broken.readUInt32LE(32), count=broken.readUInt16LE(48);
+    let found=false;
+    for(let i=0;i<count;i++) if(broken.readUInt32LE(table+i*40+4)===2) {
+        broken.writeUInt32LE(count,table+i*40+24);
+        found=true;
+    }
+    if(!found) throw Error('Missing fixture symtab');
+    put('shadow/elf-crash.xqtb',broken);
 }
 // Publish the boot image and manifest only after ext2 capacity checks succeed.
 // Exact system image and blank ext2 data template accompany each build.

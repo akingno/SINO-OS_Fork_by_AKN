@@ -7,7 +7,7 @@ thread-level blocking waits. See the contracts for [streaming host CLI](bounded-
 [file objects](file-objects.md), [pipe streams](stream-pipes.md) and
 [text sessions](terminal-sessions.md). The Ring 3 [Shell](user-shell.md)
 uses text sessions through the [console frontend](text-console.md).
-The SNX loader accepts version 2. The policy test pins the ABI 1 syscall
+The ELF32 loader requires Pavonis ABI 1. The policy test pins the ABI 1 syscall
 numbers in `0x100..0x12e` independently of the executable format. Negative
 errors and the whole-file Write success value of zero follow the syscall ABI.
 
@@ -51,7 +51,7 @@ All fields below are little-endian u32, in listed order, aligned to four bytes.
 
 SystemInfo (48 bytes): size, version, features, ticks_hz, max_processes,
 max_threads, max_handles, max_objects, max_file, image_bytes, stack_bytes, reserved.
-Current values after the first three fields: 100, 64, 64, 24, 512, 0, 16777216,
+Current values after the first three fields: 100, 64, 64, 24, 512, 0, 1073741824,
 1048576, 0. stack_bytes describes the main stack reservation. Limits describe current hard maxima, not available capacity or a promise
 that allocation will succeed. ticks_hz is the current PIT frequency.
 
@@ -63,7 +63,7 @@ CliInfo provides structured arguments through a separate query.
 
 Feature bits: SYSTEM_INFO=1, STRICT_POLICY=2, START_INFO=4, COMPLETION=8,
 BOUNDED_RUN=16 (retired), FILE_OBJECTS=32, PIPES=64, TERMINALS=128, CALENDAR=256,
-WORKSPACE=512, LINE_EDIT=1024, ANON_MEMORY=2048, ANON_LAZY=4096, SNX_V2=8192,
+WORKSPACE=512, LINE_EDIT=1024, ANON_MEMORY=2048, ANON_LAZY=4096,
 THREAD_WAIT=16384.
 `FEATURE_EVENT_WAIT=32768` advertises explicit blocking manual-reset event waits.
 `FEATURE_THREAD_JOIN=65536` advertises argument-bearing threads and join/detach.
@@ -73,7 +73,7 @@ THREAD_WAIT=16384.
 `FEATURE_MPROTECT=1048576` advertises anonymous mapping protection.
 `FEATURE_MPROTECT_RANGE=2097152` extends protection to page-aligned subranges.
 `FEATURE_ANON_UNMAP_RANGE=4194304` advertises partial anonymous unmap.
-FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. FEATURE_PROCESS_FS=33554432 advertises INHERIT_FS, SYS_GETCWD (0x161) and SYS_CHDIR (0x162). FEATURE_STARTUP_VECTOR=67108864 enables the [92-byte create layout](process-management.md) with a shared 128 KiB argument and environment budget. The current feature mask is 134217711. Clients detect features by testing individual bits.
+FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. FEATURE_PROCESS_FS=33554432 advertises INHERIT_FS, SYS_GETCWD (0x161) and SYS_CHDIR (0x162). FEATURE_STARTUP_VECTOR=67108864 enables the [92-byte create layout](process-management.md) with a shared 128 KiB argument and environment budget. The current feature mask is 134209519. Clients detect features by testing individual bits.
 These indicate implemented mechanisms, not grants to use every mechanism.
 Unknown feature bits must not be interpreted as authority. Unknown syscalls
 return S_INVALID. Add future syscall IDs before `SYS_CALL_END` in api.h.
@@ -181,8 +181,7 @@ processes and operate within the calling process.
 ThreadCreateSpec consists of seven u32 fields: size=28, version=2, entry,
 argument, trampoline, flags, stackBytes. stackBytes is zero (default 16384) or
 a page-aligned value from 4096 through 1048576; version 1 is rejected. ThreadCreateFlags is a u32 enum class: Joinable=0,
-Detached=1; unknown flags are rejected. Entry and trampoline must point past the
-SNX header into a mapped, read-only user page of the caller's executable Image VMA.
+Detached=1; unknown flags are rejected. Entry and trampoline must point within the file-backed RX range on a mapped, read-only user page of the caller's executable Image VMA.
 Argument is opaque; the kernel does not
 dereference it. Invalid pointers, sizes, versions or reserved values fail
 before publishing a thread. Stack preparation or record-allocation failure
@@ -387,18 +386,18 @@ to acknowledge the rebuild. Marking an already discardable, discarded region
 while unlocked returns `S_BUSY`. Threads coordinate their own data writes and
 hold the lock through any syscall that uses the cache buffer.
 
-## SNX image layout and physical pool
+## XQTB image layout and physical pool
 
-SNX v2 uses the magic `0x31584e53`, a 32-byte header and link base
-`0x40000000`. The header's `abi` field must be 2. Other versions return
-`S_INVALID` before reserving a process slot. File size is u64 and subject to filesystem/device capacity; 64 KiB bounds one I/O request.
-`memory_bytes` may reach 16 MiB, including BSS, as reported by
-`SystemInfo.image_bytes`. The loader populates pages containing file bytes,
+XQTB uses static i386 ELF32 ET_EXEC. The first page contains the program headers
+and a PT_NOTE with owner Pavonis (including the NUL), type 1 and ABI version 1.
+The RX segment starts at 0x40000000. An optional RW segment can consist of BSS alone.
+SystemInfo.image_bytes reports the 1 GiB virtual window below 0x80000000.
+File offsets are checked against the u64 file size. The loader populates pages containing file bytes,
 zeroes the remaining bytes of the last such page and reserves whole BSS
 pages for first use. Both user faults and kernel copies can populate them.
 The fixed main stack and BSS count toward resident memory when backed.
 
-The loader places the read-only argument and executable strings at
+The loader places the read-only argument page at
 `0x80000000` and the main stack top at `0x80105000`. The main stack starts at `0x80005000` above a 16 KiB guard. Only the top page is present at launch. Worker stacks and their
 adjacent guards use the AddressSpace dynamic gap search, with fallback below parameters. Anonymous allocation
 prefers the region after the stacks through the supervisor KMAP boundary, and
@@ -408,7 +407,7 @@ version 2 for each application and probe.
 
 The kernel publishes E820 RAM above 64 MiB after switching to its formal
 supervisor page tables. The identity window ends at the guarded kernel-stack area below 1 GiB;
-SNX user addresses begin at 1 GiB. Pages marked unavailable, boot reserves and allocator metadata
+XQTB user addresses begin at 1 GiB. Pages marked unavailable, boot reserves and allocator metadata
 stay outside the pool. Development, release and acceptance VMs default to 4096 MiB
 and one virtual CPU, verified with QMP. Non-PAE manages only usable pages below
 4 GiB. ShellBridge-only read-only probes inject allocation failures
@@ -421,9 +420,9 @@ interactive tools use strict policy. Compatibility caps=0 applications retain th
 caps=0 alone must not be described as a confidentiality sandbox.
 
 PROCESS_STRICT=1 is selected only by trusted kernel launch code through
-process_launch_strict(path, args). It grants caps=0. ShellBridge exposes `run -s native.snx [argument]` to select strict launch.
-Its `run native.snx [argument]` selects compatibility launch. Policy cannot be selected by filenames, manifests,
-argument strings or writable copies of an executable. The normal SNX loader
+process_launch_strict(path, args). It grants caps=0. ShellBridge exposes `run -s native.xqtb [argument]` to select strict launch.
+Its `run native.xqtb [argument]` selects compatibility launch. Policy cannot be selected by filenames, manifests,
+argument strings or writable copies of an executable. The normal XQTB loader
 still validates the resolved image; the strict entry has no legacy Ring 0
 executable fallback. A launch response still reports creation, not final exit.
 
@@ -499,7 +498,7 @@ The v2 managed protocol streams output and reports the final result.
 
 ## Verification
 
-Run repository-root `regression.ps1 -Suite policy`. The poltest.snx probe executes in actual
+Run repository-root `regression.ps1 -Suite policy`. The poltest.xqtb probe executes in actual
 CPL3, checks fixed wire layouts, output canaries, invalid capacities/flags,
 readonly/guard-page output, every denied legacy entry, meaningful private-file
 and deputy requests, spawn downgrade routes, local events/rights/threads and
@@ -522,7 +521,6 @@ ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高
 完成记录ProcessCompletion的detail位于偏移24（原保留字）：0 无附加原因，1 为 OOM，2 为栈保护区故障。v2 仍为 72 字节。偏移 28 为 fault_eip，仅 PROCESS_FAULTED 填写。普通分配返回错误不等于进程OOM终止。RunSpec/RunLimits/RunResult仅属run_protocol.h私有测试通道，不是SDK用户接口。
 
 Stage 10.2 C: SystemInfo.max_file is reserved zero. File v2 retains its
-65536-byte per-request I/O limit and u64 offsets. image_bytes still reports
-the SNX 16 MiB memory-image limit. All builds use ext2; see ext2-startup.md.
+65536-byte per-request I/O limit and u64 offsets. image_bytes reports the executable address window. All builds use ext2; see ext2-startup.md.
 
 `SYS_UI_LANGUAGE` retains its historical number and returns `S_INVALID` under both compatibility and strict policies. The GUI language table and `UiLanguage()` SDK wrapper have been removed.

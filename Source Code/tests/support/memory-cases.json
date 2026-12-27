@@ -102,9 +102,9 @@
     },
     {
       "id": "memory.images.targeted-image-oom-rolls-back",
-      "name": "partial SNX image allocation failure restores all resources",
+      "name": "partial XQTB image allocation failure restores all resources",
       "conditions": [
-        "partial SNX image allocation failure restores all resources"
+        "partial XQTB image allocation failure restores all resources"
       ]
     },
     {
@@ -122,27 +122,27 @@
       ]
     },
     {
-      "id": "memory.images.v2-clitest-preserves-argv-and-typed-completion",
-      "name": "v2 clitest preserves argv and typed completion",
+      "id": "memory.images.sparse-bss",
+      "name": "32 MiB BSS stays sparse until touched",
       "conditions": [
-        "v2 clitest preserves argv and typed completion"
+        "32 MiB BSS stays sparse until touched"
       ]
     },
     {
       "id": "memory.images.v2-poltest-startup-guards-and-thread-stack-reuse",
-      "name": "v2 poltest startup guards and thread stack reuse",
+      "name": "ELF poltest startup guards and thread stack reuse",
       "conditions": [
-        "v2 poltest startup guards and thread stack reuse",
+        "ELF poltest startup guards and thread stack reuse",
         "2 GiB E820 page publication, Shell memory total and first high allocation"
       ]
     },
     {
       "id": "memory.images.v2-startup-strings-and-high-argument-stack-protection",
-      "name": "v2 startup strings and high argument/stack protection",
+      "name": "ELF startup strings and high argument/stack protection",
       "conditions": [
-        "v2 startup strings and high argument/stack protection",
+        "ELF startup strings and high argument/stack protection",
         "wide zeroed BSS crosses an image PDE boundary",
-        "v2 thread entry policy and relocated worker stack",
+        "ELF thread entry policy and relocated worker stack",
         "13 MiB anonymous heap uses the high window and verifies every byte",
         "large workload allocates real high pages and returns to baseline"
       ]

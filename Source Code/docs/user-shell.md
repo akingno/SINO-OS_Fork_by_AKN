@@ -2,7 +2,7 @@
 
 # User Shell
 
-At boot, the [text console](text-console.md) starts strict `/boot/gsh.snx`
+At boot, the [text console](text-console.md) starts strict `/boot/gsh.xqtb`
 through [root creation](interactive-runs.md). The Shell opens a
 [writable workspace](workspace-shell.md).
 
@@ -19,13 +19,13 @@ The system volume is read-only. The data volume does not allow program execution
 root is rejected. Absolute paths restart at the grant root. Paths including NUL
 fit 4096 bytes. Failed Chdir preserves the old cwd. Active cwd and ancestor directories are protected against deletion and moves.
 
-gsh selects `gcmd.snx` for the tools in [shell-tools.md](shell-tools.md).
+gsh selects `gcmd.xqtb` for the tools in [shell-tools.md](shell-tools.md).
 The tool name remains argv[0]. Each worker gets only its required directory rights.
 External programs inherit the root and cwd through INHERIT_FS.
-In a test image, `/boot/hello.snx one two` gets three arguments including the
+In a test image, `/boot/hello-fixture.xqtb one two` gets three arguments including the
 original program name. Builtins and gcmd tools have priority. A bare filename
-is looked up exactly in colon-separated PATH directories, without
-adding a suffix. Empty entries are skipped. Explicit paths bypass PATH.
+is looked up in each colon-separated PATH directory, first exactly and then
+with .xqtb appended when the command contains no dot. Empty entries are skipped. Explicit paths bypass PATH.
 Missing programs give 127. Denied execution and load failures give 126.
 The initial HOME is /home/user and PATH defaults to /boot:/apps. PWD tracks the
 logical absolute cwd returned by GetCwd. Changing these strings grants no rights.

@@ -144,64 +144,62 @@ async function imageContracts(source) {
         await check('memory.images.4-gib-e820-pool-and-single-core-identity', ['4 GiB single-core VM publishes only eligible E820 pages below 4 GiB'], async () => {
             report.memoryGeometry = await geometry(qmp, directory, guestLog(), baseline);
         });
-        await check('memory.images.targeted-image-oom-rolls-back', ['partial SNX image allocation failure restores all resources'], async () => {
+        await check('memory.images.targeted-image-oom-rolls-back', ['partial XQTB image allocation failure restores all resources'], async () => {
             const session = new RunSession(channel);
             await session.hello();
             const offset = guestLog().length;
-            await assert.rejects(session.start('/boot/memv2.snx', ['oom-image']), e => e.guestStatus === -2);
+            await assert.rejects(session.start('/boot/imageprobe.xqtb', ['oom-image']), e => e.guestStatus === -2);
             assert.match(guestLog().slice(offset), /MM PROBE injected stage=0x00000001/i);
             await until(async () => free(await command('mem')) === baseline);
             assert.equal(free(await command('mem')), baseline);
-            assert.doesNotMatch(await command('ps'), /memv2/i);
+            assert.doesNotMatch(await command('ps'), /imageprobe/i);
         });
         await check('memory.images.targeted-table-oom-rolls-back', ['data page is reclaimed when its new page table allocation fails'], async () => {
             const offset = guestLog().length;
-            await command('run -s /boot/poltest.snx paging-c-oom', 1);
+            await command('run -s /boot/poltest.xqtb paging-c-oom', 1);
             assert.match(guestLog().slice(offset), /MM PROBE injected stage=0x00000002[\s\S]*PAGING probe table OOM rollback passed/i);
             await until(async () => free(await command('mem')) === baseline);
             assert.equal(free(await command('mem')), baseline);
         });
         await check('memory.images.multi-pde-mappings-recover-after-injected-failure', ['multi-PDE mapping succeeds after the failed launch is reclaimed'], () =>
-            probe('run -s /boot/poltest.snx paging-c', /PAGING C WINDOW PASS/));
-        await check('memory.images.v2-clitest-preserves-argv-and-typed-completion', ['v2 clitest preserves argv and typed completion'], async () => {
-            const current = bootFile(source, 'CLITEST.SNX');
-            assert.equal(current.readUInt32LE(4), 2);
-            const session = new RunSession(channel);
-            await session.hello();
-            const result = await session.run('/boot/clitest.snx', ['args', '', 'old']);
-            assert.equal(result.reason, 1);
-            assert.equal(result.code, 0);
-            assert.deepEqual(result.stdout, Buffer.from([3,0,0,0,4,0,0,0,97,114,103,115,0,0,0,0,3,0,0,0,111,108,100]));
-            await until(async () => free(await command('mem')) === baseline);
-            assert.equal(free(await command('mem')), baseline);
+            probe('run -s /boot/poltest.xqtb paging-c', /PAGING C WINDOW PASS/));
+        // managed-cli owns argv encoding. Here sample the lazy image before exit.
+        await check('memory.images.sparse-bss', ['32 MiB BSS stays sparse until touched'], async () => {
+            const start = guestLog().length;
+            await probe('run -s /boot/imageprobe.xqtb bss-sparse', /BSS SPARSE READY/, 0, async ({log}) => {
+                assert.match(log(), /Launch VMA coverage passed/);
+                const used = baseline - free(await command('mem'));
+                assert(used > 0 && used < 64, '32 MiB image used ' + used + ' physical pages');
+            });
+            assert.doesNotMatch(guestLog().slice(start), /SELFTEST FAIL|USER crash/);
         });
-        await check('memory.images.v2-startup-strings-and-high-argument-stack-protection', ['v2 startup strings and high argument/stack protection',
+        await check('memory.images.v2-startup-strings-and-high-argument-stack-protection', ['ELF startup strings and high argument/stack protection',
             'wide zeroed BSS crosses an image PDE boundary',
-            'v2 thread entry policy and relocated worker stack',
+            'ELF thread entry policy and relocated worker stack',
             '13 MiB anonymous heap uses the high window and verifies every byte',
             'large workload allocates real high pages and returns to baseline'], async () => {
-            const header = bootFile(source, 'MEMV2.SNX');
-            assert.equal(header.readUInt32LE(4), 2);
-            assert(header.readUInt32LE(20) > 15 * 1024 * 1024);
-            await probe('run -s /boot/memv2.snx wide', /SNX V2 LARGE HEAP READY/, 0, async ({log}) => {
+            const header = bootFile(source, 'IMAGEPROBE.XQTB');
+            assert.equal(header.readUInt32LE(0), 0x464c457f);
+            assert(header.readUInt32LE(header.readUInt32LE(28)+2*32+20) >= 32 * 1024 * 1024);
+            await probe('run -s /boot/imageprobe.xqtb wide', /ELF LARGE HEAP READY/, 0, async ({log}) => {
                 const allocated = Number(guestLog().match(/PAGE first high allocation=(0x[0-9a-f]+)/i)?.[1]);
                 assert(allocated >= report.memoryGeometry.directEnd);
                 const used = baseline - free(await command('mem'));
-                assert(used >= 13 * 256 && used < 14 * 256, '13 MiB heap resident with a sparse 16 MiB image');
+                assert(used >= 13 * 256 && used < 14 * 256, '13 MiB heap resident with a sparse 32 MiB image');
             });
-            assert.match(guestLog(), /SNX V2 PASS/);
+            assert.match(guestLog(), /ELF PASS/);
         });
     });
     const memoryMiB = 2048;
     await boot(source, 'images-2048', memoryMiB, async ({baseline, check, probe, command, guestLog, qmp, directory, report}) => {
         await check('memory.images.v2-poltest-startup-guards-and-thread-stack-reuse', [
-            'v2 poltest startup guards and thread stack reuse',
+            'ELF poltest startup guards and thread stack reuse',
             '2 GiB E820 page publication, Shell memory total and first high allocation'], async () => {
-            assert.equal(bootFile(source, 'POLTEST.SNX').readUInt32LE(4), 2);
+            assert.equal(bootFile(source, 'POLTEST.XQTB').readUInt32LE(0), 0x464c457f);
             const memory = await geometry(qmp, directory, guestLog(), baseline);
             assert(memory.endPFN > 0x70000 && memory.endPFN <= memoryMiB * 256, '2 GiB physical page range');
             assert.match(await command('mem'), new RegExp(`^Mapped usable range: ${memory.endPFN * 4} KiB$`, 'm'));
-            await probe('run -s /boot/poltest.snx paging-a', /PAGING STRICT PASS/);
+            await probe('run -s /boot/poltest.xqtb paging-a', /PAGING STRICT PASS/);
             const allocated = Number(guestLog().match(/PAGE first high allocation=(0x[0-9a-f]+)/i)?.[1]);
             assert(allocated >= memory.directEnd && allocated < memory.endPFN * 4096, 'first high page is in the 2 GiB VM');
             report.memoryGeometry = memory;
@@ -215,12 +213,12 @@ async function anonymousContracts(source) {
             'rounded aligned independent regions', 'zero-filled pages and independent writes',
             'malformed and interior unmap leave data intact', 'released address and double-unmap rejected',
             'first-fit reuse starts zeroed', '128-region quota, slot reuse and independence across bitmap words', 'exit releases outstanding regions'], () =>
-            probe('run -s /boot/fstest.snx anon-map', /ANON MAPPING PASS/));
+            probe('run -s /boot/fstest.xqtb anon-map', /ANON MAPPING PASS/));
         await check('memory.anonymous.exact-byte-quota-and-one-byte-excess', ['exact high-window capacity and one-byte excess',
             'unaligned and external unmap rejected', 'four resident pages including the last user byte',
             'full unmap returns space and first-fit reuses it'], async () => {
             let observedLog;
-            await probe('run -s /boot/fstest.snx anon-d-quota', /ANON WINDOW RESIDENT/, 0, async ({pid, log}) => {
+            await probe('run -s /boot/fstest.xqtb anon-d-quota', /ANON WINDOW RESIDENT/, 0, async ({pid, log}) => {
                 assert.match(await command('ps'), new RegExp('^' + pid + '\\s+1\\s+4\\s+', 'm'));
                 observedLog = log;
                 await until(() => log().includes("ANON FALLBACK CACHE READY"));
@@ -237,20 +235,20 @@ async function anonymousContracts(source) {
             report.sparseUnmap = {ticks: Number(ticks[1]), tickHz: 100, residentPages: 4};
         });
         await check('memory.anonymous.strict-granted-cross-page-file-i-o', ['strict granted cross-page file I/O', 'anonymous pipe I/O and teardown'], () =>
-            probe('run /boot/fstest.snx anon-parent', /ANON I\/O PASS[\s\S]*ANON PARENT PASS/));
+            probe('run /boot/fstest.xqtb anon-parent', /ANON I\/O PASS[\s\S]*ANON PARENT PASS/));
         await check('memory.anonymous.released-address-faults-and-exit-reclaims-the-remaining-region', ['released address faults and exit reclaims the remaining region'], () =>
-            probe('run -s /boot/fstest.snx anon-fault', /ANON EXPECT RELEASED PAGE FAULT[\s\S]*USER crash pid=.*vector=0x0000000e/i));
+            probe('run -s /boot/fstest.xqtb anon-fault', /ANON EXPECT RELEASED PAGE FAULT[\s\S]*USER crash pid=.*vector=0x0000000e/i));
         await check('memory.anonymous.physical-oom-leaves-output-intact', ['injected anonymous allocation failure leaves output intact', 'injected anonymous allocation failure preserves pending pipe bytes'], () =>
-            probe('run -s /boot/fstest.snx anon-oom', /MM PROBE injected stage=0x00000003[\s\S]*ANON OOM PASS/i));
+            probe('run -s /boot/fstest.xqtb anon-oom', /MM PROBE injected stage=0x00000003[\s\S]*ANON OOM PASS/i));
         await check('memory.anonymous.injected-first-touch-oom-is-contained', ['first-touch anonymous allocation failure faults only the target process'], () =>
-            probe('run -s /boot/fstest.snx anon-fault-oom', /ANON EXPECT FIRST-TOUCH OOM FAULT[\s\S]*USER crash pid=.*vector=0x0000000e/i));
+            probe('run -s /boot/fstest.xqtb anon-fault-oom', /ANON EXPECT FIRST-TOUCH OOM FAULT[\s\S]*USER crash pid=.*vector=0x0000000e/i));
         await check('memory.anonymous.writable-probe-copy-is-not-injected', ['a writable copy with the same argument cannot enable memory injection'], async () => {
-            await command('cp /boot/fstest.snx /home/user/probe-copy.snx');
+            await command('cp /boot/fstest.xqtb /home/user/probe-copy.xqtb');
             const retained = baseline - free(await command('mem'));
             try {
-                await probe('run -s /home/user/probe-copy.snx anon-oom', /ANON UNINJECTED PASS/, retained,
+                await probe('run -s /home/user/probe-copy.xqtb anon-oom', /ANON UNINJECTED PASS/, retained,
                     async ({log}) => assert.doesNotMatch(log(), /MM PROBE injected/));
-            } finally { await command('rm /home/user/probe-copy.snx'); }
+            } finally { await command('rm /home/user/probe-copy.xqtb'); }
             assert.equal(free(await command('mem')), baseline);
         });
     });
@@ -259,7 +257,7 @@ async function anonymousContracts(source) {
 function pressureTools({command, free, baseline, until, guestLog}) {
     async function launch(mode, marker, strict = true) {
         const offset = guestLog().length;
-        const out = await command(`run ${strict ? '-s ' : ''}/boot/reclaim.snx ${mode}`);
+        const out = await command(`run ${strict ? '-s ' : ''}/boot/reclaim.xqtb ${mode}`);
         const pid = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid, out);
         await until(() => guestLog().slice(offset).includes(marker));
@@ -333,7 +331,7 @@ async function heapContracts(source) {
             await check(item.id, [item.name, 'all pages return to baseline after exit'], async () => {
                 const offset = guestLog().length;
                 const log = () => guestLog().slice(offset);
-                const program = '/boot/heaptest.snx';
+                const program = '/boot/heaptest.xqtb';
                 let result;
                 if (probeMode === 'purge') {
                     const token = await session.start(program, [probeMode], Buffer.alloc(0), 1800);
@@ -380,7 +378,7 @@ async function reclaimContracts(source) {
 
         async function spinners() {
             for (let i = 0; i < 3; ++i) {
-                assert.match(await command('run /boot/spin.snx'), /^Started user process \d+\n$/);
+                assert.match(await command('run /boot/spin.xqtb'), /^Started user process \d+\n$/);
             }
         }
         await check('memory.reclaim.wait-for-unwind', ['busy ready queue does not cause excess victims before stack unwind'], async () => {
@@ -443,7 +441,7 @@ async function reclaimContracts(source) {
                 assert((await halts()) > before, 'no candidate must not keep the scheduler busy');
                 assert.equal((guestLog().slice(offset).match(/MEM reclaim no eligible process/g) || []).length, 1);
                 // It may be killed before it executes its first user instruction.
-                const out = await command('run -s /boot/reclaim.snx hold-small');
+                const out = await command('run -s /boot/reclaim.xqtb hold-small');
                 const pid = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);
                 assert(pid, out);
                 await until(() => victims(guestLog().slice(offset)).some(v => v.pid === pid));
@@ -535,7 +533,7 @@ async function reclaimContracts(source) {
                 const session = new RunSession(channel);
                 await session.hello();
                 const faultOffset = guestLog().length;
-                const fault = await session.run('/boot/reclaim.snx', ['fault']);
+                const fault = await session.run('/boot/reclaim.xqtb', ['fault']);
                 assert.equal(fault.reason, 2, 'exhausted requester is faulted, not killed');
                 assert.equal(fault.vector, 14);
                 assert.equal(fault.detail, 1, 'OOM detail survives managed result transport');
@@ -550,7 +548,7 @@ async function reclaimContracts(source) {
                 assert.deepEqual(await processes(), new Map([[tableCaller, 1]]), 'recovered page is charged exactly once');
                 await command(`kill ${tableCaller}`);
                 await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
-                const tableFault = await session.run('/boot/reclaim.snx', ['table-fault']);
+                const tableFault = await session.run('/boot/reclaim.xqtb', ['table-fault']);
                 assert.equal(tableFault.reason, 1);
                 assert.equal(tableFault.code, 0);
                 const tableLog = guestLog().slice(tableOffset);
@@ -560,7 +558,7 @@ async function reclaimContracts(source) {
                 assert.doesNotMatch(tableLog, /MEM reclaim|USER anonymous data page OOM/);
                 for (const mode of ['table-peers', 'table-cancel', 'table-fault-hard']) {
                     const start = guestLog().length;
-                    const result = await session.run('/boot/reclaim.snx', [mode]);
+                    const result = await session.run('/boot/reclaim.xqtb', [mode]);
                     const log = guestLog().slice(start);
                     assert.equal(result.reason, mode === 'table-fault-hard' ? 2 : 1, mode);
                     if (mode === 'table-fault-hard') {
@@ -575,7 +573,7 @@ async function reclaimContracts(source) {
                     await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
                 }
                 const multiOffset = guestLog().length;
-                const started = (await command('run -s /boot/reclaim.snx fault')) + (await command('run -s /boot/reclaim.snx fault'));
+                const started = (await command('run -s /boot/reclaim.xqtb fault')) + (await command('run -s /boot/reclaim.xqtb fault'));
                 const pendingPids = [...started.matchAll(/Started user process (\d+)/g)].map(item => Number(item[1]));
                 assert.equal(pendingPids.length, 2, 'two independent faulting processes launched');
                 await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
@@ -587,7 +585,7 @@ async function reclaimContracts(source) {
                 }
                 const lowVictim = await launch('hold-small', 'RECLAIM HOLD READY');
                 const pressureOffset = guestLog().length;
-                const pressure = await session.run('/boot/reclaim.snx', ['table-pressure']);
+                const pressure = await session.run('/boot/reclaim.xqtb', ['table-pressure']);
                 assert.equal(pressure.reason, 1);
                 assert.equal(pressure.code, 0);
                 const pressureLog = guestLog().slice(pressureOffset);
@@ -606,7 +604,7 @@ async function reclaimContracts(source) {
                 const parent = await launch(mode, 'RECLAIM GROUP PARENT\n', false);
                 await until(() => guestLog().slice(offset).includes('RECLAIM GROUP MEMBER\n'));
                 const log = guestLog().slice(offset);
-                const launches = [...log.matchAll(/PROCESS start reclaim\.snx pid=(0x[\da-f]+) reclaim=(0x[\da-f]+)/gi)];
+                const launches = [...log.matchAll(/PROCESS start reclaim\.xqtb pid=(0x[\da-f]+) reclaim=(0x[\da-f]+)/gi)];
                 assert.equal(launches.length, 3, 'parent, completed child and live child');
                 const [, childPid, score] = launches[2];
                 assert.equal(Number(score), expectedScore);
@@ -620,7 +618,7 @@ async function reclaimContracts(source) {
                 const session = new RunSession(channel);
                 await session.hello();
                 const standaloneOffset = guestLog().length;
-                const standalone = await session.run('/boot/reclaim.snx', ['group-exit']);
+                const standalone = await session.run('/boot/reclaim.xqtb', ['group-exit']);
                 assert.equal(standalone.reason, 1);
                 assert.equal(standalone.code, 0);
                 const standaloneGroup = guestLog().slice(standaloneOffset).match(/PROCESS group pid=(0x[\da-f]+) id=(0x[\da-f]+)/i);
@@ -669,9 +667,9 @@ async function reclaimContracts(source) {
             try {
                 const offset = guestLog().length;
                 const log = () => guestLog().slice(offset);
-                await command('run /boot/probe.snx /j17-parked');
+                await command('run /boot/probe.xqtb /j17-parked');
                 await until(() => log().includes('PARKED RECLAIM READY'));
-                const parked = Number(log().match(/PROCESS start hello\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                const parked = Number(log().match(/PROCESS start hello-fixture\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
                 assert(parked, 'parked hello was published');
                 const available = await currentFree();
                 await override(available + 1, available + 256, 2);
@@ -688,18 +686,18 @@ async function reclaimContracts(source) {
                 // Exercise a reused slot for the session root without changing its job score.
                 const holder = await launch('hold-small', 'RECLAIM HOLD READY', false);
                 const offset = guestLog().length;
-                await command('run /boot/brokerqa.snx shell-reclaim');
+                await command('run /boot/brokerqa.xqtb shell-reclaim');
                 await command(`kill ${holder}`);
                 await until(async () => !(await processes()).has(holder));
                 await command(`rm ${shellGate}`);
                 gatePresent = false;
                 const log = () => guestLog().slice(offset);
                 await until(() => log().includes('SHELL RECLAIM READY'));
-                const shell = Number(log().match(/PROCESS start gsh\.snx pid=(0x[\da-f]+)/i)?.[1]);
-                const child = context.candidate?Number([...log().matchAll(/PROCESS start brokerqa\.snx pid=(0x[\da-f]+)/ig)].at(-1)?.[1]):Number(log().match(/PROCESS start gcmd\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                const shell = Number(log().match(/PROCESS start gsh\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
+                const child = context.candidate?Number([...log().matchAll(/PROCESS start brokerqa\.xqtb pid=(0x[\da-f]+)/ig)].at(-1)?.[1]):Number(log().match(/PROCESS start gcmd\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
                 assert(shell && child, 'real Shell and a live foreground command');
                 // Protect only the test controller. Shell and command use production selection.
-                const harness = Number(log().match(/PROCESS start brokerqa\.snx pid=(0x[\da-f]+)/i)?.[1]);
+                const harness = Number(log().match(/PROCESS start brokerqa\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
                 assert(harness, 'live test controller');
                 await command(`mmtest-reclaim-harness ${harness}`);
                 const available = await currentFree();
@@ -720,7 +718,7 @@ async function purgeableContracts(source) {
         const {check, probe, until, guestLog} = context;
         const {launch, processes, currentFree, override, reset, cleanup} = pressureTools(context);
         await check('memory.purgeable.abi-and-lock-limits', ['purgeable ABI, reservation ownership and lock count edges'], () =>
-            probe('run -s /boot/reclaim.snx purge-abi', /PURGE ABI PASS/));
+            probe('run -s /boot/reclaim.xqtb purge-abi', /PURGE ABI PASS/));
 
         await check('memory.purgeable.low-discard-and-rebuild', ['LOW discards resident cache, preserves neighbors and supports rebuild',
             'equal discardable candidates in one process are ordered by virtual address'], async () => {
@@ -981,7 +979,7 @@ async function poolContracts(source) {
                 await until(() => victims(guestLog().slice(offset)).some(v => v.pid === first));
                 assert.equal((await pools())[0].free, low.free + victims(guestLog().slice(offset))[0].low + 2,
                     'two low anonymous pages migrated before selecting the first victim');
-                const out = await command('run -s /boot/reclaim.snx hold-small');
+                const out = await command('run -s /boot/reclaim.xqtb hold-small');
                 const second = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);
                 assert(second, out);
                 await until(() => victims(guestLog().slice(offset)).some(v => v.pid === second));
@@ -1169,19 +1167,19 @@ async function vmaContracts(source) {
             const session = new RunSession(channel);
             await session.hello();
             const offset = guestLog().length;
-            await assert.rejects(session.start('/boot/memv2.snx', ['oom-vma-image']), e => e.guestStatus === -2);
+            await assert.rejects(session.start('/boot/imageprobe.xqtb', ['oom-vma-image']), e => e.guestStatus === -2);
             assert.match(guestLog().slice(offset), /MM PROBE injected stage=0x00000005/i);
             // A failed unpublished launch transfers its entire partial image to bounded cleanup.
             await until(async () => free(await command('mem')) === baseline);
             assert.equal(free(await command('mem')), baseline);
-            assert.doesNotMatch(await command('ps'), /memv2/i);
-            await probe('run -s /boot/memv2.snx wide', /Launch VMA coverage passed[\s\S]*SNX V2 PASS/);
+            assert.doesNotMatch(await command('ps'), /imageprobe/i);
+            await probe('run -s /boot/imageprobe.xqtb wide', /Launch VMA coverage passed[\s\S]*ELF PASS/);
         });
         await check('memory.vma.stack-rollback', ['worker stack rollback and address reuse during the same process'], async () => {
             const snapshot = async () => ({pages:free(await command('mem')), processes:await command('ps')});
             for (const [attempt, stage] of [['oom-vma-guard', 5], ['oom-vma-stack', 5], ['oom-stack-data', 11], ['oom-stack-publish', 7]]) {
                 const offset = guestLog().length;
-                const out = await command('run -s /boot/memv2.snx ' + attempt);
+                const out = await command('run -s /boot/imageprobe.xqtb ' + attempt);
                 const pid = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);
                 assert(pid, out);
                 const log = () => guestLog().slice(offset);
@@ -1212,7 +1210,7 @@ async function protectionContracts(source) {
             const modeName = item.id.split('.').pop();
             await check(item.id, [item.name], async () => {
                 const offset = guestLog().length;
-                const result = await session.run('/boot/reclaim.snx', ['mp-' + modeName]);
+                const result = await session.run('/boot/reclaim.xqtb', ['mp-' + modeName]);
                 const log = guestLog().slice(offset);
                 assert.doesNotMatch(log, /SELFTEST FAIL|KERNEL PANIC/);
                 if (['cold', 'hot', 'retry-read', 'retry-write'].includes(modeName)) {
@@ -1240,7 +1238,7 @@ async function anonymousRangeContracts(source) {
             await check(item.id, [item.name], async () => {
                 const offset = guestLog().length;
                 const name = item.id.split('.').pop();
-                const result = await session.run('/boot/reclaim.snx', [mode + '-' + name]);
+                const result = await session.run('/boot/reclaim.xqtb', [mode + '-' + name]);
                 const log = guestLog().slice(offset);
                 assert.doesNotMatch(log, /SELFTEST FAIL|KERNEL PANIC/);
                 if (name === 'oom') { assert.match(log, /injected stage=0x00000006/); }

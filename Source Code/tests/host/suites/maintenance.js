@@ -15,7 +15,7 @@ async function run(api) {
     }
     for (const item of cases) await check(item.name, async () => {
         const baseline = await resources(), offset = guestLog().length;
-        const output = await command('run -s /boot/reclaim.snx budget-' + item.name);
+        const output = await command('run -s /boot/reclaim.xqtb budget-' + item.name);
         const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid, output);
         await until(() => guestLog().slice(offset).includes('BUDGET READY '), 'cache ready');

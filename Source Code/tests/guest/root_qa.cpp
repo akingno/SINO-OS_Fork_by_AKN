@@ -37,7 +37,7 @@ int main() {
   if (int root=WorkspaceDirectory(); root>0) {
     int control=TerminalCreate(CONSOLE_COLUMNS,CONSOLE_ROWS);
     require(root>0 && control>0,"namespace grant");
-    completed(launch("boot/gsh.snx",root,control),42);
+    completed(launch("boot/gsh.xqtb",root,control),42);
     Log("ROOT done\n");
     for (;;) Yield(100);
   }
@@ -51,33 +51,33 @@ int main() {
   if (TerminalCurrent()==S_NOTFOUND) {
     readable("/local");
     require(Chdir("..")==S_DENIED && Chdir("/..")==S_DENIED,"confined parent");
-    require(Open("/boot/gsh.snx",FS_READ)==S_NOTFOUND &&
-            Open("../program.snx",FS_READ)==S_DENIED,"confined open");
-    require(launch("/boot/gsh.snx")==S_NOTFOUND && launch("../../boot/gsh.snx")==S_DENIED,
+    require(Open("/boot/gsh.xqtb",FS_READ)==S_NOTFOUND &&
+            Open("../program.xqtb",FS_READ)==S_DENIED,"confined open");
+    require(launch("/boot/gsh.xqtb")==S_NOTFOUND && launch("../../boot/gsh.xqtb")==S_DENIED,
             "confined image");
     require(WorkspaceDirectory()==S_DENIED,"no ambient grant");
     return 37;
   }
 
   require(!Chdir("/home/user") && at("/home/user"),"Shell chooses home");
-  require(launch("program.snx")==S_DENIED && launch("/home/user/program.snx")==S_DENIED,
+  require(launch("program.xqtb")==S_DENIED && launch("/home/user/program.xqtb")==S_DENIED,
           "data execution");
-  require(!Rename("program.snx","renamed"),"rename data");
+  require(!Rename("program.xqtb","renamed"),"rename data");
   require(launch("box/../renamed")==S_DENIED && launch("/home/user/renamed")==S_DENIED,
           "renamed data execution");
   int box=Open("box",FS_RIGHTS,OPEN_DIRECTORY);
   require(box>0,"box grant");
-  completed(launch("../../boot/gsh.snx",box),37);
+  completed(launch("../../boot/gsh.xqtb",box),37);
   require(!Close(box),"close box");
   Log("ROOT noexec\n");
   Log("ROOT confined\n");
 
-  int f=Open("/boot/gsh.snx",FS_WRITE);
+  int f=Open("/boot/gsh.xqtb",FS_WRITE);
   require(f>0 && FileWriteAtV2(f,0,"x",1)==S_READONLY && !Close(f),"write system");
   require(Open("/apps/new",FS_WRITE,OPEN_CREATE)==S_READONLY &&
-          Open("/boot/gsh.snx",FS_WRITE,OPEN_TRUNCATE)==S_READONLY,"create or truncate system");
-  require(Remove("/boot/gsh.snx")==S_READONLY &&
-          Rename("/boot/gsh.snx","/apps/moved")==S_READONLY,"remove or rename system");
+          Open("/boot/gsh.xqtb",FS_WRITE,OPEN_TRUNCATE)==S_READONLY,"create or truncate system");
+  require(Remove("/boot/gsh.xqtb")==S_READONLY &&
+          Rename("/boot/gsh.xqtb","/apps/moved")==S_READONLY,"remove or rename system");
   require(FileStageV2(FS_AT_CWD,"/apps/new",0,0,FILE_STAGE_EXPECT_ABSENT)==S_READONLY,
           "stage system");
   Log("ROOT readonly\n");
@@ -88,13 +88,13 @@ int main() {
   int dir=Open(".",FS_COMMIT,OPEN_DIRECTORY);
   require(dir>0 && !DirectoryCommitV2(dir,&result) && result.durable && !Close(dir),"commit data");
 
-  readable("/home/user/../../boot/gsh.snx");
+  readable("/home/user/../../boot/gsh.xqtb");
   require(!Chdir("../../boot") && at("/boot"),"cross mount relative");
   readable("../home/user/box/local");
   require(!Chdir("/apps") && at("/apps"),"absolute cwd");
   ProcessCreateSpec child{};
   child.size=sizeof(child); child.version=1; child.policy=PROCESS_STRICT;
-  child.image_directory=FS_AT_CWD; child.path=(u32)"/boot/gsh.snx";
+  child.image_directory=FS_AT_CWD; child.path=(u32)"/boot/gsh.xqtb";
   u32 pid=0;
   completed(CreateChild(&child,&pid),39);
   require(at("/apps") && !Chdir("/") && at("/"),"independent cwd");

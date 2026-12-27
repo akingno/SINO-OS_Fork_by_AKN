@@ -9,7 +9,7 @@ runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.
   const pins={};for(const symbol of ['vfs_open_states','vfs_live_nodes','ext2_inode_pins','ext2_temporary_buffers','vfs_volume_claims'])pins[symbol]=await api.value(symbol);const mounts=(await api.memory(api.symbols.vfs_mount_references,8)).readBigUInt64LE();
   const base=await api.resources(),session=new RunSession(api.channel);await session.hello();const rights=141;
   async function idleProgress(){const before=(await api.memory(api.symbols.task_schedule_stats+28,4)).readUInt32LE();await new Promise(resolve=>setTimeout(resolve,100));const after=(await api.memory(api.symbols.task_schedule_stats+28,4)).readUInt32LE();assert(after>before,'idle HLT progresses');}
-  async function run(mode,program='/boot/fstest.snx'){const r=await session.run(program,[mode],Buffer.alloc(0),{timeoutTicks:2000});assert.equal(r.reason,1);assert.equal(r.code,0,r.stderr.toString());assert.equal(r.stdout.toString(),'oom');return r;}
+  async function run(mode,program='/boot/fstest.xqtb'){const r=await session.run(program,[mode],Buffer.alloc(0),{timeoutTicks:2000});assert.equal(r.reason,1);assert.equal(r.code,0,r.stderr.toString());assert.equal(r.stdout.toString(),'oom');return r;}
   for(const name of names)await api.check(name,async()=>{
    if(group==='memory'){
     for(const stage of ['anon','table']){
@@ -21,11 +21,11 @@ runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.
      assert.equal(parseInt(wait[1],16),parseInt(output[1],16),'injected memory wait targets output buffer page');
     }
     // Same bytes and filename from an ordinary writable inode must not arm injection.
-    if(api.build.ext2System){await api.native('brokerqa','ext2-copyqa','EXT2 COPYQA PASS');}else{await api.command('cp /boot/fstest.snx /home/user/fstest.snx');}
-    const offset=api.guestLog().length;await run('c-'+name+'-anon','/home/user/fstest.snx');
+    if(api.build.ext2System){await api.native('brokerqa','ext2-copyqa','EXT2 COPYQA PASS');}else{await api.command('cp /boot/fstest.xqtb /home/user/fstest.xqtb');}
+    const offset=api.guestLog().length;await run('c-'+name+'-anon','/home/user/fstest.xqtb');
     assert(!api.guestLog().slice(offset).includes('MM PROBE injected'),'untrusted same-name image');
    }else{
-    const offset=api.guestLog().length,token=await session.start('/boot/fstest.snx',['c-'+name],Buffer.alloc(0),2000);
+    const offset=api.guestLog().length,token=await session.start('/boot/fstest.xqtb',['c-'+name],Buffer.alloc(0),2000);
     let succeeded=false;
     try{
      await api.until(()=>api.guestLog().slice(offset).includes('EXT2 C cleanup ready'),'cleanup ready');
@@ -46,7 +46,7 @@ runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.
      }
      await api.until(topology,'one device reader, three node waiters, deep path waiting');
      assert(api.guestLog().slice(offset).includes('EXT2 C deep started'));
-     const peer=await session.run('/boot/clitest.snx',['echo'],Buffer.from('peer-progress'),{timeoutTicks:100});assert.equal(peer.reason,1);assert.equal(peer.code,0);assert(peer.stdout.includes('peer-progress'));
+     const peer=await session.run('/boot/clitest.xqtb',['echo'],Buffer.from('peer-progress'),{timeoutTicks:100});assert.equal(peer.reason,1);assert.equal(peer.code,0);assert(peer.stdout.includes('peer-progress'));
      assert.equal(await session.poll(token),null,'completion cannot precede in-flight unwind');
      if(name==='cancel')await session.cancel(token);
      else await api.until(()=>api.guestLog().slice(offset).includes('EXT2 C normal exit'),'normal exit requested');
@@ -56,7 +56,7 @@ runSpecialty({name:'ext2-c-'+group,cases:names.map(name=>({id:'ext2.c.'+group+'.
       assert.equal(waiting.filter(t=>t.device).length,1,'device wait must still be active while checking lock cancellation');
       return waiting.length===1;
      },'termination immediately wakes node-lock waiters',1000);
-     const afterPeer=await session.run('/boot/clitest.snx',['echo'],Buffer.from('after-termination'),{timeoutTicks:100});
+     const afterPeer=await session.run('/boot/clitest.xqtb',['echo'],Buffer.from('after-termination'),{timeoutTicks:100});
      assert.equal(afterPeer.reason,1);assert.equal(afterPeer.code,0);assert.equal(afterPeer.stdout.toString(),'after-termination');
      await idleProgress();
      assert.equal(await session.poll(token),null,'completion remains pending during device wait');

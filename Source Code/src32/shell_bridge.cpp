@@ -164,20 +164,20 @@ static int command(Context* c,int argc,char** argv) {
     return 0;
   }
   if (streq(cmd, "nettest")) {
-    return process_launch("/boot/nettest.snx", CAP_HOME | CAP_NETWORK) < 0
+    return process_launch("/boot/nettest.xqtb", CAP_HOME | CAP_NETWORK) < 0
                ? error(out, cmd, "network test cannot start")
                : 0;
   }
   if (streq(cmd, "run")) {
     if (argc >= 2 && streq(argv[1], "-s")) {
-      if (argc < 3 || argc > 4) return error(out, cmd, "run -s native.snx [argument]");
+      if (argc < 3 || argc > 4) return error(out, cmd, "run -s native.xqtb [argument]");
       int pid = process_launch_strict(argv[2], argc == 4 ? argv[3] : "");
       if (pid < 0) return error(out, cmd, "native launch failed");
       put(out, "Started user process "); num(out, (u32)pid); put(out, "\n");
       return 0;
     }
     if (argc < 2 || argc > 3)
-      return error(out, cmd, "run native.snx [argument]");
+      return error(out, cmd, "run native.xqtb [argument]");
     return run_program(c, argv[1], argc == 3 ? argv[2] : "");
   }
   if (streq(cmd, "probe-continue")) {

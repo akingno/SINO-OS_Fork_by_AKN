@@ -24,7 +24,7 @@ async function main(args) {
         report.cases.push(item);
         const offset = guestLog().length;
         // The fault can halt the CPU before the shell flushes its reply.
-        void channel.request(1, 'run -s /boot/probe.snx /kernel-stack-overflow', 5000).catch(() => {});
+        void channel.request(1, 'run -s /boot/probe.xqtb /kernel-stack-overflow', 5000).catch(() => {});
 
         const deadline = Date.now() + 5000;
         while (!guestLog().includes('TASK double fault halted\n')) {
@@ -33,7 +33,7 @@ async function main(args) {
             await sleep(25);
         }
         const log = guestLog().slice(offset);
-        const pid = Number(log.match(/PROCESS start probe\.snx pid=(0x[\da-f]+)/i)?.[1]);
+        const pid = Number(log.match(/PROCESS start probe\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
         assert(pid > 0, 'fault probe PID');
         const fields = /TASK double fault pid=(0x[\da-f]+) tid=(0x[\da-f]+) thread=(0x[\da-f]+) stack_slot=(0x[\da-f]+) esp=(0x[\da-f]+) eip=(0x[\da-f]+) cr2=(0x[\da-f]+)/i;
         const diagnostic = log.match(fields);

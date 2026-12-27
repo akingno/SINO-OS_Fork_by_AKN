@@ -34,7 +34,7 @@ function sources() {
             else if (item.isFile()) files.push(file);
         }
     }
-    for (const name of ['src32','user','disk32','tools','tests']) walk(path.join(sourceRoot, name));
+    for (const name of ['src32','user','apps','disk32','tools','tests']) walk(path.join(sourceRoot, name));
     for (const name of fs.readdirSync(sourceRoot)) if (/^build.*\.(js|ps1)$/.test(name)) files.push(path.join(sourceRoot, name));
     files.push(path.join(sourceRoot, 'LICENSE'));
     for(const name of fs.readdirSync(path.join(sourceRoot,'release')))if(name.endsWith('.ps1'))files.push(path.join(sourceRoot,'release',name));
@@ -94,16 +94,20 @@ function record(directory) {
         fs.copyFileSync(path.join(sourceRoot,'build32',name),path.join(directory,name));
     const symbols=path.join(directory,'user-symbols');
     fs.mkdirSync(symbols,{recursive:true});
-    for (const [name] of require('./user-programs').programs(manifest.files.some(f=>f.name.toLowerCase()==='probe.snx')).compile) {
-        fs.copyFileSync(path.join(sourceRoot,'build32/user',name+'.exe'),path.join(symbols,name+'.exe'));
+    const user=path.join(sourceRoot,'build32/user/all');
+    const bridge=manifest.files.some(f=>f.name==='PROBE.XQTB');
+    for (const {name} of readJSON(path.join(user,'manifest.json')).files) {
+        if (name==='gsh-bridge') continue;
+        const target = bridge && name==='gsh'?'gsh-bridge':name;
+        fs.copyFileSync(path.join(user,target+'.debug'),path.join(symbols,name+'.debug'));
     }
-    const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/schedload.snx'));
-    fs.writeFileSync(path.join(directory,'schedload.snx'),fixture);
+    const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/all/schedload.xqtb'));
+    fs.writeFileSync(path.join(directory,'schedload.xqtb'),fixture);
     build.schedulerFixtureSha256 = sha(fixture);
     build.consoleFixtures = {};
-    for (const name of ['conaudit','outaudit','shlaudit','hello','rootqa']) {
-        const bytes = fs.readFileSync(path.join(sourceRoot,'build32/user/'+name+'.snx'));
-        fs.writeFileSync(path.join(directory,name+'.snx'),bytes);
+    for (const name of ['conaudit','outaudit','shlaudit','hello-fixture','rootqa']) {
+        const bytes = fs.readFileSync(path.join(sourceRoot,'build32/user/all/'+name+'.xqtb'));
+        fs.writeFileSync(path.join(directory,name+'.xqtb'),bytes);
         build.consoleFixtures[name] = sha(bytes);
     }
     build.ext2Images = {};

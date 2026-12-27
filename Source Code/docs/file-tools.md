@@ -2,7 +2,7 @@
 
 # Read-only Shell file tools
 
-The Shell dispatches `ls`, `stat`, `cat` and `view` to strict `/boot/tview.snx`
+The Shell dispatches `ls`, `stat`, `cat` and `view` to strict `/boot/tview.xqtb`
 through catalog ID5. `user/tview.cpp` and `user/file_text.h` implement listing,
 metadata formatting, text decoding and paging.
 
@@ -19,7 +19,7 @@ root is represented by `.`. There are no implicit mounts, global cwd or symlinks
 The trusted frontend delegates only READ|LOOKUP, plus ENUM for ls. These are
 attenuated from the same pinned directory object as the Shell root. Strict
 caps=0 policy and the catalog's read-only boot identity checks remain in force.
-Catalog ID4 (`gcmd.snx`) accepts no directory grant. Catalog ID5 accepts only
+Catalog ID4 (`gcmd.xqtb`) accepts no directory grant. Catalog ID5 accepts only
 read rights.
 
 ## Command contracts

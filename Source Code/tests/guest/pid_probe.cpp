@@ -11,11 +11,11 @@ void require(bool ok, const char* why) {
 }
 int worker(void*) { return 29; }
 void history() {
-  int old = TestSpawn("/boot/probe.snx", "/pid-child-exit");
+  int old = TestSpawn("/boot/probe.xqtb", "/pid-child-exit");
   ProcessCompletion before;
   require(old > 0 && WaitProcess(old, &before, 100) == S_OK && before.code == 73,
           "historical child result");
-  int next = TestSpawn("/boot/probe.snx", "/pid-child-spin");
+  int next = TestSpawn("/boot/probe.xqtb", "/pid-child-spin");
   require(next > 0 && ManageProcess(before.pid) == S_NOTFOUND, "finished PID is no longer manageable");
   ProcessCompletion after;
   require(GetProcessResult(next, &after) == S_AGAIN, "old PID cannot cancel new life");

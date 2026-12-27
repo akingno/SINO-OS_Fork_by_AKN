@@ -38,9 +38,6 @@ HeapLock heapLock;
 
 } // namespace
 
-/* Provide GCC's MinGW entry hook in the freestanding SNX runtime. */
-extern "C" void __main(void) {
-}
 extern "C" __attribute__((cdecl,noreturn)) void sino_thread_start(int (*entry)(void*), void* argument) {
   sino::thread::exit(entry(argument));
 }

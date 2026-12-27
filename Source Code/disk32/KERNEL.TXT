@@ -7,7 +7,7 @@ volume into available low memory. The kernel mounts it read-only, including
 volume labelled SINO mounts at /home.
 
 The non-PAE kernel manages usable E820 memory below 4 GiB. Direct mappings
-cover the low 1 GiB; the kernel maps high pages temporarily. Native SNX
+cover the low 1 GiB; the kernel maps high pages temporarily. Native XQTB
 programs run in Ring 3 with private page tables and guarded thread stacks.
 There are 64 user process slots plus an independent kernel process,
 1024 global thread slots, 64 thread records per process and 24 handles.

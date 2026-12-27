@@ -60,7 +60,7 @@ int child(const char* mode, int directory = 0) {
 }
 int start(const char* mode, int directory = 0, int control = 0) {
   const u32 offset = 0;
-  return TestCreate("/boot/reclaim.snx", 1, strlen(mode) + 1, mode, &offset,
+  return TestCreate("/boot/reclaim.xqtb", 1, strlen(mode) + 1, mode, &offset,
     directory, directory ? FS_WORKSPACE_RIGHTS : 0, 0, 0, 0, true, control);
 }
 int parent(const char* mode) {

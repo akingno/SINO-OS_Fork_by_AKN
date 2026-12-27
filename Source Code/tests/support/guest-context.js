@@ -90,7 +90,7 @@ function createGuest(context) {
         await gone(pid);
     }
     async function launch(name, args = '') {
-        const output = await command(`run /boot/${name}.snx${args ? ' ' + args : ''}`);
+        const output = await command(`run /boot/${name}.xqtb${args ? ' ' + args : ''}`);
         const match = output.match(/^Started user process (\d+)\n$/);
         assert(match, 'launch response: ' + output);
         return Number(match[1]);

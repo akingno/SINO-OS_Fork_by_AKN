@@ -55,7 +55,7 @@ int child(const char* mode) {
 }
 int parent(const char* mode) {
   const char* childMode = streq(mode, "range-timeout-parent") ? "range-timeout" : "range-gate";
-  const int terminal = TerminalCreate(80, 25), handle = TestSpawn("/boot/reclaim.snx", childMode, terminal);
+  const int terminal = TerminalCreate(80, 25), handle = TestSpawn("/boot/reclaim.xqtb", childMode, terminal);
   require(terminal > 0 && handle > 0, "range child foreground");
   char byte;
   while (TestRead(Feed, &byte, 1) == S_NOTFOUND) { Yield(0); }

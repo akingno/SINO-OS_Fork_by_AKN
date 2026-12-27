@@ -9,7 +9,7 @@ The default profile is 4096 MiB RAM and one virtual CPU.
 - Ring 3 Shell and file tools with command history, completion and explicit workspace rights.
 - Read-only ext2 system volume and writable ext2 data volume; successful Shell changes commit and flush automatically.
 - Private process page tables, guarded stacks, checked user buffers, demand-paged anonymous memory and memory-pressure reclamation.
-- Native SNX executables, directory grants, streams, pipes, text sessions and blocking waits.
+- Native XQTB executables, directory grants, streams, pipes, text sessions and blocking waits.
 - Loopback IPv4, ICMP, UDP and TCP, with DNS and HTTP checks on loopback.
 
 ## Supported configuration

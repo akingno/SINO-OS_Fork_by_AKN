@@ -4,13 +4,11 @@ namespace thread = sino::thread;
 namespace stacks = threadprobe::stacktest;
 
 static constexpr u32 WideImageSampleOffset = 192 * 1024;
-static volatile u8 image[SNX_V2_IMAGE_BYTES - 32768];
+static volatile u8 image[32 * 1024 * 1024];
 
 static int bssTest(const char* mode) {
   using stacks::require;
-  const auto* header = (const NativeHeader*)USER_BASE;
-  const u32 end = USER_BASE + header->image_bytes;
-  const u32 first = (end + 4095) & ~4095u;
+  const u32 first = ((u32)image + 4095) & ~4095u;
   const u32 middle = sizeof(image)/2;
   if (streq(mode, "bss-sparse")) {
     require(!image[0] && !image[middle] && !image[sizeof(image)-1], "sparse BSS zeros");
@@ -22,7 +20,7 @@ static int bssTest(const char* mode) {
   }
   if (streq(mode, "bss-copy")) {
     // The linker places the start of image in the last partial data page.
-    require(end <= (u32)image && (u32)image + 8 < first, "partial file page");
+    require((u32)image + 8 < first, "partial file page");
     for (u32 i=(u32)image; i<first; ++i) require(!*(volatile u8*)i, "file tail zeroed");
     StartInfo* out = (StartInfo*)(first-8);
     require(QueryStartInfo(out)==S_OK && out->size==sizeof(StartInfo) && out->policy==PROCESS_STRICT,
@@ -48,8 +46,8 @@ int main(void) {
   }
   if (stacks::matches(Arguments())) return stacks::run(Arguments());
   SystemInfo info;
-  require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_SNX_V2) &&
-          info.image_bytes == SNX_V2_IMAGE_BYTES, "reported v2 image limit");
+  require(QuerySystemInfo(&info) == S_OK &&
+          info.image_bytes == USER_ARGUMENTS - USER_BASE, "reported image window");
   require((u32)Arguments() == USER_ARGUMENTS && streq(Arguments(), "wide") &&
           !*((const char*)(USER_ARGUMENTS+256)), "reserved executable field stays empty");
   require(QueryStartInfo((StartInfo*)USER_ARGUMENTS) == S_INVALID &&
@@ -74,9 +72,9 @@ int main(void) {
   for (u32 i = 0; i < size; i++)
     if (heap[i] != (u8)(i ^ (i >> 12) ^ 0x3c)) require(0, "large heap byte mismatch");
   require(image[sizeof(image) - 1] == 0x5a, "heap kept the image intact");
-  Log("SNX V2 LARGE HEAP READY\n");
+  Log("ELF LARGE HEAP READY\n");
   Yield(80);
   free((void*)heap);
-  Log("SNX V2 PASS\n");
+  Log("ELF PASS\n");
   return 0;
 }

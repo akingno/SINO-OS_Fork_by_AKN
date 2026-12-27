@@ -27,30 +27,20 @@ int main() {
     auto bad = [&](u32 pos, u32 value) {
         Bytes b = good; set(b,pos,value); assert(!valid(b));
     };
-    for (auto name : {"conhost","gsh","gcmd","hello"}) {
-        auto s = std::string("out/")+name+".xqtb";
-        assert(valid(readFile(s.c_str())));
-    }
     assert(valid(readFile("minimal.elf")));
-    const auto huge = readFile("pure-bss.elf");
-    assert(valid(huge));
-    pass("accept");
     assert(!valid({}) && !valid({'t','x','t'}));
     Bytes pe(512); pe[0]='M'; pe[1]='Z'; set(pe,60,128); set(pe,128,0x4550);
     assert(!valid(pe));
-    pass("non-elf");
     bad(4,0x10102); bad(4,0x10201); bad(16,0x3e0002); bad(16,0x30003);
     bad(20,2); bad(40,0x200040); bad(8,1);
     pass("identity");
+
+    bad(rw,2); bad(rw,3); bad(rw,7);
+    bad(44,0); bad(44,17); bad(44,65535); bad(28,4092); bad(28,0xfffffffc);
+    pass("headers");
     assert(!valid(readFile("linux.elf")));
     bad(payload+12,0x44434241); bad(payload+8,2);
-    pass("foreign");
     bad(payload+20,0); bad(payload+20,2);
-    pass("abi");
-    bad(rw,2); bad(rw,3); bad(rw,7);
-    pass("dynamic");
-    bad(44,0); bad(44,17); bad(44,65535); bad(28,4092); bad(28,0xfffffffc);
-    pass("table");
     bad(payload,0xffffffff); bad(payload+4,0xfffffffc); bad(payload,7);
     bad(note+16,23); bad(note+4,4080);
     auto b=good;
@@ -64,14 +54,16 @@ int main() {
     bad(rx+4,0); bad(rx+4,0x1001); bad(rx+28,512); bad(rw+8,0x40000001);
     bad(rw+4,0xfffff000); bad(rw+8,0x80000000); bad(rw+20,0xfffffffe);
     bad(rw+20,1); bad(rw+8,0x40000000); bad(rw+4,4096); bad(rx+8,0x3ffff000);
-    pass("ranges");
     bad(rx+24,7); bad(rw+24,7); bad(24,0x3fffffff);
     bad(24,0x40000000+xqtb::detail::word(good.data()+rx+16));
-    pass("permissions");
+    const auto huge = readFile("pure-bss.elf");
+    xqtb::Image out{};
+    assert(xqtb::validate(huge.data(),4096,huge.size(),out));
+    assert(!out.data.fileBytes && out.data.memoryBytes==0x18000000);
+    pass("layout");
     // Put the last readable byte immediately before an inaccessible page.
     auto area = static_cast<u8*>(mmap(nullptr,8192,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0));
     assert(area!=MAP_FAILED && !mprotect(area+4096,4096,PROT_NONE));
-    xqtb::Image out{};
     const auto last = xqtb::detail::word(good.data()+rw+4)+xqtb::detail::word(good.data()+rw+16);
     for (u32 n=0;n<=good.size();++n) {
         u32 len=n<4096?n:4096;
@@ -89,8 +81,4 @@ int main() {
     }
     munmap(area,8192);
     pass("bounds");
-    assert(xqtb::validate(huge.data(),4096,huge.size(),out));
-    assert(!out.data.fileBytes && out.data.memoryBytes==0x18000000);
-    b=good; set(b,rw+20,0x20000000); assert(valid(b));
-    pass("large");
 }

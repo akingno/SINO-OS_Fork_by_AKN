@@ -13,7 +13,7 @@ const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).d
 async function runCases(api) {
  const {check,command,resources,guestLog,until,gone,value,processes}=api;
  async function start(mode) {
-  const out=await command('run -s /boot/probe.snx '+mode);
+  const out=await command('run -s /boot/probe.xqtb '+mode);
   const pid=Number(out.match(/^Started user process (\d+)\n$/)?.[1]); assert(pid,out); return pid;
  }
  for(const item of cases) await check(item.name,async()=>{

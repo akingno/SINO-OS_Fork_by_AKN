@@ -14,7 +14,7 @@ The trusted console host can request the namespace root with
 `SYS_WORKSPACE(0, 0, 0)`. Only this bootstrap caller
 can obtain that grant. To create the initial shell, pass the handle as the
 image directory and process directory, use the relative image name
-`boot/gsh.snx`, pass FS_RIGHTS and zero both reserved words. The
+`boot/gsh.xqtb`, pass FS_RIGHTS and zero both reserved words. The
 controlled shell starts in /home/user. StartDirectory returns the sole
 root handle. SYS_START_DIRECTORY rejects nonzero selectors.
 

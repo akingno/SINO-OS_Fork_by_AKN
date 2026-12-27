@@ -8,7 +8,7 @@
 
 ## XQTB 宿主专项
 
-`tests/host/test-xqtb.js`（先 `--list`）使用独立输出目录和 Debian 工具链。12 项文件格式检查包含独立汇编 ELF、纯 BSS、损坏标记与不可读保护页边界。6 项构建检查覆盖段与栈探测、符号映射、符号表不装载、重复构建、编译失败清理和应用发现。报告为本轮 `xqtb-report.json`。实际内核装载留待 D0。
+`tests/host/test-xqtb.js`（先 `--list`）使用独立输出目录和 Debian 工具链。5 项格式检查覆盖身份、程序头、Note、段布局和保护页边界。5 项构建检查覆盖段与栈探测、符号及装载范围、重复构建、失败清理和应用发现。报告为本轮 xqtb-report.json。
 
 ## 崩溃与日志独立专项
 
@@ -67,20 +67,20 @@
 | `test-job-stop.js <ShellBridge 目录>` | 6 | 暂停边界、新成员、等待期限和退出回收 |
 | `test-console.js <普通 BuildOnly 目录> --namespace` | 4 | 单根 Shell 导航、跨卷补全、PATH 与已有数据冷启动 |
 | `test-console.js <普通 BuildOnly 目录> --root` | 4 | 普通版私有 Ring 3 探针检查禁执行、委派根边界、系统只读、跨卷路径和当前目录继承 |
-| `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello.snx，验证 PATH、argv、HOME、PWD、标准流和返回码 |
+| `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello-fixture.xqtb，验证 PATH、argv、HOME、PWD、标准流和返回码 |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | SINO.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
 | `test-boot.js --demand <普通 BuildOnly 目录>` | 8 | 大卷按需读取、USB 预载与选盘、故障、同通道取消、单盘升级和小内存 |
 | `test-boot.js --disk <普通 BuildOnly 目录>` | 8 | MBR 布局、可重复构建、IDE/USB/SATA 启动、拔盘、卷选择和截断故障 |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |
-| `test-thread-waits.js <ShellBridge 目录>` | 8 | SNX v2 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、28 字节 v2 创建参数、64/1024 配额耗尽及恢复、动态栈回退/复用、精确句柄/TID 碰撞、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |
+| `test-thread-waits.js <ShellBridge 目录>` | 8 | XQTB 参数/初始栈帧/正常返回、退出记录与栈回收、超时/输出解除映射、detach/TID 复用、单消费者/自身/外进程拒绝、28 字节 v2 创建参数、64/1024 配额耗尽及恢复、动态栈回退/复用、精确句柄/TID 碰撞、取消/故障、最后活动线程与未领取记录；支持 --list，不自动加入 core |
 | `test-memory-waits.js <ShellBridge 目录>` | 13 | 用户缓冲区数据页/低端页表 OOM、通知票据交接、原期限、原句柄关闭且副本存活、对端关闭、退出/解除映射归还预留、完成记录、join 单消费者及超时清理、终端请求快照、多缓冲区调用睡醒后重查；支持 --list，独立私有 VM，不自动加入 core |
 | `test-maintenance.js <ShellBridge 目录>` | 4 | 共享维护预算、稀疏页表跳过、无关 VMA 缺页不重置游标、高低池公平、失效候选轮转；密集提交/清理由 cleanup 覆盖；支持 --list，独立私有 VM，不自动加入 core |
 | `test-pids.js <ShellBridge 目录>` | 8 | PID 槽复用/旧 kill 拒绝、容量/畸形标识、历史完成记录取消隔离、映像失败回滚；Shell/文件/管道/Event/线程实际编号消耗；支持 --list，不自动加入 core |
 | `test-ranges.js <ShellBridge 目录>` | 2 | 范围事务准备/提交/元数据替换、通知与原期限、回滚和退出接管；--list 预览，不自动加入 core |
 | `test-cleanup.js <ShellBridge 目录>` | 4 | 统一分批清理、嵌套对象先于完成发布、门禁内通知/绝对超时、准备取消与提交退出接管、磁盘等待时 HLT/内存回收及延后完成发布；支持 --list，不自动加入 core |
-| `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、SNX v2 启动与参数、线程栈复用 |
+| `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、XQTB 启动与稀疏驻留、线程栈复用 |
 | `test-memory.js anonymous <ShellBridge 目录>` | 7 | 匿名映射、整窗稀疏预留、跨页 I/O、定向 OOM/首次触页故障及可写副本注入隔离 |
 | `test-memory.js heap <ShellBridge 目录>` | 7 | SDK 分配与容量、四线程、独立大块、`realloc`、预留失败重试、hot/cold 缓存及内核实际丢弃后的重建 |
 | `test-disk-waits.js <ShellBridge 目录> <普通目录>` | 4 | 并发快照/冷恢复、IRQ 等待进展与终止/输出寿命、无盘启动、忙命令与租约控制隔离；显式 --list，不加入 core |
@@ -135,11 +135,11 @@
 | `cli_tests.cpp`、`completion_tests.cpp` | clitest / 管道 CLI；comptest / 完成记录及等待 |
 | `file_tests.cpp`、`pipe_tests.cpp`、`terminal_tests.cpp` | fstest / 文件、匿名内存；pipetest / 管道；termtest / 文本会话 |
 | `interactive_tests.cpp`、`policy_tests.cpp`、`nettest.cpp` | brokerqa / 前台作业与 Shell；poltest / 策略与分页；nettest / 回环网络 |
-| `heap_probe.cpp`、`memory_v2_test.cpp` | heaptest / SDK 堆；memv2 / 宽映像及高页 |
+| `heap_probe.cpp`、`image_probe.cpp` | heaptest / SDK 堆；imageprobe / 宽映像及高页 |
 | `reclaim_probe.cpp` | reclaim / 回收、双池、改权与范围事务；包含 `cleanup_probe.h`、`maintenance_probe.h`、`range_probe.h`、`memory_wait_probe.h` |
 | `probe.cpp`、`spin.cpp` | probe 的 /fault、/iofault、/udfault、/sse、/x87、/mmx 模式；spin 独立编译 |
-| `thread_stack_probe.h` | memv2 调用的工作栈采样、线程入口检查、失败回滚与重试 |
-| `event_probe.cpp/.h`、`pid_probe.cpp/.h`、`scheduler_probe.cpp/.h`、`thread_probe.cpp/.h` | 链接到 probe 的组件，由相应宿主专项调用；不是独立 SNX |
+| `thread_stack_probe.h` | imageprobe 调用的工作栈采样、线程入口检查、失败回滚与重试 |
+| `event_probe.cpp/.h`、`pid_probe.cpp/.h`、`scheduler_probe.cpp/.h`、`thread_probe.cpp/.h` | 链接到 probe 的组件，由相应宿主专项调用；不是独立 XQTB |
 | `handle_fixture.h` | Event、管道、终端探针共用的句柄容量夹具 |
 
 正式命令由 ext2-system/vm.js 的真实 gsh/gcmd 测试覆盖；控制通道仅承担测试协议。
@@ -168,12 +168,14 @@
 
 工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 95 项注册表。选择组合见 TESTING.md。
 
-主栈与 BSS 各有 3 项独立专项。以 `--list` 预览后传入同轮 ShellBridge 构建目录。
+11.4 的 `tests/host/test-xqtb-system.js` 先用 --list 预览，再传 ShellBridge 构建目录。一台私有 VM 运行 11 项，报告 xqtb-system-report.json。
 
-| 入口 | 固定 ID 前缀 | 覆盖 | 报告 |
-| --- | --- | --- | --- |
-| tests/host/test-main-stack.js | memory.main-stack | 深递归与向量、溢出隔离、循环回收 | main-stack-report.json |
-| tests/host/test-bss.js | memory.bss | 稀疏驻留、文件页尾跨页输出、恢复及持续 OOM | bss-report.json |
+| ID 前缀 | 项数 | 覆盖 |
+| --- | --- | --- |
+| xqtb.load | 5 | 非法文件、分配回滚、大文件与纯 BSS、写保护 |
+| xqtb.bss | 2 | 文件页尾跨页输出、恢复及持续 OOM |
+| xqtb.stack | 2 | 递归与向量、循环回收、溢出隔离 |
+| xqtb.shell | 2 | 符号与同名回退、命令查找与补全 |
 
 稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一95个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
 

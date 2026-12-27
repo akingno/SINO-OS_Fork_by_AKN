@@ -29,7 +29,7 @@ static int run(const char* mode) {
     int tid=sino::thread::create(born);
     liveness::join(tid);
     require(!api(SYS_TICKS,0x919,0,0),"arm process publication");
-    int h=TestSpawn("/boot/probe.snx","/pause-child");
+    int h=TestSpawn("/boot/probe.xqtb","/pause-child");
     require(h>0 && !jobprobe::done(h).code,"child completes");
   } else if (streq(mode,"/pause-io")) {
     int dir=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);

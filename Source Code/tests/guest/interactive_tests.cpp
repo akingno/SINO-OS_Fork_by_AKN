@@ -15,7 +15,7 @@ static void require(int yes, const char* why) {
 }
 static u32 rootPid;
 static int startRoot(int control,int directory,const char* arg) {
-  return TestSpawnRoot(control,directory,FS_READ|FS_LOOKUP|FS_DELEGATE|FS_EXECUTE,"boot/brokerqa.snx",arg,&rootPid);
+  return TestSpawnRoot(control,directory,FS_READ|FS_LOOKUP|FS_DELEGATE|FS_EXECUTE,"boot/brokerqa.xqtb",arg,&rootPid);
 }
 static void output(CliInfo* c, const char* text) {
   u32 n;
@@ -43,18 +43,18 @@ static int gsh_smoke(int scenario) {
     require(sub>0 && !Close(sub),"working directory fixture");
   }
   if (scenario == GSH_REJECT_START) require(TestWrite("/home/user/x","x",1)==0,"noexec fixture");
-  int shell = TestSpawnRoot(term,StartDirectory(),rights|FS_DELEGATE|FS_EXECUTE,"boot/gsh.snx","shell");
+  int shell = TestSpawnRoot(term,StartDirectory(),rights|FS_DELEGATE|FS_EXECUTE,"boot/gsh.xqtb","shell");
   require(term > 0 && dir > 0 && shell > 0, "headless gsh launch");
   TerminalInfo initial{};
   require(TerminalGetInfo(term,&initial)==S_OK && initial.foreground,"root foreground");
   const bool testing_sleep = scenario == GSH_SLEEP_ZERO || scenario == GSH_SLEEP_SEGMENTED;
   const char* command = "echo shell-ok\n";
   const char* marker = "shell-ok\n";
-  if (scenario == GSH_HOLD_RESULT) command = "/boot/brokerqa.snx probe-hold\n";
-  if (scenario == GSH_REJECT_START) { command = "/boot/missing.snx\n"; marker = "not found "; }
+  if (scenario == GSH_HOLD_RESULT) command = "/boot/brokerqa.xqtb probe-hold\n";
+  if (scenario == GSH_REJECT_START) { command = "/boot/missing.xqtb\n"; marker = "not found "; }
   if (scenario == GSH_HELLO) { command = "cd cwd-test\n"; marker = ""; }
   if (testing_sleep || scenario == GSH_HANGUP || scenario == GSH_RECLAIM) {
-    command = scenario==GSH_SLEEP_ZERO ? "/boot/brokerqa.snx echo probe-wait-zero\n" : "/boot/brokerqa.snx echo probe-wait-11\n";
+    command = scenario==GSH_SLEEP_ZERO ? "/boot/brokerqa.xqtb echo probe-wait-zero\n" : "/boot/brokerqa.xqtb echo probe-wait-11\n";
     marker = scenario==GSH_RECLAIM ? "ended: not enough memory" : "sleep done";
   }
   u32 command_bytes = strlen(command);
@@ -83,7 +83,7 @@ static int gsh_smoke(int scenario) {
       prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, scenario==GSH_HELLO && step<3 ? "gsh:~/cwd-test $ " : "gsh:~ $ ");
       if (prompt_after && scenario == GSH_HELLO) {
         ++step;
-        if (step==1) next("/boot/hello.snx one two\n","hello one two\n");
+        if (step==1) next("/boot/hello-fixture.xqtb one two\n","hello one two\n");
         if (step==2) next("status\n","status code=42 ");
         if (step==3) next("cd -\n","");
       } else if (prompt_after && scenario == GSH_REJECT_START) {
@@ -93,7 +93,7 @@ static int gsh_smoke(int scenario) {
         else if (step == 25) next("status\n", "status code=127 ");
         else if (step == 26) next("/home/user/x\n", "execution denied ");
         else if (step == 27) next("status\n", "status code=126 ");
-        else if (step == 28) next("/boot/hello.snx one two\n", "hello one two\n");
+        else if (step == 28) next("/boot/hello-fixture.xqtb one two\n", "hello one two\n");
         else if (step == 29) next("status\n", "status code=42 ");
       }
     } else require(status == S_AGAIN, "headless edit query");
@@ -143,9 +143,10 @@ int main(void) {
   if(streq(Arguments(),"ext2-cp-change")||streq(Arguments(),"ext2-commit-failure")){return ext2_shell(Arguments());}
   if(streq(Arguments(),"ext2-review")||streq(Arguments(),"ext2-cat-4096")||streq(Arguments(),"ext2-cat-4097")||streq(Arguments(),"ext2-cat-70000")){return ext2_shell(Arguments());}
   if(streq(Arguments(),"ext2-perf")||streq(Arguments(),"ext2-cold")||streq(Arguments(),"ext2-perf-cold")){return ext2_shell(Arguments());}
-  if(streq(Arguments(),"ext2-copyqa")){static u8 bytes[65536];int n=TestRead("/boot/fstest.snx",bytes,sizeof(bytes));require(n>0&&TestWrite("/home/user/fstest.snx",bytes,(u32)n)==0&&TestSync()==0,"untrusted copy fixture");Log("EXT2 COPYQA PASS\n");return 0;}
+  if(streq(Arguments(),"ext2-copyqa")){static u8 bytes[65536];int n=TestRead("/boot/fstest.xqtb",bytes,sizeof(bytes));require(n>0&&TestWrite("/home/user/fstest.xqtb",bytes,(u32)n)==0&&TestSync()==0,"untrusted copy fixture");Log("EXT2 COPYQA PASS\n");return 0;}
   if(streq(Arguments(),"ext2-fallback")||streq(Arguments(),"ext2-mounted")){return ext2_mount_check(streq(Arguments(),"ext2-fallback"));}
   if(streq(Arguments(),"ext2-wide")){return ext2_wide_io();}
+  if(streq(Arguments(),"elf-shadow") || streq(Arguments(),"elf-hello")) return ext2_shell(Arguments());
   if(streq(Arguments(),"dmesg")) return ext2_shell("dmesg");
   if(streq(Arguments(),"calc")) return ext2_shell("calc");
   if(streq(Arguments(),"ext2-shell")){require(ext2LoaderPayload[0]==0x52&&ext2LoaderPayload[69999]==0,"streamed image beyond 64 KiB");return ext2_shell();}
@@ -175,11 +176,11 @@ int main(void) {
   if (start.policy == PROCESS_STRICT) {
     CliInfo cli;
     require(QueryCliInfo(&cli) == 0, "atomic cli before first instruction");
-    if (cli.argc==2 && streq(cli.bytes,"/boot/brokerqa.snx") && streq(cli.bytes+cli.offsets[1],"probe-hold")) {
+    if (cli.argc==2 && streq(cli.bytes,"/boot/brokerqa.xqtb") && streq(cli.bytes+cli.offsets[1],"probe-hold")) {
       Log("SHELL WAIT HOLD\n"); Yield(110); Log("SHELL WAIT RELEASE\n");
       output(&cli,"shell-ok\n"); return 0;
     }
-    if(cli.argc==3&&streq(cli.bytes,"/boot/brokerqa.snx")&&streq(cli.bytes+cli.offsets[1],"echo")&&(streq(cli.bytes+cli.offsets[2],"probe-wait-zero")||streq(cli.bytes+cli.offsets[2],"probe-wait-11"))){
+    if(cli.argc==3&&streq(cli.bytes,"/boot/brokerqa.xqtb")&&streq(cli.bytes+cli.offsets[1],"echo")&&(streq(cli.bytes+cli.offsets[2],"probe-wait-zero")||streq(cli.bytes+cli.offsets[2],"probe-wait-11"))){
       SystemInfo clock{};require(QuerySystemInfo(&clock)==S_OK&&clock.ticks_hz,"test worker clock");
       u32 duration=streq(cli.bytes+cli.offsets[2],"probe-wait-zero")?0:11*clock.ticks_hz,begin=StreamTicks();
       if (duration) Log("SHELL SLEEP WAIT\n");
@@ -263,7 +264,7 @@ int main(void) {
       u32 offsets[]={0,argEnd,argEnd+1}; bytes[argEnd]=0; copy(bytes+argEnd+1,"你好");
       ProcessCreateSpec s{};
       s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT; s.job=PROCESS_NEW_JOB;
-      s.path=(u32)"boot/brokerqa.snx"; s.image_directory=StartDirectory();
+      s.path=(u32)"boot/brokerqa.xqtb"; s.image_directory=StartDirectory();
       s.directory=grant; s.directory_rights=FS_LOOKUP|FS_READ;
       s.argc=3; s.argv=(u32)bytes; s.argv_bytes=argEnd+8; s.offsets=(u32)offsets;
       s.in=cli.in; s.out=cli.out; s.err=cli.err;
@@ -334,7 +335,7 @@ int main(void) {
   // Untracked fillers isolate process exhaustion from the parent's handle quota.
 
   for (u32 i = 2; i < system.max_processes; ++i) {
-    int pid = TestDetached("/boot/brokerqa.snx", "hold-process-slot");
+    int pid = TestDetached("/boot/brokerqa.xqtb", "hold-process-slot");
     require(pid > 0, "fill process table"); fillers[i - 2] = pid;
   }
   require(TerminalFeed(t,TERM_TEXT,"X\n",2,0)==S_OK,"release after process exhaustion");

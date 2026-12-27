@@ -8,7 +8,7 @@ runSpecialty({name:'crash',cases,async run(api){
         const pid=await api.launch('probe','/cr-'+mode);
         await api.gone(pid);
         const log=api.guestLog().slice(offset);
-        const match=log.match(/USER crash pid=(0x\w+) tid=(0x\w+) program=probe.snx kind=(.*?) vector=(0x\w+) eip=(0x40\w{6})/);
+        const match=log.match(/USER crash pid=(0x\w+) tid=(0x\w+) program=probe.xqtb kind=(.*?) vector=(0x\w+) eip=(0x40\w{6})/);
         assert(match,log);
         assert.equal(Number(match[1]),pid);
         assert(Number(match[2])>0);

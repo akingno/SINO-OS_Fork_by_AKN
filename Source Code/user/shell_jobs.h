@@ -8,6 +8,7 @@ struct ShellJob {
   int saveError;
   ProcessCompletion result;
   char command[SHELL_LINE];
+  char executable[SHELL_PATH_BYTES];
 };
 static ShellJob jobs[8];
 static u64 jobOrder;
@@ -88,7 +89,12 @@ static void waitForeground(ShellJob& j) {
         result.vector==16?"floating point error":"CPU exception";
       char address[]="0x00000000";
       for (int i=0;i<8;++i) address[9-i]="0123456789ABCDEF"[(result.fault_eip>>(4*i))&15];
-      put("crashed: "); put(why); put(" at "); put(address); put(" (details: dmesg)\n");
+      put("crashed: "); put(why); put(" at "); put(address);
+      char name[128];
+      if (!j.pipeline && symbols::resolve(j.executable,result.fault_eip,name)) {
+        put(" in "); put(name);
+      }
+      put(" (details: dmesg)\n");
     }
     else if (reason==PROCESS_CANCELED) put("canceled\n");
     else { put("task ended reason="); integer((i32)reason); put("\n"); }
@@ -159,7 +165,7 @@ struct PipelineLaunch {
     spec.policy = PROCESS_STRICT;
     spec.job = count ? pids[0] : PROCESS_NEW_JOB;
     spec.image_directory = FS_AT_CWD;
-    spec.path = (u32)(image ? image : "/boot/gcmd.snx");
+    spec.path = (u32)(image ? image : "/boot/gcmd.xqtb");
     spec.in = needsInput ? pipe.read : cli.in;
     spec.out = count ? writer : cli.out;
     spec.err = cli.err;
@@ -177,7 +183,21 @@ struct PipelineLaunch {
       put("unknown command: "); put(image); put("\n"); status(127,PROCESS_EXITED,handle); return;
     }
     if (handle < 0) { start_error(handle); return; }
-    if (!count) leader=handle;
+    if (!count) {
+      leader=handle;
+      // Only the immutable system mount permits execution. Save the winning
+      // absolute spelling before PATH, cwd or the pipeline buffer changes.
+      const char* selected=(const char*)spec.path;
+      slot->executable[0]=0;
+      if (*selected=='/' && strlen(selected)<sizeof(slot->executable))
+        copy(slot->executable,selected);
+      else if (*selected!='/' && strlen(cwd)+strlen(selected)+2<=sizeof(slot->executable)) {
+        copy(slot->executable,cwd);
+        u32 at=strlen(cwd);
+        if (!at || cwd[at-1]!='/') slot->executable[at++]='/';
+        copy(slot->executable+at,selected);
+      }
+    }
     else Close(handle);
     pids[count++]=pid;
     save |= writable && (rights & (FS_WRITE | FS_CREATE | FS_REMOVE));

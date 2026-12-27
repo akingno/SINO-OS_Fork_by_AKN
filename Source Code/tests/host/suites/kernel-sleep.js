@@ -4,7 +4,7 @@ async function run(api) {
   const {check, command, resources, guestLog, gone, stop, until, memory, symbols, processes, native} = api;
   async function stats() { const b = await memory(symbols.task_sleep_stats, 64); return Array.from({length:16}, (_,i)=>b.readUInt32LE(i*4)); }
   async function start(program, mode) {
-    const out = await command('run ' + (program === 'reclaim' ? '-s ' : '') + '/boot/' + program + '.snx ' + mode);
+    const out = await command('run ' + (program === 'reclaim' ? '-s ' : '') + '/boot/' + program + '.xqtb ' + mode);
     const pid = Number(out.match(/^Started user process (\d+)\n$/)?.[1]); assert(pid, out); return pid;
   }
   async function stopAll(childFirst = false) { for (;;) { const list = await processes(); if (!list.length) return; await stop(list[childFirst ? list.length-1 : 0].pid); } }

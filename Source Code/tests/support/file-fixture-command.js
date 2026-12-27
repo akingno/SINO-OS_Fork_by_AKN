@@ -14,6 +14,6 @@ module.exports=async function fileFixtureCommand(channel,text){
  if(command==='echo'&&redir>0){assert.equal(tokens.length,redir+2);args=['echo'+tokens[redir],relative(tokens[redir+1]),...tokens.slice(1,redir)];}
  else if(['cp','mv','rm','rmdir','mkdir','touch','cat','ls','sync'].includes(command)){args=tokens.map((t,i)=>i===0||t.startsWith('-')?t:relative(t));if(command==='ls'&&args.length===1)args.push('home/user');}
  else return null;
- const session=new RunSession(channel);await session.hello();const r=await session.run('/boot/fstest.snx',['fixture',...args],Buffer.alloc(0),{timeoutTicks:60000});
+ const session=new RunSession(channel);await session.hello();const r=await session.run('/boot/fstest.xqtb',['fixture',...args],Buffer.alloc(0),{timeoutTicks:60000});
  assert.equal(r.reason,1);return {status:r.code,overflow:false,output:r.stdout};
 };

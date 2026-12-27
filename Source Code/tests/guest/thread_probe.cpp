@@ -208,7 +208,7 @@ void competition() {
   require(thread::join(target, &out, 1) == S_BUSY && thread::detach(target) == S_BUSY,
           "single pending consumer");
   char args[48]; copy(args, "/thread-foreign "); number((u32)target, args + strlen(args));
-  int child = TestSpawn("/boot/probe.snx", args);
+  int child = TestSpawn("/boot/probe.xqtb", args);
   ProcessCompletion result;
   require(child > 0 && WaitProcess(child, &result, 100) == S_OK &&
           result.reason == PROCESS_EXITED && result.code == 0 && Close(child) == S_OK,
@@ -238,7 +238,7 @@ void globalQuota() {
   for (; count < 17; ++count) {
     u32 before[64]; const int oldCount = snapshot();
     for (int i = 0; i < oldCount; ++i) { before[i] = processSnapshot[i].pid; }
-    const int handle = TestSpawn("/boot/probe.snx", "/thread-global-child");
+    const int handle = TestSpawn("/boot/probe.xqtb", "/thread-global-child");
     if (handle == S_LIMIT) { break; }
     require(handle > 0, "global quota child admission"); handles[count] = handle;
     int n = snapshot();
@@ -305,8 +305,8 @@ void wireAndQuota() {
     spec.stackBytes = bytes;
     require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "stack size rejected");
   }
-  spec.stackBytes = StackBytes; spec.entry = USER_BASE;
-  require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "SNX header is not an entry point");
+  spec.stackBytes = StackBytes; spec.entry = USER_BASE - 1;
+  require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "Address below code is not an entry point");
   spec.entry = (u32)worker; spec.trampoline = USER_ARGUMENTS;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "read-only parameters are not code");
   int ids[63];
@@ -365,7 +365,7 @@ void parked(bool fault) {
   require(false, "park path returned");
 }
 void lastThread() {
-  int child = TestSpawn("/boot/probe.snx", "/thread-last-child");
+  int child = TestSpawn("/boot/probe.xqtb", "/thread-last-child");
   ProcessCompletion out;
   require(child > 0 && WaitProcess(child, &out, 100) == S_OK &&
           out.reason == PROCESS_EXITED && out.code == 37 && Close(child) == S_OK,

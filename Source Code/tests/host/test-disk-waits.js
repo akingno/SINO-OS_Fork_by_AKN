@@ -159,7 +159,7 @@ async function main(args) {
     await phase('protocol',cases[3],async api=>{
       const {channel,command,until,guestLog}=api;
 
-      await command('echo pending > pending.txt');await command('cp /boot/probe.snx /home/user/protocol-probe.snx');await command('disktest 0 40');const session=new RunSession(channel);await session.hello();
+      await command('echo pending > pending.txt');await command('cp /boot/probe.xqtb /home/user/protocol-probe.xqtb');await command('disktest 0 40');const session=new RunSession(channel);await session.hello();
       const original=channel.receive, frames=[]; let bytes=Buffer.alloc(0);
       channel.receive=function(chunk){ bytes=Buffer.concat([bytes,chunk]); while(bytes.length>=20){
         const n=bytes.readUInt32LE(16); assert(n<=8192); if(bytes.length<20+n)return;
@@ -169,7 +169,7 @@ async function main(args) {
       function send(magic,id,body){const b=Buffer.from(body);const f=Buffer.alloc(12+b.length);f.write(magic);f.writeUInt32LE(id,4);f.writeUInt32LE(b.length,8);b.copy(f,12);channel.socket.write(f);}
       try {
         const offset=guestLog().length;
-        send('SCS1',70001,'run /home/user/protocol-probe.snx /disk-read');
+        send('SCS1',70001,'run /home/user/protocol-probe.xqtb /disk-read');
         await until(()=>guestLog().slice(offset).includes('ATA test delayed wait'),'command owns its private buffer');
         send('SCS1',70002,'echo must-not-run');
         const heartbeat=Buffer.alloc(12);heartbeat.writeUInt32LE(6);session.nonce.copy(heartbeat,4);

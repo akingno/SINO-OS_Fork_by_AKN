@@ -64,7 +64,7 @@ async function run(api) {
                     for (let i = 0; i < processLimit; i++) { pids.push(await launch('spin')); }
                     assert.equal(new Set(pids.map(pid => pid & pidSlotMask)).size, processLimit);
                     const before = await stats();
-                    await command('run /boot/spin.snx', 1);
+                    await command('run /boot/spin.xqtb', 1);
                     assert.equal((await stats()).processes, before.processes);
                     for (const bad of [0, 1, 16, 0x7fffffff]) { await command('kill ' + bad, 1); }
                     assert.equal((await processes()).length, processLimit);
@@ -77,7 +77,7 @@ async function run(api) {
                 await command('kill ' + previous); await gone(previous);
                 const offset = guestLog().length;
                 const delta = await measured('failed-image-after-eight-pages', () =>
-                    command('run -s /boot/memv2.snx oom-image', 1));
+                    command('run -s /boot/imageprobe.xqtb oom-image', 1));
                 assert.match(guestLog().slice(offset), /MM PROBE injected stage=0x00000001/);
                 assert.equal(delta.processes, 0);
                 assert.equal(delta.abortedProcesses, 1);

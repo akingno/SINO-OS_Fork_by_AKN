@@ -3,7 +3,7 @@
 static void checkStartupLayout() {
   ProcessCreateSpec v{};
   v.size=sizeof(v); v.version=1; v.policy=PROCESS_STRICT;
-  v.image_directory=StartDirectory(); v.path=(u32)"boot/probe.snx";
+  v.image_directory=StartDirectory(); v.path=(u32)"boot/probe.xqtb";
   v.startup_flags=STARTUP_VECTOR;
   u32 pid=0, zero=0;
   static char block[STARTUP_MAX];
@@ -14,7 +14,7 @@ static void checkStartupLayout() {
   block[v.argv_bytes]='X'; block[v.argv_bytes+1]='=';
   for (u32 i=v.argv_bytes+2;i<STARTUP_MAX-17;i++) block[i]='a';
   require(CreateProcess(&v,&pid)==S_NOMEM && !pid,"partial startup rollback");
-  v.path=(u32)"boot/hello.snx";
+  v.path=(u32)"boot/hello-fixture.xqtb";
   ++v.env_bytes;
   require(CreateProcess(&v,&pid)==S_LIMIT && !pid,"combined overflow");
   --v.env_bytes; v.env_offsets=1;
@@ -35,7 +35,7 @@ static void checkStartupLayout() {
 static void checkEnvironment() {
   ProcessCreateSpec v{};
   v.size=sizeof(v); v.version=1; v.policy=PROCESS_STRICT;
-  v.image_directory=StartDirectory(); v.path=(u32)"boot/hello.snx";
+  v.image_directory=StartDirectory(); v.path=(u32)"boot/hello-fixture.xqtb";
   u32 pid=0;
   static const char* many[1100];
   static char value[5001];
@@ -74,11 +74,11 @@ static void checkEnvironment() {
 static void checkLegacyArguments() {
   static char arguments[3073]; copy(arguments, "/p16-args"); u32 offsets[2] = {0, strlen(arguments) + 1};
   for (u32 i = offsets[1]; i < 3071; ++i) { arguments[i] = 'X'; }
-  int target = TestCreate("/boot/probe.snx", 2, 3072, arguments, offsets);
+  int target = TestCreate("/boot/probe.xqtb", 2, 3072, arguments, offsets);
   require(target > 0 && !done(target).code, "3072 byte direct create");
-  require(TestCreate("/boot/probe.snx", 2, 3073, arguments, offsets) == S_INVALID, "3073 bytes rejected");
+  require(TestCreate("/boot/probe.xqtb", 2, 3073, arguments, offsets) == S_INVALID, "3073 bytes rejected");
   int control = TerminalCreate(80, 25); int root = session(control, "/p16-submit");
-  require(TestCreate("/boot/probe.snx",0,0,nullptr,nullptr,0,0,0,0,0,false,control,1)==S_INVALID,
+  require(TestCreate("/boot/probe.xqtb",0,0,nullptr,nullptr,0,0,0,0,0,false,control,1)==S_INVALID,
           "retired request id rejected");
   require(!done(root).code, "long command delivered once"); Close(control);
 }

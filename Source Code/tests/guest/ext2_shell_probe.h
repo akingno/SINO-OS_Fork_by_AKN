@@ -32,7 +32,7 @@ static int ext2_interrupted(bool recovered){
   h=OpenAtV2(d,"dirty-work",FS_WRITE);require(h>0&&FileWriteAtV2(h,0,"X",1)==1,"uncommitted write");Log("EXT2 INTERRUPT READY\n");for(;;){Yield(1);require(FileWriteAtV2(h,0,"X",1)==1,"ongoing interrupted write");}
 }
 static int ext2_loader_change(){
-  int d=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(d>0,"loader mutation authority");int file=OpenAtV2(d,"changing.snx",FS_WRITE);require(file>0,"loader mutation handle");
+  int d=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(d>0,"loader mutation authority");int file=OpenAtV2(d,"changing.xqtb",FS_WRITE);require(file>0,"loader mutation handle");
   Log("EXT2 LOADER CHANGE READY\n");Yield(20);require(FileWriteAtV2(file,8u*1024*1024-1,"M",1)==1,"mutate loading image");Close(file);Close(d);Log("EXT2 LOADER CHANGE PASS\n");return 0;
 }
 template<class Command>
@@ -40,12 +40,12 @@ static void checkShellEnvironment(Command& command,int directory) {
   command("echo a b c d e f g h i j k l m n o p q r\n","a b c d e f g h i j k l m n o p q r\n");
   command("export MSG='a | b=x'\n",nullptr);
   command("env\n","MSG=a | b=x\n");
-  command("cp /boot/hello.snx hello.snx\n",nullptr);
+  command("cp /boot/hello-fixture.xqtb hello-fixture.xqtb\n",nullptr);
   command("export PATH=/home/user\n",nullptr);
-  command("hello.snx check-env \"$MSG\"\n","execution denied");
-  command("rm hello.snx\n",nullptr);
+  command("hello-fixture.xqtb check-env \"$MSG\"\n","execution denied");
+  command("rm hello-fixture.xqtb\n",nullptr);
   command("export PATH=:/boot/missing::/boot\n",nullptr);
-  command("hello.snx check-env \"$MSG\"\n","env received\n");
+  command("hello-fixture.xqtb check-env \"$MSG\"\n","env received\n");
   command("echo '$MSG' \\$MSG ${MSG}\n","$MSG $MSG a | b=x\n");
   command("unset MSG\n",nullptr);
   command("echo A \"$MSG\" B\n","A  B\n");
@@ -61,7 +61,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   bool performance=streq(mode,"ext2-perf"),cold=streq(mode,"ext2-cold")||streq(mode,"ext2-perf-cold");
   int control=TerminalCreate(120,25);
   int directory=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);
-  int shell=TestSpawnRoot(control,StartDirectory(),FS_RIGHTS,"boot/gsh.snx",
+  int shell=TestSpawnRoot(control,StartDirectory(),FS_RIGHTS,"boot/gsh.xqtb",
       streq(mode,"ext2-commit-failure")?"shell-commit-test":"shell-write");
   require(control>0&&directory>0&&shell>0,"ext2 shell startup");
   TerminalInfo initial{};
@@ -71,7 +71,8 @@ static int ext2_shell(const char* mode="ext2-shell") {
   bool promptReady=false;
   auto command=[&](const char* text,const char* expected,bool cancel=false,bool failure=false) {
     Log("EXT2 COMMAND ");Log(text);Log("\n");
-    u32 begin=StreamTicks(),used=0,sent=0,cancelAt=0;int child=0;bool issued=promptReady,submitted=false,feedReady=promptReady,mutated=false;
+    u32 begin=StreamTicks(),used=0,sent=0,cancelAt=0;int child=0;bool issued=promptReady,submitted=false,feedReady=promptReady;
+    u32 lastWrite=0,writes=0;
     shell_output[0]=0;
     while(StreamTicks()-begin<(performance?540000u:6000u)) {
       char bytes[256];int n; do {n=TerminalDrain(control,bytes,sizeof(bytes));
@@ -99,17 +100,42 @@ static int ext2_shell(const char* mode="ext2-shell") {
       TerminalInfo state{};
       require(TerminalGetInfo(control,&state)==S_OK,"inspect command foreground");
       child=state.foreground && state.foreground!=initial.foreground;
-      if(child&&streq(mode,"ext2-cp-change")&&!mutated&&StreamTicks()-begin>20){int file=OpenAtV2(directory,"change-source",FS_WRITE);require(file>0&&FileWriteAtV2(file,0,"M",1)==1,"mutate active cp source");Close(file);mutated=true;}
+      // Foreground ownership can precede cp's initial stat. Keep changing the
+      // source during the copy instead of racing the time spent typing.
+      if(child && streq(mode,"ext2-cp-change") && (!writes || StreamTicks()-lastWrite>=10)){
+        int file=OpenAtV2(directory,"change-source",FS_WRITE);
+        require(file>0 && FileWriteAtV2(file,0,writes%2?"N":"M",1)==1,"mutate active cp source");
+        Close(file);
+        ++writes;
+        lastWrite=StreamTicks();
+      }
       if(child&&cancel&&!cancelAt&&StreamTicks()-begin>30){require(TerminalFeed(control,TERM_CANCEL,nullptr,0,0)==0,"copy cancellation delivered");cancelAt=StreamTicks();}
       Yield(1);
     }
     require(false,"ext2 shell deadline");
   };
+  if(streq(mode,"elf-shadow") || streq(mode,"elf-hello")){
+    if(streq(mode,"elf-shadow")){
+      command("export PATH=/boot/shadow:/boot\n",nullptr);
+      command("elf-crash\n","at 0x40000000 (details: dmesg)");
+      require(!includes(shell_output,"user_start"),"invalid symbols ignored");
+      command("/boot/elf-crash.xqtb\n","at 0x40000000 in user_start (details: dmesg)");
+      command("echo survived\n","survived\n");
+    }else{
+      command("hello\n","Hello, Pavonis!");
+      command("hello.\t\n","Hello, Pavonis!");
+      command("hello.xqtb\n","Hello, Pavonis!");
+      command("/apps/hello.xqtb\n","Hello, Pavonis!");
+      command("/apps/hello\n","not found",false,true);
+    }
+    Close(control);Close(shell);Close(directory);
+    Log("ELF SHELL PASS\n");return 0;
+  }
   if(streq(mode,"dmesg")){
-    command("/boot/probe.snx /udfault\n","crashed: illegal instruction at 0x40");
+    command("/boot/probe.xqtb /udfault\n","crashed: illegal instruction at 0x40");
     require(includes(shell_output,"(details: dmesg)"),"Shell points to log");
     command("status\n","status code=134");
-    command("dmesg 100\n","program=probe.snx kind=illegal instruction");
+    command("dmesg 100\n","program=probe.xqtb kind=illegal instruction");
     require(includes(shell_output," trace: 0x40"),"reference to faulting instruction");
     command("dmesg\n",nullptr);
     int lines=0;
@@ -194,7 +220,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("cd lab\n",nullptr);
   command("pwd\n","/home/user/lab\n");
   command("echo $HOME $PWD\n","/home/user /home/user/lab\n");
-  command("/boot/hello.snx persist\n","cwd saved");
+  command("/boot/hello-fixture.xqtb persist\n","cwd saved");
   command("cd missing/..\n","cd failed");
   command("pwd\n","/home/user/lab\n");
   command("cd /\n",nullptr);

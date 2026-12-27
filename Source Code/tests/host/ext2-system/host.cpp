@@ -18,7 +18,7 @@ int main(int argc,char** argv){
   volume::Policy policy;policy.allow_raw=true;policy.readonly=false;volume::Claims claims;
   {
     Writable data{load(dir,"no-user.img").bytes};ext::Startup state;OK(ext::prepare_startup(system,{&data,Writable::device,1},policy,claims,state));OK(state.data_status);workspace_status(false);assert(data.writes);assert(data.bytes[1082]==1 && data.bytes[1083]==0); // initial user commit
-    PathRef boot;OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/boot/gsh.snx",13},boot));NodeStat st{};OK(stat(boot.node,st));assert(st.readonly);release(boot);
+    PathRef boot;OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/boot/gsh.xqtb",14},boot));NodeStat st{};OK(stat(boot.node,st));assert(st.readonly);release(boot);
     OK(ext::release_startup(claims,state));baseline();assert(original==sys.bytes);std::ofstream out(dir+"/created-user.img",std::ios::binary);out.write((const char*)data.bytes.data(),data.bytes.size());assert(out.good());
   }
   std::puts("PASS ext2.startup.writable");

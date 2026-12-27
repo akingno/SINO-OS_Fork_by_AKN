@@ -38,7 +38,7 @@ sequenceDiagram
 
 ## 作业组长的进程结构与生命周期
 
-下图以 gsh 执行 `/boot/hello.snx one two` 为例。绿色表示父进程，黄色表示新建的进程和线程。内核用 SNX 建立新的地址空间，父进程只传递创建规格中指定的资源。
+下图以 gsh 执行 `/boot/hello-fixture.xqtb one two` 为例。绿色表示父进程，黄色表示新建的进程和线程。内核用 XQTB 建立新的地址空间，父进程只传递创建规格中指定的资源。
 
 ```mermaid
 flowchart TB
@@ -53,7 +53,7 @@ flowchart TB
     end
     subgraph kernel["内核态"]
         T["tracked_launch<br/>准备完成记录与 WAIT 句柄"]
-        L["launch_policy<br/>新页目录 · 读取 SNX · 建主栈 · 绑定终端"]
+        L["launch_policy<br/>新页目录 · 读取 XQTB · 建主栈 · 绑定终端"]
         X["撤销资源和作业预留"]
         C["提交 PID · 登记组长与会话"]
         B["新的主线程<br/>parked · 尚未执行"]

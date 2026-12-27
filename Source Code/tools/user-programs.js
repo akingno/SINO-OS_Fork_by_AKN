@@ -26,20 +26,20 @@ const bridge = [
  ['probe', 'tests/guest/probe.cpp', 0],
  ['spin', 'tests/guest/spin.cpp', 0],
  ['nettest', 'tests/guest/nettest.cpp', 0],
- ['memv2', 'tests/guest/memory_v2_test.cpp', 0]
+ ['imageprobe', 'tests/guest/image_probe.cpp', 0]
 ];
 // Additional development programs: [basename, source relative to Source Code/, MODE].
-const hello = ['hello', 'tests/guest/hello.cpp', 0];
+const hello = ['hello-fixture', 'tests/guest/hello.cpp', 0];
 const development = [hello];
 
 function programs(shellBridge, extras = development) {
   const names = new Set(['entry', 'runtime', 'file-io-probe', 'nettest-netlib',
     'probe-scheduler', 'probe-event', 'probe-thread', 'probe-pid']);
   for (const [name] of [...system, ...fixtures, ...bridge, ...extras]) {
-    // Bound the full filename to Process::name[32], including ".snx" and NUL.
-    if (typeof name !== 'string' || !/^[a-z][a-z0-9_-]{0,26}$/.test(name) ||
+    // Bound the full filename to Process::name[32], including ".xqtb" and NUL.
+    if (typeof name !== 'string' || !/^[a-z][a-z0-9_-]{0,25}$/.test(name) ||
         /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name) || names.has(name))
-      throw Error('Invalid or duplicate SNX name: ' + name);
+      throw Error('Invalid or duplicate XQTB name: ' + name);
     names.add(name);
   }
   const images = shellBridge ? [...system, ...bridge, ...extras] : system;

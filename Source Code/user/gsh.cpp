@@ -1,6 +1,7 @@
 #include "process_info.h"
 #include "sdk.h"
 #include "stream.h"
+#include "elf_symbols.h"
 #include "gsh_parse.h"
 #include "shell_commands.h"
 #include "shell_banner.h"
@@ -108,7 +109,11 @@ static void start_error(int error) {
 static int searchPath(ProcessCreateSpec& spec,u32& pid) {
   const char* name=args[0];
   if (!*name) return S_NOTFOUND;
-  for (const char* p=name;*p;++p) if (*p=='/') return S_DENIED;
+  bool suffix=true;
+  for (const char* p=name;*p;++p) {
+    if (*p=='/') return S_DENIED;
+    if (*p=='.') suffix=false;
+  }
   const char* path=getenv("PATH");
   bool denied=false;
   while (path && *path) {
@@ -125,6 +130,11 @@ static int searchPath(ProcessCreateSpec& spec,u32& pid) {
     spec.path=(u32)candidate;
     int h=CreateProcessVector(&spec,&pid,words.argc,args);
     if (h==S_DENIED) denied=true; else if (h!=S_NOTFOUND) return h;
+    if (suffix && strlen(candidate)+6<=sizeof(candidate)) {
+      copy(candidate+strlen(candidate),".xqtb");
+      h=CreateProcessVector(&spec,&pid,words.argc,args);
+      if (h==S_DENIED) denied=true; else if (h!=S_NOTFOUND) return h;
+    }
   }
   return denied ? S_DENIED : S_NOTFOUND;
 }
@@ -489,14 +499,52 @@ static int starts(const char *s, const char *prefix) {
 static void complete_input(void) {
   static sino::shell_completion::Word word;
   if(sino::shell_completion::locate(line,length,editor.cursor,word)<0){return;}
-  if(word.command){
-    char common[256]{};u32 matches=0;
-    for(const auto& command:shell_commands){if(!starts(command.name,word.prefix)){continue;}
-      if(!matches){copy(common,command.name);}else{u32 i=0;while(common[i]&&common[i]==command.name[i]){++i;}common[i]=0;}++matches;
+  bool commandWord=word.command;
+  for(const char* p=word.prefix;*p;++p) if (*p=='/') commandWord=false;
+  if(commandWord){
+    static char choices[128][256],dir[SHELL_PATH_BYTES];
+    u32 matches=0;
+    bool more=false;
+    auto add=[&](const char* name){
+      if(!starts(name,word.prefix)) return;
+      for(u32 i=0;i<matches;++i) if(streq(choices[i],name)) return;
+      if(matches==128){ more=true; return; }
+      copy(choices[matches++],name);
+    };
+    for(const auto& command:shell_commands) add(command.name);
+    const char* path=getenv("PATH");
+    for(u32 dirs=0;path && *path && !more;) {
+      const char* start=path;
+      while(*path && *path!=':') ++path;
+      u32 bytes=path-start;
+      if (*path) ++path;
+      if (!bytes || bytes>=sizeof(dir)) continue;
+      if (++dirs>32) { more=true; break; }
+      memcpy(dir,start,bytes); dir[bytes]=0;
+      u32 before=matches;
+      int rc=filesystem.scan(files,dir,[&](int,const sino::directory_v2::EntryView& e){
+        if(e.kind==DirectoryKindV2::Regular && e.name_bytes>5 && streq(e.name+e.name_bytes-5,".xqtb")) {
+          // Only emit unescaped command names accepted by the application builder.
+          for(u32 i=0;i<e.name_bytes-5u;++i) {
+            char c=e.name[i];
+            if(!(c>='a'&&c<='z') && !(c>='0'&&c<='9') && c!='-' && c!='_') return S_OK;
+          }
+          add(e.name);
+        }
+        return S_OK;
+      });
+      if(rc<0) matches=before;
     }
-    if(!matches){return;}
-    if(matches>1&&strlen(common)==strlen(word.prefix)){
-      render_edit(1);for(const auto& command:shell_commands){if(starts(command.name,word.prefix)){put(command.name);put("\n");}}
+    if(!matches) return;
+    char common[256]; copy(common,choices[0]);
+    for(u32 i=1;i<matches;++i){
+      u32 j=0; while(common[j]&&common[j]==choices[i][j]) ++j;
+      common[j]=0;
+    }
+    if(more || (matches>1&&strlen(common)==strlen(word.prefix))){
+      render_edit(1);
+      for(u32 i=0;i<matches;++i){put(choices[i]);put("\n");}
+      if(more) put("... more matches\n");
     }else if(sino::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,common,matches==1)<0){return;}
   }else{
     static char parent[FILE_V2_PATH_BYTES],spelling[FILE_V2_PATH_BYTES];

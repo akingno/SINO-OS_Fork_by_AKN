@@ -2,9 +2,9 @@
 
 用户态应用是独立运行在 Ring 3 的程序，包括 Shell、控制台宿主、文件工具等，并非 Shell 的专用名称。
 
-## Phase C 的 Pavonis ELF 构建
+## Pavonis ELF 构建
 
-从仓库根目录运行以下任一命令。当前内核仍加载 SNX v2。XQTB 输出只供宿主检查，构建过程不写入启动盘。
+从仓库根目录运行以下任一命令。独立构建只生成文件。正式构建会从源码重新编译，直接把 ELF 文件打包到系统盘。
 
 ```powershell
 node 'Source Code/tools/build-xqtb.js' hello
@@ -15,30 +15,18 @@ node 'Source Code/tools/build-xqtb.js' --all
 
 Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 端需要 bash、tar、Clang/LLD、宿主 C++ 开发库、NASM、Binutils，专项还使用 GDB。批量构建只调用一次 WSL，使用默认用户的临时目录，无需盘符映射或 root。原生 Linux 可用 Node 和相同 Debian 工具直接运行。宿主校验器使用本机 C++ 库，目标程序只使用项目 SDK。
 
-- 在 `Source Code/apps/` 添加 `name.cpp` 或 `name/`，后者编译该目录第一层全部 .cpp，头文件可放在子目录。无需登记。名称限 1–26 个小写 ASCII 字母、数字、下划线或连字符，首字符为字母。拒绝重名、Windows 设备名、entry、runtime 和 all。
+- 在 `Source Code/apps/` 添加 `name.cpp` 或 `name/`，后者编译该目录第一层全部 .cpp，头文件可放在子目录。无需登记。名称限 1–26 个小写 ASCII 字母、数字、下划线或连字符，首字符为字母。拒绝系统程序、测试夹具和应用之间的重名，以及 Windows 设备名、entry、runtime 和 all。
 - 参考 [hello.cpp](../apps/hello.cpp)。推荐 `extern "C" int main()`。同时支持已有的 C++ main 无参、argc/argv 或 argc/argv/envp 形式。入口调用 sino_startup，按现有启动向量传参，返回值交给 SYS_EXIT。工作线程沿用 SDK 的 sino_thread_start。gsh-bridge 和 hello-fixture 分别是测试 Shell 变体和旧的 hello 探针。
 - Clang 使用 i386 裸机目标、4 字节调用栈对齐、x87 和 4 KiB 栈探测。LLD 直接生成静态 ELF32。PT_NOTE 的 owner 是 Pavonis，type 和 ABI 均为 1。GDB 可能提示 .note.pavonis 位于 LOAD 外，因首个文件页仅供校验。调试符号和反汇编仍可使用。
 - [共享校验器](../src32/task/xqtb.h) 仅读首个文件页，以完整文件长度检查段范围。RX 起始地址为 0x40000000，文件和内存长度相同。可选 RW 段允许纯 BSS。段地址与文件偏移都按 4096 对齐。符号表和节名由宿主另查，内核不依赖它们。缺少 Pavonis 声明、动态链接或不支持的程序头均拒绝。
 
-## 现行 SNX 基本环境
+## 打包与运行
 
-使用 w64devkit GCC/GNU Binutils 和源码包含的 NASM 3.02 交叉编译。不链接宿主 CRT。应用入口为 `int main(void)` 或 `int main(int argc, char** argv)`，退出或返回终止进程并释放句柄和地址空间。
+在仓库根目录用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly` 构建普通镜像，或用 `启动开发版.cmd` 构建并启动。内核仍由 Windows 工具链生成。用户程序统一经 tools/build-user.js 调用 WSL Debian，无需在客户机安装工具。
 
-`user/sdk.h` 和 `user/runtime.cpp` 定义原生 ABI 的文件、进程、流和文本会话包装函数。INT 0x80 进入内核，所有用户指针经过页表权限检查。
+系统程序放在 /boot，示例和自建应用放在 /apps。输入 hello、hello.xqtb 或 /apps/hello.xqtb 都可看到 Hello, Pavonis!。含斜杠的路径按原样查找。裸命令按 PATH 目录顺序查原名，无扩展名时在同一目录再试 .xqtb。数据卷禁止执行。
 
-## 构建流程
-
-1. 在 `user/` 下编写应用源码
-2. 在 `tools/user-programs.js` 中登记产物名、源文件和 MODE
-3. `dev.ps1 -BuildOnly` 构建内核和所有用户应用
-
-构建检查包括必需的链接符号和 16 MiB 的 SNX v2 内存映像上限；64 KiB 仅限制单次文件 I/O，不限制程序文件长度。
-
-内置 Ring 3 C++ 程序及 SDK 运行时共用 `tools/build-user.js`，启用 GCC `-fstack-clash-protection` 为较大的固定大小栈帧和动态栈分配生成 4 KiB 逐页探测，让越界访问在 Guard 内触发缺页。独立构建的 SNX 和手写汇编需自行保证逐页访问。更换编译器或目标时应复核两种栈分配的指令和 freestanding 链接。
-
-## SNX 格式
-
-SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数据偏移和内存大小。链接基址为 `0x40000000`。宿主链接以 PE/COFF 为中间格式，客户机加载转换后的 SNX 文件。旧版 SNX v1 程序需要重新构建。
+XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量。入口文件见 user/elf/entry.asm，脚本见 user/elf/linker.ld。标准 PT_NOTE 中 namesz=8，名称含结尾 NUL，descsz=4，描述为小端 ABI 版本。加载器只映射 PT_LOAD，按 p_filesz 复制并把末页剩余字节清零，整页 BSS 在首次访问时分配。程序必须装入 [0x40000000, 0x80000000)，实际容量受可用内存约束。旧程序须重编译。交付文件保留 .symtab 和 .strtab，Shell 仅在能确认故障函数时显示原始符号名。[崩溃报告与日志](crash-reports.md) 说明如何使用同一构建的调试文件定位源代码。
 
 ## ABI 限制
 
@@ -52,7 +40,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 ## 文字控制台
 
-普通镜像由受信任的 `conhost.snx` 持有 SYS_CONSOLE 设备权限，使用 VGA 80×25 单色文字帧。
+普通镜像由受信任的 `conhost.xqtb` 持有 SYS_CONSOLE 设备权限，使用 VGA 80×25 单色文字帧。
 应用通过文本会话和标准流收发数据，不直接访问显存或键盘。Shift+PageUp/PageDown 由 conhost 处理，历史浏览时输入光标所在行固定在底部。
 
 ## 权限策略
@@ -150,6 +138,7 @@ SNX v2 的 32 字节头记录 magic、版本 2、映像大小、入口点、数�
 
 ## 示例应用
 
+- [apps/hello.cpp](../apps/hello.cpp) 使用启动向量获取标准输出，运行时输入 `hello`。
 - `user/console_host.cpp`：受信任的文字控制台宿主
 - `user/gsh.cpp`：严格 Ring 3 Shell
 - `user/file_commands.h`、`user/gcmd.cpp`：读取和写入文件的工具

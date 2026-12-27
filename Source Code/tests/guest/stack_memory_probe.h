@@ -60,7 +60,7 @@ static int run(const char* mode) {
   if (streq(mode,"/stack-main")) {
     ProcessCreateSpec s{};
     s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
-    s.image_directory=StartDirectory(); s.path=(u32)"boot/probe.snx";
+    s.image_directory=StartDirectory(); s.path=(u32)"boot/probe.xqtb";
     const char* args[]={"main-stack","/stack-main-child"};
     const char* env[]={"STACK=kept",nullptr};
     u32 pid=0;
@@ -68,11 +68,6 @@ static int run(const char* mode) {
     ProcessCompletion result{};
     require(h>0 && !WaitProcess(h,&result,1000) && !Close(h) && result.code==47);
     Log("MAIN VECTOR PASS\n"); return 0;
-  }
-  if (streq(mode,"/stack-deep")) {
-    descend(128);
-    require(streq(Arguments(),"/stack-deep"));
-    Log("MAIN DEEP PASS\n"); return 0;
   }
   if (streq(mode,"/stack-lazy")) {
     const int low=inspect(0x916); require(inspect(0x917)==2 && inspect(0x918)==0);

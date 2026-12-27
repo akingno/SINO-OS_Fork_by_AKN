@@ -30,8 +30,8 @@ async function run(api) {
     let baseline;
     await check('headless Ring 3 ABI, permissions, threads, handles and binary VFS', async item => {
         const before = await resources();
-        const fixture = '/home/user/abi-check.snx';
-        await command('cp /boot/clitest.snx ' + fixture);
+        const fixture = '/home/user/abi-check.xqtb';
+        await command('cp /boot/elf-independent.xqtb ' + fixture);
         try {
             const session = new RunSession(channel);
             await session.hello();
@@ -40,15 +40,15 @@ async function run(api) {
             assert.equal(control.code, 0);
             await gone(control.pid);
             const withFixture = await resources();
-            await native('probe', '/mark-legacy-snx', 'SNX V1 FIXTURE READY');
+            await native('probe', '/mark-bad-abi', 'BAD ABI FIXTURE READY');
             await assert.rejects(session.start(fixture, ['args']), e => e.guestStatus === -1);
             assert.match(await command('run ' + fixture, 1), /native launch failed/);
-            assert.equal((await processes()).length, 0, 'version 1 publishes no process');
-            assert.deepEqual(await resources(), withFixture, 'version 1 launch returns pages and object references');
+            assert.equal((await processes()).length, 0, 'unsupported ABI publishes no process');
+            assert.deepEqual(await resources(), withFixture, 'unsupported ABI launch returns pages and object references');
         } finally {
             await command('rm ' + fixture);
         }
-        assert.deepEqual(await resources(), before, 'SNX fixture removed without retaining resources');
+        assert.deepEqual(await resources(), before, 'XQTB fixture removed without retaining resources');
         const output = await native('probe', '/contracts', 'CONTRACT PROBE PASS checks=');
         const count = Number(output.match(/CONTRACT PROBE PASS checks=(\d+)/)?.[1]);
         assert(count >= 70, 'incomplete headless assertions');
@@ -108,7 +108,7 @@ async function run(api) {
         try {
             for (let i = 0; i < fill; i++) pids.push(await launch('spin'));
             assert.equal((await processes()).length, fill);
-            assert.match(await command('run /boot/spin.snx', 1), /native launch failed/);
+            assert.match(await command('run /boot/spin.xqtb', 1), /native launch failed/);
         } finally {
             for (const pid of pids) await command('kill ' + pid);
             for (const pid of pids) await gone(pid);

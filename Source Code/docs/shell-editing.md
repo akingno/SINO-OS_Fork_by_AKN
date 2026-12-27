@@ -1,6 +1,6 @@
 # Shell line editing
 
-The [text console](text-console.md) starts `gsh.snx` at boot. The Shell edits
+The [text console](text-console.md) starts `gsh.xqtb` at boot. The Shell edits
 the command line and the console host draws the resulting text and caret.
 
 ## One owner of the edit line
@@ -15,14 +15,13 @@ Ctrl+D executes an unfinished valid line, then requests exit. Active jobs requir
 restore is followed by a new raw editor frame. There is no duplicate editing
 by the frontend or kernel canonical buffer.
 
-Tab completes canonical command names and names below the explicit grant,
-relative to the Shell cwd. A unique directory gets `/`, a unique file/command
-gets a space, multiple matches extend the common prefix or list candidates.
-UTF-8 prefixes are not cut mid-codepoint. Spaces and syntax characters in a
-newly completed name are escaped. Completion applies to unquoted tokens
-at the end of the line; existing quote/backslash contexts and mid-token cursors
-are left unchanged instead of being rewritten incorrectly. This does not search
-an ambient PATH or expose names outside the grant.
+Tab combines built-in commands with matching .xqtb names in PATH, within
+the process root. It lists at most 128 distinct commands across up to 32
+nonempty directories. On truncation it displays a notice and leaves input
+untouched. A command containing a slash uses file completion. A unique
+directory gets a slash, a unique regular file or command gets a space.
+Multiple matches extend the common prefix or list candidates. File names
+are escaped for the shell when replacing the word at the cursor.
 
 `clear` erases the current frontend's scrollback and redraws a fresh prompt.
 Ctrl+L does the same while preserving the unfinished line/cursor. Shell command

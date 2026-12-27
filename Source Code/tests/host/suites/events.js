@@ -13,7 +13,7 @@ async function run(api) {
         const offset = guestLog().length;
         const faults = await value('process_faults');
         const exits = await value('process_exits');
-        const output = await command('run -s /boot/probe.snx /event-' + mode);
+        const output = await command('run -s /boot/probe.xqtb /event-' + mode);
         const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid, output);
         if (outcome === 'cancel') {

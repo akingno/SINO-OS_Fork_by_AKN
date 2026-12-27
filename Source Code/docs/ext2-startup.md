@@ -14,7 +14,7 @@
 
 ## 正式调用者契约
 
-系统卷使用 BOOT_SYSTEM_START_SECTOR/BOOT_SYSTEM_SECTORS 的只读 MemoryDevice 视图。启动固定只读系统目录和受信程序节点身份，加载时不凭同名、路径文本或可写副本授予控制台/探针权限。SYS_PROCESS_CREATE 先以 image_directory 的 LOOKUP|EXECUTE 权限解析原始路径，固定 NodeRef；4096 字节输入快照在堆上。SNX 每次至多读取一页，核对源 change/size，成功读取后再短暂 kmap 复制，不持映射跨 I/O，也不共享全文件 scratch。旧参数页 executable 槽清零。
+系统卷使用 BOOT_SYSTEM_START_SECTOR/BOOT_SYSTEM_SECTORS 的只读 MemoryDevice 视图。启动固定只读系统目录和受信程序节点身份，加载时不凭同名、路径文本或可写副本授予控制台/探针权限。SYS_PROCESS_CREATE 先以 image_directory 的 LOOKUP|EXECUTE 权限解析原始路径，固定 NodeRef；4096 字节输入快照在堆上。XQTB 每次至多读取一页，核对源 change/size，成功读取后再短暂 kmap 复制，不持映射跨 I/O，也不共享全文件 scratch。旧参数页 executable 槽清零。
 
 gcmd 使用 File/Dir v2；cp 同时保留源和目标句柄，拒绝同一 mount_id/object_key，检查源版本，按实际读写数量推进 u64 偏移。目标已有文件用其句柄和 change 建 stage，缺失目标使用 EXPECT_ABSENT；发布之后由 Shell 做所在卷的 DirectoryCommitV2，成功返回提示符前确认持久化。追加使用 offset=0 的 APPEND 意图。当前命令表仅保留计划要求的命令。
 
@@ -22,7 +22,7 @@ gcmd 使用 File/Dir v2；cp 同时保留源和目标句柄，拒绝同一 mount
 
 SCS2 的格式校验仍在主循环；正式启动在独立内核线程执行，私有句柄表和请求快照贯穿加载。相同请求以 Again 重试领取一次结果；会话失效则取消并归还私有结果，不把可睡眠的 VFS 解析放入主循环。
 
-验收入口：vm.js 3 项（真实启动、4 GiB 以上稀疏偏移、旧编辑短头拒绝、255 字节名称、超过 64 KiB 的 SNX 和 21 MiB 复制），linux.js 1 项（同次停止后的盘、fsck 无修复提示及完整字节比对）。各入口位于 tests/host/ext2-system，必须使用精确的本轮正式构建目录。这些入口各自只证明对应范围；旧探针、OOM/取消组合和真实 1280 MiB 性能基线有独立通过记录，见 [B 实施记录](ext2-b-implementation.md)。
+验收入口：vm.js 3 项（真实启动、4 GiB 以上稀疏偏移、旧编辑短头拒绝、255 字节名称、超过 64 KiB 的 XQTB 和 21 MiB 复制），linux.js 1 项（同次停止后的盘、fsck 无修复提示及完整字节比对）。各入口位于 tests/host/ext2-system，必须使用精确的本轮正式构建目录。这些入口各自只证明对应范围；旧探针、OOM/取消组合和真实 1280 MiB 性能基线有独立通过记录，见 [B 实施记录](ext2-b-implementation.md)。
 
 
 ## B 收尾的正式验收与保留边界

@@ -40,3 +40,4 @@ while IFS=$'\t' read -ra row; do
     echo "ELF $name" >&2
 done < plan.tsv
 if [[ $1 == test ]]; then bash tests/host/xqtb/verify.sh; fi
+if [[ $1 == bridge ]]; then bash tests/host/xqtb/fixtures.sh; fi

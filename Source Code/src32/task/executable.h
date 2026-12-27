@@ -30,10 +30,10 @@ public:
     }
     if(s==vfs::Status::Ok){s=vfs::stat(file_,version_);}
     if(s!=vfs::Status::Ok){return (int)s;}
-    if(version_.kind!=vfs::NodeKind::Regular||version_.size<sizeof(NativeHeader)||version_.size>SNX_V2_IMAGE_BYTES){return S_INVALID;}
+    if(version_.kind!=vfs::NodeKind::Regular){return S_INVALID;}
     buffer=(u8*)kmalloc(4096);return buffer?S_OK:S_NOMEM;
   }
-  u32 size()const{return (u32)version_.size;}
+  u64 size()const{return version_.size;}
   bool packaged()const{return fs::ext2::system_node(version_);}
   bool trusted(const char* path)const{return fs::ext2::trusted_program(version_,path);}
   __attribute__((noinline)) int unchanged() const {

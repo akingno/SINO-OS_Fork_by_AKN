@@ -186,7 +186,6 @@ enum { FEATURE_SYSTEM_INFO = 1, FEATURE_STRICT_POLICY = 2, FEATURE_START_INFO = 
 #define FEATURE_LINE_EDIT 1024u
 #define FEATURE_ANON_MEMORY 2048u
 #define FEATURE_ANON_LAZY 4096u
-#define FEATURE_SNX_V2 8192u
 #define FEATURE_THREAD_WAIT 16384u
 #define FEATURE_EVENT_WAIT 32768u
 #define FEATURE_THREAD_JOIN 65536u
@@ -207,7 +206,7 @@ static_assert(sizeof(ThreadCreateSpec) == 28, "thread create ABI");
 static_assert(sizeof(ThreadResult) == 16, "thread result ABI");
 #define FEATURE_PROCESS_FS 33554432u
 #define FEATURE_STARTUP_VECTOR 67108864u
-#define SYSTEM_FEATURES (FEATURE_STARTUP_VECTOR | FEATURE_PROCESS_FS | FEATURE_FOREGROUND_JOB | FEATURE_SYSTEM_INFO | FEATURE_STRICT_POLICY | FEATURE_START_INFO | FEATURE_COMPLETION | FEATURE_PROCESS_CREATE | FEATURE_FILE_OBJECTS | FEATURE_PIPES | FEATURE_TERMINALS | FEATURE_CALENDAR | FEATURE_WORKSPACE | FEATURE_LINE_EDIT | FEATURE_ANON_MEMORY | FEATURE_ANON_LAZY | FEATURE_SNX_V2 | FEATURE_THREAD_WAIT | FEATURE_EVENT_WAIT | FEATURE_THREAD_JOIN | FEATURE_RECLAIM | FEATURE_PROCESS_GROUP | FEATURE_PURGEABLE | FEATURE_MPROTECT | FEATURE_MPROTECT_RANGE | FEATURE_ANON_UNMAP_RANGE)
+#define SYSTEM_FEATURES (FEATURE_STARTUP_VECTOR | FEATURE_PROCESS_FS | FEATURE_FOREGROUND_JOB | FEATURE_SYSTEM_INFO | FEATURE_STRICT_POLICY | FEATURE_START_INFO | FEATURE_COMPLETION | FEATURE_PROCESS_CREATE | FEATURE_FILE_OBJECTS | FEATURE_PIPES | FEATURE_TERMINALS | FEATURE_CALENDAR | FEATURE_WORKSPACE | FEATURE_LINE_EDIT | FEATURE_ANON_MEMORY | FEATURE_ANON_LAZY | FEATURE_THREAD_WAIT | FEATURE_EVENT_WAIT | FEATURE_THREAD_JOIN | FEATURE_RECLAIM | FEATURE_PROCESS_GROUP | FEATURE_PURGEABLE | FEATURE_MPROTECT | FEATURE_MPROTECT_RANGE | FEATURE_ANON_UNMAP_RANGE)
 enum { TERM_CREATE=1, TERM_CURRENT, TERM_RETIRED_FOREGROUND, TERM_FEED, TERM_INFO,
        TERM_MODE, TERM_READ, TERM_WRITE, TERM_DRAIN, TERM_EVENT, TERM_READY };
 enum { TERM_TEXT=1, TERM_KEY, TERM_EOF, TERM_HANGUP, TERM_CANCEL, TERM_RESIZE };
@@ -420,8 +419,6 @@ struct ProcessList { u32 size, version, buffer, capacity, stride, count; };
 static_assert(sizeof(ProcessInfoV2) == 168, "process info v2 ABI");
 
 #define USER_BASE 0x40000000u
-#define SNX_ABI_VERSION 2u
-#define SNX_V2_IMAGE_BYTES 0x1000000u
 #define USER_ARGUMENTS 0x80000000u
 #define USER_STACK_GUARD_BYTES 0x4000u
 #define USER_MAIN_STACK_BASE (USER_ARGUMENTS + 0x1000u + USER_STACK_GUARD_BYTES)
@@ -437,22 +434,9 @@ static_assert(sizeof(ProcessInfoV2) == 168, "process info v2 ABI");
 #define ANON_MAX_FRAGMENTS 512u
 #ifdef __cplusplus
 static_assert(USER_END <= ANON_MAP_ERROR_BASE, "user addresses must not overlap mapping errors");
-static_assert(USER_BASE + SNX_V2_IMAGE_BYTES <= USER_ARGUMENTS && USER_STACK_END < USER_END,
+static_assert(USER_BASE < USER_ARGUMENTS && USER_STACK_END < USER_END,
               "user image, stacks, and anonymous window must fit");
 #endif
-#define NATIVE_MAGIC 0x31584e53u /* SNX1; deliberately not PE/Win32 */
-typedef struct {
-  u32 magic, abi, image_bytes, entry, data_offset, memory_bytes, reserved[2];
-} NativeHeader;
-
-static inline int native_header_valid(const NativeHeader* h, u32 file_bytes) {
-  return h->magic == NATIVE_MAGIC && h->abi == SNX_ABI_VERSION &&
-         h->image_bytes == file_bytes && h->entry >= sizeof(NativeHeader) &&
-         h->entry < h->data_offset && h->data_offset <= h->image_bytes &&
-         !(h->data_offset & 4095) && h->memory_bytes >= h->image_bytes &&
-         h->memory_bytes <= SNX_V2_IMAGE_BYTES &&
-         !h->reserved[0] && !h->reserved[1];
-}
 #ifdef __cplusplus
 }
 #endif

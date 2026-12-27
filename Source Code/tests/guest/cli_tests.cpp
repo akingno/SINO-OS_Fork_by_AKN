@@ -54,7 +54,7 @@ int main(void){
   require(PipeCreate(4096, &input) == S_OK && PipeCreate(4096, &output) == S_OK && PipeCreate(4096, &error) == S_OK, "explicit stdio pipes");
   require(StreamWrite(input.write, data, 257) == 257 && Close(input.write) == S_OK, "input prefix and EOF");
   const char mode[] = "echo"; const u32 offset = 0;
-  int handle = TestCreate("/boot/clitest.snx", 1, sizeof(mode), mode, &offset, 0, 0, input.read, output.write, error.write);
+  int handle = TestCreate("/boot/clitest.xqtb", 1, sizeof(mode), mode, &offset, 0, 0, input.read, output.write, error.write);
   require(handle > 0, "generic child create");
   Close(input.read); Close(output.write); Close(error.write);
   ProcessCompletion done;

@@ -22,6 +22,7 @@
 #include "../panic.h"
 #include "../sync/irq.h"
 #include "executable.h"
+#include "xqtb.h"
 
 namespace task {
 #ifdef SINO_SHELL_BRIDGE
@@ -909,6 +910,29 @@ namespace task {
     return launch_policy(path, 0, arguments, PROCESS_STRICT, -1);
   }
 #endif
+  static int loadSegment(Process* p, ExecutableSource& source, const xqtb::Segment& seg, bool write) {
+    if (!seg.memoryBytes) return S_OK;
+    u32 fileEnd, memoryEnd;
+    if (!page_ceil_with_checked(seg.fileBytes, &fileEnd) ||
+        !page_ceil_with_checked(seg.memoryBytes, &memoryEnd)) return S_INVALID;
+    for (u32 offset = 0; offset < seg.fileBytes; offset += PAGE_SIZE) {
+      phys_t page = allocateStartupPage(p, seg.address + offset, write).page;
+      if (!page) return S_NOMEM;
+      // Fresh frames are zeroed. Never copy sections following p_filesz.
+      const u32 remaining = seg.fileBytes - offset;
+      const u32 length = remaining < PAGE_SIZE ? remaining : PAGE_SIZE;
+      int status = source.read(u64(seg.offset) + offset, source.buffer, length);
+      if (status != S_OK) return status;
+      void* mapped = kmap(page);
+      memcpy(mapped, source.buffer, length);
+      kunmap(mapped);
+    }
+    int status = fileEnd ? register_mapping(p, seg.address, fileEnd, VmaType::Image, write, !write) : S_OK;
+    if (status == S_OK && memoryEnd > fileEnd)
+      status = register_mapping(p, seg.address + fileEnd, memoryEnd - fileEnd, VmaType::Bss, true);
+    return status;
+  }
+
   // Each launch owns its executable source across sleeping VFS reads.
   static int launch_policy(const char* path, u32 caps, const char* arguments,
     u32 policy, int completion, bool console, bool* adopted) {
@@ -916,11 +940,12 @@ namespace task {
     ExecutableSource source;
     int sourceStatus=source.open(path,sourceRun?&sourceRun->image:nullptr);
     if(sourceStatus<0){return sourceStatus;}
-    NativeHeader header{};sourceStatus=source.read(0,&header,sizeof(header));
-    if(sourceStatus<0){return sourceStatus;}
-    const NativeHeader* h=&header;
-    if(!native_header_valid(h,source.size())){return S_INVALID;}
-    if(console&&!source.trusted("/boot/conhost.snx")){return S_DENIED;}
+    xqtb::Image image{};
+    const u32 prefix = source.size() < PAGE_SIZE ? u32(source.size()) : PAGE_SIZE;
+    sourceStatus = source.read(0, source.buffer, prefix);
+    if (sourceStatus != S_OK) return sourceStatus;
+    if (!xqtb::validate(source.buffer, prefix, source.size(), image)) return S_INVALID;
+    if(console&&!source.trusted("/boot/conhost.xqtb")){return S_DENIED;}
     [[maybe_unused]] const bool packaged = source.packaged();
 #define LOADED_BOOT(path) source.trusted(path)
 #define LOADED_PACKAGED packaged
@@ -959,7 +984,7 @@ namespace task {
       probe_mode = run->cli.argc == 1 ? run->cli.bytes : "";
     }
     p->testReadyMarker=nullptr;
-    if(LOADED_BOOT("/boot/probe.snx")) {
+    if(LOADED_BOOT("/boot/probe.xqtb")) {
       if(streq(probe_mode,"/disk-output")) p->testReadyMarker="DISK COMMIT READY\n";
       if(streq(probe_mode,"/j17-storage")) p->testReadyMarker="JOB STORAGE READY\n";
       p->stopProbe = !run && (streq(probe_mode,"/pause-mixed") || streq(probe_mode,"/pause-birth") ||
@@ -967,9 +992,9 @@ namespace task {
       if(streq(probe_mode,"/pause-io")) p->testReadyMarker="PAUSE IO READY\n";
       if(streq(probe_mode,"/audit-gate")) p->testReadyMarker="AUDIT SAVE READY\n";
     }
-    if(LOADED_BOOT("/boot/fstest.snx") && (streq(probe_mode,"c-exit")||streq(probe_mode,"c-cancel")))
+    if(LOADED_BOOT("/boot/fstest.xqtb") && (streq(probe_mode,"c-exit")||streq(probe_mode,"c-cancel")))
       p->testReadyMarker="EXT2 C cleanup ready\n";
-    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/probe.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/probe.xqtb") &&
         (streq(probe_mode, "/stack-lazy") || streq(probe_mode, "/stack-admission") ||
          streq(probe_mode, "/stack-oom") || streq(probe_mode, "/stack-oom-hard") ||
          streq(probe_mode, "/stack-reclaim") || streq(probe_mode, "/stack-anon"))) {
@@ -978,47 +1003,32 @@ namespace task {
         mmtest::arm(p->space.pd, mmtest::Stage::Stack, 1, streq(probe_mode, "/stack-oom-hard"));
       }
     }
-    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/imageprobe.xqtb") &&
       streq(probe_mode, "oom-image")) {
       mmtest::arm(p->space.pd, mmtest::Stage::Image, 1);
     }
-    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/imageprobe.xqtb") &&
         streq(probe_mode, "oom-vma-image")) {
       mmtest::arm(p->space.pd, mmtest::Stage::Vma, 1);
     }
-    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/fstest.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/fstest.xqtb") &&
       (streq(probe_mode, "anon-oom") || streq(probe_mode, "anon-fault-oom"))) {
       mmtest::arm(p->space.pd, mmtest::Stage::Anonymous, 1, true);
     }
-#endif
-    for (u32 offset = 0; offset < h->image_bytes; offset += PAGE_SIZE) {
-      phys_t page = allocateStartupPage(p, USER_BASE + offset, offset >= h->data_offset).page;
-      if (!page) {
-        abortBuild(*p);
-        return S_NOMEM;
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/elf-data.xqtb")) {
+      if (streq(probe_mode,"table")) mmtest::arm(p->space.pd, mmtest::Stage::Table, 0);
+      for (u32 i=0;i<6;++i) {
+        char mode[] = "vma0";
+        mode[3] += i;
+        if (streq(probe_mode,mode)) mmtest::arm(p->space.pd, mmtest::Stage::Vma, i);
+        if (i>=4) continue;
+        mode[0]='m'; mode[1]='a'; mode[2]='p';
+        if (streq(probe_mode,mode)) mmtest::arm(p->space.pd, mmtest::Stage::Image, i);
       }
-      // page_alloc zeroes the entire frame, including the last file page's tail.
-      const u32 remaining = h->image_bytes - offset;
-      const u32 length = remaining < PAGE_SIZE ? remaining : PAGE_SIZE;
-      int readStatus = source.read(offset, source.buffer, length);
-      if (readStatus < 0) { abortBuild(*p); return readStatus; }
-      void* mapped = kmap(page);
-      memcpy(mapped, source.buffer, length);
-      kunmap(mapped);
     }
-    u32 filePagesEnd, imageBytes;
-    if (!page_ceil_with_checked(h->image_bytes, &filePagesEnd) ||
-        !page_ceil_with_checked(h->memory_bytes, &imageBytes)) {
-      abortBuild(*p);
-      return S_INVALID;
-    }
-    int status = register_mapping(p, USER_BASE, h->data_offset, VmaType::Image, false, true);
-    if (status == S_OK && filePagesEnd > h->data_offset) {
-      status = register_mapping(p, USER_BASE + h->data_offset, filePagesEnd - h->data_offset, VmaType::Image, true);
-    }
-    if (status == S_OK && imageBytes > filePagesEnd) {
-      status = register_mapping(p, USER_BASE + filePagesEnd, imageBytes - filePagesEnd, VmaType::Bss, true);
-    }
+#endif
+    int status = loadSegment(p, source, image.code, false);
+    if (status == S_OK) status = loadSegment(p, source, image.data, true);
     if (status != S_OK) { abortBuild(*p); return status; }
     phys_t params_page = allocateStartupPage(p, USER_ARGUMENTS, 0).page;
     if (!params_page) {
@@ -1033,7 +1043,7 @@ namespace task {
     kunmap(params);
     status = alloc_user_stack(p, USER_MAIN_STACK_TOP, USER_MAIN_STACK_BYTES);
 #ifdef SINO_SHELL_BRIDGE
-    if (!status && run && run->startup.info.bytes > PAGE_SIZE && LOADED_BOOT("/boot/probe.snx") &&
+    if (!status && run && run->startup.info.bytes > PAGE_SIZE && LOADED_BOOT("/boot/probe.xqtb") &&
         streq(probe_mode, "/oom-startup")) mmtest::arm(p->space.pd, mmtest::Stage::Image, 1);
 #endif
     if (!status && run && run->startup.info.size)
@@ -1045,7 +1055,7 @@ namespace task {
 #ifdef SINO_SHELL_BRIDGE
     // Stable file-output preparation tests: exact immutable system inode and strict policy.
     if (policy == PROCESS_STRICT && LOADED_PACKAGED &&
-        LOADED_BOOT("/boot/fstest.snx")) {
+        LOADED_BOOT("/boot/fstest.xqtb")) {
       const bool anon = streq(probe_mode, "c-read-anon") || streq(probe_mode, "c-dir-anon");
       const bool table = streq(probe_mode, "c-read-table") || streq(probe_mode, "c-dir-table");
       if (anon || table) { mmtest::arm(p->space.pd, anon ? mmtest::Stage::Anonymous : mmtest::Stage::Table, 0); }
@@ -1055,7 +1065,7 @@ namespace task {
     // These modes need compatibility authority for the calls they exercise.
     // Their exact read-only probe selectors may inject preparation failure too.
     if ((policy == PROCESS_STRICT || severalBuffers || streq(probe_mode, "wait-completion")) && LOADED_PACKAGED &&
-        LOADED_BOOT("/boot/reclaim.snx")) {
+        LOADED_BOOT("/boot/reclaim.xqtb")) {
       const bool copy = streq(probe_mode, "copy");
       // Ordinary launches never carry the network grant this call needs.
       if (streq(probe_mode, "wait-buffers-net")) { caps |= CAP_NETWORK; }
@@ -1114,7 +1124,7 @@ namespace task {
         mmtest::arm(p->space.pd, mmtest::Stage::HighFallback, 0, false, mmtest::Stage::HighFallback);
       }
     }
-    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/poltest.snx") &&
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/poltest.xqtb") &&
       (streq(arguments, "paging-c") || streq(arguments, "paging-c-oom"))) {
       int status = paging_probe_setup(p, streq(arguments, "paging-c-oom"));
       if (status != S_OK) {
@@ -1123,7 +1133,7 @@ namespace task {
       }
       check_launch_mappings(p);
     }
-    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx")) {
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/imageprobe.xqtb")) {
       if (streq(probe_mode, "wide") || streq(probe_mode, "bss-sparse")) { check_launch_mappings(p); }
       if (streq(probe_mode, "bss-retry") || streq(probe_mode, "bss-hard")) {
         mmtest::arm(p->space.pd, mmtest::Stage::Bss, 0, streq(probe_mode, "bss-hard"));
@@ -1167,6 +1177,8 @@ namespace task {
         *handles[i]=(u32)handle;
       }
     }
+    status = source.unchanged();
+    if (status != S_OK) { abortBuild(*p); return status; }
     // Loading the executable can sleep. Revalidate the caller's output before
     // binding the terminal, after the last potentially blocking allocation.
     if (run && run->pidOutput) {
@@ -1236,13 +1248,13 @@ namespace task {
       p->name[j] = imageName[j];
       j++;
     }
-    p->codeEnd = USER_BASE + h->data_offset;
+    p->codeEnd = image.code.address + image.code.fileBytes;
     p->mainThread->stackBytes = USER_MAIN_STACK_BYTES;
-    p->mainThread->initialize(USER_BASE + h->entry, USER_MAIN_STACK_TOP);
+    p->mainThread->initialize(image.entry, USER_MAIN_STACK_TOP);
 #ifdef SINO_SHELL_BRIDGE
-    p->mainThread->overflowProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.snx") &&
+    p->mainThread->overflowProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.xqtb") &&
       streq(arguments, "/kernel-stack-overflow");
-    p->mainThread->irqProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.snx") && streq(arguments, "/schedule-irq");
+    p->mainThread->irqProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.xqtb") && streq(arguments, "/schedule-irq");
 #endif
     if (run && run->timed) {
       armTimer(p->timer, run->deadline, TimerKind::Run, p);
@@ -1268,7 +1280,7 @@ namespace task {
 #undef LOADED_BOOT
 #undef LOADED_PACKAGED
   int launchConsole(void) {
-    return launch_policy("/boot/conhost.snx", 0, "", PROCESS_COMPAT, -1, true);
+    return launch_policy("/boot/conhost.xqtb", 0, "", PROCESS_COMPAT, -1, true);
   }
   static int tracked_launch(Handle* owner, const char* path, const char* args, RunData* run) {
     int slot;
@@ -1388,13 +1400,13 @@ namespace task {
   bool testCleanupHold(u32 pid) {
     if (!pid) { return vfs::reclaim_test_hold(nullptr) == vfs::Status::Ok; }
     Process* p = findProcess(pid);
-    if (!p || p->life != ProcessLife::Live || !streq(p->name, "reclaim.snx")) { return false; }
+    if (!p || p->life != ProcessLife::Live || !streq(p->name, "reclaim.xqtb")) { return false; }
     return vfs::reclaim_test_hold(&p->cleanup.objects) == vfs::Status::Ok;
   }
   bool testProtectReclaimHarness(u32 pid) {
     Process* p = findProcess(pid);
     if (!p || p->life != ProcessLife::Live || p->policy != PROCESS_COMPAT ||
-        !streq(p->name, "brokerqa.snx") || p->sessionId) { return false; }
+        !streq(p->name, "brokerqa.xqtb") || p->sessionId) { return false; }
     p->reclaimHarness = true; return true;
   }
 #endif
@@ -1642,7 +1654,7 @@ namespace task {
     return pending;
   }
   static bool threadCode(u32 address) {
-    if (address < USER_BASE + sizeof(NativeHeader)) { return false; }
+    if (address < USER_BASE || address >= current->codeEnd) { return false; }
     const VmaNode* node = mm::vma_find(current->space.vma_root, address / PAGE_SIZE);
     return node && node->type == VmaType::Image && node->hasFlag(VmaNode::Flag::Execute) &&
            paging_user_flags(current->space.pd, address) == (PAGE_PRESENT | PAGE_USER);
@@ -2257,7 +2269,7 @@ namespace task {
           return S_INVALID;
         }
         SystemInfo info = {sizeof(SystemInfo), 1, SYSTEM_FEATURES, 100,
-          MaxProcesses, MaxThreads, HANDLES, OBJECTS, 0, SNX_V2_IMAGE_BYTES, USER_MAIN_STACK_BYTES, 0};
+          MaxProcesses, MaxThreads, HANDLES, OBJECTS, 0, USER_ARGUMENTS - USER_BASE, USER_MAIN_STACK_BYTES, 0};
         info.max_file=0; // No global file-size ceiling; v2 I/O remains bounded.
         return copy_to_user(user_pd, a, &info, sizeof(info));
       }
@@ -2601,7 +2613,7 @@ namespace task {
     const u32 kind=tx.kind==mm::TransactionKind::Purge ? 2 : 1;
     const u32 phase=tx.stage==mm::RangeStage::Detach || tx.stage==mm::RangeStage::Insert ? 3 : tx.phase==TransactionPhase::Prepare ? 1 : 2;
     if(!holdKind || (i32)(ticks-holdDeadline)>=0 || p.life!=ProcessLife::Live ||
-       (holdPid && holdPid!=p.pid) || (!streq(p.name,"reclaim.snx") && !streq(p.name,"probe.snx")) || kind!=holdKind || phase!=holdPhase) { return false; }
+       (holdPid && holdPid!=p.pid) || (!streq(p.name,"reclaim.xqtb") && !streq(p.name,"probe.xqtb")) || kind!=holdKind || phase!=holdPhase) { return false; }
     if(!holdPid) { holdPid=p.pid; pr_debug("MEM test transaction held pid="); pr_debug_hex(p.pid); pr_debug("\n"); }
     return true;
   }

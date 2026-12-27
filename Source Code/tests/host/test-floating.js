@@ -4,7 +4,7 @@ const cases = ['parallel','resume','clean','defaults','divide','sse','cancel']
     .map(name=>({id:'task.x87.'+name,name}));
 async function run({check,command,resources,guestLog,until,gone}) {
     async function start(arg, strict=false) {
-        const out=await command('run '+(strict?'-s ':'')+'/boot/probe.snx '+arg);
+        const out=await command('run '+(strict?'-s ':'')+'/boot/probe.xqtb '+arg);
         const pid=Number(out.match(/^Started user process (\d+)/)?.[1]);
         assert(pid,out);
         return pid;

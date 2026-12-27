@@ -27,7 +27,7 @@ static int waiting(int read, u32 h, void* p, u32 bytes) {
   return read ? StreamReadFor((int)h, p, bytes, 1000) : StreamWriteFor((int)h, p, bytes, 1000);
 }
 static struct { int child, reader; } reports[4];
-static int start(const char* mode, u32 in, u32 out, u32 err, const char* path = "/boot/pipetest.snx") {
+static int start(const char* mode, u32 in, u32 out, u32 err, const char* path = "/boot/pipetest.xqtb") {
   PipePair report{};
   bool counted = !out && (streq(mode, "consume") || streq(mode, "drain"));
   if (counted) { int result = PipeCreate(64, &report); if (result) { return result; } out = report.write; }
@@ -303,7 +303,7 @@ int main(void) {
   for (u32 i = 0; i < 22; i++) require(Close(held[i]) == 0, "release handle pressure");
   require(make(257, &pair) == 0, "pipeline capacity");
   ProcessCreateSpec invalid{}; invalid.size = sizeof(invalid); invalid.version = 2;
-  invalid.policy = PROCESS_STRICT; invalid.path = (u32)"boot/pipetest.snx"; invalid.image_directory = StartDirectory();
+  invalid.policy = PROCESS_STRICT; invalid.path = (u32)"boot/pipetest.xqtb"; invalid.image_directory = StartDirectory();
   u32 ignored = 0;
   require(CreateProcess(&invalid, &ignored) == S_INVALID, "create version selector required");
   invalid.version = 1; invalid.policy = PROCESS_COMPAT;
@@ -311,7 +311,7 @@ int main(void) {
   require(start("produce", pair.write, 0, 0) == S_BADHANDLE &&
           start("produce", 0, pair.read, 0) == S_BADHANDLE &&
           start("consume", pair.read, pair.read, 0) == S_BADHANDLE &&
-          start("produce", 0, pair.write, 0, "/boot/missing.snx") == S_NOTFOUND,
+          start("produce", 0, pair.write, 0, "/boot/missing.xqtb") == S_NOTFOUND,
           "wrong direction and failed image binding roll back");
   int producer = start("produce", 0, pair.write, 0);
   int consumer = start("consume", pair.read, 0, 0);

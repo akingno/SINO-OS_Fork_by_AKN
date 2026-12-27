@@ -10,7 +10,7 @@ async function run(api) {
         return {maxUnits:bytes.readUInt32LE(8),...Object.fromEntries(tail.map((name,i)=>[name,bytes.readUInt32LE((26+i)*4)]))};
     }
     async function start(args,strict=true) {
-        const out=await command('run '+(strict?'-s ':'')+'/boot/reclaim.snx '+args);
+        const out=await command('run '+(strict?'-s ':'')+'/boot/reclaim.xqtb '+args);
         const pid=Number(out.match(/^Started user process (\d+)\n$/)?.[1]);assert(pid,out);return pid;
     }
     const log=offset=>guestLog().slice(offset);
@@ -61,7 +61,7 @@ async function run(api) {
             }
             await settled(outer); return;
         }
-        const outer=await resources(), spinOut=await command('run -s /boot/spin.snx');
+        const outer=await resources(), spinOut=await command('run -s /boot/spin.xqtb');
         const spin=Number(spinOut.match(/^Started user process (\d+)\n$/)?.[1]);assert(spin,spinOut);
         const baseline=await resources(),before=await stats(),switches=await value('process_switches');
         try {

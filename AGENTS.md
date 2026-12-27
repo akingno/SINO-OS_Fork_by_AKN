@@ -64,7 +64,7 @@
 | Shell 命令检查 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite commands -Full` | 3 项真实 Shell 检查 |
 | 全量基础回归 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\regression.ps1 -Suite core -Full` | 按功能组合的回归，仅按需全量运行 |
 | 查看回归结果 | `.\test-summary.ps1 -RunDirectory 'Build Output/dev/runs/<编号>'` | 不重跑，正常通过不展开；独立报告用 `-ReportFile` |
-| 运行独立 CLI | `.\run.ps1 -Program /boot/clitest.snx -Arguments echo` | 严格进程，独立 stdout/stderr |
+| 运行独立 CLI | `.\run.ps1 -Program /boot/clitest.xqtb -Arguments echo` | 严格进程，独立 stdout/stderr |
 | 找接口 | `rg -n 'SYS_READ' 'Source Code/src32/task/process.cpp' 'Source Code/user/sdk.h'` | 替换符号和文件 |
 
 日常启动检查先执行 `-BuildOnly`，再把该次输出目录传给 `tests/host/test-boot.js`。独立系统专项显式接收本次构建目录。GCC/Binutils 和 QEMU 路径不在环境中时，设置 `SINO_TOOLCHAIN` 与 `SINO_QEMU_DIR`，见 [环境说明](Source Code/docs/testing.md#环境要求)。
@@ -77,14 +77,14 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 
 ## 系统地图（路径相对 Source Code/）
 
-32 位 x86 BIOS，单体内核，纯文字控制台。退役 GUI 调用、旧线程调用和 SYS_LEASE 保留编号，两种策略下均返回 `S_INVALID`。普通镜像通过 VGA 80×25 文字控制台自动进入 Ring 3 gsh；gsh 直接创建 gcmd 或从可执行挂载点启动程序（显式路径或 PATH 查找，默认 /boot:/apps），conhost 只启动并监督根 Shell。ShellBridge 镜像提供独立测试通道，并打包无界面 Shell / 会话探针 brokerqa。普通镜像自动启动 conhost.snx 和 gsh.snx，日志依次确认 `SINO CLI ready` 与 `CONSOLE SHELL ready`；US 键盘直接输入，文字屏幕仅显示 ASCII，UTF-8 文件数据保留。主循环依次推进 RTC、ShellBridge（启用时）、网络、用户线程。SYS_CONSOLE=0x150 仅授予内核启动的 conhost；普通或严格启动的相同程序也不能取得设备权限。
+32 位 x86 BIOS，单体内核，纯文字控制台。退役 GUI 调用、旧线程调用和 SYS_LEASE 保留编号，两种策略下均返回 `S_INVALID`。普通镜像通过 VGA 80×25 文字控制台自动进入 Ring 3 gsh；gsh 直接创建 gcmd 或从可执行挂载点启动程序（显式路径或 PATH 查找，默认 /boot:/apps），conhost 只启动并监督根 Shell。ShellBridge 镜像提供独立测试通道，并打包无界面 Shell / 会话探针 brokerqa。普通镜像自动启动 conhost.xqtb 和 gsh.xqtb，日志依次确认 `SINO CLI ready` 与 `CONSOLE SHELL ready`；US 键盘直接输入，文字屏幕仅显示 ASCII，UTF-8 文件数据保留。主循环依次推进 RTC、ShellBridge（启用时）、网络、用户线程。SYS_CONSOLE=0x150 仅授予内核启动的 conhost；普通或严格启动的相同程序也不能取得设备权限。
 
 SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发行和验收默认 4096 MiB RAM、1 个虚拟 CPU；启动阶段的 64 MiB 临时映射保留。测试报告用 QMP 核对实际内存与 CPU；32 位非 PAE 仅管理 E820 在 4 GiB 以下的可用页，不保证安装 RAM 全部可用。
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
 | 开机文字 Shell | user/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
-| 11.4 C 宿主 XQTB | tools/build-xqtb.js、tools/xqtb/、user/elf/、src32/task/xqtb.h、apps/；docs/app-dev-guide.md | `node 'Source Code/tests/host/test-xqtb.js'` 18 项，先 --list。WSL Debian 独立 ELF 输出，未接入启动 |
+| 11.4 XQTB | tools/build-xqtb.js、tools/xqtb/、user/elf/、src32/task/xqtb.h、apps/；docs/app-dev-guide.md | `node 'Source Code/tests/host/test-xqtb.js'` 10 项。ShellBridge 构建使用 test-xqtb-system.js 11 项，均先 --list |
 | 构建、引导 | build32.ps1、build-image32.js、src32/loader.asm、src32/kernel.cpp:kmain | `tests/host/test-boot.js <普通 BuildOnly 目录>`；1 项 |
 | ext2 系统卷 | src32/fs/ext2/startup.cpp、memory_device.cpp、boot-layout.h | 普通 boot 1；稳定 test-ext2.js image 8 |
 | ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
@@ -95,13 +95,13 @@ SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发
 | 多用户页表与动态地址窗口 | src32/mm/paging.cpp:paging_user_map、src32/mm/vma.cpp:vma_find_gap | 同一 `images`，其中 `paging-c` 核对跨页目录映射，`paging-c-oom` 核对页表失败回滚；VMA 选址按 TESTING.md 验证 |
 | 加载器与用户栈 VMA 登记 | src32/task/process.cpp:launch_policy / alloc_user_stack、src32/mm/vma.cpp | `node 'Source Code/tests/host/test-memory.js' vma '<ShellBridge 构建目录>'` 2 项（`vma --list`）；组合见 TESTING.md |
 | 范围事务与配额 | mm/range.cpp、mm/address_space.cpp、task/process.cpp | `test-ranges.js <ShellBridge 目录>` 2 项（先 --list）；验证回滚、门禁及退出接管，追加规则见 TESTING.md |
-| 匿名内存 | src32/task/process.cpp:anon_map / startRange，mm/range.cpp、address_space.cpp | ShellBridge 中 `run -s /boot/fstest.snx anon-*` 系列；范围改权与部分解除映射按 TESTING.md 选 e1 / e2 |
+| 匿名内存 | src32/task/process.cpp:anon_map / startRange，mm/range.cpp、address_space.cpp | ShellBridge 中 `run -s /boot/fstest.xqtb anon-*` 系列；范围改权与部分解除映射按 TESTING.md 选 e1 / e2 |
 | 用户态 slab 分配器 | user/heap.h | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 |
 | SDK 堆与线程同步 | user/runtime.cpp、user/sdk.h | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览；选测组合见 TESTING.md |
 | 内存范围与用户复制边界 | src32/mm/e820.h、addr.h、uaccess.cpp；docs/mm-access.md | `node 'Source Code/tests/host/test-mm-boundaries.js'`；10 项，`--list` 预览；系统验收按 images / anonymous 选测 |
 | 用户缓冲区校验 | src32/mm/uaccess.cpp、src32/task/process.cpp | `regression.ps1 -Suite 'files,terminal'`；3 项，含文件、目录、管道和终端的坏指针；契约 docs/mm-access.md |
 | 匿名页按需分配 | src32/task/process.cpp:anon_map；mm/address_space.cpp:AddressSpace::prepare / inspect；task/scheduler.cpp:interrupt | `test-memory.js anonymous <ShellBridge 构建目录>`；7 项 |
-| 高页、SNX v2 与匿名内存 | src32/mm/page.cpp、src32/mm/paging.cpp、user/linker.ld | `tests/host/test-memory.js images <ShellBridge 构建目录>` 或 `anonymous <同一构建目录>`，各 7 项 |
+| 高页、XQTB 与匿名内存 | src32/mm/page.cpp、src32/mm/paging.cpp、user/elf/linker.ld | `tests/host/test-memory.js images <ShellBridge 构建目录>` 或 `anonymous <同一构建目录>`，各 7 项 |
 | 调度、故障回收 | src32/task/scheduler.cpp:step / interrupt；task/process.cpp:serviceCleanup；src32/entry.asm | `regression.ps1 -Suite process`；8 项 |
 | 系统调用与权限 | src32/api.h → src32/task/process.cpp:dispatchSyscall → src32/object.cpp；同步 user/sdk.h | `regression.ps1 -Suite policy`；契约 docs/os-interface.md |
 | 内存回收优先级 | src32/task/process.cpp:launch_policy / SYS_RECLAIM_SCORE；src32/terminal.cpp:set_foreground | `regression.ps1 -Suite 'process,policy,shell-waits'` 14 项 + 普通启动 1 项；契约 docs/os-interface.md |
@@ -154,8 +154,8 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 
 ## 关键边界
 
-- 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。主栈预留 1 MiB，工作栈默认 16 KiB、可选 4 KiB–1 MiB 页对齐长度，两类栈创建时只填栈顶一页，其余按需填充，下方均有 16 KiB 无映射 Guard VMA。主栈顶为 `0x80105000`，主栈与整页 BSS 均按需补零，不占匿名/工作栈共享配额。新增独立专项 test-main-stack.js 和 test-bss.js 各 3 项，先 --list，选测见 TESTING.md；工作栈使用 AddressSpace 动态空洞及低区回退。拒绝 v1 与资源回收由 process 专项覆盖
-- `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 GCC `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 29 项，映像边界变化加 images 7 项，详见 TESTING.md
+- 构建与加载只支持 Pavonis ELF32，映像位于参数页之前，链接基址 `0x40000000`。主栈预留 1 MiB，工作栈默认 16 KiB、可选 4 KiB–1 MiB 页对齐长度，两类栈创建时只填栈顶一页，其余按需填充，下方均有 16 KiB 无映射 Guard VMA。主栈顶为 `0x80105000`，主栈与整页 BSS 均按需补零，不占匿名/工作栈共享配额。主栈与 BSS 验证并入 test-xqtb-system.js，稀疏驻留由 images 覆盖，先 --list，选测见 TESTING.md；工作栈使用 AddressSpace 动态空洞及低区回退。拒绝不支持的 Note 版本与资源回收由 process 专项覆盖
+- `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 Clang `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 29 项，映像边界变化加 images 7 项，详见 TESTING.md
 - AddressPolicy 默认 128 份匿名分配、512 个片段，显式记录使用非回绕 64 位身份；预留/匿名驻留各有独立策略与计数。匿名选址优先 `[0x80105000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。仅参数/主栈窗口永久布局保留。ANON_MAX_BYTES 为 USER_END - USER_BASE 的 ABI 请求上界，约 2039 MiB 首选容量单列 ANON_PREFERRED_BYTES；实际申请仍受连续洞限制。范围操作接入同一事务/门禁/退出清理，整份解除不申请新元数据。按实际接口选测，见 TESTING.md
 - `SYS_ANON_MAP=0x14e` 通过 EAX 返回非零页对齐地址或 `0xffffffe0..0xffffffff` 中的错误编码。SDK `AnonMap` 返回 `u32`，用 `AnonMapStatus` 解码。返回约定变化按 TESTING.md 选测
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
@@ -172,7 +172,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 4 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 26 + shell-waits 4 + 普通启动 1 + test-task-queues.js 6（--list），合计 45。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
 - 所有修改命令在成功提示符前执行 DirectoryCommitV2；发布与持久化分别报告。没有手动 sync 命令；/boot 只读。非清洁盘由停止 VM 后的宿主 check-data.ps1 / Debian e2fsck 检查，失败阻止启动，不自动 -y。
 - 启动布局见 `src32/boot-layout.h`。MBR 后为 4 KiB loader 和最多 380 KiB 内核。BIOS EDD 通过 0x70000 缓冲区分批加载，IDE 唯一匹配时由内核按需读取只读系统卷，其余情况在 E820 可用直映区高端预载实际 ext2 内容。页池从 4 MiB 开始。普通构建的 `test-boot.js --disk` 和 `--demand` 各 8 项，先加 --list。
-- Feature 掩码 134217711（26 个已实现机制，含 FEATURE_STARTUP_VECTOR=67108864、 FEATURE_PROCESS_FS=33554432、 FEATURE_FOREGROUND_JOB=16777216，退役BOUNDED_RUN并新增PROCESS_CREATE，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_SCORE=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.snx 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。
+- Feature 掩码 134209519（25 个已实现机制，含 FEATURE_STARTUP_VECTOR=67108864、 FEATURE_PROCESS_FS=33554432、 FEATURE_FOREGROUND_JOB=16777216，退役BOUNDED_RUN并新增PROCESS_CREATE，含 SYS_MPROTECT=0x15b、SYS_ANON_UNMAP_RANGE=0x15c、FEATURE_MPROTECT=1048576、FEATURE_MPROTECT_RANGE=2097152、FEATURE_ANON_UNMAP_RANGE=4194304），含 FEATURE_EVENT_WAIT=32768、FEATURE_THREAD_JOIN=65536、FEATURE_RECLAIM=131072、FEATURE_PROCESS_GROUP=262144、FEATURE_PURGEABLE=524288；SYS_EVENT_WAIT_BLOCK=0x151，THREAD_CREATE/JOIN/DETACH/EXIT_CODE=0x152..0x155，SYS_RECLAIM_SCORE=0x156，SYS_PROCESS_GROUP=0x157，ANON_PURGEABLE/LOCK/UNLOCK=0x158..0x15a。Event 专项 `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'` 为 8 项（--list）。线程专项 `test-thread-waits.js <ShellBridge 构建目录>` 8 项（--list）；由 probe.xqtb 覆盖 v2 参数/帧、结果/栈回收、超时/输出失效、单消费者与拒绝外进程 TID、detach/复用及退出清理，按实际接口变化追加覆盖，详见模块指南。
 - 回收优先级独立于 CPU 调度。可信启动 conhost 为 −800，兼容进程默认 200，独立严格进程默认 400，带交互 CliInfo 的进程按终端前后台在 0 与 200 间切换。兼容且至少有一项能力的进程可查询自身评分，并在 0–400 内调高。
 - 独立启动、宿主 managed run 和新终端会话根进程以自身完整 PID 为组号。`SYS_PROCESS_CREATE` 创建的普通子进程继承调用者的组及评分加 100，评分限于 0–400。交互命令各自建立以完整PID为号的作业组，普通后代继承；Shell单独一组。`SYS_PROCESS_GROUP` 已退役；进程组由内核维护、宿主观察验证。
 - 物理页水位按全局或各池已发布页数计算。全局 LOW 和 CRITICAL 限制评分 400 的新匿名区。low 为 CRITICAL 时先按实际低端收益丢弃，再尝试搬迁低端私有匿名页，迁移结束或暂停后仍临界才回收进程。high 单独受压只触发定向丢弃。每轮最多丢弃一块区域或选择一个进程，同组其他合格成员下一轮释放。
@@ -188,7 +188,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 新增机制或修改接口时，方案先回答下列四项再实现；审计按同样四项检查。
 
 - 前人做法：先查 Linux、xv6、BSD、Windows NT、SerenityOS 等如何解决同类问题，写明参考的具体机制、已知缺陷，以及采纳、改造或不采纳的理由。已有成熟方案的问题不从零设计。
-- 单向门：系统调用语义与返回约定、SNX 头、用户地址布局、PID/TID/句柄编码、ABI 结构和磁盘格式一经依赖难以更改，对照后续 2–3 个阶段检查是否掣肘；内部实现保持最简。
+- 单向门：系统调用语义与返回约定、ELF 头和 Pavonis Note、用户地址布局、PID/TID/句柄编码、ABI 结构和磁盘格式一经依赖难以更改，对照后续 2–3 个阶段检查是否掣肘；内部实现保持最简。
 - 迁移收尾：在新机制所在阶段迁移全部旧调用者并删除旧路径，不新增与旧入口并存的替代入口。兼容回退只为确实独立发布、仍需支持的旧版本保留。
 - 真实调用者：面向应用的新机制写明正式路径上的调用者；暂时没有时写明接入的具体阶段，不以"有需求再接入"收尾。测试注入等专用设施除外；构建后从不运行的探针删除。
 

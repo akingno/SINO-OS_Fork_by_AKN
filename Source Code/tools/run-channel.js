@@ -37,10 +37,10 @@ class RunSession {
         let offset=0;parts.forEach((part,i)=>{head.writeUInt32LE(offset,144+i*4);offset+=part.length;});
         return Buffer.concat([head,bytes,input]);
     }
-    async start(program,args=[],input=Buffer.alloc(0),timeoutTicks=500) {
+    async start(program,args=[],input=Buffer.alloc(0),timeoutTicks=500,prepareMs=10000) {
         let body=RunSession.encodeStart(program,args,input,timeoutTicks);
         assert(body.length<=7376,'SCS2 payload capacity launch body');
-        let reply;const deadline=Date.now()+10000;
+        let reply;const deadline=Date.now()+prepareMs;
         do {
             reply=await this.rpc(2,body);
             if(reply.status!==-6)break;
@@ -96,8 +96,8 @@ class RunSession {
             } else if (!pair[0].length && !pair[1].length) await sleep(25);
         }
     }
-    async run(program,args=[],input=Buffer.alloc(0),{timeoutTicks=500,hostTimeoutMs=timeoutTicks*10+10000,onData}={}) {
-        const token=await this.start(program,args,input,timeoutTicks);
+    async run(program,args=[],input=Buffer.alloc(0),{timeoutTicks=500,hostTimeoutMs=timeoutTicks*10+10000,prepareMs,onData}={}) {
+        const token=await this.start(program,args,input,timeoutTicks,prepareMs);
         let succeeded=false;
         try {
             const result=await this.collect(token,{hostTimeoutMs,onData});

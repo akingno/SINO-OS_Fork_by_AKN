@@ -387,7 +387,7 @@ int main(void) {
     int dir = GrantDirectory("/home/user", FS_WORKSPACE_RIGHTS);
     require(dir > 0, "grant private test workspace");
     result(child_run(dir, FS_READ | FS_WRITE | FS_LOOKUP | FS_CREATE | FS_REMOVE,
-                     "anon-io", "/boot/fstest.snx"), PROCESS_EXITED);
+                     "anon-io", "/boot/fstest.xqtb"), PROCESS_EXITED);
     require(Close(dir) == S_OK, "parent closes directory grant");
     Log("ANON PARENT PASS\n");
     return 0;
@@ -427,13 +427,13 @@ int main(void) {
   require(full<24&&held[full]==S_LIMIT&&OpenAtV2(dir,"no-leak",FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE)==S_LIMIT,"handle reservation before create");
   for(u32 i=0;i<full;++i)Close(held[i]);require(OpenAtV2(dir,"no-leak",FS_READ)==S_NOTFOUND,"no leaked create");
   int narrow = api(SYS_DUP, (u32)dir, FS_READ|FS_LOOKUP|FS_ENUM|FS_DELEGATE, 0);
-  require(narrow > 0 && child_run(narrow,FS_WRITE|FS_LOOKUP,"read","/boot/fstest.snx") == S_BADHANDLE,"launch cannot amplify grant rights");
+  require(narrow > 0 && child_run(narrow,FS_WRITE|FS_LOOKUP,"read","/boot/fstest.xqtb") == S_BADHANDLE,"launch cannot amplify grant rights");
   Close(narrow);
-  result(child_run(0,0,"no-directory","/boot/fstest.snx"),PROCESS_EXITED);
-  result(child_run(dir,FS_READ|FS_LOOKUP|FS_ENUM,"read","/boot/fstest.snx"),PROCESS_EXITED);
-  result(child_run(dir,FS_READ|FS_WRITE|FS_LOOKUP|FS_CREATE,"fault","/boot/fstest.snx"),PROCESS_FAULTED);
+  result(child_run(0,0,"no-directory","/boot/fstest.xqtb"),PROCESS_EXITED);
+  result(child_run(dir,FS_READ|FS_LOOKUP|FS_ENUM,"read","/boot/fstest.xqtb"),PROCESS_EXITED);
+  result(child_run(dir,FS_READ|FS_WRITE|FS_LOOKUP|FS_CREATE,"fault","/boot/fstest.xqtb"),PROCESS_FAULTED);
   require(OpenAtV2(dir,"unpublished",FS_READ)==S_NOTFOUND,"fault aborts stage");
-  result(child_run(dir,FS_READ|FS_WRITE|FS_LOOKUP|FS_ENUM|FS_CREATE|FS_REMOVE,"uaccess-io","/boot/fstest.snx"),PROCESS_EXITED);
+  result(child_run(dir,FS_READ|FS_WRITE|FS_LOOKUP|FS_ENUM|FS_CREATE|FS_REMOVE,"uaccess-io","/boot/fstest.xqtb"),PROCESS_EXITED);
   require(RemoveAt(dir,"child",0)==0&&RemoveAt(dir,"range",0)==0,"remove suite files");Close(dir);require(RemoveAt(home,"contracts-files",1)==0,"remove suite directory");
   int boot=GrantDirectory("/boot",FS_READ|FS_LOOKUP);require(boot>0&&OpenAtV2(boot,"README.TXT",FS_READ)==S_NOTFOUND,"ext2 case sensitive");
   file=OpenAtV2(boot,"readme.txt",FS_READ);require(file>0&&FileReadAtV2(file,0,output,31)==31,"system ext2 read");Close(file);Close(boot);

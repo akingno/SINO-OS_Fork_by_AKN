@@ -33,7 +33,7 @@ static int run(const char* mode) {
     PipePair input{},output{};
     require(PipeCreate(16,&input)==S_OK && PipeCreate(16,&output)==S_OK,"exit pipes");
     const char args[]="perf-exit-large"; const u32 offset=0;
-    const int h=TestCreate("/boot/reclaim.snx",1,sizeof(args),args,&offset,0,0,input.read,output.write,output.write);
+    const int h=TestCreate("/boot/reclaim.xqtb",1,sizeof(args),args,&offset,0,0,input.read,output.write,output.write);
     require(h>0,"large exit child"); char byte;
     require(StreamReadBlocking(output.read,&byte,1,3000)==1 && byte=='R',"1 GiB resident before measurement");
     require(PipeCreate(1,&ping)==S_OK && PipeCreate(1,&pong)==S_OK,"ping pong pipes");
@@ -73,7 +73,7 @@ static int run(const char* mode) {
   if(streq(mode,"perf-account")) {
     PipePair input{},output{}; require(PipeCreate(16,&input)==S_OK && PipeCreate(16,&output)==S_OK,"performance pipes");
     const char args[]="perf-account-child"; const u32 offset=0;
-    const int h=TestCreate("/boot/reclaim.snx",1,sizeof(args),args,&offset,0,0,input.read,output.write,output.write);
+    const int h=TestCreate("/boot/reclaim.xqtb",1,sizeof(args),args,&offset,0,0,input.read,output.write,output.write);
     require(h>0,"performance child"); u32 pid=0;
     for(const auto& c:test_children) if(c.handle==h) pid=c.pid;
     char byte; require(StreamReadBlocking(output.read,&byte,1,1000)==1 && byte=='R',"prepared range");

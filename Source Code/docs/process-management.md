@@ -14,7 +14,7 @@
 
 内核按 64 位算术检查 `4*(argc+envc+2)+argv_bytes+env_bytes <= 131072`，超出返回 S_LIMIT。空参数合法。环境项按首个等号分隔，名称非空，值可为空。新程序用 `int main(int argc, char** argv, char** envp)`，两张表都以空指针结尾。StartupVector() 提供只读描述和标准流。QueryCliInfo 只在 argv 可完整表示时返回旧格式，超出返回 S_LIMIT。旧 ShellBridge RunSpec 与 SCS2 保持旧边界。
 
-SDK 示例（调用者已有根目录和当前目录，hello.snx 由测试镜像提供）
+SDK 示例（调用者已有根目录和当前目录，hello-fixture.xqtb 由测试镜像提供）
 
 ```cpp
 ProcessCreateSpec s{};
@@ -22,11 +22,11 @@ s.size = sizeof(s);
 s.version = 1;
 s.policy = PROCESS_STRICT;
 s.image_directory = FS_AT_CWD;
-s.path = (u32)"/boot/hello.snx";
+s.path = (u32)"/boot/hello.xqtb";
 s.startup_flags = INHERIT_FS;
 const auto* io = StartupVector();
 if (io) { s.in = io->in; s.out = io->out; s.err = io->err; }
-const char* args[] = {"hello.snx", "one", "two"};
+const char* args[] = {"hello.xqtb", "one", "two"};
 u32 pid = 0;
 int wait = CreateProcessVector(&s, &pid, 3, args);
 if (wait > 0) {
@@ -46,7 +46,7 @@ CreateProcessVector 检查功能位，不补 argv[0]。省略第五参或传 nul
 
 conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 直接选择映像和授权，父进程为 gsh。所有创建的 request_id 都必须为零。
 
-ShellBridge 每个运行令牌持有三条普通管道，输出由宿主实时读取。结束原因 5 已退役。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，FEATURE_PROCESS_FS=33554432，FEATURE_STARTUP_VECTOR=67108864，总掩码134217711。
+ShellBridge 每个运行令牌持有三条普通管道，输出由宿主实时读取。结束原因 5 已退役。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，FEATURE_PROCESS_FS=33554432，FEATURE_STARTUP_VECTOR=67108864，总掩码134209519。
 
 创建规格的 size 必须等于系统调用长度，按 4 字节对齐，范围 72–4096。缺省 job 为 0，超过 92 字节的尾部必须全零。job=1 只接受会话根 Shell，control 和 request_id 必须为零。同一根 Shell 还可以填入本会话未首次放行的作业组长完整 PID，把新进程停放在该组。已放行的作业即使再次暂停也不能加入。2 至 128 保留。加载后复查 PID 输出，成功前 WAIT 句柄保持预留。详见[前台作业](job-control.md)。
 

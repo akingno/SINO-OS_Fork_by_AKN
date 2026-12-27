@@ -28,10 +28,10 @@ exports.tests=({run,read,image,dir,root,report})=>{
     const data=()=>read('empty-data.ext2');
     function fixture(mib,pad=0) {
         const entries=JSON.parse(read('boot-manifest.json')).files.map(f=>({
-            path:'/boot/'+f.name.toLowerCase(),data:Buffer.from(f.payload,'base64'),mode:f.name.endsWith('.SNX')?0o755:0o644}));
+            path:f.path,data:Buffer.from(f.payload,'base64'),mode:f.name.endsWith('.XQTB')?0o755:0o644}));
         entries.push({path:'/apps',directory:true},{path:'/home/user',directory:true},{path:'/boot/hapad',data:Buffer.alloc(pad*MiB,65)},
             {path:'/boot/hbtail',data:Buffer.from('tail-marker-9387\n')},
-            {path:'/boot/hello.snx',data:read('hello.snx'),mode:0o755});
+            {path:'/boot/hello-fixture.xqtb',data:read('hello-fixture.xqtb'),mode:0o755});
         const output=path.join(root,'payload-'+mib+'.ext2');
         generate({output,capacityBytes:mib*MiB,entries,system:true});
         const disk=Buffer.alloc((mib+1)*MiB);
@@ -45,7 +45,7 @@ exports.tests=({run,read,image,dir,root,report})=>{
             const base=await baseline(),disk=fixture(200,196);
             assert(disk.indexOf('tail-marker-9387')>195*MiB);
             const stats=report.large=await run('large','ide',[],'',['cat /boot/hbtail','tail-marker-9387'],disk,{
-                observe:({execute})=>execute('hello.snx one two','hello one two')});
+                observe:({execute})=>execute('hello-fixture.xqtb one two','hello one two')});
             assert.equal(base.pages,stats.pages);
             assert(stats.bytes<base.bytes+MiB && stats.bytes<8*MiB);
             assert(stats.ms<base.ms*3+1500);
@@ -87,7 +87,7 @@ exports.tests=({run,read,image,dir,root,report})=>{
                     }
                     const offset=log().length,pins=await value('ext2_inode_pins');
                     await type('cp /boot/hapad canceled');
-                    await until(()=>log().slice(offset).includes('PROCESS start gcmd.snx'),'copy launched');
+                    await until(()=>log().slice(offset).includes('PROCESS start gcmd.xqtb'),'copy launched');
                     await until(async()=> (await q.call('query-blockstats')).some(b=>b.device!=='sino-volume-2'&&b.stats.wr_bytes>65536),'copy issued data writes');
                     const start=Date.now();
                     await q.call('send-key',{keys:['ctrl','c'].map(data=>({type:'qcode',data})),'hold-time':15});

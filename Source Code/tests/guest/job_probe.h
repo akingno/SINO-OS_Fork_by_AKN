@@ -11,7 +11,7 @@ static ProcessCompletion done(int h) { ProcessCompletion r{}; require(WaitProces
 static int start(int control, const char* mode, bool job, int directory) {
   ProcessCreateSpec s{}; u32 pid=0, offset=0;
   s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
-  s.image_directory=StartDirectory(); s.path=(u32)"boot/probe.snx";
+  s.image_directory=StartDirectory(); s.path=(u32)"boot/probe.xqtb";
   s.control=control; s.directory=StartDirectory();
   s.directory_rights=directory ? FS_RIGHTS : FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
   if(job) { s.job=PROCESS_NEW_JOB; s.in=cli.in; s.out=cli.out; s.err=cli.err; }
@@ -19,7 +19,7 @@ static int start(int control, const char* mode, bool job, int directory) {
   int h=CreateProcess(&s,&pid); require(h>0,"bound creation"); return TestRemember(h,pid);
 }
 static int child(const char* mode, int directory=0) {
-  u32 offset=0; int h=TestCreate("/boot/probe.snx",1,strlen(mode)+1,mode,&offset,
+  u32 offset=0; int h=TestCreate("/boot/probe.xqtb",1,strlen(mode)+1,mode,&offset,
     directory,directory?FS_RIGHTS:0,cli.in,cli.out,cli.err);
   require(h>0,"explicit terminal stream delegation"); return h;
 }
@@ -34,7 +34,7 @@ static void directJob(int terminal) {
   s.size = sizeof(s); s.version = 1; s.policy = PROCESS_STRICT; s.job = PROCESS_NEW_JOB;
   s.image_directory = s.directory = StartDirectory();
   s.directory_rights = FS_LOOKUP | FS_EXECUTE | FS_DELEGATE | FS_READ | FS_ENUM;
-  s.path = (u32)"boot/probe.snx"; s.argc = 1; s.argv = (u32)mode;
+  s.path = (u32)"boot/probe.xqtb"; s.argc = 1; s.argv = (u32)mode;
   s.argv_bytes = sizeof(mode); s.offsets = (u32)&offset;
   s.in = pipe.read; s.out = cli.out; s.err = cli.err;
   int h = CreateProcess(&s, &pid);
@@ -62,7 +62,7 @@ static int run(const char* mode) {
     if(streq(mode,"/j17-hangup") || streq(mode,"/j17-oom")) {
       ProcessCreateSpec s{};
       s.size = sizeof(s); s.version = 1; s.policy = PROCESS_STRICT; s.job = PROCESS_NEW_JOB;
-      s.image_directory = StartDirectory(); s.path = (u32)"boot/hello.snx";
+      s.image_directory = StartDirectory(); s.path = (u32)"boot/hello-fixture.xqtb";
       u32 pid = 0;
       int h = CreateProcess(&s, &pid);
       require(h > 0, "parked leader");
@@ -81,7 +81,7 @@ static int run(const char* mode) {
     }
     if(streq(mode,"/j17-direct")) {
       require(t > 0 && TerminalMode(t, TERM_PROCESSED) == S_OK, "leader primary");
-      int member = TestCreate("/boot/probe.snx", 1, sizeof("/j17-pipe"), "/j17-pipe",
+      int member = TestCreate("/boot/probe.xqtb", 1, sizeof("/j17-pipe"), "/j17-pipe",
                               cli.offsets, 0, 0, cli.in, cli.out, cli.err);
       require(member > 0, "mixed descendant");
       ProcessCompletion r{};

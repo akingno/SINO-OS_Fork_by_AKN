@@ -20,7 +20,7 @@ static int closer(void*) {
 static int run(const char* mode) {
   if (streq(mode, "/disk-read")) {
     const int boot = GrantDirectory("/boot", FS_LOOKUP | FS_READ | FS_ENUM);
-    const int file = OpenAt(boot, "probe.snx", FS_READ, 0);
+    const int file = OpenAt(boot, "probe.xqtb", FS_READ, 0);
     require(boot > 0 && file > 0 && TestFileReadAt(file, 0, bytes, 32) == 32);
     u8 entry[560];DirPageV2 page{sizeof(page),2};page.buffer=(u32)entry;page.capacity=sizeof(entry);
     require(DirectoryReadV2(boot,&page)==0&&page.count);

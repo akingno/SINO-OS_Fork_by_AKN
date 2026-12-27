@@ -157,7 +157,7 @@ as a single immediate attempt.
 
 ## Validation boundary
 
-`pipetest.snx suite` runs in the `pipes` group. Its
+`pipetest.xqtb suite` runs in the `pipes` group. Its
 cases cover exact memory/size/direction limits, short writes, tiny circular
 buffers, binary NUL, quota and second-handle rollback, duplicate writer EOF,
 explicit v3 startup and rollback, real concurrent 12289-byte transport through a

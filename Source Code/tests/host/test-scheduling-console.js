@@ -23,9 +23,9 @@ async function main(arg) {
     const fixtureDir = process.argv[3] && !process.argv[3].startsWith('--') ? path.resolve(process.argv[3]) : buildDir;
     const fixtureBuild=JSON.parse(fs.readFileSync(path.join(fixtureDir,'build.json')));
     assert.equal(sources().sha256,fixtureBuild.sourceSha256,'fixture source identity');
-    const fixture=fs.readFileSync(path.join(fixtureDir,'schedload.snx'));
+    const fixture=fs.readFileSync(path.join(fixtureDir,'schedload.xqtb'));
     assert.equal(createHash('sha256').update(fixture).digest('hex'),fixtureBuild.schedulerFixtureSha256,'fixture identity');
-    bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GCMD.SNX':fixture});
+    bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GCMD.XQTB':fixture});
     fs.writeFileSync(path.join(directory,'SINO.img'), bootDisk);
     fs.copyFileSync(path.join(buildDir,'empty-data.ext2'),path.join(directory,'data.img'));
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

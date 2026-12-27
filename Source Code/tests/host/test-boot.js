@@ -73,8 +73,8 @@ async function boot(executable, directory, buildId, options = {}) {
                 if (!options.drives) assert.match(log,/EXT2 system root ready; data status=0x00000000/);
                 assert.doesNotMatch(log,/FAT12 RAM disk ready/);
                 assert.doesNotMatch(log, /MEM watermark|MEM reclaim/, 'ordinary startup stays above LOW');
-                assert.match(log, /PROCESS start conhost\.snx pid=0x[0-9A-F]{8} reclaim=0xFFFFFCE0\n/);
-                assert.match(log, /PROCESS start gsh\.snx pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
+                assert.match(log, /PROCESS start conhost\.xqtb pid=0x[0-9A-F]{8} reclaim=0xFFFFFCE0\n/);
+                assert.match(log, /PROCESS start gsh\.xqtb pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
                 qmp = await new QMP(port).connect();
                 const profile = await vm.verify(qmp,options.memory,true);
                 if (options.observe) await options.observe(qmp);
@@ -101,7 +101,10 @@ async function main(args) {
     const bootDisk = fs.readFileSync(path.join(directory, 'SINO.img'));
     assert.equal(hash(bootDisk), build.bootImageSha256, 'boot image does not match the build record');
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'boot-manifest.json'), 'utf8'));
-    const probeNames = ['EXT2QA','TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','NETTEST','BROKERQA','HEAPTEST','MEMV2','RECLAIM'].map(n => n + '.SNX');
+    const probeNames = ['EXT2QA','TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','NETTEST','BROKERQA','HEAPTEST','IMAGEPROBE','RECLAIM'].map(n => n + '.XQTB');
+    assert(manifest.files.some(f=>f.path==='/apps/hello.xqtb' &&
+        Buffer.from(f.payload,'base64').readUInt32LE(0)===0x464c457f));
+    assert(!manifest.files.some(f=>f.path.startsWith('/boot/elf-') || f.name==='HELLO-FIXTURE.XQTB'));
     for (const probe of probeNames) {
         assert(!manifest.files.some(file => file.name === probe), `${probe} belongs to ShellBridge, not the normal image`);
     }

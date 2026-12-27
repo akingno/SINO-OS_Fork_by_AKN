@@ -14,13 +14,13 @@ static int run(const char* mode) {
   }
   if (streq(mode, "/sleep-terminal")) {
     int control = TerminalCreate(80, 25);
-    int child = TestSpawn("/boot/probe.snx", "/sleep-terminal-child", control);
+    int child = TestSpawn("/boot/probe.xqtb", "/sleep-terminal-child", control);
     require(control > 0 && child > 0);
     ProcessCompletion result;
     return WaitProcess(child, &result, 0);
   }
   if (streq(mode, "/sleep-completion")) {
-    int child = TestSpawn("/boot/spin.snx", ""); require(child > 0);
+    int child = TestSpawn("/boot/spin.xqtb", ""); require(child > 0);
     ProcessCompletion result; return WaitProcess(child, &result, 0);
   }
   if (streq(mode, "/sleep-join")) {
@@ -29,7 +29,7 @@ static int run(const char* mode) {
     ThreadResult result; return sino::thread::join(tid, &result, 0);
   }
   if (streq(mode, "/sleep-group")) {
-    require(TestSpawn("/boot/probe.snx", "/sleep-pipe") > 0);
+    require(TestSpawn("/boot/probe.xqtb", "/sleep-pipe") > 0);
     volatile u8* page = (volatile u8*)AnonMap(4096); require(AnonMapStatus((u32)page) == S_OK); *page = 1;
   }
   PipePair pipe; require(PipeCreate(1, &pipe) == S_OK);

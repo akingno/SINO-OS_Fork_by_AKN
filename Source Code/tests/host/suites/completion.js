@@ -5,14 +5,14 @@ async function run(api) {
     let baseline = await resources();
     await check('durable results, rights, exhaustion and launch rollback', async () => {
         // Exercise the actual loader: TestCreate deliberately accepts /boot only.
-        await command('echo bad > /home/user/completion-bad.snx');
+        await command('echo bad > /home/user/completion-bad.xqtb');
         try {
             const session = new (require('../../../tools/run-channel').RunSession)(api.channel);
             await session.hello();
             const malformedBaseline=await resources();
-            for(let i=0;i<40;++i){await assert.rejects(session.start('/home/user/completion-bad.snx'),e=>e.guestStatus===-1);}
+            for(let i=0;i<40;++i){await assert.rejects(session.start('/home/user/completion-bad.xqtb'),e=>e.guestStatus===-1);}
             assert.deepEqual(await resources(),malformedBaseline,'malformed image loader rolls back every launch');
-        } finally {await command('rm /home/user/completion-bad.snx');}
+        } finally {await command('rm /home/user/completion-bad.xqtb');}
         assert.deepEqual(await resources(),baseline,'malformed image fixture released');
         const offset = guestLog().length, faults = await value('process_faults');
         const pid = await launch('comptest', 'suite');
@@ -48,7 +48,7 @@ async function run(api) {
         const faults = await value('process_faults');
         const pid = await launch('comptest', 'external');
         await until(() => guestLog().slice(offset).includes('COMPLETION KILL TARGET READY'), 'kill target');
-        const targets = (await processes()).filter(p => p.name === 'comptest.snx' && p.pid !== pid);
+        const targets = (await processes()).filter(p => p.name === 'comptest.xqtb' && p.pid !== pid);
         assert.equal(targets.length, 1);
         await command('kill ' + targets[0].pid);
         await until(() => guestLog().slice(offset).includes('COMPLETION KILLED RESULT PASS'), 'typed killed result');

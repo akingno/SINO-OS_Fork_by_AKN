@@ -140,7 +140,7 @@ static void query_tests(int strict) {
   require(api(QUERY_SYSTEM,(u32)buffer,64,0)==0,"system query available");
   require(buffer[0]==48 && buffer[1]==1 && (buffer[2]&7)==7 && buffer[3]==100 &&
           buffer[4]==64 && buffer[5]==64 && buffer[6]==24 && buffer[7]==512 &&
-          buffer[8]==0 && buffer[9]==SNX_V2_IMAGE_BYTES
+          buffer[8]==0 && buffer[9]==USER_ARGUMENTS - USER_BASE
           && buffer[10]==USER_MAIN_STACK_BYTES &&
           buffer[11]==0 && buffer[12]==0xccccccccu,"system wire layout and tail");
   for(u32 i=0;i<16;i++) buffer[i]=0xccccccccu;

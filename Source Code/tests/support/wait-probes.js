@@ -3,7 +3,7 @@ const {RunSession} = require('../../tools/run-channel');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function probe(api, app, args, marker, options = {}) {
     const offset = api.guestLog().length;
-    const output = await api.command('run /boot/' + app + '.snx ' + args);
+    const output = await api.command('run /boot/' + app + '.xqtb ' + args);
     const pid = Number(output.match(/Started user process (\d+)/)?.[1]);
     assert(pid, 'probe launch failed: ' + output);
     if (options.observe) await options.observe(api, () => api.guestLog().slice(offset));
@@ -42,7 +42,7 @@ async function pipeModes(api, modes) {
     const session = new RunSession(api.channel);
     await session.hello();
     for (const mode of modes) await api.check(mode, async () => {
-        const result = await session.run('/boot/pipetest.snx', ['b:' + mode]);
+        const result = await session.run('/boot/pipetest.xqtb', ['b:' + mode]);
         assert.equal(result.reason, 1, 'normal pipe probe exit');
         assert.equal(result.code, 0, 'pipe probe exit code');
         assert.equal((await api.resources()).freePages, baseline, 'pipe probe leaked pages');

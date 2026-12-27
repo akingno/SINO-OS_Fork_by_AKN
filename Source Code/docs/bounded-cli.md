@@ -33,12 +33,12 @@ the observation past the original process completion.
 From the repository root in PowerShell:
 
 ```powershell
-.\run.ps1 -Program /boot/clitest.snx -Arguments @('args', '', 'a b', '你好')
-.\run.ps1 -Program /boot/clitest.snx -Arguments echo -InputFile .\input.bin
-.\run.ps1 -Program /boot/clitest.snx -Arguments exit -ExpectedExitCode -17
+.\run.ps1 -Program /boot/clitest.xqtb -Arguments @('args', '', 'a b', '你好')
+.\run.ps1 -Program /boot/clitest.xqtb -Arguments echo -InputFile .\input.bin
+.\run.ps1 -Program /boot/clitest.xqtb -Arguments exit -ExpectedExitCode -17
 ```
 
-clitest.snx is a development fixture; real programs use the same SDK. The entry
+clitest.xqtb is a development fixture; real programs use the same SDK. The entry
 builds a fresh explicit-bridge boot image, holds the build lock, and uses a private disk
 and headless VM. It does not attach the daily disk.
 TimeoutSeconds defaults to 5, range 1..600. InputFile is read as at most 4096 raw
@@ -93,7 +93,7 @@ are canceled and all its observations are closed. A dropped TCP connection needs
 no guest socket notification: absence of heartbeats triggers cleanup. There is
 no reconnect/resume promise; fresh sessions use fresh nonces. Guest scheduling
 or synchronous kernel work can delay deadlines; none is a hard wall-clock SLA.
-For large outputs, include transport time in TimeoutSeconds. For example, use `-Arguments bulk -TimeoutSeconds 300` with clitest.snx to verify 1 MiB stdout and 8 KiB stderr.
+For large outputs, include transport time in TimeoutSeconds. For example, use `-Arguments bulk -TimeoutSeconds 300` with clitest.xqtb to verify 1 MiB stdout and 8 KiB stderr.
 The host allows 5 wall-clock seconds per protocol request; this is independent
 of the default 5-guest-second program execution deadline. After an incomplete
 frame idles beyond two seconds, the old session also expires: recovery needs a

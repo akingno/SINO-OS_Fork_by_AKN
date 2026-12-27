@@ -34,7 +34,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 `-TimeoutSeconds` 控制每条命令的等待上限，默认 15 秒。超时会报告失败并关闭本轮 QEMU。当前同步 Shell 的 sleep、halt 和慢 I/O 仍可阻塞主循环，宿主超时终止 VM 负责收束测试。
 
-`run /boot/probe.snx` 等命令返回的是启动请求结果。Ring 3 应用的日志写入 kernel.log。需要最终退出状态和标准输入输出时使用仓库根目录的 `run.ps1`，见 [有限 CLI](<../Source Code/docs/bounded-cli.md>)。
+`run /boot/probe.xqtb` 等命令返回的是启动请求结果。Ring 3 应用的日志写入 kernel.log。需要最终退出状态和标准输入输出时使用仓库根目录的 `run.ps1`，见 [有限 CLI](<../Source Code/docs/bounded-cli.md>)。
 
 ## 连接与协议
 
@@ -57,4 +57,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 stat 显示文件类型、64 位长度和分配量等元数据。文件来自 ext2，/boot 只读；工作区修改命令成功前自动提交并刷新数据盘，提交失败会报告持久化尚未确认。
 
-help 说明公开命令、ls 选项、SNX 启动参数、脚本别名与会话终止方式。命令测试会从当前公开命令表检查 help 覆盖率，并验证 stat 的目录边界和后端分类。
+help 说明公开命令、ls 选项、XQTB 启动参数、脚本别名与会话终止方式。命令测试会从当前公开命令表检查 help 覆盖率，并验证 stat 的目录边界和后端分类。

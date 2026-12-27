@@ -24,7 +24,7 @@ function discover(dir) {
     for (const file of fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))) {
         if (file.isFile() && !/\.cpp$/i.test(file.name)) continue;
         const name = file.isDirectory() ? file.name : path.basename(file.name,'.cpp');
-        if (!valid(name) || apps.has(name) || file.isSymbolicLink())
+        if (!valid(name) || /^elf-(crash|independent|huge|linux|data|large|text|ro|short|other)$/.test(name) || apps.has(name) || file.isSymbolicLink())
             throw Error('Invalid or duplicate XQTB name: '+file.name);
         const files = file.isDirectory()
             ? fs.readdirSync(path.join(dir,name)).filter(f=>f.endsWith('.cpp')).sort().map(f=>name+'/'+f)
@@ -72,7 +72,7 @@ function build(selection,{dir=path.join(root,'apps'),out=output,action='build'}=
             const item = files[0].split('/')[1];
             copy(path.join(dir,item),'apps/'+item);
         }
-        if (action==='test') copy(path.join(root,'tests/host/xqtb'),'tests/host/xqtb');
+        if (action==='test'||action==='bridge') copy(path.join(root,'tests/host/xqtb'),'tests/host/xqtb');
         fs.writeFileSync(path.join(input,'plan.tsv'),plan.map(row=>row.flat().join('\t')+'\n').join(''));
         const bytes = debian(input,action);
         execFileSync('tar',['-C',result,'-xf','-'],{input:bytes});
