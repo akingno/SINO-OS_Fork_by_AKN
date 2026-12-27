@@ -7,6 +7,12 @@ const {runSpecialty} = require('../../../support/specialty');
 const trim = require('../../../support/trim-cache');
 const MiB = 1024 * 1024, size = 16 * MiB, chunks = 8;
 const expected = [];
+const four = process.argv[2] === '--4k';
+if (four) process.argv.splice(2,1);
+const blockSize = four ? 4096 : 1024;
+const name = four ? 'large-read-4k' : 'large-read';
+const metrics = ['sectors','readyIRQs','sleeps','contentReads','metadataReads','blocks','len1K','len4K','len64K','other'];
+let imageHash;
 
 function volumes(folder) {
     const file = path.join(folder,'scan.img');
@@ -21,9 +27,18 @@ function volumes(folder) {
         }
         expected.push(hash);
     }
-    generate({output:file, capacityBytes:32*MiB, entries:[
+    generate({output:file, system:four, capacityBytes:32*MiB, entries:[
         {path:'/user/scan.bin', data}, {path:'/lost+found',directory:true,reserveBytes:12288}
     ]});
+    // The 4 KiB writer uses system geometry. This single-group private fixture
+    // needs the data label in its only superblock.
+    if (four) {
+        const label = Buffer.alloc(16);
+        label.write('SINO');
+        const fd = fs.openSync(file,'r+');
+        try { fs.writeSync(fd,label,0,label.length,1024+120); } finally { fs.closeSync(fd); }
+    }
+    imageHash = require('../../../../tools/hash-file')(file);
     return [{file,ideIndex:1,readonly:false}];
 }
 
@@ -32,11 +47,12 @@ async function scan(command, mode) {
     for (let i = 0; i < chunks; ++i) {
         const output = await command('mmtest-cache-scan ' + i + ' ' + Number(mode === 'direct'));
         const words = output.trim().split(/\s+/).map(Number);
-        assert.equal(words.length,11);
+        assert.equal(words.length,11+metrics.length);
+        metrics.forEach((key,j) => { sample[key] = (sample[key] || 0) + words[11+j]; });
         const [error,lo,hi,cycles,commands,bytes,hits,pages,meta,hash,block] = words;
         assert.equal(error,0,'read_benchmark.inc line');
         assert.equal(hash,expected[i]);
-        assert.equal(block,1024);
+        assert.equal(block,blockSize);
         assert(cycles > 0);
         sample.ms += 10 * (hi * 2**32 + lo) / cycles;
         sample.commands += commands;
@@ -49,13 +65,23 @@ async function scan(command, mode) {
     if (mode === 'direct') { assert.equal(sample.pages,0); }
     if (mode === 'hot') { assert.equal(sample.content,0); }
     if (mode === 'cold' || mode === 'direct') { assert.equal(sample.content,size); }
+    assert.equal(sample.blocks*blockSize,sample.content);
+    assert.equal(sample.contentReads,sample.len1K+sample.len4K+sample.len64K+sample.other);
+    assert.equal(sample.contentReads,sample.blocks);
+    assert.equal(four ? sample.len4K : sample.len1K,sample.blocks);
+    assert.equal(sample.readyIRQs,sample.sectors);
+    assert.equal(sample.commands,sample.contentReads+sample.metadataReads);
+    assert.equal(sample.sectors,sample.commands*blockSize/512);
+    if (mode === 'hot') assert.equal(sample.commands,0);
     return sample;
 }
 
-runSpecialty({name:'large-read', memoryMiB:4096, volumes,
-    cases:[{id:'memory.page-cache.large-read', name:'sequential'}],
+runSpecialty({name, memoryMiB:4096, volumes,
+    cases:[{id:'memory.page-cache.'+name, name:'sequential'}],
     async run({check,command,directory}) {
         await check('sequential',async item => {
+            item.imageHash = imageHash;
+            item.blockSize = blockSize;
             const rows = item.samples = [];
             async function direct() {
                 await trim(command);
@@ -76,15 +102,15 @@ runSpecialty({name:'large-read', memoryMiB:4096, volumes,
                 await command('mmtest-cache-window 0');
             }
             const lines = ['# Sequential VFS reads','',
-                'Build ' + path.basename(path.dirname(directory)) + ', 4096 MiB RAM, 16 MiB ext2 file, 64 KiB requests, 1 KiB ext2 blocks, 4 KiB cache pages.',
+                'Build ' + path.basename(path.dirname(directory)) + ', 4096 MiB RAM, 16 MiB ext2 file, 64 KiB requests, ' + blockSize/1024 + ' KiB ext2 blocks, 4 KiB cache pages.',
                 'Guest TSC calibrated at 100 Hz. Excludes open, close and hashing. Host and QEMU caches were left intact.',
                 'Direct bypasses file pages. Limited caps content at 4 MiB. Cache sizes sampled every 2 MiB.','',
-                '| Mode | ms | MiB/s | Device reads | Content bytes | Page hits | Content pages | Metadata pages |',
-                '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
+                '| Mode | ms | MiB/s | ATA commands | Content bytes | Page hits | Content pages | Metadata pages | ' + metrics.join(' | ') + ' |',
+                '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |' + ' ---: |'.repeat(metrics.length)];
             for (const r of rows) {
-                lines.push('| ' + [r.mode,r.ms.toFixed(3),(16e3/r.ms).toFixed(1),r.commands,r.content,r.hits,r.pages,r.metadata].join(' | ') + ' |');
+                lines.push('| ' + [r.mode,r.ms.toFixed(3),(16e3/r.ms).toFixed(1),r.commands,r.content,r.hits,r.pages,r.metadata,...metrics.map(k=>r[k])].join(' | ') + ' |');
             }
-            fs.writeFileSync(path.join(path.dirname(directory),'large-read-measurements.md'),lines.join('\n')+'\n');
+            fs.writeFileSync(path.join(path.dirname(directory),name+'-measurements.md'),lines.join('\n')+'\n');
         });
     }
 });

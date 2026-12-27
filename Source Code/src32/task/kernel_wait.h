@@ -7,7 +7,13 @@ class WaitQueue {
   Thread* head_;
   Thread* tail_;
   u32 epoch_;
+#ifdef SINO_SHELL_BRIDGE
+  u32 sleeps_;
+#endif
 public:
+#ifdef SINO_SHELL_BRIDGE
+  u32 sleeps() const { return sleeps_; }
+#endif
   u32 epoch() const { return epoch_; }
   bool wait(u32 observed, u32 deadline = 0, bool device = false);
   void notifyAll();

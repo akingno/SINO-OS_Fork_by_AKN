@@ -1,5 +1,8 @@
 #include "ext2.h"
 #include "write.h"
+#ifdef SINO_SHELL_BRIDGE
+#include "../../disk.h"
+#endif
 #include "../../mm/kmalloc.h"
 
 extern "C" { volatile u32 ext2_temporary_buffers = 0, ext2_inode_pins = 0; }
@@ -196,7 +199,15 @@ IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
 #ifdef SINO_SHELL_BRIDGE
       u32* counts = f.writer ? data_read_counts : system_read_counts;
       ++counts[1]; counts[2] += count;
-      if (f.writer) { counts[0] = f.block_size; }
+      if (f.writer) {
+        counts[0] = f.block_size;
+        const u64 id = f.volume.device_identity();
+        if (id && id <= 4) {
+          auto& stats = disk_reads[id - 1];
+          ++stats.content;
+          ++stats.lengths[count == 1024 ? 0 : count == 4096 ? 1 : count == 65536 ? 2 : 3];
+        }
+      }
 #endif
       IoResult r = f.volume.read((u64)block * f.block_size + within, dst + done, count);
       done += r.bytes;

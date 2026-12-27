@@ -164,7 +164,9 @@ static int command(Context* c,int argc,char** argv) {
   }
   if (streq(cmd, "mmtest-cache-stats")) {
     const auto s = mm::cache::stats();
-    const u32 values[] = {ticks, disk_io_counts[0], system_read_counts[0], system_read_counts[1],
+    u32 commands = 0;
+    for (const auto& drive : disk_reads) commands += drive.commands;
+    const u32 values[] = {ticks, commands, system_read_counts[0], system_read_counts[1],
                           system_read_counts[2], s.hits, s.misses, mm::cache::bypasses, s.high.resident,
                           s.low.resident, s.metadataPages};
     for (u32 n : values) { num(out, n); put(out, " "); }
@@ -177,8 +179,16 @@ static int command(Context* c,int argc,char** argv) {
     mm::cache::failure = static_cast<mm::cache::Failure>(mode);
     return 0;
   }
+  if (streq(cmd, "ata-sample")) {
+    u32 offset, bytes, mode, sample[7]{};
+    if (argc != 4 || !parse_number(argv[1], &offset) || !parse_number(argv[2], &bytes) ||
+        !parse_number(argv[3], &mode) || !disk_sample(offset, bytes, mode, sample)) return 1;
+    for (u32 word : sample) { num(out, word); put(out, " "); }
+    put(out, "\n");
+    return 0;
+  }
   if (streq(cmd, "mmtest-cache-scan")) {
-    u32 offset, bypass, sample[10]{};
+    u32 offset, bypass, sample[20]{};
     if (argc != 3 || !parse_number(argv[1], &offset) || !parse_number(argv[2], &bypass) || bypass > 1) { return 1; }
     num(out, vfs::measure_read(offset, bypass, sample));
     for (u32 word : sample) { put(out, " "); num(out, word); }

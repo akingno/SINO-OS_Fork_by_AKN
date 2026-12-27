@@ -16,7 +16,9 @@ u32 scanFile(NodeRef& file, u8* buf, ReadSample& sample) {
   return 0;
 }
 ReadSample snapshot() {
-  return {disk_io_counts[0], data_read_counts[1], data_read_counts[2],
+  u32 commands = 0;
+  for (const auto& drive : disk_reads) commands += drive.commands;
+  return {commands, data_read_counts[1], data_read_counts[2],
           mm::cache::stats().hits, mm::cache::bypasses, 0};
 }
 u32 repeatFile(ParentPath& path, NodeRef& a, NodeRef& b, u8* buf) {

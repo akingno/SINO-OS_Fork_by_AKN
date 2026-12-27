@@ -4,7 +4,9 @@
 
 可写卷读取、修改和失效用 `node 'Source Code/tests/host/mm/page-cache/writable.js' '<ShellBridge 构建目录>'` 7 项，先用 `--list`。组合 VFS range 6、concurrency 12、cleanup 3、files 2、persistence 4、disk-waits 4、普通 boot 1，共 39 项。详见[文件缓存专项](host/mm/page-cache/README.md)。
 
-大文件顺序读按需单独运行 `node 'Source Code/tests/host/mm/page-cache/large-read.js' '<ShellBridge 构建目录>'` 1 项，先用 `--list`。同内核比较旁路、冷读、热读、容量不足。详见[测量说明](host/mm/page-cache/README.md)。
+ATA 多扇区 PIO 使用 `node 'Source Code/tests/host/test-ata-read.js' '<ShellBridge 构建目录>'` 6 项，先 `--list`。私有 IDE 1 原始盘验证批次、卷尾、非对齐、错误前缀、提前 IRQ 和丢 IRQ 后复位再读。另选 block 6、disk-waits 4、ext2-system/io 2、普通 boot 1、大文件两种块大小各 1，共 21 项。报告为 ata-read-report.json。
+
+大文件顺序读按需单独运行 `node 'Source Code/tests/host/mm/page-cache/large-read.js' '<ShellBridge 构建目录>'` 1 项，先用 `--list`。默认 1 KiB 块，脚本名后加 `--4k` 单独预览和运行 4 KiB 块 1 项。同内核比较旁路、冷读、热读、容量不足。详见[测量说明](host/mm/page-cache/README.md)。
 
 文件缓存分池回收、内存等待和后台准入用 `node 'Source Code/tests/host/mm/page-cache/pressure.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list`。组合 pools 5、reclaim 9、purgeable 5、maintenance 4、memory-waits 13、普通 boot 1，共 43 项。全持有与预算耗尽的独立探针已合入基础组 pins，改动此路径另加基础组 6 项。
 

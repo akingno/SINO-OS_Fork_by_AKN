@@ -47,6 +47,10 @@ __attribute__((noinline)) IoResult partial(const Device& device, u64 lba, u32 wi
 IoResult Volume::read(u64 offset, void* buffer, u32 bytes) const {
   Status status = preflight(offset, bytes, buffer, false);
   if (status != Status::Ok || !bytes) return {status, 0};
+#ifdef SINO_SHELL_BRIDGE
+  if (device_.identity <= 4 && device_.context == &disks[device_.identity - 1])
+    ++disk_reads[device_.identity - 1].volumes;
+#endif
   constexpr u32 size = ata::SectorBytes;
   u32 done = 0;
   while (done < bytes) {

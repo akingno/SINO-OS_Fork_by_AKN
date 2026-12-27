@@ -1,20 +1,32 @@
 /* One outstanding PIO command per channel. IRQ only acknowledges and wakes. */
 #include "disk.h"
+#ifdef SINO_SHELL_BRIDGE
+#include "fs/block_device.h"
+#include "mm/kmalloc.h"
+#endif
 #include "api.h"
 #include "sync/mutex.h"
 #include "sync/irq.h"
 #include "task/kernel_wait.h"
 #include "klog.h"
+#ifdef SINO_SHELL_BRIDGE
+DiskReadStats disk_reads[4];
+#endif
 namespace {
 constexpr u32 IdentifyTicks = 500, CommandTicks = 3000, FlushTicks = 6000, ResetTicks = 1000;
 struct Channel {
   sync::Mutex mutex;
   task::WaitQueue completion;
   bool active, failed;
+#ifdef SINO_SHELL_BRIDGE
+  DiskReadStats* reading;
+#endif
 };
 Channel channels[2];
 #ifdef SINO_SHELL_BRIDGE
 u32 testDelay, testDrop;
+u32 fixtureMode;
+bool suppressNext;
 #endif
 u16 port(int d) { return d < 2 ? 0x1f0 : 0x170; }
 u16 control(int d) { return d < 2 ? 0x3f6 : 0x376; }
@@ -40,6 +52,9 @@ void select(int d, u32 lba) {
 void quarantine(int d) {
   auto& ch = channels[d / 2];
   ch.active = false;
+#ifdef SINO_SHELL_BRIDGE
+  ch.reading = nullptr;
+#endif
   // A failed command is never retried. Drain an idle completion, otherwise
   // stop the whole channel: no subsequent command can overlap its data phase.
   const u8 status = inb(port(d) + 7);
@@ -76,7 +91,7 @@ bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
   }
 #endif
 #ifdef SINO_SHELL_BRIDGE
-  if (testDrop) { deadline = ticks + 10; }
+  if (testDrop || (d == 1 && fixtureMode == 2)) { deadline = ticks + 10; }
 #endif
   for (;;) {
     const u32 observed = ch.completion.epoch();
@@ -86,7 +101,13 @@ bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
       return false;
     }
     if ((i32)(ticks - deadline) >= 0) { return false; }
+#ifdef SINO_SHELL_BRIDGE
+    const u32 before = ch.completion.sleeps();
+#endif
     ch.completion.wait(observed, deadline, true);
+#ifdef SINO_SHELL_BRIDGE
+    if (ch.reading) ch.reading->sleeps += ch.completion.sleeps() - before;
+#endif
   }
 }
 u32 issue(int d, u8 command) {
@@ -106,11 +127,17 @@ u32 disk_wait_stats[4]; // commands, IRQs, completed, errors; private inspection
 void disk_irq(u32 irq) {
   const int index = irq == 14 ? 0 : 1;
   auto& ch = channels[index];
-  (void)inb(index ? 0x177 : 0x1f7);
+  const u8 status = inb(index ? 0x177 : 0x1f7);
+#ifdef SINO_SHELL_BRIDGE
+  if (ch.active && ch.reading && (status & 0xa9) == 8) ++ch.reading->ready;
+#else
+  (void)status;
+#endif
   ++disk_wait_stats[1];
   if (ch.active) {
 #ifdef SINO_SHELL_BRIDGE
     if (testDrop) return;
+    if (suppressNext && ch.reading == &disk_reads[1]) { suppressNext = false; return; }
 #endif
     ch.completion.notifyAll();
   }
@@ -127,6 +154,36 @@ int disk_test(u32 mode, u32 duration) {
   const int result = disk_read(device, 0, 1, sector);
   testDrop = 0;
   return result ? 0 : S_IO;
+}
+#endif
+#ifdef SINO_SHELL_BRIDGE
+// Private raw fixture on IDE 1. Return only the confirmed prefix hash and counters.
+bool disk_sample(u32 offset, u32 bytes, u32 mode, u32* report) {
+  using namespace fs::block;
+  Device dev;
+  Volume volume;
+  if (mode > 2 || !bytes || bytes > MaxTransferBytes || ata_device(1, dev) != Status::Ok ||
+      dev.sectors != 1024 || Volume::create(dev, 0, dev.sectors, true, VolumePurpose::Fixture, volume) != Status::Ok)
+    return false;
+  auto* buffer = static_cast<u8*>(kmalloc(bytes));
+  if (!buffer) return false;
+  auto before = disk_reads[1];
+  fixtureMode = mode;
+  auto result = volume.read(offset, buffer, bytes);
+  fixtureMode = 0;
+  suppressNext = false;
+  u32 hash = 2166136261u;
+  for (u32 i = 0; i < result.bytes; ++i) hash = (hash ^ buffer[i]) * 16777619u;
+  kfree(buffer);
+  report[0] = result.status == Status::Ok ? 0 : result.status == Status::Io ? 1 :
+              result.status == Status::Invalid ? 2 : 3;
+  report[1] = result.bytes;
+  report[2] = hash;
+  report[3] = disk_reads[1].commands - before.commands;
+  report[4] = disk_reads[1].sectors - before.sectors;
+  report[5] = disk_reads[1].ready - before.ready;
+  report[6] = disk_reads[1].sleeps - before.sleeps;
+  return true;
 }
 #endif
 void disk_init(void) {
@@ -159,7 +216,7 @@ void disk_init(void) {
     for (int i = 39; i >= 0 && disks[d].model[i] == ' '; --i) disks[d].model[i] = 0;
   }
 }
-static int transfer(int d, u64 lba, u8* buffer, bool write, bool ext) {
+static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sectors) {
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];
   sync::Lock lock(ch.mutex, false);
@@ -174,32 +231,64 @@ static int transfer(int d, u64 lba, u8* buffer, bool write, bool ext) {
     outb(p + 2, 0); outb(p + 3, (u8)(lba >> 24));
     outb(p + 4, (u8)(lba >> 32)); outb(p + 5, (u8)(lba >> 40));
   }
-  outb(p + 2, 1); outb(p + 3, (u8)lba); outb(p + 4, (u8)(lba >> 8)); outb(p + 5, (u8)(lba >> 16));
+  outb(p + 2, (u8)sectors); outb(p + 3, (u8)lba); outb(p + 4, (u8)(lba >> 8)); outb(p + 5, (u8)(lba >> 16));
 #ifdef SINO_SHELL_BRIDGE
-  ++disk_io_counts[write?1:0];
+  if (write) ++disk_io_counts[1];
+  else { ch.reading = &disk_reads[d]; ++ch.reading->commands; }
 #endif
   const u32 epoch = issue(d, ext ? (write ? 0x34 : 0x24) : (write ? 0x30 : 0x20));
-  if (write ? !shortWait(d, true, deadline) : !waitIrq(d, epoch, true, deadline)) {
-    quarantine(d); ++disk_wait_stats[3]; return 0;
-  }
-  u32 count = 256;
+  u32 done = 0;
   if (write) {
-    const u8* from = buffer;
-    __asm__ volatile("rep outsw" : "+S"(from), "+c"(count) : "d"(p) : "memory");
-  } else __asm__ volatile("rep insw" : "+D"(buffer), "+c"(count) : "d"(p) : "memory");
-  delay(d);
-  const bool ok = write ? waitIrq(d, epoch, false, deadline) : shortWait(d, false, deadline);
+    if (shortWait(d, true, deadline)) {
+      u32 count = 256;
+      const u8* from = buffer;
+      __asm__ volatile("rep outsw" : "+S"(from), "+c"(count) : "d"(p) : "memory");
+      delay(d);
+      if (waitIrq(d, epoch, false, deadline)) done = 1;
+    }
+  } else {
+    // READ SECTORS has one DRQ/IRQ per sector. Capture the next generation
+    // before draining the current DRQ: the next IRQ can precede waitIrq().
+    u32 phase = epoch;
+    while (done < sectors && (i32)(ticks - deadline) < 0 &&
+           waitIrq(d, phase, true, deadline)) {
+      phase = ch.completion.epoch();
+#ifdef SINO_SHELL_BRIDGE
+      if (d == 1 && fixtureMode == 2 && !done) suppressNext = true;
+#endif
+      u32 words = ata::SectorBytes / 2;
+      __asm__ volatile("rep insw" : "+D"(buffer), "+c"(words) : "d"(p) : "memory");
+#ifdef SINO_SHELL_BRIDGE
+      ++disk_io_counts[0]; ++disk_reads[d].sectors;
+      if (d == 1 && fixtureMode == 1 && !done) {
+        task::WaitQueue pause{};
+        pause.wait(pause.epoch(), ticks + 3, true);
+      }
+#endif
+      delay(d);
+      // Only the final sector must reach idle. Intermediate DRQ belongs
+      // to the next sector, not a failure to finish the previous one.
+      if (done + 1 == sectors && !shortWait(d, false, deadline)) break;
+      ++done;
+    }
+  }
   ch.active = false;
-  if (!ok) { quarantine(d); ++disk_wait_stats[3]; return 0; }
-  ++disk_wait_stats[2]; return 1;
+#ifdef SINO_SHELL_BRIDGE
+  ch.reading = nullptr;
+#endif
+  if (done != sectors) { quarantine(d); ++disk_wait_stats[3]; }
+  else ++disk_wait_stats[2];
+  return done;
 }
 static u32 request(int d, u64 first, u32 count, u8* data, bool write) {
   if (d < 0 || d >= 4 || !data || !disks[d].present) return 0;
   auto mode = ata::address(disks[d].sectors, disks[d].extended, first, count);
   if (mode == ata::Address::Invalid) return 0;
+  const bool ext = mode == ata::Address::Extended;
+  if (!write) return transfer(d, first, data, false, ext, count);
   u32 done = 0;
   while (done < count && transfer(d, first + done, data + done * ata::SectorBytes,
-                                  write, mode == ata::Address::Extended)) ++done;
+                                  true, ext, 1)) ++done;
   return done;
 }
 u32 disk_read(int d, u64 first, u32 count, u8* to) { return request(d, first, count, to, false); }
@@ -219,6 +308,9 @@ int disk_flush(int d) {
   const u32 epoch = issue(d, 0xe7);
   const bool ok = waitIrq(d, epoch, false, deadline);
   ch.active = false;
+#ifdef SINO_SHELL_BRIDGE
+  ch.reading = nullptr;
+#endif
   if (!ok) { quarantine(d); ++disk_wait_stats[3]; } else { ++disk_wait_stats[2]; }
   return ok;
 }

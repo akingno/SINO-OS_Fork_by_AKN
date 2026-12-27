@@ -15,6 +15,9 @@ extern Disk disks[4];
 void disk_init(void);
 void disk_irq(u32 irq);
 #ifdef SINO_SHELL_BRIDGE
+struct DiskReadStats { u32 commands, sectors, ready, sleeps, volumes, content, lengths[4]; };
+extern DiskReadStats disk_reads[4];
+bool disk_sample(u32 offset, u32 bytes, u32 mode, u32* report);
 int disk_test(u32 mode, u32 duration);
 #endif
 u32 disk_read(int, u64, u32, u8 *);

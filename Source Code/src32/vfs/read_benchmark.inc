@@ -20,6 +20,8 @@ u32 measure_read(u32 chunk, bool bypass, u32* report) {
     kfree(buf); release(file); return __LINE__;
   }
   if (bypass) { benchmarkBypass = st.identity; }
+  // The scan fixture occupies IDE slot 1. Exclude system-volume traffic.
+  const auto startDisk = disk_reads[1];
   const auto before = snapshot();
   u64 elapsed = 0;
   u32 checksum = 2166136261u;
@@ -37,13 +39,21 @@ u32 measure_read(u32 chunk, bool bypass, u32* report) {
   report[0] = (u32)elapsed;
   report[1] = (u32)(elapsed >> 32);
   report[2] = (u32)task_cycles_per_tick;
-  report[3] = after.commands - before.commands;
+  const auto endDisk = disk_reads[1];
+  report[3] = endDisk.commands - startDisk.commands;
   report[4] = after.bytes - before.bytes;
   report[5] = after.hits - before.hits;
   report[6] = pages.low.resident + pages.high.resident;
   report[7] = pages.metadataPages;
   report[8] = checksum;
   report[9] = data_read_counts[0];
+  report[10] = endDisk.sectors - startDisk.sectors;
+  report[11] = endDisk.ready - startDisk.ready;
+  report[12] = endDisk.sleeps - startDisk.sleeps;
+  report[13] = endDisk.content - startDisk.content;
+  report[14] = endDisk.volumes - startDisk.volumes - report[13];
+  report[15] = after.blocks - before.blocks;
+  for (u32 i = 0; i < 4; ++i) report[16+i] = endDisk.lengths[i] - startDisk.lengths[i];
   kfree(buf);
   release(file);
   return error;

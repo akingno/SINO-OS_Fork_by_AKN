@@ -21,4 +21,6 @@ node 'Source Code/tests/host/mm/page-cache/writable.js' $root
 
 大文件测量用 `large-read.js`，先 `--list`，再传本轮 ShellBridge 构建目录。用 `test-summary.ps1 -ReportFile` 核对 `large-read-report.json`，测量表为同目录 `large-read-measurements.md`。在 4096 MiB VM 中按 64 KiB 顺序读 16 MiB 非稀疏文件（测试卷 ext2 块 1 KiB、缓存页 4 KiB），每 2 MiB 重开一次，逐段核对校验和。计时仅覆盖 VFS read_at，按客户机校准的 TSC 换算，保留宿主和 QEMU 缓存。旁路、冷读、热读各三轮，另在 4 MiB 内容上限下连续扫描两次。只断言数据和读取计数，不设速度门槛。
 
+脚本名后、构建目录或 `--list` 前加 `--4k` 可单独测 4 KiB 块（1 项），生成 `large-read-4k-report.json` 与 `large-read-4k-measurements.md`。同一块大小用报告的 imageHash 核对初始盘一致。设备计数仅采集 IDE 1 的读命令、搬运扇区、数据就绪 IRQ 和完成队列实际睡眠。文件系统计数分开记录逻辑内容块、内容卷读及其长度分布和元数据卷读。当前夹具全部整块读，每次卷读一条命令。
+
 其他入口替换脚本名及报告前缀。pressure 分三份报告，分别核对。writable 的 handles 在真实 ext2 上比较四页冷读、热读及关闭重开；truncate、names 和 stage 使用同一私有卷。硬链接别名、复用和重新挂载、部分写、故障及并发等待由可控后端复现，使用正式节点锁和缓存。跨重启内容另由 persistence 验收。
