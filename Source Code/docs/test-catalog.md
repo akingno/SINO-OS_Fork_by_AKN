@@ -164,6 +164,13 @@
 
 工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 95 项注册表。选择组合见 TESTING.md。
 
+主栈与 BSS 各有 3 项独立专项。以 `--list` 预览后传入同轮 ShellBridge 构建目录。
+
+| 入口 | 固定 ID 前缀 | 覆盖 | 报告 |
+| --- | --- | --- | --- |
+| tests/host/test-main-stack.js | memory.main-stack | 深递归与向量、溢出隔离、循环回收 | main-stack-report.json |
+| tests/host/test-bss.js | memory.bss | 稀疏驻留、文件页尾跨页输出、恢复及持续 OOM | bss-report.json |
+
 稳定独立作业专项：`node tests/host/test-jobs.js <ShellBridge目录>`，5项，支持`--list`，报告jobs-report.json；不计入统一95个ID。覆盖取消、原始输入、组长先退、多成员输入、慢存储解栈。
 
 调度稳定独立专项：test-scheduling.js 2项（调度字段/前缀兼容/累计降级、长唤醒取样；--latency仅后者1项），test-scheduling-console.js 1项（私有负载下PS/2到VGA延迟）；test-task-queues扩展至6项。统一注册表固定ID数量不变，分步组合见TESTING.md。

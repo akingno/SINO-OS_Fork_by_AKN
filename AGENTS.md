@@ -153,9 +153,9 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 
 ## 关键边界
 
-- 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。主栈映射 16 KiB，工作栈默认 16 KiB、可选 4 KiB–1 MiB 页对齐长度，工作栈创建只填栈顶一页，其余按需填充；主栈预先映射，下方均有 16 KiB 无映射 Guard VMA。主栈顶为 `0x80010000`；工作栈使用 AddressSpace 动态空洞及低区回退。拒绝 v1 与资源回收由 process 专项覆盖
+- 构建与加载只支持 SNX v2，内存映像上限 16 MiB，链接基址 `0x40000000`。主栈预留 1 MiB，工作栈默认 16 KiB、可选 4 KiB–1 MiB 页对齐长度，两类栈创建时只填栈顶一页，其余按需填充，下方均有 16 KiB 无映射 Guard VMA。主栈顶为 `0x80105000`，主栈与整页 BSS 均按需补零，不占匿名/工作栈共享配额。新增独立专项 test-main-stack.js 和 test-bss.js 各 3 项，先 --list，选测见 TESTING.md；工作栈使用 AddressSpace 动态空洞及低区回退。拒绝 v1 与资源回收由 process 专项覆盖
 - `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 GCC `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 29 项，映像边界变化加 images 7 项，详见 TESTING.md
-- AddressPolicy 默认 128 份匿名分配、512 个片段，显式记录使用非回绕 64 位身份；预留/匿名驻留各有独立策略与计数。匿名选址优先 `[0x80010000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。仅参数/主栈窗口永久布局保留。ANON_MAX_BYTES 为 USER_END - USER_BASE 的 ABI 请求上界，约 2040 MiB 首选容量单列 ANON_PREFERRED_BYTES；实际申请仍受连续洞限制。范围操作接入同一事务/门禁/退出清理，整份解除不申请新元数据。按实际接口选测，见 TESTING.md
+- AddressPolicy 默认 128 份匿名分配、512 个片段，显式记录使用非回绕 64 位身份；预留/匿名驻留各有独立策略与计数。匿名选址优先 `[0x80105000, 0xFF800000)`，不足时回退到参数区之前并避开实际映像。仅参数/主栈窗口永久布局保留。ANON_MAX_BYTES 为 USER_END - USER_BASE 的 ABI 请求上界，约 2039 MiB 首选容量单列 ANON_PREFERRED_BYTES；实际申请仍受连续洞限制。范围操作接入同一事务/门禁/退出清理，整份解除不申请新元数据。按实际接口选测，见 TESTING.md
 - `SYS_ANON_MAP=0x14e` 通过 EAX 返回非零页对齐地址或 `0xffffffe0..0xffffffff` 中的错误编码。SDK `AnonMap` 返回 `u32`，用 `AnonMapStatus` 解码。返回约定变化按 TESTING.md 选测
 - 用户缓冲区先核对活动 CR3、完整 VMA 覆盖和 PTE 权限，再为匿名 VMA 分配后备页。跨相邻且权限足够的 VMA 合法。匿名驻留计数为 `u32`，VMA 含子树空洞摘要，进入 i386 128 字节 slab 类；Process 只持有一份 AddressSpace。选测见 TESTING.md
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)

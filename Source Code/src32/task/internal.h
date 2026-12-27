@@ -19,7 +19,7 @@ namespace mm { struct VmaNode; }
 namespace task {
 static_assert(GlobalThreads < (1u << ThreadSlotBits), "TID reserves slot zero");
 inline constexpr u32 UserStackBytes = 16384u;
-inline constexpr u32 UserStackGuardBytes = 16384u;
+inline constexpr u32 UserStackGuardBytes = USER_STACK_GUARD_BYTES;
 
 
 struct UserFrame {

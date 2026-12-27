@@ -88,7 +88,7 @@ Process 持有唯一 `mm::AddressSpace`，页目录、VMA、布局、驻留/候�
 
 加载器固定源文件 NodeRef，按页读取 SNX，核对源 change/size；输入路径使用有界堆快照。读取完成后再短暂 kmap 复制，不持映射跨设备睡眠，不共享整文件静态缓冲。失败沿进程构建回滚归还源引用、映像及栈资源。
 
-容量以 task/limits.h 和 kernel_stack.h 为准：64 个用户进程、另设内核进程，全局 1024 线程槽，每进程最多 64 条记录（含主线程和未消费的退出记录）；每线程内核栈可用 8 KiB、保护页 4 KiB。用户主栈 16 KiB 预先映射；工作栈默认 16 KiB，可选 4 KiB–1 MiB 并按需填页，各自下方有 16 KiB Guard。
+容量以 task/limits.h 和 kernel_stack.h 为准：64 个用户进程、另设内核进程，全局 1024 线程槽，每进程最多 64 条记录（含主线程和未消费的退出记录）；每线程内核栈可用 8 KiB、保护页 4 KiB。用户主栈预留 1 MiB、按需映射；工作栈默认 16 KiB，可选 4 KiB–1 MiB 并按需填页，各自下方有 16 KiB Guard。
 
 ## 就绪、等待、定时与回收队列
 
@@ -119,7 +119,7 @@ SDK 使用 sino::event::{create,set,query,wait,available}，FEATURE_EVENT_WAIT �
 线程 create 接收 worker、argument、SDK trampoline、flags 和 stackBytes，校验并准备完整的 T-12 cdecl 栈帧后才发布 TID/进入就绪队列。SDK trampoline 是独立 C ABI 入口，调用 int worker(void*)，把返回值提交给 THREAD_EXIT_CODE；意外返回时调用进程 Exit 错误路径，不从伪返回地址 ret。
 TID 使用每槽 20 位不回绕代数及 11 位 slot+1，校验全局身份后只允许本进程 Join。首线程也占一条记录；每进程默认 64 条，含未领取退出记录。
 
-主栈和工作栈均登记相邻 Guard 与 Stack VMA，主栈固定 16 KiB，工作栈大小显式受限，默认 16 KiB，按需填充；创建仅准备栈顶一页用于初始帧。工作栈使用 AddressSpace 动态空洞，线程保存实际栈顶和长度。退出时立即归还用户栈页和两个 VMA，内核栈在调度上下文释放。joinable 线程在线程槽内维持 EXITED/exitCode/TID，不分配私有 Object；成功领取、detach 或进程回收后释放记录。
+主栈和工作栈均登记相邻 Guard 与 Stack VMA，主栈固定预留 1 MiB，工作栈大小显式受限，默认 16 KiB，按需填充；创建仅准备栈顶一页用于初始帧。工作栈使用 AddressSpace 动态空洞，线程保存实际栈顶和长度。退出时立即归还用户栈页和两个 VMA，内核栈在调度上下文释放。joinable 线程在线程槽内维持 EXITED/exitCode/TID，不分配私有 Object；成功领取、detach 或进程回收后释放记录。
 只有一个阻塞 joiner 可以占用目标，目标保存 joiner，调用线程保存 joinTarget。该反向联系在统一 clearWait 中撤销，覆盖超时、无效输出、取消和退出；通知仍只允许在原地址空间重试。结果先校验并写入用户输出，成功后再清除占用、释放线程记录并使槽位可用。非阻塞 query 是 try-join，成功也消费结果。
 detach 在目标被其他 joiner 占用时返回 S_BUSY；活目标 detach 丢弃未来结果义务，已退出目标 detach 释放记录。退出记录不算活线程，最后一个活动线程退出即结束进程；主循环回收先取消全部节点/占用，再释放所有线程记录和进程资源。
 THREAD_EXIT_CODE 接收 signed int 结果。join 拒绝等待自身；相互 join 由调用者避免。等待采用到期优先：已通知但尚未重试的线程在期限到达后仍返回 S_TIMEOUT，通知不等于结果已经提交。

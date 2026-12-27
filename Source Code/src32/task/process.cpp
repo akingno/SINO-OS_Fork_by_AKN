@@ -496,7 +496,7 @@ namespace task {
           if (c.expectedLow != c.pages.freed.low || c.initialPages > c.pages.freed.total()) {
             panic("Cleanup mapping ownership", c.expectedLow, c.pages.freed.low);
           }
-          p.space.lowUserPages = p.space.lowAnonPages = p.space.pages_used = p.space.stackPages = p.space.residentPages = 0;
+          p.space.lowUserPages = p.space.lowAnonPages = p.space.pages_used = p.space.stackPages = p.space.mainStackPages = p.space.residentPages = 0;
           c.phase = CleanupPhase::Objects; break;
         case CleanupPhase::Objects:
           if (c.objects.pending) { return false; }
@@ -793,18 +793,18 @@ namespace task {
     }
     kfree(node);
   }
-  static void release_user_stack(Process* p, u32 top, u32 bytes = UserStackBytes) {
+  static void release_user_stack(Process* p, u32 top, u32 bytes) {
     const u32 start = top - bytes;
     auto* region = mm::vma_find_exact(p->space.vma_root, start / PAGE_SIZE);
     if (!region || region->type != VmaType::Stack) { panic("User stack ownership", p->pid, top); }
-    const bool lazy = region->hasFlag(VmaNode::Flag::LazyStack);
+    auto& pages = region->hasFlag(VmaNode::Flag::MainStack) ? p->space.mainStackPages : p->space.stackPages;
     const u32 released = unmap_user_pages(p, start, top);
-    if (released != (lazy ? region->resident : bytes / PAGE_SIZE)) { panic("User stack backing", p->pid, top); }
-    if (lazy) { p->space.stackPages -= released; }
+    if (released != region->resident || released > pages) { panic("User stack backing", p->pid, top); }
+    pages -= released;
     remove_stack_vma(p, start, VmaType::Stack);
     remove_stack_vma(p, start - UserStackGuardBytes, VmaType::Guard);
   }
-  static int alloc_user_stack(Process* p, u32 top, u32 bytes = UserStackBytes, bool lazy = false) {
+  static int alloc_user_stack(Process* p, u32 top, u32 bytes) {
     const u32 start = top - bytes;
     const u32 guard = start - UserStackGuardBytes;
     const int guardStatus = register_mapping(p, guard, UserStackGuardBytes, VmaType::Guard, false);
@@ -814,23 +814,12 @@ namespace task {
       remove_stack_vma(p, guard, VmaType::Guard);
       return stackStatus;
     }
-    if (lazy) {
-      mm::vma_find_exact(p->space.vma_root, start / PAGE_SIZE)->setFlag(VmaNode::Flag::LazyStack, true);
-      const auto status = p->space.prepare(top - PAGE_SIZE, true, true);
-      if (status != UserPageStatus::Ok) {
-        release_user_stack(p, top, bytes);
-        return status == UserPageStatus::QuotaLimit ? S_LIMIT : S_NOMEM;
-      }
-      return S_OK;
-    }
-    for (u32 va = start; va < top; va += PAGE_SIZE) {
-      const auto allocation = allocateStartupPage(p, va, 1);
-      if (!allocation.page) {
-        unmap_user_pages(p, start, va);
-        remove_stack_vma(p, start, VmaType::Stack);
-        remove_stack_vma(p, guard, VmaType::Guard);
-        return allocation.status == UserPageStatus::Invalid ? S_INVALID : S_NOMEM;
-      }
+    auto* stack = mm::vma_find_exact(p->space.vma_root, start / PAGE_SIZE);
+    stack->setFlag(VmaNode::Flag::MainStack, top == USER_MAIN_STACK_TOP);
+    const auto status = p->space.prepare(top - PAGE_SIZE, true, true);
+    if (status != UserPageStatus::Ok) {
+      release_user_stack(p, top, bytes);
+      return status == UserPageStatus::QuotaLimit ? S_LIMIT : S_NOMEM;
     }
     return S_OK;
   }
@@ -843,9 +832,10 @@ namespace task {
       const u32 flags = guard ? 0 : PAGE_PRESENT | PAGE_USER | (node->hasFlag(VmaNode::Flag::Write) ? PAGE_WRITE : 0);
       for (u32 i = 0; i < node->pageCount; ++i) {
         const u32 va = (node->startPage + i) * PAGE_SIZE;
-        if (paging_user_flags(p->space.pd, va) != flags) { panic("Launch VMA permissions", va, flags); }
+        const bool absent = node->type == VmaType::Bss || (node->type == VmaType::Stack && i + 1 < node->pageCount);
+        if (!absent && !guard) { ++count; }
+        if (paging_user_flags(p->space.pd, va) != (absent ? 0u : flags)) { panic("Launch VMA permissions", va, flags); }
       }
-      if (!guard) { count += node->pageCount; }
     }
     if (count != paging_user_count(p->space.pd, USER_BASE, USER_END)) { panic("Launch VMA coverage", count, p->pid); }
     pr_debug("Launch VMA coverage passed\n");
@@ -990,7 +980,7 @@ namespace task {
     }
     if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx") &&
       streq(probe_mode, "oom-image")) {
-      mmtest::arm(p->space.pd, mmtest::Stage::Image, 8);
+      mmtest::arm(p->space.pd, mmtest::Stage::Image, 1);
     }
     if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx") &&
         streq(probe_mode, "oom-vma-image")) {
@@ -1001,28 +991,33 @@ namespace task {
       mmtest::arm(p->space.pd, mmtest::Stage::Anonymous, 1, true);
     }
 #endif
-    for (u32 offset = 0; offset < h->memory_bytes; offset += PAGE_SIZE) {
+    for (u32 offset = 0; offset < h->image_bytes; offset += PAGE_SIZE) {
       phys_t page = allocateStartupPage(p, USER_BASE + offset, offset >= h->data_offset).page;
       if (!page) {
         abortBuild(*p);
         return S_NOMEM;
       }
-      u32 length = h->image_bytes > offset ? h->image_bytes - offset : 0;
-      if (length > PAGE_SIZE) {
-        length = PAGE_SIZE;
-      }
-      if (length) {
-        int readStatus=source.read(offset,source.buffer,length);
-        if(readStatus<0){abortBuild(*p);return readStatus;}
-        void* mapped=kmap(page);memcpy(mapped,source.buffer,length);
-        kunmap(mapped);
-      }
+      // page_alloc zeroes the entire frame, including the last file page's tail.
+      const u32 remaining = h->image_bytes - offset;
+      const u32 length = remaining < PAGE_SIZE ? remaining : PAGE_SIZE;
+      int readStatus = source.read(offset, source.buffer, length);
+      if (readStatus < 0) { abortBuild(*p); return readStatus; }
+      void* mapped = kmap(page);
+      memcpy(mapped, source.buffer, length);
+      kunmap(mapped);
     }
-    u32 imageBytes = 0;
+    u32 filePagesEnd, imageBytes;
+    if (!page_ceil_with_checked(h->image_bytes, &filePagesEnd) ||
+        !page_ceil_with_checked(h->memory_bytes, &imageBytes)) {
+      abortBuild(*p);
+      return S_INVALID;
+    }
     int status = register_mapping(p, USER_BASE, h->data_offset, VmaType::Image, false, true);
-    if (!page_ceil_with_checked(h->memory_bytes, &imageBytes)) { status = S_INVALID; }
-    if (status == S_OK && imageBytes > h->data_offset) {
-      status = register_mapping(p, USER_BASE + h->data_offset, imageBytes - h->data_offset, VmaType::Image, true);
+    if (status == S_OK && filePagesEnd > h->data_offset) {
+      status = register_mapping(p, USER_BASE + h->data_offset, filePagesEnd - h->data_offset, VmaType::Image, true);
+    }
+    if (status == S_OK && imageBytes > filePagesEnd) {
+      status = register_mapping(p, USER_BASE + filePagesEnd, imageBytes - filePagesEnd, VmaType::Bss, true);
     }
     if (status != S_OK) { abortBuild(*p); return status; }
     phys_t params_page = allocateStartupPage(p, USER_ARGUMENTS, 0).page;
@@ -1036,7 +1031,7 @@ namespace task {
     memcpy(params, arguments, strlen(arguments) + 1);
     memset(params + 256, 0, 128); // reserved parameter area
     kunmap(params);
-    status = alloc_user_stack(p, USER_MAIN_STACK_TOP);
+    status = alloc_user_stack(p, USER_MAIN_STACK_TOP, USER_MAIN_STACK_BYTES);
 #ifdef SINO_SHELL_BRIDGE
     if (!status && run && run->startup.info.bytes > PAGE_SIZE && LOADED_BOOT("/boot/probe.snx") &&
         streq(probe_mode, "/oom-startup")) mmtest::arm(p->space.pd, mmtest::Stage::Image, 1);
@@ -1129,7 +1124,10 @@ namespace task {
       check_launch_mappings(p);
     }
     if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/memv2.snx")) {
-      if (streq(probe_mode, "wide")) { check_launch_mappings(p); }
+      if (streq(probe_mode, "wide") || streq(probe_mode, "bss-sparse")) { check_launch_mappings(p); }
+      if (streq(probe_mode, "bss-retry") || streq(probe_mode, "bss-hard")) {
+        mmtest::arm(p->space.pd, mmtest::Stage::Bss, 0, streq(probe_mode, "bss-hard"));
+      }
       if (streq(probe_mode, "oom-vma-guard") || streq(probe_mode, "oom-vma-stack") ||
           streq(probe_mode, "oom-stack-data") || streq(probe_mode, "oom-stack-publish")) {
         p->stackProbe = true;
@@ -1138,7 +1136,7 @@ namespace task {
       // Each worker failure probe first creates and joins one worker to sample its address.
       if (streq(probe_mode, "oom-vma-guard")) { mmtest::arm(p->space.pd, mmtest::Stage::Vma, 2); }
       else if (streq(probe_mode, "oom-vma-stack")) { mmtest::arm(p->space.pd, mmtest::Stage::Vma, 3); }
-      else if (streq(probe_mode, "oom-stack-data")) { mmtest::arm(p->space.pd, mmtest::Stage::Image, 1); }
+      else if (streq(probe_mode, "oom-stack-data")) { mmtest::arm(p->space.pd, mmtest::Stage::Stack, 1); }
       else if (streq(probe_mode, "oom-stack-publish")) { mmtest::arm(p->space.pd, mmtest::Stage::ThreadPublish, 1); }
     }
 #endif
@@ -1239,7 +1237,8 @@ namespace task {
       j++;
     }
     p->codeEnd = USER_BASE + h->data_offset;
-    p->mainThread->initialize( USER_BASE + h->entry, USER_MAIN_STACK_TOP);
+    p->mainThread->stackBytes = USER_MAIN_STACK_BYTES;
+    p->mainThread->initialize(USER_BASE + h->entry, USER_MAIN_STACK_TOP);
 #ifdef SINO_SHELL_BRIDGE
     p->mainThread->overflowProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.snx") &&
       streq(arguments, "/kernel-stack-overflow");
@@ -1668,7 +1667,7 @@ namespace task {
     const u32 pages = (stackBytes + UserStackGuardBytes) / PAGE_SIZE;
     if (!current->space.findAnonymous(pages, guardPage)) { releaseThread(*t); return S_LIMIT; }
     const u32 top = (guardPage + pages) * PAGE_SIZE;
-    result = alloc_user_stack(current, top, stackBytes, true);
+    result = alloc_user_stack(current, top, stackBytes);
     if (result != S_OK) { releaseThread(*t); return result; }
     const u32 initial[] = {0, spec.entry, spec.argument};
     result = copy_to_user(current->space.pd, top - sizeof(initial), initial, sizeof(initial));
@@ -2258,7 +2257,7 @@ namespace task {
           return S_INVALID;
         }
         SystemInfo info = {sizeof(SystemInfo), 1, SYSTEM_FEATURES, 100,
-          MaxProcesses, MaxThreads, HANDLES, OBJECTS, 0, SNX_V2_IMAGE_BYTES, 16384, 0};
+          MaxProcesses, MaxThreads, HANDLES, OBJECTS, 0, SNX_V2_IMAGE_BYTES, USER_MAIN_STACK_BYTES, 0};
         info.max_file=0; // No global file-size ceiling; v2 I/O remains bounded.
         return copy_to_user(user_pd, a, &info, sizeof(info));
       }
@@ -2549,13 +2548,13 @@ namespace task {
     else if (p.life == ProcessLife::Live && !ready) { out.state = PROCESS_STATE_WAITING; }
     out.cpu_us = microseconds(cycles(p)); out.user_us = userTime(p, out.cpu_us);
     out.system_us = out.cpu_us - out.user_us; out.children_us = microseconds(p.childCycles);
-    out.anonymous_pages = p.space.pages_used; out.stack_pages = p.space.stackPages;
+    out.anonymous_pages = p.space.pages_used; out.stack_pages = p.space.stackPages + p.space.mainStackPages;
     out.resident_pages = p.space.residentPages;
     memcpy(out.name, p.name, sizeof(out.name));
     if (detail) {
       for (const auto* node = mm::vma_first(p.space.vma_root); node; node = mm::vma_next(node)) {
         if (node->type == VmaType::Stack) { out.stack_reserved += node->pageCount * PAGE_SIZE; }
-        if (node->type == VmaType::Image) { out.image_bytes += node->pageCount * PAGE_SIZE; }
+        if (node->type == VmaType::Image || node->type == VmaType::Bss) { out.image_bytes += node->pageCount * PAGE_SIZE; }
       }
     }
   }

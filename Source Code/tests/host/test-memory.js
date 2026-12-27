@@ -186,7 +186,8 @@ async function imageContracts(source) {
             await probe('run -s /boot/memv2.snx wide', /SNX V2 LARGE HEAP READY/, 0, async ({log}) => {
                 const allocated = Number(guestLog().match(/PAGE first high allocation=(0x[0-9a-f]+)/i)?.[1]);
                 assert(allocated >= report.memoryGeometry.directEnd);
-                assert(baseline - free(await command('mem')) > 7000, 'wide image and heap not resident together');
+                const used = baseline - free(await command('mem'));
+                assert(used >= 13 * 256 && used < 14 * 256, '13 MiB heap resident with a sparse 16 MiB image');
             });
             assert.match(guestLog(), /SNX V2 PASS/);
         });
@@ -1178,7 +1179,7 @@ async function vmaContracts(source) {
         });
         await check('memory.vma.stack-rollback', ['worker stack rollback and address reuse during the same process'], async () => {
             const snapshot = async () => ({pages:free(await command('mem')), processes:await command('ps')});
-            for (const [attempt, stage] of [['oom-vma-guard', 5], ['oom-vma-stack', 5], ['oom-stack-data', 1], ['oom-stack-publish', 7]]) {
+            for (const [attempt, stage] of [['oom-vma-guard', 5], ['oom-vma-stack', 5], ['oom-stack-data', 11], ['oom-stack-publish', 7]]) {
                 const offset = guestLog().length;
                 const out = await command('run -s /boot/memv2.snx ' + attempt);
                 const pid = Number(out.match(/^Started user process (\d+)\n$/)?.[1]);
@@ -1190,7 +1191,7 @@ async function vmaContracts(source) {
                 try {
                     assert.equal(await command(`mmtest-watermark 0 ${baseline + 1}`), '1\n');
                     await until(() => log().includes('VMA STACK FAILED'));
-                    const stageMarker = 'MM PROBE injected stage=0x' + stage.toString(16).padStart(8, '0');
+                    const stageMarker = 'MM PROBE injected stage=0x' + stage.toString(16).toUpperCase().padStart(8, '0');
                     assert(log().includes(stageMarker), attempt);
                     assert.deepEqual(await snapshot(), before, attempt + ': rollback while process is live');
                 } finally {

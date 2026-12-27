@@ -77,7 +77,7 @@ static int paging_tests() {
           "paging probe is strict");
   require(api(SYS_TIME, USER_ARGUMENTS, 12, 0) == S_INVALID &&
           api(SYS_TIME, USER_MAIN_STACK_TOP - 4, 12, 0) == S_INVALID &&
-          api(SYS_TIME, USER_MAIN_STACK_TOP - threadprobe::StackBytes - 4, 12, 0) == S_INVALID,
+          api(SYS_TIME, USER_MAIN_STACK_BASE - 4, 12, 0) == S_INVALID,
           "read-only argument page and stack gap rejected");
   require(sino::thread::create(reinterpret_cast<sino::thread::Entry>(&paging_cookie), nullptr,
                                ThreadCreateFlags::Detached) == S_INVALID,
@@ -141,7 +141,7 @@ static void query_tests(int strict) {
   require(buffer[0]==48 && buffer[1]==1 && (buffer[2]&7)==7 && buffer[3]==100 &&
           buffer[4]==64 && buffer[5]==64 && buffer[6]==24 && buffer[7]==512 &&
           buffer[8]==0 && buffer[9]==SNX_V2_IMAGE_BYTES
-          && buffer[10]==16384 &&
+          && buffer[10]==USER_MAIN_STACK_BYTES &&
           buffer[11]==0 && buffer[12]==0xccccccccu,"system wire layout and tail");
   for(u32 i=0;i<16;i++) buffer[i]=0xccccccccu;
   require(api(QUERY_START,(u32)buffer,23,0)==S_INVALID && buffer[0]==0xccccccccu,

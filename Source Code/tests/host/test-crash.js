@@ -30,7 +30,7 @@ runSpecialty({name:'crash',cases,async run(api){
             await fault('div','divide error'); await fault('ud','illegal instruction'); break;
         case 'code': await fault('code','bad memory access',/address=0x40000020 write/); break;
         case 'stack': {
-            const main=await fault('main','stack exhausted',/address=0x8000B... write/);
+            const main=await fault('main','stack exhausted',/address=0x80004... write/);
             const worker=await fault('worker','stack exhausted',/address=0x\w+ write/);
             assert.notEqual(main.tid,worker.tid); break;
         }

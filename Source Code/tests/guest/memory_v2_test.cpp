@@ -6,8 +6,46 @@ namespace stacks = threadprobe::stacktest;
 static constexpr u32 WideImageSampleOffset = 192 * 1024;
 static volatile u8 image[SNX_V2_IMAGE_BYTES - 32768];
 
+static int bssTest(const char* mode) {
+  using stacks::require;
+  const auto* header = (const NativeHeader*)USER_BASE;
+  const u32 end = USER_BASE + header->image_bytes;
+  const u32 first = (end + 4095) & ~4095u;
+  const u32 middle = sizeof(image)/2;
+  if (streq(mode, "bss-sparse")) {
+    require(!image[0] && !image[middle] && !image[sizeof(image)-1], "sparse BSS zeros");
+    image[middle] = 42;
+    require(image[middle]==42, "sparse BSS write");
+    Log("BSS SPARSE READY\n");
+    Yield(100);
+    return 0;
+  }
+  if (streq(mode, "bss-copy")) {
+    // The linker places the start of image in the last partial data page.
+    require(end <= (u32)image && (u32)image + 8 < first, "partial file page");
+    for (u32 i=(u32)image; i<first; ++i) require(!*(volatile u8*)i, "file tail zeroed");
+    StartInfo* out = (StartInfo*)(first-8);
+    require(QueryStartInfo(out)==S_OK && out->size==sizeof(StartInfo) && out->policy==PROCESS_STRICT,
+            "syscall spans data and untouched BSS");
+    require(!*(volatile u8*)(first-9) && !*(volatile u8*)(out+1), "copy bounds");
+    return 0;
+  }
+  require(streq(mode,"bss-retry") || streq(mode,"bss-hard"), "BSS mode");
+  require(image[middle]==0, "zero after recovery");
+  image[middle]=23;
+  require(image[middle]==23, "resumed fault");
+  return 0;
+}
+
 int main(void) {
   using stacks::require;
+  if (streq(Arguments(),"bss-sparse")) return bssTest(Arguments());
+  if (!*Arguments()) {
+    CliInfo cli;
+    char* argv[2];
+    require(CliArguments(&cli,argv,2)==1, "managed BSS test");
+    return bssTest(argv[0]);
+  }
   if (stacks::matches(Arguments())) return stacks::run(Arguments());
   SystemInfo info;
   require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_SNX_V2) &&
@@ -16,7 +54,7 @@ int main(void) {
           !*((const char*)(USER_ARGUMENTS+256)), "reserved executable field stays empty");
   require(QueryStartInfo((StartInfo*)USER_ARGUMENTS) == S_INVALID &&
           QueryStartInfo((StartInfo*)(USER_MAIN_STACK_TOP - 4)) == S_INVALID &&
-          QueryStartInfo((StartInfo*)(USER_MAIN_STACK_TOP - threadprobe::StackBytes - sizeof(StartInfo))) == S_INVALID,
+          QueryStartInfo((StartInfo*)(USER_MAIN_STACK_BASE - sizeof(StartInfo))) == S_INVALID,
           "argument page read-only and high stack guard unmapped");
 
   constexpr u32 imagePdeBoundary = USER_BASE + 4 * 1024 * 1024;

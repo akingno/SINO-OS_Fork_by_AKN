@@ -1,5 +1,9 @@
 # 按模块选择测试
 
+映像整页 BSS 按需清零用 `node 'Source Code/tests/host/test-bss.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖稀疏驻留、跨文件页尾复制、缺页 OOM 重试和隔离。配合 images、anonymous、vma、reclaim、process、policy 和普通启动共 39 项。
+
+主栈按需分配用 `node 'Source Code/tests/host/test-main-stack.js' '<ShellBridge 构建目录>'`，3 项，先 `--list`。覆盖递归与启动向量、保护区溢出隔离、重复退出对账。配合 images、vma、stack-memory、thread-waits、process、policy、crash 和普通启动，共 41 项。
+
 崩溃报告与日志（独立稳定专项，用 `--list` 替换目录预览）：
 
 - `node 'Source Code/tests/host/test-crash.js' '<ShellBridge 构建目录>'` 6 项。完成记录与用户回溯变更选 process、completion、completion-waits、shell-waits 共 23，thread-waits 8 和普通启动 1，合计 38 项。

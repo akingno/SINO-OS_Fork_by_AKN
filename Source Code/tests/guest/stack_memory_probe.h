@@ -35,7 +35,45 @@ static void join(int tid) {
 static int create(sino::thread::Entry fn, void* arg=nullptr) {
   return sino::thread::create(fn,arg,ThreadCreateFlags::Joinable,1024*1024);
 }
+[[gnu::noinline]] static void descend(u32 depth) {
+  volatile u8 frame[4096];
+  frame[0]=(u8)depth;
+  frame[4095]=(u8)~depth;
+  if (depth) descend(depth-1);
+  else require((u32)frame >= USER_MAIN_STACK_BASE && USER_MAIN_STACK_TOP-(u32)frame >= 128*4096);
+  require(frame[0]==(u8)depth && frame[4095]==(u8)~depth);
+}
 static int run(const char* mode) {
+  if (streq(mode,"/stack-main-child")) {
+    const auto* v=StartupVector();
+    require(v && v->argc==2 && v->envc==1);
+    const u32 argv=v->argv, envp=v->envp;
+    descend(128);
+    require(StartupVector()==v && v->argv==argv && v->envp==envp &&
+            streq(((char**)argv)[0],"main-stack") && streq(((char**)argv)[1],"/stack-main-child") &&
+            streq(((char**)envp)[0],"STACK=kept"));
+    require(api(SYS_TIME,USER_ARGUMENTS,12,0)==S_INVALID &&
+            api(SYS_TIME,USER_MAIN_STACK_BASE-4,12,0)==S_INVALID &&
+            api(SYS_TIME,USER_MAIN_STACK_BASE,12,0)==S_OK);
+    return 47;
+  }
+  if (streq(mode,"/stack-main")) {
+    ProcessCreateSpec s{};
+    s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
+    s.image_directory=StartDirectory(); s.path=(u32)"boot/probe.snx";
+    const char* args[]={"main-stack","/stack-main-child"};
+    const char* env[]={"STACK=kept",nullptr};
+    u32 pid=0;
+    int h=CreateProcessVector(&s,&pid,2,args,env);
+    ProcessCompletion result{};
+    require(h>0 && !WaitProcess(h,&result,1000) && !Close(h) && result.code==47);
+    Log("MAIN VECTOR PASS\n"); return 0;
+  }
+  if (streq(mode,"/stack-deep")) {
+    descend(128);
+    require(streq(Arguments(),"/stack-deep"));
+    Log("MAIN DEEP PASS\n"); return 0;
+  }
   if (streq(mode,"/stack-lazy")) {
     const int low=inspect(0x916); require(inspect(0x917)==2 && inspect(0x918)==0);
     event=sino::event::create(); require(event>0);

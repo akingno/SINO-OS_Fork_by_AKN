@@ -93,8 +93,9 @@ bool validPage(const Thread& thread, u32* visits = nullptr, mm::PageResolution* 
   const auto resolution = p.space.inspect(r.page, r.write, visits);
   if (result) { *result = resolution; }
   return resolution.region && (resolution.region->type == mm::VmaType::Anonymous ||
-      (resolution.region->type == mm::VmaType::Stack && resolution.region->hasFlag(mm::VmaNode::Flag::LazyStack))) &&
-    (resolution.action == mm::PageAction::Ready || resolution.action == mm::PageAction::ZeroAnonymous || resolution.action == mm::PageAction::ZeroStack);
+      resolution.region->type == mm::VmaType::Stack || resolution.region->type == mm::VmaType::Bss) &&
+    (resolution.action == mm::PageAction::Ready || resolution.action == mm::PageAction::ZeroAnonymous ||
+     resolution.action == mm::PageAction::ZeroStack || resolution.action == mm::PageAction::ZeroBss);
 }
 
 bool reserve(MemoryRequest& r) {

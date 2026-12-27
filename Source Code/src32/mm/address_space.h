@@ -8,7 +8,7 @@ enum class UserPageStatus : u8 {
   Ok, Invalid, DataNoMemory, TableNoMemory, AddressLimit, QuotaLimit, MetadataNoMemory, Admission,
   Blocked, WriteProtected
 };
-enum class PageAction : u8 { Ready, ZeroAnonymous, ZeroStack, PermissionDenied, MissingMapping, WriteProtected, Blocked };
+enum class PageAction : u8 { Ready, ZeroAnonymous, ZeroStack, ZeroBss, PermissionDenied, MissingMapping, WriteProtected, Blocked };
 struct PageResolution { PageAction action; VmaNode* region; };
 struct PageReservation { phys_t data; u32* table; };
 struct UserPageAllocation { phys_t page; UserPageStatus status; };
@@ -70,7 +70,7 @@ struct AddressSpace {
   bool traceRange;
 #endif
   AddressTransaction transaction;
-  u32 pages_used, stackPages, residentPages, lowUserPages, lowAnonPages;
+  u32 pages_used, stackPages, mainStackPages, residentPages, lowUserPages, lowAnonPages;
   VmaNode* purgeFirst;
   VmaNode* purgeLast;
   u32 purgeCount;

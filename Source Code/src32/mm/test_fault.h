@@ -7,7 +7,7 @@
 namespace mmtest {
 enum class Stage : u32 {
   None = 0, Image = 1, Table = 2, Anonymous = 3, ReclaimData = 4, Vma = 5, Fragment = 6,
-  ThreadPublish = 7, HighFallback = 8, MigrationHigh = 9, TablePressure = 10, Stack = 11
+  ThreadPublish = 7, HighFallback = 8, MigrationHigh = 9, TablePressure = 10, Stack = 11, Bss = 12
 };
 void arm(const u32* owner, Stage stage, u32 allowed, bool repeat = false, Stage next = Stage::None);
 bool fail(const u32* owner, Stage stage);

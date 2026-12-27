@@ -52,7 +52,7 @@ All fields below are little-endian u32, in listed order, aligned to four bytes.
 SystemInfo (48 bytes): size, version, features, ticks_hz, max_processes,
 max_threads, max_handles, max_objects, max_file, image_bytes, stack_bytes, reserved.
 Current values after the first three fields: 100, 64, 64, 24, 512, 0, 16777216,
-16384, 0. Limits describe current hard maxima, not available capacity or a promise
+1048576, 0. stack_bytes describes the main stack reservation. Limits describe current hard maxima, not available capacity or a promise
 that allocation will succeed. ticks_hz is the current PIT frequency.
 
 StartInfo (24 bytes): size, version, policy, caps, features, reserved. This is a
@@ -247,8 +247,8 @@ only `FEATURE_ANON_MEMORY` allocate and zero the entire mapping up front.
 
 - `SYS_ANON_MAP` (`0x14e`) takes the requested byte count in EBX. The kernel
   rounds up to 4096 bytes and chooses a page-aligned base in
-  `[0x80010000, 0xFF800000)` first, then in `[0x40000000, 0x80000000)`
-  while avoiding the loaded image. `[0x80000000, 0x80010000)` stays reserved
+  `[0x80105000, 0xFF800000)` first, then in `[0x40000000, 0x80000000)`
+  while avoiding the loaded image. `[0x80000000, 0x80105000)` stays reserved
   for arguments and the initial main stack. Worker stacks use dynamic gaps.
   EAX contains that nonzero base on success. EAX
   values `0xffffffe0` through `0xffffffff` encode errors `-32` through `-1`.
@@ -393,10 +393,13 @@ SNX v2 uses the magic `0x31584e53`, a 32-byte header and link base
 `0x40000000`. The header's `abi` field must be 2. Other versions return
 `S_INVALID` before reserving a process slot. File size is u64 and subject to filesystem/device capacity; 64 KiB bounds one I/O request.
 `memory_bytes` may reach 16 MiB, including BSS, as reported by
-`SystemInfo.image_bytes`.
+`SystemInfo.image_bytes`. The loader populates pages containing file bytes,
+zeroes the remaining bytes of the last such page and reserves whole BSS
+pages for first use. Both user faults and kernel copies can populate them.
+The fixed main stack and BSS count toward resident memory when backed.
 
 The loader places the read-only argument and executable strings at
-`0x80000000` and the main stack top at `0x80010000`. Worker stacks and their
+`0x80000000` and the main stack top at `0x80105000`. The main stack starts at `0x80005000` above a 16 KiB guard. Only the top page is present at launch. Worker stacks and their
 adjacent guards use the AddressSpace dynamic gap search, with fallback below parameters. Anonymous allocation
 prefers the region after the stacks through the supervisor KMAP boundary, and
 falls back below the fixed argument address. Only the fixed argument/main-stack window stays reserved; released worker

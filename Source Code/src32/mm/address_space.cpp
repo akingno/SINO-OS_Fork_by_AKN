@@ -24,7 +24,7 @@ bool AddressSpace::insert(VmaNode* node, MappingAccess access) {
   if (node->type == VmaType::Params && !fixed) { return false; }
   if ((node->type == VmaType::Stack || node->type == VmaType::Guard) &&
       !fixed && !layout.anonymousRange(base, bytes)) { return false; }
-  if (node->type == VmaType::Image && (base >= layout.reservedBegin || bytes > layout.reservedBegin - base)) { return false; }
+  if ((node->type == VmaType::Image || node->type == VmaType::Bss) && (base >= layout.reservedBegin || bytes > layout.reservedBegin - base)) { return false; }
   if ((node->allocation && node->allocation->owner != this) || (node->type == VmaType::Anonymous && !node->allocation)) { return false; }
   if (!vma_insert(vma_root, node)) { return false; }
   if (node->allocation) {
@@ -88,7 +88,8 @@ PageResolution AddressSpace::inspect(u32 page, bool write, u32* visits) const {
     return {PageAction::Ready, n};
   }
   return {n->type == VmaType::Anonymous ? PageAction::ZeroAnonymous :
-    n->type == VmaType::Stack && n->hasFlag(VmaNode::Flag::LazyStack) ? PageAction::ZeroStack : PageAction::MissingMapping, n};
+    n->type == VmaType::Stack ? PageAction::ZeroStack :
+    n->type == VmaType::Bss ? PageAction::ZeroBss : PageAction::MissingMapping, n};
 }
 UserPageAllocation AddressSpace::allocate(u32 va, bool write, bool anonymous, PageReservation* reservation) {
     if (closed() || !page_aligned(va) || va < layout.begin || va >= layout.end) { return {PHYS_NULL, UserPageStatus::Invalid}; }
@@ -133,20 +134,26 @@ UserPageStatus AddressSpace::prepare(u32 page, bool write, bool populate, PageRe
     case PageAction::Ready: return UserPageStatus::Ok;
     case PageAction::Blocked: return UserPageStatus::Blocked;
     case PageAction::WriteProtected: return UserPageStatus::WriteProtected;
-    case PageAction::ZeroAnonymous: case PageAction::ZeroStack: break;
+    case PageAction::ZeroAnonymous: case PageAction::ZeroStack: case PageAction::ZeroBss: break;
     default: return UserPageStatus::Invalid;
   }
   if (!populate) { return UserPageStatus::Ok; }
-  if (pages_used + stackPages >= policy.residentPages) { return UserPageStatus::QuotaLimit; }
-#ifdef SINO_SHELL_BRIDGE
-  if (mmtest::fail(pd, resolution.action == PageAction::ZeroStack ? mmtest::Stage::Stack : mmtest::Stage::Anonymous)) { return UserPageStatus::DataNoMemory; }
-#endif
   auto* n = resolution.region;
   const bool anonymous = n->type == VmaType::Anonymous;
+  const bool stack = n->type == VmaType::Stack;
+  const bool mainStack = stack && n->hasFlag(VmaNode::Flag::MainStack);
+  // Fixed image and main stack reservations are outside the dynamic quota.
+  if ((anonymous || (stack && !mainStack)) && pages_used + stackPages >= policy.residentPages) {
+    return UserPageStatus::QuotaLimit;
+  }
+#ifdef SINO_SHELL_BRIDGE
+  const auto stage = anonymous ? mmtest::Stage::Anonymous : stack ? mmtest::Stage::Stack : mmtest::Stage::Bss;
+  if (!mainStack && mmtest::fail(pd, stage)) { return UserPageStatus::DataNoMemory; }
+#endif
   const auto result = allocate(page, n->hasFlag(VmaNode::Flag::Write), anonymous, reservation);
   if (result.status == UserPageStatus::Ok) {
-    if (n->resident >= n->pageCount || pages_used + stackPages >= policy.residentPages) { panic("Anonymous resident count", pages_used, n->resident); }
-    if (anonymous) { ++pages_used; } else { ++stackPages; }
+    if (n->resident >= n->pageCount) { panic("VMA resident count", pages_used, n->resident); }
+    if (anonymous) { ++pages_used; } else if (mainStack) { ++mainStackPages; } else if (stack) { ++stackPages; }
     ++n->resident;
   }
   return result.status;

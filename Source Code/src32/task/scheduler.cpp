@@ -387,10 +387,12 @@ namespace task {
       current->retire(PROCESS_FAULTED, -(int)f.vector, f.vector);
     }
 
-    void logAnonOom(UserPageStatus status, u32 address) {
+    void logPageOom(UserPageStatus status, u32 address) {
       if (status != UserPageStatus::DataNoMemory && status != UserPageStatus::TableNoMemory) { return; }
-      pr_debug(status == UserPageStatus::TableNoMemory ? "USER anonymous page table OOM address="
-                                                       : "USER anonymous data page OOM address=");
+      const auto* node = mm::vma_find(current->space.vma_root, address / PAGE_SIZE);
+      pr_debug(node && node->type == mm::VmaType::Bss ? "USER BSS " :
+               node && node->type == mm::VmaType::Stack ? "USER stack " : "USER anonymous ");
+      pr_debug(status == UserPageStatus::TableNoMemory ? "page table OOM address=" : "data page OOM address=");
       pr_debug_hex(address);
       pr_debug("\n");
     }
@@ -494,7 +496,7 @@ namespace task {
         if (status == UserPageStatus::Ok) {
           return 1;
         }
-        logAnonOom(status, address);
+        logPageOom(status, address);
         Thread& thread = *threads[currentThread];
         thread.inKernel = true;
         const auto recovered = recoverUserPage(page, (f->error & 2u) != 0, status);
