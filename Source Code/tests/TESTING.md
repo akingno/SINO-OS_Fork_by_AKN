@@ -1,5 +1,7 @@
 # 按模块选择测试
 
+11.5 文件页缓存基础（`mm/page_cache.cpp`、Cache 页归属）：当前开发专项 `node 'Source Code/tests/development/mm/page-cache/test.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list` 预览。新增页类型及双池试分配时选 pools 5、process 8、images 7、anonymous 7、普通 boot 1，共 34 项。仅检查缓存基础，不覆盖 VFS 读取或调度回收。收尾见 [活动登记](development/INDEX.md)。
+
 11.4 的宿主 ELF 校验器、入口汇编、链接脚本、应用发现与构建工具用 `node 'Source Code/tests/host/test-xqtb.js' --list` 预览，去掉 `--list` 运行 10 项。需要 WSL Debian 的 Clang/LLD、宿主 C++ 头和库、NASM、Binutils、GDB、tar。用 `test-summary.ps1 -ReportFile` 查看本轮精确 xqtb-report.json。此专项不启动 VM，改到共用的线程探针或映像检查时另选 thread-waits 8 和 images 7。
 
 11.4 系统专项用 `node 'Source Code/tests/host/test-xqtb-system.js' --list` 预览，以本轮 ShellBridge 构建目录替换 --list。共 11 项，复用一个私有 VM，报告为 xqtb-system-report.json。

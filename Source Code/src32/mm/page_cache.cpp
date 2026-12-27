@@ -1,0 +1,424 @@
+#include "page_cache.h"
+#include "page_internal.h"
+#include "addr.h"
+#include "kmap.h"
+#include "../lib/kstring.h"
+#include "../panic.h"
+#include "../klog.h"
+#ifdef SINO_SHELL_BRIDGE
+#include "../task/schedule.h"
+#endif
+
+struct CacheStorage {};
+void* operator new(decltype(sizeof(0)), void* p, CacheStorage) noexcept { return p; }
+
+namespace mm::cache {
+namespace {
+struct Key {
+  u64 first, second;
+  bool operator<(Key b) const {
+    return first < b.first || (first == b.first && second < b.second);
+  }
+};
+
+// Both indexes own links, never payloads. Transplant the successor on erase:
+// pins and replacement queues must keep pointing at the same entry.
+struct Link {
+  Key key;
+  Link *parent, *left, *right;
+  u32 height;
+};
+u32 height(const Link* p) { return p ? p->height : 0; }
+void update(Link* p) {
+  u32 a = height(p->left), b = height(p->right);
+  p->height = 1 + (a > b ? a : b);
+}
+i32 balance(Link* p) { return (i32)height(p->left) - (i32)height(p->right); }
+
+struct Index {
+  Link* root;
+  u32 count, comparisons;
+
+  Link* lower(Key key) {
+    Link* best = nullptr;
+    for (Link* p = root; p;) {
+      ++comparisons;
+      if (p->key < key) { p = p->right; }
+      else { best = p; p = p->left; }
+    }
+    return best;
+  }
+  Link* find(Key key) {
+    Link* p = lower(key);
+    return p && !(key < p->key) ? p : nullptr;
+  }
+  void replace(Link* old, Link* next) {
+    Link* parent = old->parent;
+    if (!parent) { root = next; }
+    else if (parent->left == old) { parent->left = next; }
+    else { parent->right = next; }
+    if (next) { next->parent = parent; }
+  }
+  Link* rotate(Link* p, bool left) {
+    Link*& edge = left ? p->right : p->left;
+    Link* pivot = edge;
+    Link*& middle = left ? pivot->left : pivot->right;
+    replace(p, pivot);
+    edge = middle;
+    if (edge) { edge->parent = p; }
+    middle = p;
+    p->parent = pivot;
+    update(p);
+    update(pivot);
+    return pivot;
+  }
+  void fix(Link* p) {
+    while (p) {
+      update(p);
+      if (balance(p) > 1) {
+        if (balance(p->left) < 0) { rotate(p->left, true); }
+        p = rotate(p, false);
+      } else if (balance(p) < -1) {
+        if (balance(p->right) > 0) { rotate(p->right, false); }
+        p = rotate(p, true);
+      }
+      p = p->parent;
+    }
+  }
+  void insert(Link* p, Key key) {
+    Link** edge = &root;
+    Link* parent = nullptr;
+    while (*edge) {
+      parent = *edge;
+      edge = key < parent->key ? &parent->left : &parent->right;
+    }
+    *p = {key, parent, nullptr, nullptr, 1};
+    *edge = p;
+    ++count;
+    fix(parent);
+  }
+  void erase(Link* p) {
+    Link* start = p->parent;
+    if (!p->left || !p->right) {
+      replace(p, p->left ? p->left : p->right);
+    } else {
+      Link* next = p->right;
+      while (next->left) { next = next->left; }
+      if (next->parent == p) { start = next; }
+      else {
+        start = next->parent;
+        replace(next, next->right);
+        next->right = p->right;
+        next->right->parent = next;
+      }
+      replace(p, next);
+      next->left = p->left;
+      next->left->parent = next;
+    }
+    --count;
+    fix(start);
+  }
+};
+
+void returnFrame(phys_t page) {
+  if (!freeCacheFrame(page)) { panic("cache frame ownership", page, 0); }
+}
+
+// Direct-mapped slot pages share one budget. Only non-full pages are linked.
+struct Budget { u32 limit, used; };
+template<class T> struct Arena {
+  union Slot { Slot* next; T value; };
+  struct Header { Header *prev, *next; Slot* free; u32 used; };
+  static constexpr u32 Capacity = (PAGE_SIZE - sizeof(Header)) / sizeof(Slot);
+  Header* head;
+  void link(Header* h) {
+    h->prev = nullptr;
+    h->next = head;
+    if (head) { head->prev = h; }
+    head = h;
+  }
+  void unlink(Header* h) {
+    if (h->prev) { h->prev->next = h->next; }
+    else { head = h->next; }
+    if (h->next) { h->next->prev = h->prev; }
+  }
+  T* take(Budget& budget) {
+    if (!head) {
+      if (budget.used >= budget.limit) { return nullptr; }
+      phys_t frame = tryCacheFrame(false);
+      if (!frame) { return nullptr; }
+      ++budget.used;
+      auto* h = new(phys_to_virt(frame), CacheStorage{}) Header{};
+      auto* slots = reinterpret_cast<Slot*>(h + 1);
+      for (u32 i = 0; i < Capacity; ++i) {
+        auto* s = new(slots + i, CacheStorage{}) Slot{h->free};
+        h->free = s;
+      }
+      link(h);
+    }
+    Slot* s = head->free;
+    head->free = s->next;
+    ++head->used;
+    if (!head->free) { unlink(head); }
+    return new(&s->value, CacheStorage{}) T{};
+  }
+  void give(T* value, Budget& budget) {
+    auto* h = static_cast<Header*>(phys_to_virt(page_floor(virt_to_phys(value))));
+    if (!h->free) { link(h); }
+    auto* s = reinterpret_cast<Slot*>(value);
+    s->next = h->free;
+    h->free = s;
+    if (!--h->used) {
+      unlink(h);
+      --budget.used;
+      returnFrame(virt_to_phys(h));
+    }
+  }
+};
+
+struct Record : Link {
+  u64 serial;
+  u32 pages;
+  bool stale, drained;
+  Record *prev, *next;
+  u64 cursor;
+};
+}
+struct Entry : Link {
+  Record* owner;
+  Entry *prev, *next;
+  phys_t frame;
+  u32 pins;
+  bool high, hot;
+};
+namespace {
+struct Queue {
+  Entry *head, *tail;
+  u32 count;
+  void push(Entry* p) {
+    p->prev = nullptr;
+    p->next = head;
+    if (head) { head->prev = p; }
+    else { tail = p; }
+    head = p;
+    ++count;
+  }
+  void remove(Entry* p) {
+    if (p->prev) { p->prev->next = p->next; }
+    else { head = p->next; }
+    if (p->next) { p->next->prev = p->prev; }
+    else { tail = p->prev; }
+    p->prev = p->next = nullptr;
+    --count;
+  }
+};
+struct Pool {
+  u32 limit, resident;
+  Queue cold, hot;
+  PoolStats stats() const { return {limit, resident, cold.count, hot.count}; }
+  Queue& queue(Entry* p) { return p->hot ? hot : cold; }
+  void put(Entry* p) {
+    queue(p).push(p);
+    if (hot.count > limit * 3 / 4) {
+      Entry* demoted = hot.tail;
+      hot.remove(demoted);
+      demoted->hot = false;
+      cold.push(demoted);
+    }
+  }
+};
+}
+
+// Shared only by non-preemptive kernel paths. No IRQ entry, sleeping lock,
+// backend callback or user access is permitted inside a cache operation.
+class Store {
+public:
+  Index files, pages;
+  Arena<Record> records;
+  Arena<Entry> entries;
+  Budget metadata;
+  Pool low, high;
+  Record* stale;
+  u64 last;
+  u32 retired, hits, misses;
+  bool busy;
+
+  Pool& pool(bool upper) { return upper ? high : low; }
+  Record* lookup(File f) {
+    return static_cast<Record*>(files.find({f.mount, f.key}));
+  }
+  Entry* entry(Record* r, u64 index) {
+    return r ? static_cast<Entry*>(pages.find({r->serial, index})) : nullptr;
+  }
+  void erase(Entry* p) {
+    Pool& source = pool(p->high);
+    Record* r = p->owner;
+    pages.erase(p);
+    --source.resident;
+    returnFrame(p->frame);
+    entries.give(p, metadata);
+    if (--r->pages) { return; }
+    if (r->stale) {
+      if (!r->drained) { detach(r); }
+      --retired;
+    } else { files.erase(r); }
+    records.give(r, metadata);
+  }
+  bool evictOne(Pool& source) {
+    Queue& q = source.cold.tail ? source.cold : source.hot;
+    Entry* p = q.tail;
+    if (!p) { return false; }
+    q.remove(p);
+    erase(p);
+    return true;
+  }
+  void retire(File file) {
+    Record* r = lookup(file);
+    if (!r) { return; }
+    files.erase(r);
+    r->stale = true;
+    r->next = stale;
+    if (stale) { stale->prev = r; }
+    stale = r;
+    ++retired;
+  }
+  void detach(Record* r) {
+    if (r->prev) { r->prev->next = r->next; }
+    else { stale = r->next; }
+    if (r->next) { r->next->prev = r->prev; }
+    r->drained = true;
+  }
+  bool clean() {
+    Record* r = stale;
+    if (!r) { return false; }
+    auto* p = static_cast<Entry*>(pages.lower({r->serial, r->cursor}));
+    if (!p || p->owner != r) { detach(r); return true; } // last pin will erase
+    if (p->pins) {
+      if (p->key.second == ~0ull) { detach(r); return true; }
+      r->cursor = p->key.second + 1;
+    } else {
+      pool(p->high).queue(p).remove(p);
+      erase(p);
+    }
+    return true;
+  }
+  Probe get(File f, u64 index, Pin& out) {
+    if (!f.mount || !f.key || out.entry_) { return Probe::Invalid; }
+    if (busy) { return Probe::WouldBlock; }
+    Entry* p = entry(lookup(f), index);
+    if (!p || p->pins == ~0u) { ++misses; return Probe::WouldBlock; }
+    if (!p->pins) { pool(p->high).queue(p).remove(p); }
+    ++p->pins;
+    p->hot = true;
+    out.entry_ = p;
+    ++hits;
+    return Probe::Hit;
+  }
+  void drop(Entry* p) {
+    if (--p->pins) { return; }
+    if (p->owner->stale) { erase(p); }
+    else { pool(p->high).put(p); }
+  }
+  phys_t allocate(bool upper) {
+    Pool& target = pool(upper);
+    return target.resident < target.limit ? tryCacheFrame(upper) : PHYS_NULL;
+  }
+  phys_t obtain(bool& upper) {
+    upper = true;
+    phys_t frame = allocate(true);
+    if (frame) { return frame; }
+    upper = false;
+    frame = allocate(false);
+    if (frame) { return frame; }
+    for (u32 i = 0; i < 2; ++i) {
+      upper = !i;
+      Pool& target = pool(upper);
+      if (target.resident != target.limit ||
+          (upper ? page_watermark_high() : page_watermark_low()) != PageWatermark::Normal) { continue; }
+      if (evictOne(target)) { return allocate(upper); }
+    }
+    return PHYS_NULL;
+  }
+  bool fill(File f, u64 index, const void* data, u32 length) {
+    if (!f.mount || !f.key || !data || !length || length > PAGE_SIZE ||
+        page_watermark_low() != PageWatermark::Normal || page_watermark() != PageWatermark::Normal) { return false; }
+    if (entry(lookup(f), index)) { return true; }
+    bool upper;
+    phys_t frame = obtain(upper);
+    if (!frame) { return false; }
+    // Eviction may have removed the last page and its file record.
+    Record* r = lookup(f);
+    Entry* p = entries.take(metadata);
+    if (!p) { returnFrame(frame); return false; }
+    if (!r) {
+      if (last == ~0ull || !(r = records.take(metadata))) {
+        entries.give(p, metadata);
+        returnFrame(frame);
+        return false;
+      }
+      r->serial = ++last;
+      files.insert(r, {f.mount, f.key});
+    }
+    u8* bytes = static_cast<u8*>(kmap(frame));
+    memcpy(bytes, data, length);
+    memset(bytes + length, 0, PAGE_SIZE - length);
+    kunmap(bytes);
+    p->frame = frame;
+    p->high = upper;
+    p->owner = r;
+    ++r->pages;
+    pages.insert(p, {r->serial, index});
+    Pool& target = pool(upper);
+    ++target.resident;
+    target.put(p);
+    return true;
+  }
+};
+
+static Store store;
+
+void init() {
+  const u32 low = page_pool_low().published, high = page_pool_high().published;
+  store.metadata.limit = low / 128;
+  // One file per page is the most expensive distribution.
+  const u32 capacity = (store.metadata.limit / 2) *
+      (Arena<Entry>::Capacity < Arena<Record>::Capacity ? Arena<Entry>::Capacity : Arena<Record>::Capacity);
+  // Reserve accounting headroom for the low-pool fallback, not actual frames.
+  // Allocation still tries the high pool first.
+  store.low.limit = low / 32 < capacity ? low / 32 : capacity;
+  const u32 left = capacity - store.low.limit;
+  store.high.limit = high / 8 < left ? high / 8 : left;
+  pr_debug("CACHE published low/high="); pr_debug_hex(low); pr_debug("/"); pr_debug_hex(high);
+  pr_debug(" limit low/high/meta="); pr_debug_hex(store.low.limit); pr_debug("/");
+  pr_debug_hex(store.high.limit); pr_debug("/"); pr_debug_hex(store.metadata.limit);
+  pr_debug(" bytes record/entry="); pr_debug_hex(sizeof(Record)); pr_debug("/");
+  pr_debug_hex(sizeof(Entry)); pr_debug("\n");
+}
+Stats stats() {
+  return {store.low.stats(), store.high.stats(), store.metadata.limit, store.metadata.used,
+          store.files.count, store.retired, store.hits, store.misses,
+          store.files.comparisons + store.pages.comparisons, height(store.files.root), height(store.pages.root)};
+}
+phys_t Pin::page() const { return entry_ ? entry_->frame : PHYS_NULL; }
+bool Pin::release() {
+  if (!entry_) { return false; }
+  store.drop(entry_);
+  entry_ = nullptr;
+  return true;
+}
+Probe try_get(File f, u64 index, Pin& out) { return store.get(f, index, out); }
+bool publish(File f, u64 index, const void* bytes, u32 length) {
+  if (store.busy) { return false; }
+  store.busy = true;
+  bool ok = store.fill(f, index, bytes, length);
+  store.busy = false;
+  return ok;
+}
+void invalidate(File file) { store.retire(file); }
+bool evict(bool high) { return store.evictOne(store.pool(high)); }
+bool clean_stale() { return store.clean(); }
+
+#ifdef SINO_SHELL_BRIDGE
+#include "page_cache_test.inc"
+#endif
+}

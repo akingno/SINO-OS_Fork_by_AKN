@@ -89,6 +89,7 @@ SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发
 | ext2 系统卷 | src32/fs/ext2/startup.cpp、memory_device.cpp、boot-layout.h | 普通 boot 1；稳定 test-ext2.js image 8 |
 | ext2 镜像与只读内存设备（B0） | tools/ext2-image.js、build-image32.js、src32/fs/memory_device.*、boot-layout.h；契约 docs/ext2-images.md | `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项，先 --list、先 BuildOnly；含实际系统文件/空盘/跨组读取和 Debian fsck；新增单元构建两种镜像，镜像构造变化加普通 boot 1；仅副产物，启动调用者在 B/C 切换 |
 | 物理页分配、启动页表 | src32/mm/page.cpp:page_init / kpage_alloc_contiguous、page_internal.h:BuddyZone、src32/mm/paging.cpp:paging_bootstrap / init_kernel_page_tables | 普通镜像无窗口启动，核对启动日志 |
+| 文件页缓存基础（11.5 A） | src32/mm/page_cache.h/.cpp、page.cpp:tryCacheFrame | 开发专项 `node 'Source Code/tests/development/mm/page-cache/test.js' <ShellBridge 目录>` 6 项，先 --list，页归属组合 34 项见 TESTING.md |
 | 内核 slab 缓存 | src32/mm/slab.h、src32/mm/slab.cpp、src32/mm/page.h:PageFrame | 普通启动与 process 核对启动自检；页归属变更加 images、anonymous，详见 TESTING.md |
 | 内核通用堆 | src32/mm/kmalloc.h、src32/mm/kmalloc.cpp、src32/mm/page.cpp:heap_page_alloc / heap_page_free | 普通启动与 process 核对大小类、清零、多页精确兜底、释放及页归属，基线见 TESTING.md |
 | 用户页表、权限和线程栈 | src32/mm/paging.cpp、src32/mm/uaccess.cpp:uaccess_prepare、src32/task/process.cpp:launch_policy / alloc_user_stack | `test-memory.js images <ShellBridge 构建目录>` 7 项，其中 `paging-a` 核对只读参数页、栈间隙和线程栈复用 |

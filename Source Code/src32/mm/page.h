@@ -34,7 +34,7 @@ phys_t page_alloc_kernel_stack();
 bool page_free_kernel_stack(phys_t page);
 
 namespace mm {
-enum class PageState : u8 { Free, Used, Reserved, Kernel, Stack, Heap };
+enum class PageState : u8 { Free, Used, Reserved, Kernel, Stack, Heap, Cache };
 inline constexpr u32 MaxContiguousAllocPages = 128;
 inline constexpr u32 SlabCacheCount = 8;
 

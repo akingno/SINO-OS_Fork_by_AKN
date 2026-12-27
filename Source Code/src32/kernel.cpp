@@ -1,6 +1,7 @@
 #include "klog.h"
 #include "rtc.h"
 #include "kernel.h"
+#include "mm/page_cache.h"
 #include "mm/page.h"
 #include "mm/paging.h"
 #include "mm/kmap.h"
@@ -272,6 +273,7 @@ extern "C" void kmain(void) {
   init_kernel_page_tables();
   con_init();
   page_publish_extended();
+  mm::cache::init();
   process_init();
   net_init();
   kernel_tests();

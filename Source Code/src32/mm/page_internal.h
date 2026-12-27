@@ -4,6 +4,9 @@
 #include "page.h"
 
 namespace mm {
+// Single cache-owned frame. Caller initializes all bytes before publication.
+phys_t tryCacheFrame(bool highPool);
+bool freeCacheFrame(phys_t page);
 bool isLowUserPage(phys_t page);
 phys_t allocMigrationPage();  // High only. The caller must overwrite the entire page.
 

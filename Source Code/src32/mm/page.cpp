@@ -583,6 +583,27 @@ PagePoolStats page_pool_high() {
   return {high.freeCount, high.publishedCount, page_watermark_high()};
 }
 
+phys_t tryCacheFrame(bool highPool) {
+  BuddyZone& zone = highPool ? high : low;
+  if (!watermarks_ready || !zone.freeCount) { return PHYS_NULL; }
+  const Watermarks* pool = highPool ? &high_limits() : &low_watermarks;
+  const Watermarks* global = &watermarks;
+#ifdef SINO_SHELL_BRIDGE
+  if (!highPool && test_pool_watermarks_active) { pool = &test_low_watermarks; }
+  if (test_watermarks_active) { global = &test_watermarks; }
+#endif
+  if (pool->classify(zone.freeCount - 1) != PageWatermark::Normal ||
+      global->classify(free_pages - 1) != PageWatermark::Normal) { return PHYS_NULL; }
+  const u32 pfn = zone.allocate(1, PageState::Cache);
+  if (!pfn) { return PHYS_NULL; }
+  --free_pages;
+  return pfn * PAGE_SIZE;
+}
+
+bool freeCacheFrame(phys_t page) {
+  return release_physical_pages(page, 1, PageState::Cache);
+}
+
 bool migrationHasHeadroom() {
   return high.freeCount &&
          high_limits().classify(high.freeCount - 1) == PageWatermark::Normal;

@@ -9,6 +9,7 @@
 #include "disk.h"
 #include "lib/kstring.h"
 #include "mm/page.h"
+#include "mm/page_cache.h"
 #include "mm/test_fault.h"
 #define LINE_SIZE 256
 #define PIPE_SIZE 8192u
@@ -119,6 +120,15 @@ static int command(Context* c,int argc,char** argv) {
         !task::testStopGroup(pid, stop)) return error(out, cmd, "expected pause probe PID and state change");
     return 0;
   }
+#ifdef SINO_SHELL_BRIDGE
+  if (streq(cmd, "mmtest-cache")) {
+    u32 id;
+    if (argc != 2 || !parse_number(argv[1], &id) || id < 1 || id > 6) { return 1; }
+    put(out, "cache check "); num(out, id); put(out, " line ");
+    num(out, mm::cache::test(id)); put(out, "\n");
+    return 0;
+  }
+#endif
   if (streq(cmd, "mmtest-hold")) {
     u32 kind, phase;
     if(argc!=3 || !parse_number(argv[1],&kind) || !parse_number(argv[2],&phase) || !task::testTransactionHold(kind,phase)) { return error(out,cmd,"expected kind 0..2 and phase 0..3"); }
