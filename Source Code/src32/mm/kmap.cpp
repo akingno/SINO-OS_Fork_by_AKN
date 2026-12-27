@@ -8,6 +8,13 @@
 
 static u32* kmap_table;
 static phys_t kmap_slot[KMAP_SLOTS];
+#ifdef SINO_SHELL_BRIDGE
+u32 kmap_active_slots() {
+  u32 count = 0;
+  for (auto frame : kmap_slot) { count += frame != 0; }
+  return count;
+}
+#endif
 
 void kmap_init(u32* table) {
   kmap_table = table;

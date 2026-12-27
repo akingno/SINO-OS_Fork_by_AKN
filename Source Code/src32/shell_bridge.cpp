@@ -11,6 +11,8 @@
 #include "mm/page.h"
 #include "mm/page_cache.h"
 #ifdef SINO_SHELL_BRIDGE
+#include "mm/maintenance.h"
+#include "mm/kmap.h"
 extern "C" u32 disk_io_counts[3], system_read_counts[3];
 namespace vfs { u32 test_immutable(u32 id); }
 #endif
@@ -125,6 +127,28 @@ static int command(Context* c,int argc,char** argv) {
     return 0;
   }
 #ifdef SINO_SHELL_BRIDGE
+  if (streq(cmd, "mmtest-cache-pressure")) {
+    const auto s = mm::cache::stats();
+    const auto& r = mm::cache::reclaimed;
+    const u32 values[] = {free_pages, mm::page_pool_low().free, mm::page_pool_high().free,
+      s.low.limit, s.low.resident, s.low.reclaimable(), s.low.held(),
+      s.high.limit, s.high.resident, s.high.reclaimable(), s.high.held(), s.metadataPages,
+      r.turns, r.deferred, r.releasedLow, r.releasedHigh, r.metadata, r.admissions,
+      memory_maintenance_stats.maxUnits, kmap_active_slots(), s.high.probation, s.high.protectedPages};
+    for (u32 n : values) { num(out, n); put(out, " "); }
+    put(out, "\n");
+    return 0;
+  }
+  if (streq(cmd, "mmtest-cache-fill") || streq(cmd, "mmtest-cache-window")) {
+    u32 count;
+    if (argc != 2 || !parse_number(argv[1], &count)) { return 1; }
+    bool ok = streq(cmd, "mmtest-cache-fill") ? mm::cache::testFill(count) : mm::cache::testWindow(count);
+    return ok ? 0 : 1;
+  }
+  if (streq(cmd, "mmtest-cache-held")) {
+    num(out, mm::cache::testHeld()); put(out, "\n");
+    return 0;
+  }
   if (streq(cmd, "mmtest-cache-trim")) {
     using namespace mm::cache;
     const auto before = stats();

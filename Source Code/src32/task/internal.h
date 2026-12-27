@@ -195,6 +195,7 @@ struct Process {
   bool reclaimPeer;
 #ifdef SINO_SHELL_BRIDGE
   bool poolProbeProtected, stackProbe, reclaimHarness;
+  u8 cacheAdmissionProbe;
 #endif
   QueueLink<Process> reapLink;
   TimerNode timer;

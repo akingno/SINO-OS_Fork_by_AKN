@@ -1,5 +1,6 @@
 #include "page_cache.h"
 #include "page_internal.h"
+#include "maintenance.h"
 #include "addr.h"
 #include "kmap.h"
 #include "../lib/kstring.h"
@@ -13,6 +14,7 @@ struct CacheStorage {};
 void* operator new(decltype(sizeof(0)), void* p, CacheStorage) noexcept { return p; }
 
 namespace mm::cache {
+ReclaimStats reclaimed;
 #ifdef SINO_SHELL_BRIDGE
 Failure failure;
 u32 bypasses;
@@ -132,9 +134,50 @@ void returnFrame(phys_t page) {
 struct Budget { u32 limit, used; };
 template<class T> struct Arena {
   union Slot { Slot* next; T value; };
-  struct Header { Header *prev, *next; Slot* free; u32 used; };
+  // Track fully unpinned slot pages separately. Low pressure can drain one
+  // such page without scanning high pages or repeatedly visiting pinned slots.
+  struct Header {
+    Header *prev, *next;
+    Slot* free;
+    u32 used, pinned;
+    Header *older, *newer;
+    u32 live[3];
+  };
   static constexpr u32 Capacity = (PAGE_SIZE - sizeof(Header)) / sizeof(Slot);
-  Header* head;
+  static_assert(Capacity <= 96);
+  Header *head, *candidate;
+  static inline __attribute__((always_inline)) Header* header(T* value) {
+    return static_cast<Header*>(phys_to_virt(page_floor(virt_to_phys(value))));
+  }
+  static inline __attribute__((always_inline)) Slot* slots(Header* h) { return reinterpret_cast<Slot*>(h + 1); }
+  void offer(Header* h) {
+    h->older = nullptr;
+    h->newer = candidate;
+    if (candidate) { candidate->older = h; }
+    candidate = h;
+  }
+  void withdraw(Header* h) {
+    if (h->older) { h->older->newer = h->newer; }
+    else { candidate = h->newer; }
+    if (h->newer) { h->newer->older = h->older; }
+  }
+  void pin(T* value) {
+    Header* h = header(value);
+    if (!h->pinned++) { withdraw(h); }
+  }
+  void unpin(T* value) {
+    Header* h = header(value);
+    if (!--h->pinned) { offer(h); }
+  }
+  T* firstIdle() const {
+    if (!candidate) { return nullptr; }
+    for (u32 i = 0; i < 3; ++i) {
+      u32 mask = candidate->live[i];
+      if (mask) { return &slots(candidate)[32 * i + __builtin_ctz(mask)].value; }
+    }
+    panic("empty cache metadata candidate", candidate->used, 0);
+    return nullptr;
+  }
   void link(Header* h) {
     h->prev = nullptr;
     h->next = head;
@@ -159,20 +202,26 @@ template<class T> struct Arena {
         h->free = s;
       }
       link(h);
+      offer(h);
     }
     Slot* s = head->free;
+    const u32 index = s - slots(head);
+    head->live[index / 32] |= 1u << (index % 32);
     head->free = s->next;
     ++head->used;
     if (!head->free) { unlink(head); }
     return new(&s->value, CacheStorage{}) T{};
   }
   void give(T* value, Budget& budget) {
-    auto* h = static_cast<Header*>(phys_to_virt(page_floor(virt_to_phys(value))));
+    auto* h = header(value);
     if (!h->free) { link(h); }
     auto* s = reinterpret_cast<Slot*>(value);
+    const u32 index = s - slots(h);
+    h->live[index / 32] &= ~(1u << (index % 32));
     s->next = h->free;
     h->free = s;
     if (!--h->used) {
+      withdraw(h);
       unlink(h);
       --budget.used;
       returnFrame(virt_to_phys(h));
@@ -311,7 +360,10 @@ public:
     if (busy) { return Probe::WouldBlock; }
     Entry* p = entry(lookup(f), index);
     if (!p || p->pins == ~0u) { ++misses; return Probe::WouldBlock; }
-    if (!p->pins) { pool(p->high).queue(p).remove(p); }
+    if (!p->pins) {
+      pool(p->high).queue(p).remove(p);
+      entries.pin(p);
+    }
     ++p->pins;
     p->hot = true;
     out.entry_ = p;
@@ -320,6 +372,7 @@ public:
   }
   void drop(Entry* p) {
     if (--p->pins) { return; }
+    entries.unpin(p);
     if (p->owner->stale) { erase(p); }
     else { pool(p->high).put(p); }
   }
@@ -388,6 +441,51 @@ public:
 };
 
 static Store store;
+
+static Entry* oldest(Pool& pool) {
+  return pool.cold.tail ? pool.cold.tail : pool.hot.tail;
+}
+static Entry* victim(Pressure target) {
+  if (target == Pressure::High) { return oldest(store.high); }
+  if (target == Pressure::Low) {
+    if (Entry* p = oldest(store.low)) { return p; }
+    return store.entries.firstIdle();
+  }
+  if (page_watermark_low() != PageWatermark::Normal) {
+    if (Entry* p = oldest(store.low)) { return p; }
+  }
+  if (Entry* p = oldest(store.high)) { return p; }
+  return oldest(store.low);
+}
+bool reclaimable(Pressure target) { return victim(target) != nullptr; }
+
+Progress reclaim(Pressure target, MaintenanceBudget& budget) {
+  Entry* p = victim(target);
+  if (!p) { return Progress::Empty; }
+  ++reclaimed.turns;
+  Record* r = p->owner;
+  // Two tall trees may not fit in a single round. Detach the final file
+  // identity first. Its idle page stays reclaimable in the original queue.
+  const bool detach = r->pages == 1 && !r->stale;
+  if (!budget.tree(height(detach ? store.files.root : store.pages.root))) {
+    ++reclaimed.deferred;
+    return Progress::Pending;
+  }
+  if (detach) {
+    store.retire({r->key.first, r->key.second});
+    return Progress::Pending;
+  }
+  const u32 metadata = store.metadata.used;
+  const bool upper = p->high;
+  store.pool(upper).queue(p).remove(p);
+  store.erase(p);
+  const u32 returned = metadata - store.metadata.used;
+  reclaimed.metadata += returned;
+  reclaimed.releasedLow += returned + !upper;
+  reclaimed.releasedHigh += upper;
+  if (target == Pressure::Low && upper && !returned) { return Progress::Pending; }
+  return Progress::Released;
+}
 
 void init() {
   const u32 low = page_pool_low().published, high = page_pool_high().published;

@@ -140,3 +140,53 @@ u32 test(u32 id) {
   return 0;
 }
 #undef CACHE_CHECK
+
+bool testWindow(u32 limit) {
+  static u32 high, low;
+  if (store.pages.count) { return false; }
+  if (limit) {
+    if (high || limit > store.high.limit) { return false; }
+    high = store.high.limit;
+    low = store.low.limit;
+    store.high.limit = limit;
+    store.low.limit = 0;
+  } else if (high) {
+    store.high.limit = high;
+    store.low.limit = low;
+    high = low = 0;
+  }
+  return true;
+}
+bool testFill(u32 count) {
+  if (count > 64) { return false; }
+  const File file{~0ull, 1};
+  const u32 base = store.pages.count;
+  for (u32 i = 0; i < count; ++i) {
+    if (!add(file, base + i)) { return false; }
+  }
+  return true;
+}
+u32 testHeld() {
+  if (!testWindow(4)) { return __LINE__; }
+  const File file{~0ull, 1};
+  Pin held[4];
+  if (!testFill(4)) { return __LINE__; }
+  for (u32 i = 0; i < 4; ++i) {
+    if (try_get(file, i, held[i]) != Probe::Hit) { return __LINE__; }
+  }
+  MaintenanceBudget b{};
+  b.begin(memory_maintenance_stats);
+  b.turn();
+  if (add(file, 5) || stats().high.held() != 4 || reclaim(Pressure::Global, b) != Progress::Empty ||
+      reclaim(Pressure::Low, b) != Progress::Empty || reclaim(Pressure::High, b) != Progress::Empty ||
+      b.used) { return __LINE__; }
+  b.finish();
+  for (auto& pin : held) { pin.release(); }
+  b.begin(memory_maintenance_stats);
+  b.turn();
+  if (!b.tree(29) || reclaim(Pressure::High, b) != Progress::Pending ||
+      stats().high.resident != 4) { return __LINE__; }
+  b.finish();
+  while (evict(true)) {}
+  return testWindow(0) && !stats().metadataPages ? 0 : __LINE__;
+}

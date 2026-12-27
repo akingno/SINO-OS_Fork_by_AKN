@@ -19,6 +19,8 @@ async function run(api) {
         const pid = Number(output.match(/^Started user process (\d+)\n$/)?.[1]);
         assert(pid, output);
         await until(() => guestLog().slice(offset).includes('BUDGET READY '), 'cache ready');
+        // These cases target user purge work; drain executable cache first.
+        await require('../../support/trim-cache')(command);
         const before = await stats();
         const usage = await command('mem');
         const total = Number(usage.match(/\/ (\d+) pages/)?.[1]);

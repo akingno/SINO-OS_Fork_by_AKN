@@ -12,6 +12,9 @@ void kmap_init(u32* table);
 void* kmap(phys_t page);
 void kunmap(void* pointer);
 void kmap_selftest(void);
+#ifdef SINO_SHELL_BRIDGE
+u32 kmap_active_slots(void);
+#endif
 
 #ifdef __cplusplus
 }

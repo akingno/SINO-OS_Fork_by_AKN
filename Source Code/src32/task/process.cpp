@@ -18,6 +18,7 @@
 #include "../console.h"
 #include "../lib/kstring.h"
 #include "../mm/page.h"
+#include "../mm/page_cache.h"
 #include "../mm/test_fault.h"
 #include "../panic.h"
 #include "../sync/irq.h"
@@ -523,7 +524,10 @@ namespace task {
     if (selected && p->reapLink.owner) { p->reapLink.owner->erase(*p); }
     if (!p) { return; }
 #ifdef SINO_SHELL_BRIDGE
-    if (p->space.pd) { mmtest::clear(p->space.pd); }
+    if (p->space.pd) {
+      if (p->cacheAdmissionProbe) { mmtest::restoreWatermarks(p->space.pd); }
+      mmtest::clear(p->space.pd);
+    }
 #endif
     const u32 low = mm::page_pool_low().free, high = mm::page_pool_high().free;
     ++memory_maintenance_stats.cleanupRounds;
@@ -612,18 +616,69 @@ namespace task {
       requestPurge();
     }
   }
+  static bool backgroundPressure(const Process& p) {
+    return p.reclaimScore >= (i16)ReclaimClass::Background &&
+           mm::page_watermark() != mm::PageWatermark::Normal;
+  }
+#ifdef SINO_SHELL_BRIDGE
+  // Arm inside the validated syscall, before the scheduler can drain the
+  // test deficit. Only the packaged strict reclaim probe can select this.
+  static void admissionProbe(Process& p) {
+    if (!p.cacheAdmissionProbe) { return; }
+    const auto s = mm::cache::stats();
+    const u32 deficit = p.cacheAdmissionProbe == 1 ? 2 :
+        s.high.resident + s.low.resident + s.metadataPages + 1;
+    if (!mmtest::overrideWatermarks(0, free_pages + deficit, p.space.pd)) {
+      panic("cache admission test thresholds", deficit, free_pages);
+    }
+  }
+#endif
+
+  // The request has passed validation but owns no reservation or locks yet.
+  // Bound the attempt by the initial queue size, including a possible extra
+  // tree mutation for the last page of each file. Never purge user memory.
+  static int reclaimForAdmission(Process& p) {
+    const auto s = mm::cache::stats();
+    u32 remaining = 2 * (s.low.reclaimable() + s.high.reclaimable());
+    while (backgroundPressure(p)) {
+      if (!remaining) { return S_NOMEM; }
+      --remaining;
+      mm::MaintenanceBudget budget{};
+      budget.begin(memory_maintenance_stats);
+      budget.turn();
+      const auto progress = mm::cache::reclaim(mm::cache::Pressure::Global, budget);
+      budget.finish();
+      if (progress == mm::cache::Progress::Empty) { return S_NOMEM; }
+      if (!cooperate()) { return S_CLOSED; }
+      UACCESS_TRY(awaitUserAccess());
+    }
+    ++mm::cache::reclaimed.admissions;
+    return S_OK;
+  }
+
   static u32 anon_map(Process* p, u32 bytes) {
     if (!bytes || !page_ceil_with_checked(bytes, &bytes)) { return S_INVALID; }
     auto& space = p->space;
     const u32 pages = bytes / PAGE_SIZE;
-    if (space.anonFragments >= space.policy.fragments || space.allocationCount >= space.policy.allocations ||
-        bytes > ANON_MAX_BYTES || space.reservedPages > space.policy.reservedPages || pages > space.policy.reservedPages - space.reservedPages) {
-      noteMemoryFailure(0, false, UserPageStatus::QuotaLimit); return S_LIMIT;
-    }
     u32 basePage;
-    if (!space.findAnonymous(pages, basePage)) { noteMemoryFailure(0, false, UserPageStatus::AddressLimit); return S_LIMIT; }
-    if (p->reclaimScore >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) {
-      noteMemoryFailure(0, false, UserPageStatus::Admission); return S_NOMEM;
+#ifdef SINO_SHELL_BRIDGE
+    if (pages == 17) { admissionProbe(*p); }
+#endif
+    for (;;) {
+      if (space.anonFragments >= space.policy.fragments || space.allocationCount >= space.policy.allocations ||
+          bytes > ANON_MAX_BYTES || space.reservedPages > space.policy.reservedPages || pages > space.policy.reservedPages - space.reservedPages) {
+        noteMemoryFailure(0, false, UserPageStatus::QuotaLimit); return S_LIMIT;
+      }
+      if (!space.findAnonymous(pages, basePage)) { noteMemoryFailure(0, false, UserPageStatus::AddressLimit); return S_LIMIT; }
+      if (!backgroundPressure(*p)) { break; }
+      const int result = reclaimForAdmission(*p);
+#ifdef SINO_SHELL_BRIDGE
+      if (p->cacheAdmissionProbe) { mmtest::restoreWatermarks(p->space.pd); }
+#endif
+      if (result != S_OK) {
+        if (result == S_NOMEM) { noteMemoryFailure(0, false, UserPageStatus::Admission); }
+        return result;
+      }
     }
     auto* allocation = space.createAllocation(basePage, pages);
     if (!allocation) { noteMemoryFailure(0, false, UserPageStatus::MetadataNoMemory); return S_LIMIT; }
@@ -1085,6 +1140,8 @@ namespace task {
       }
       // These probes use global admission as a barrier while exercising pool allocation.
       p->poolProbeProtected = streq(probe_mode, "pool-populate") || streq(probe_mode, "pool-denied");
+      p->cacheAdmissionProbe = streq(probe_mode, "cache-admit") ? 1 :
+          streq(probe_mode, "cache-denied") ? 2 : 0;
       if (streq(probe_mode, "budget-fair")) {
         p->reclaimScore = (i16)ReclaimClass::Service;
         mmtest::arm(p->space.pd, mmtest::Stage::HighFallback, 512, true);
@@ -1666,12 +1723,23 @@ namespace task {
   static int createThread(u32 address, u32 bytes, u32 reserved) {
     if (bytes != sizeof(ThreadCreateSpec) || reserved) { return S_INVALID; }
     ThreadCreateSpec spec;
-    UACCESS_TRY(copy_from_user(current->space.pd, &spec, address, sizeof(spec)));
-    if (spec.size != sizeof(spec) || spec.version != 2 || spec.flags > 1 ||
-        !threadCode(spec.entry) || !threadCode(spec.trampoline)) { return S_INVALID; }
-    const u32 stackBytes = spec.stackBytes ? spec.stackBytes : UserStackBytes;
-    if (stackBytes < PAGE_SIZE || stackBytes > 1024u * 1024 || (stackBytes & (PAGE_SIZE - 1))) { return S_INVALID; }
-    if (current->reclaimScore >= (i16)ReclaimClass::Background && mm::page_watermark() != mm::PageWatermark::Normal) { return S_NOMEM; }
+    u32 stackBytes;
+#ifdef SINO_SHELL_BRIDGE
+    admissionProbe(*current);
+#endif
+    for (;;) {
+      UACCESS_TRY(copy_from_user(current->space.pd, &spec, address, sizeof(spec)));
+      if (spec.size != sizeof(spec) || spec.version != 2 || spec.flags > 1 ||
+          !threadCode(spec.entry) || !threadCode(spec.trampoline)) { return S_INVALID; }
+      stackBytes = spec.stackBytes ? spec.stackBytes : UserStackBytes;
+      if (stackBytes < PAGE_SIZE || stackBytes > 1024u * 1024 || (stackBytes & (PAGE_SIZE - 1))) { return S_INVALID; }
+      if (!backgroundPressure(*current)) { break; }
+      const int admission = reclaimForAdmission(*current);
+#ifdef SINO_SHELL_BRIDGE
+      if (current->cacheAdmissionProbe) { mmtest::restoreWatermarks(current->space.pd); }
+#endif
+      if (admission != S_OK) { return admission; }
+    }
     Thread* t;
     int result = reserveThread(*current, t);
     if (result != S_OK) { return result; }

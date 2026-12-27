@@ -6,6 +6,7 @@
 #include "../sync/irq.h"
 #include "../lib/kstring.h"
 #include "../mm/page.h"
+#include "../mm/page_cache.h"
 #include "../mm/vma.h"
 
 extern "C" {
@@ -245,6 +246,7 @@ namespace task {
     }
 
     void observeWatermark() {
+      using mm::cache::Pressure;
       const auto watermark = mm::page_watermark();
       if (watermark != observedWatermark) {
         pr_debug("MEM watermark from=");
@@ -263,6 +265,16 @@ namespace task {
       }
       if (observePoolWatermark("high", mm::page_pool_high(), observedHighWatermark)) {
         highReclaimPending = observedHighWatermark != mm::PageWatermark::Normal;
+      }
+      // A reader can drop its last pin without a watermark transition.
+      if (watermark != mm::PageWatermark::Normal && mm::cache::reclaimable(Pressure::Global)) {
+        reclaimPending = true;
+      }
+      if (observedLowWatermark != mm::PageWatermark::Normal && mm::cache::reclaimable(Pressure::Low)) {
+        lowReclaimPending = true;
+      }
+      if (observedHighWatermark != mm::PageWatermark::Normal && mm::cache::reclaimable(Pressure::High)) {
+        highReclaimPending = true;
       }
     }
 
@@ -348,6 +360,7 @@ namespace task {
     void reclaimGlobal() {
       victimPending[(u32)ReclaimScope::Global] = false;
       if (reclaimPending) {
+        if (mm::cache::reclaim(mm::cache::Pressure::Global, maintenanceBudget) != mm::cache::Progress::Empty) { return; }
         reclaimPending = purgeOneRegion(ReclaimScope::Global) != ReclaimProgress::Exhausted;
         if (reclaimPending) { return; }
       }
@@ -359,6 +372,7 @@ namespace task {
       if (!lowReclaimPending && mm::page_watermark_low() != mm::PageWatermark::Critical) { return; }
       ++memory_maintenance_stats.lowTurns;
       if (lowReclaimPending) {
+        if (mm::cache::reclaim(mm::cache::Pressure::Low, maintenanceBudget) != mm::cache::Progress::Empty) { return; }
         lowReclaimPending = purgeOneRegion(ReclaimScope::Low) != ReclaimProgress::Exhausted;
         if (lowReclaimPending) { return; }
       }
@@ -404,6 +418,12 @@ namespace task {
     const bool low = domain == MemoryDomain::Low ||
       (!mm::page_pool_high().free && mm::page_watermark_low() == mm::PageWatermark::Critical);
     const auto scope = low ? ReclaimScope::Low : ReclaimScope::Global;
+    // A data fault can use a released high frame even when the low fallback
+    // was critical. A missing page table specifically needs low memory.
+    const auto target = domain == MemoryDomain::Low ? mm::cache::Pressure::Low : mm::cache::Pressure::Global;
+    const auto cache = mm::cache::reclaim(target, maintenanceBudget);
+    if (cache == mm::cache::Progress::Released) { return ReclaimProgress::Released; }
+    if (cache == mm::cache::Progress::Pending) { return ReclaimProgress::ScanPending; }
     const auto purge = purgeOneRegion(scope);
     if (purge != ReclaimProgress::Exhausted) { return purge; }
     if (low) {
@@ -585,7 +605,9 @@ namespace task {
             const u32 before = maintenanceBudget.used;
             const bool lowActive = lowReclaimPending || migrationState == MigrationState::Scanning;
             ++memory_maintenance_stats.highTurns;
-            highReclaimPending = purgeOneRegion(ReclaimScope::High) != ReclaimProgress::Exhausted;
+            if (mm::cache::reclaim(mm::cache::Pressure::High, maintenanceBudget) == mm::cache::Progress::Empty) {
+              highReclaimPending = purgeOneRegion(ReclaimScope::High) != ReclaimProgress::Exhausted;
+            }
             if (lowActive && maintenanceBudget.used != before) { ++memory_maintenance_stats.highWhileLow; }
           }
           break;

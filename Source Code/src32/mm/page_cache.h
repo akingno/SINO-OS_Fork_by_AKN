@@ -1,6 +1,7 @@
 #ifndef SINO_MM_PAGE_CACHE_H
 #define SINO_MM_PAGE_CACHE_H
 #include "../types.h"
+namespace mm { struct MaintenanceBudget; }
 
 namespace mm::cache {
 struct File { u64 mount, key; };
@@ -19,7 +20,19 @@ public:
 enum class Probe : u8 { Hit, WouldBlock, Invalid };
 struct PoolStats {
   u32 limit, resident, probation, protectedPages;
+  u32 reclaimable() const { return probation + protectedPages; }
+  u32 held() const { return resident - reclaimable(); }
 };
+enum class Pressure : u8 { Low, High, Global };
+enum class Progress : u8 { Empty, Pending, Released };
+// At most one AVL mutation. Pending includes budget deferral and metadata
+// consolidation that has not returned a frame in the requested zone yet.
+Progress reclaim(Pressure target, MaintenanceBudget& budget);
+bool reclaimable(Pressure target);
+struct ReclaimStats {
+  u32 turns, deferred, releasedLow, releasedHigh, metadata, admissions;
+};
+extern ReclaimStats reclaimed;
 struct Stats {
   PoolStats low, high;
   u32 metadataLimit, metadataPages, files, stale, hits, misses, comparisons;
@@ -45,6 +58,9 @@ enum class Failure : u32 { None, Frame, Metadata };
 extern Failure failure;
 extern u32 bypasses;
 u32 test(u32 id);
+bool testWindow(u32 limit);
+bool testFill(u32 count);
+u32 testHeld();
 #endif
 }
 #endif

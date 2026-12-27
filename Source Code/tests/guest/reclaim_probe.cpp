@@ -533,6 +533,21 @@ int main() {
   if (streq(mode, "pool-populate") || streq(mode, "pool-denied")) {
     return poolPopulate(streq(mode, "pool-denied"));
   }
+  if (streq(mode, "cache-admit") || streq(mode, "cache-denied")) {
+    const bool denied = streq(mode, "cache-denied");
+    const u32 base = AnonMap(17 * PageBytes);
+    require(AnonMapStatus(base) == (denied ? S_NOMEM : S_OK), "cache admission map");
+    const int tid = sino::thread::create([](void*) -> int { return 73; }, nullptr);
+    if (denied) {
+      require(tid == S_NOMEM, "cache admission denied thread");
+    } else {
+      ThreadResult result{};
+      require(tid > 0 && sino::thread::join(tid, &result, 500) == S_OK && result.code == 73, "cache admission thread");
+      require(AnonUnmap((void*)base) == S_OK, "cache admission unmap");
+    }
+    Log(denied ? "CACHE DENIED PASS\n" : "CACHE ADMITTED PASS\n");
+    return 0;
+  }
   if (streq(mode, "pool-cache")) {
     constexpr u32 SparsePages = 1025;
     volatile u8* shared = reserve(2);

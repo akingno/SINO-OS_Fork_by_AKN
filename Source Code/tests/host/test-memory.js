@@ -255,6 +255,13 @@ async function anonymousContracts(source) {
     });
 }
 
+// These probes specifically require exhaustion before a user region or
+// process is selected. Keep the loader from replenishing clean file pages.
+async function exhaustFileCache(command) {
+    await require('../support/trim-cache')(command);
+    await command('mmtest-cache-deny 1');
+}
+
 function pressureTools({command, free, baseline, until, guestLog}) {
     async function launch(mode, marker, strict = true) {
         const offset = guestLog().length;
@@ -499,6 +506,7 @@ async function reclaimContracts(source) {
 
         await check('memory.reclaim.first-touch-retries-after-release', ['first touch resumes after real release and charges one anonymous page'], async () => {
             try {
+                await exhaustFileCache(command);
                 const victim = await launch('hold-small', 'RECLAIM HOLD READY');
                 const offset = guestLog().length;
                 const requester = await launch('retry', 'RECLAIM TOUCH PASS');
@@ -510,12 +518,13 @@ async function reclaimContracts(source) {
                 assert.deepEqual(reaped.map(item => item.pid), [victim]);
                 assert(reaped[0].after > reaped[0].before);
                 assert.deepEqual(await processes(), new Map([[requester, 1]]));
-            } finally { await cleanup(); }
+            } finally { await command('mmtest-cache-deny 0'); await cleanup(); }
         });
 
         await check('memory.reclaim.exhaustion-preserves-failure-contracts', ['resource-directed recovery restarts safe preparation and bounds unrecoverable faults',
             'page table OOM retries independently of global pressure and releases every reservation'], async () => {
             try {
+                await exhaustFileCache(command);
                 const offset = guestLog().length;
                 const caller = await launch('copy', 'RECLAIM COPY PASS');
                 await until(() => guestLog().slice(offset).includes('MEM reclaim no eligible process'));
@@ -596,7 +605,7 @@ async function reclaimContracts(source) {
                     'low-only failure recovers without global critical pressure');
                 await until(async () => (await processes()).size === 0 && await currentFree() === baseline);
                 assert.match(await command('uptime'), /^up [0-9]+ seconds/);
-            } finally { await cleanup(); }
+            } finally { await command('mmtest-cache-deny 0'); await cleanup(); }
         });
 
         await check('memory.reclaim.process-group-lifetime', ['managed and interactive group inheritance, deferred peer cleanup and PID generation isolation'], async () => {
@@ -716,7 +725,7 @@ async function reclaimContracts(source) {
 
 async function purgeableContracts(source) {
     await boot(source, 'purgeable', vm.memoryMiB, async context => {
-        const {check, probe, until, guestLog} = context;
+        const {check, command, probe, until, guestLog} = context;
         const {launch, processes, currentFree, override, reset, cleanup} = pressureTools(context);
         await check('memory.purgeable.abi-and-lock-limits', ['purgeable ABI, reservation ownership and lock count edges'], () =>
             probe('run -s /boot/reclaim.xqtb purge-abi', /PURGE ABI PASS/));
@@ -770,6 +779,7 @@ async function purgeableContracts(source) {
             } finally { await cleanup(); }
 
             try {
+                await exhaustFileCache(command);
                 const cache = await launch('purge-hold', 'PURGE HOLD READY');
                 const offset = guestLog().length;
                 const requester = await launch('retry', 'RECLAIM TOUCH PASS');
@@ -778,7 +788,7 @@ async function purgeableContracts(source) {
                 assert.match(log, /injected stage=0x00000004[\s\S]*RECLAIM TOUCH PASS/);
                 assert.deepEqual(victims(log), []);
                 assert.deepEqual(await processes(), new Map([[cache, 0], [requester, 1]]));
-            } finally { await cleanup(); }
+            } finally { await command('mmtest-cache-deny 0'); await cleanup(); }
         });
 
         await check('memory.purgeable.insufficient-cache-falls-back', ['insufficient discardable cache falls back to process reclaim on a later pass'], async () => {
