@@ -3,8 +3,8 @@ const {runSpecialty} = require('../support/specialty');
 const cases = ['parallel','resume','clean','defaults','divide','sse','cancel']
     .map(name=>({id:'task.x87.'+name,name}));
 async function run({check,command,resources,guestLog,until,gone}) {
-    async function start(arg, app='probe', strict=false) {
-        const out=await command('run '+(strict?'-s ':'')+'/boot/'+app+'.snx '+arg);
+    async function start(arg, strict=false) {
+        const out=await command('run '+(strict?'-s ':'')+'/boot/probe.snx '+arg);
         const pid=Number(out.match(/^Started user process (\d+)/)?.[1]);
         assert(pid,out);
         return pid;
@@ -24,7 +24,7 @@ async function run({check,command,resources,guestLog,until,gone}) {
             await finish(await start('/fp-'+name),name);
         } else if(name==='divide'||name==='sse') {
             const peer=await start('/fp-peer');
-            await gone(name==='divide'?await start('/fp-divide'):await start('sse','udfault'));
+            await gone(name==='divide'?await start('/fp-divide'):await start('/sse'));
             if(name==='divide') assert(log().includes('FP infinity'));
             assert(log().includes(' vector=0x000000'+(name==='divide'?'10':'06')),log());
             await finish(peer,'peer');
@@ -34,7 +34,7 @@ async function run({check,command,resources,guestLog,until,gone}) {
                 await gone(await start('/j17-cancel'));
                 assert(log().includes('JOB PASS cancel'),log());
             } else {
-                const victim=await start('/fp-victim','probe',true);
+                const victim=await start('/fp-victim',true);
                 await until(()=>log().includes('FP victim ready'),'live x87 victim');
                 const free=Number((await command('mem')).match(/\/ (\d+) pages/)?.[1]);
                 assert(free);

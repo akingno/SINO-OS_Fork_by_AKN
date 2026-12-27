@@ -4,7 +4,6 @@
 #include "event_probe.h"
 #include "thread_probe.h"
 #include "pid_probe.h"
-#if MODE == 0
 #include "sleep_probe.h"
 #include "disk_probe.h"
 #include "task_liveness_probe.h"
@@ -14,7 +13,6 @@
 #include "pause_probe.h"
 #include "floating_probe.h"
 #include "crash_probe.h"
-#endif
 static int TestInvalidRead(void* output,u32 bytes){
  int d=GrantDirectory("/boot",FS_READ|FS_LOOKUP);if(d<0)return d;int f=OpenAtV2(d,"readme.txt",FS_READ);Close(d);if(f<0)return f;int r=FileReadAtV2(f,0,output,bytes);Close(f);return r;
 }
@@ -36,7 +34,6 @@ static void check(int ok, const char *s) {
     Exit(1);
   }
 }
-#if MODE == 0
 /* Text-only core contracts. */
 static u8 contracts_data[MAX_FILE+1];
 static int mark_legacy_snx(void) {
@@ -137,25 +134,17 @@ static void contracts_headless(void) {
   Log(count);
   Log("\n");
 }
-#endif
-int main(void) {
-#if MODE == 1
-  *(volatile u32 *)0x100000 = 1;
-#elif MODE == 2
-  __asm__ volatile("outb %%al,%%dx" ::"a"(255), "d"(0x21));
-#elif MODE == 3
-  for (;;)
-    worker_done++;
-#elif MODE == 4
-  const char* arg = Arguments();
-  if (streq(arg, "x87")) { __asm__ volatile("fnop"); }
-  else if (streq(arg, "mmx")) { __asm__ volatile("pxor %mm0, %mm0"); }
-  else if (streq(arg, "sse")) { __asm__ volatile("xorps %xmm0, %xmm0"); }
-  else { __asm__ volatile("ud2"); }
-#else
+int main(int argc, char** argv) {
   const char *arg = Arguments();
+  if (StartupVector() && argc == 2) arg = argv[1];
   static CliInfo sleepCli; char* sleepArgv[17];
   if (!*arg && CliArguments(&sleepCli, sleepArgv, 17) > 0) { arg = sleepArgv[0]; }
+  if (streq(arg, "/fault")) { *(volatile u32*)0x100000 = 1; return 1; }
+  if (streq(arg, "/iofault")) { __asm__ volatile("outb %%al,%%dx" ::"a"(255), "d"(0x21)); return 1; }
+  if (streq(arg, "/udfault")) { __asm__ volatile("ud2"); return 1; }
+  if (streq(arg, "/sse")) { __asm__ volatile("xorps %xmm0, %xmm0"); return 1; }
+  if (streq(arg, "/x87")) { __asm__ volatile("fnop"); return 0; }
+  if (streq(arg, "/mmx")) { __asm__ volatile("pxor %mm0, %mm0"); return 0; }
   if (pauseprobe::matches(arg)) return pauseprobe::run(arg);
   if (arg[0]=='/' && arg[1]=='j' && arg[2]=='1' && arg[3]=='7' && arg[4]=='-') { return jobprobe::run(arg); }
   if (arg[0] == '/' && arg[1] == 'p' && arg[2] == '1' && arg[3] == '6' && arg[4] == '-') { return processprobe::run(arg); }
@@ -242,6 +231,5 @@ int main(void) {
     contracts_headless();
     return 0;
   }
-#endif
   return 0;
 }

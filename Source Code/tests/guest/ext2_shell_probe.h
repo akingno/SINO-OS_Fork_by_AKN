@@ -106,10 +106,10 @@ static int ext2_shell(const char* mode="ext2-shell") {
     require(false,"ext2 shell deadline");
   };
   if(streq(mode,"dmesg")){
-    command("/boot/udfault.snx\n","crashed: illegal instruction at 0x40");
+    command("/boot/probe.snx /udfault\n","crashed: illegal instruction at 0x40");
     require(includes(shell_output,"(details: dmesg)"),"Shell points to log");
     command("status\n","status code=134");
-    command("dmesg 100\n","program=udfault.snx kind=illegal instruction");
+    command("dmesg 100\n","program=probe.snx kind=illegal instruction");
     require(includes(shell_output," trace: 0x40"),"reference to faulting instruction");
     command("dmesg\n",nullptr);
     int lines=0;

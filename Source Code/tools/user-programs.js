@@ -24,10 +24,7 @@ const bridge = [
  ['comptest', 'tests/guest/completion_tests.cpp', 0],
  ['poltest', 'tests/guest/policy_tests.cpp', 0],
  ['probe', 'tests/guest/probe.cpp', 0],
- ['fault', 'tests/guest/probe.cpp', 1],
- ['iofault', 'tests/guest/probe.cpp', 2],
- ['spin', 'tests/guest/probe.cpp', 3],
- ['udfault', 'tests/guest/probe.cpp', 4],
+ ['spin', 'tests/guest/spin.cpp', 0],
  ['nettest', 'tests/guest/nettest.cpp', 0],
  ['memv2', 'tests/guest/memory_v2_test.cpp', 0]
 ];

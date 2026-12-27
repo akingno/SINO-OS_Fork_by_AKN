@@ -1,71 +1,14 @@
-#include "stream.h"
-#include "thread_probe.h"
+#include "thread_stack_probe.h"
 
 namespace thread = sino::thread;
+namespace stacks = threadprobe::stacktest;
 
 static constexpr u32 WideImageSampleOffset = 192 * 1024;
 static volatile u8 image[SNX_V2_IMAGE_BYTES - 32768];
-static volatile u32 worker_done;
-static threadprobe::StackSample worker_stack;
-
-static void require(int condition, const char* why) {
-  if (condition) return;
-  Log("SNX V2 SELFTEST FAIL: ");
-  Log(why);
-  Log("\n");
-  Exit(1);
-}
-
-static int worker(void* arg) {
-  const u32 top = static_cast<threadprobe::StackSample*>(arg)->top();
-  StartInfo info;
-  const u32 stackAddress = (u32)&info;
-  require(top > USER_MAIN_STACK_TOP && top <= threadprobe::WorkerWindowEnd &&
-          stackAddress >= top - threadprobe::StackBytes && stackAddress < top,
-          "worker local uses its sampled stack");
-  worker_done = QueryStartInfo(&info) == S_OK && info.policy == PROCESS_STRICT;
-  return S_OK;
-}
-
-static void waitForPressure(bool low) {
-  const u32 begin = StreamTicks();
-  for (;;) {
-    // Read-only trusted probe handshake: no transient mapping changes the sample.
-    if ((api(SYS_TICKS, 0x915, 0, 0) != 0) == low) { return; }
-    require(StreamTicks() - begin < 900, "host resource sample timed out");
-    Yield(1);
-  }
-}
-
-static int sampleWorker() {
-  worker_done = 0;
-  const int tid = threadprobe::createCaptured(worker, worker_stack);
-  ThreadResult result;
-  require(tid > 0 && thread::join(tid, &result, 100) == S_OK && result.code == S_OK && worker_done,
-          "sample worker ran and was joined");
-  return tid;
-}
-
-static int stackRollback(bool objectFailure) {
-  const int original = sampleWorker();
-  const u32 top = worker_stack.top();
-  Log("VMA STACK BASELINE\n");
-  waitForPressure(true);
-  require(threadprobe::createCaptured(worker, worker_stack) == (objectFailure ? S_LIMIT : S_NOMEM),
-          "worker create returns the injected error");
-  Log("VMA STACK FAILED\n");
-  waitForPressure(false);
-  const int retry = sampleWorker();
-  require(worker_stack.top() == top && (u32)retry == (u32)original + 2048,
-          "retry reuses the same stack and thread slot without consuming a TID");
-  Log("VMA STACK RETRY PASS\n");
-  return 0;
-}
 
 int main(void) {
-  const bool objectFailure = streq(Arguments(), "oom-stack-publish");
-  if (objectFailure || streq(Arguments(), "oom-stack-data") || streq(Arguments(), "oom-vma-stack") ||
-      streq(Arguments(), "oom-vma-guard")) { return stackRollback(objectFailure); }
+  using stacks::require;
+  if (stacks::matches(Arguments())) return stacks::run(Arguments());
   SystemInfo info;
   require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_SNX_V2) &&
           info.image_bytes == SNX_V2_IMAGE_BYTES, "reported v2 image limit");
@@ -83,13 +26,7 @@ int main(void) {
   image[sizeof(image) - 1] = 0x5a;
   require(QueryStartInfo((StartInfo*)(imagePdeBoundary - 8)) == S_OK,
           "copy crosses a PDE inside the wide image");
-  require(thread::create(reinterpret_cast<thread::Entry>(image), nullptr,
-                         ThreadCreateFlags::Detached) == S_INVALID &&
-          threadprobe::createCaptured(worker, worker_stack, ThreadCreateFlags::Detached) > 0,
-          "thread entry remains code-only");
-  u32 begin = StreamTicks();
-  while (!worker_done && StreamTicks() - begin < 100) Yield(1);
-  require(worker_done, "v2 worker uses relocated stack");
+  stacks::checkDetached(reinterpret_cast<thread::Entry>(image));
 
   const u32 size = 13 * 1024 * 1024;
   volatile u8* heap = (volatile u8*)malloc(size);

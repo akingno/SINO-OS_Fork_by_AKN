@@ -133,7 +133,8 @@
 | `interactive_tests.cpp`、`policy_tests.cpp`、`nettest.cpp` | brokerqa / 前台作业与 Shell；poltest / 策略与分页；nettest / 回环网络 |
 | `heap_probe.cpp`、`memory_v2_test.cpp` | heaptest / SDK 堆；memv2 / 宽映像及高页 |
 | `reclaim_probe.cpp` | reclaim / 回收、双池、改权与范围事务；包含 `cleanup_probe.h`、`maintenance_probe.h`、`range_probe.h`、`memory_wait_probe.h` |
-| `probe.cpp` | probe、fault、iofault、spin、udfault；同一源码不同 MODE |
+| `probe.cpp`、`spin.cpp` | probe 的 /fault、/iofault、/udfault、/sse、/x87、/mmx 模式；spin 独立编译 |
+| `thread_stack_probe.h` | memv2 调用的工作栈采样、线程入口检查、失败回滚与重试 |
 | `event_probe.cpp/.h`、`pid_probe.cpp/.h`、`scheduler_probe.cpp/.h`、`thread_probe.cpp/.h` | 链接到 probe 的组件，由相应宿主专项调用；不是独立 SNX |
 | `handle_fixture.h` | Event、管道、终端探针共用的句柄容量夹具 |
 
