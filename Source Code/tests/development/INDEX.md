@@ -1,5 +1,7 @@
 # 当前临时测试
 
+- [mm/page-cache 系统卷](mm/page-cache/README.md) · `node 'Source Code/tests/development/mm/page-cache/system.js' '<ShellBridge 构建目录>'`，5 项，先用 `--list`。不可变卷与加载器缓存变化时运行，11.5 收尾并入稳定覆盖。
+
 - [mm/page-cache](mm/page-cache/README.md) · `node 'Source Code/tests/development/mm/page-cache/test.js' '<ShellBridge 构建目录>'`，6 项，先用 `--list`。仅文件页缓存基础或接口改动时启用，11.5 收尾合并到稳定 MM 专项并移除登记。
 
 10.2 C 将 ext2 接口与启动覆盖并入正式测试：

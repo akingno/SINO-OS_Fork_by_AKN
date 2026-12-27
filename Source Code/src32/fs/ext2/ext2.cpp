@@ -3,6 +3,9 @@
 #include "../../mm/kmalloc.h"
 
 extern "C" { volatile u32 ext2_temporary_buffers = 0, ext2_inode_pins = 0; }
+#ifdef SINO_SHELL_BRIDGE
+extern "C" { u32 system_read_counts[3]; }
+#endif
 namespace fs::ext2 {
 bool power(u32 n, u32 base) { while (n > 1 && n % base == 0) { n /= base; } return n == 1; }
 bool backup_group(const Filesystem& f, u32 g) {
@@ -94,6 +97,9 @@ struct Inode { BackendStat stat{}; u32 pointers[15]{}; };
 Status inode(Filesystem& f, u64 key, Inode& out) {
   if ((key != 2 && key < f.first_inode) || key > f.inodes) { return Status::Corrupt; }
   u8 b[128];
+#ifdef SINO_SHELL_BRIDGE
+  if (!f.writer) { ++system_read_counts[0]; }
+#endif
   Status s = write::copy_inode(f, key, b, sizeof(b));
   if (s != Status::Ok) { return s; }
   u32 mode = le16(b), type = mode & 0xf000, flags = le32(b + 32);
@@ -187,6 +193,9 @@ IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
     if (count > bytes - done) { count = bytes - done; }
     s = reader.map(in, offset >> block_shift(f), block); if (s != Status::Ok) { return {s, done}; }
     if (block) {
+#ifdef SINO_SHELL_BRIDGE
+      if (!f.writer) { ++system_read_counts[1]; system_read_counts[2] += count; }
+#endif
       IoResult r = f.volume.read((u64)block * f.block_size + within, dst + done, count);
       done += r.bytes;
       if (r.status != Status::Ok || r.bytes != count) { return {r.status == Status::Ok ? Status::Io : r.status, done}; }

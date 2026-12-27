@@ -35,6 +35,7 @@ struct ReferenceCount {
 struct Node;
 struct Mount {
   const BackendOps* ops;
+  ImmutableRead immutable;
   void* context;
   u64 id, root_key;
   Sequence changes;
@@ -53,6 +54,7 @@ inline Status retain_mount(Mount& mount) {
 inline void drop_mount(Mount& mount) { --mount.refs.value; --vfs_mount_references; }
 struct Node {
   Mount* mount;
+  BackendStat loaded_stat;
   Node* previous;
   Node* next;
   u64 key, instance, change, directory_change, ancestry_version;

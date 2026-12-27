@@ -103,7 +103,12 @@ constexpr u32 MountCapacity = 16;
 // Operations/context must outlive registration; a mount owns the registry ref.
 // No dynamic unmount syscall. unregister_backend is for unattached boot rollback
 // and isolated backend tests, and rejects every other live reference.
-Status register_backend(const BackendOps&, void* context, bool readonly, MountRef&, bool executable = false);
+// Explicit lifetime guarantee: ordinary file data and attributes cannot change
+// on this mount. A read-only handle or read-only view alone is insufficient.
+using ImmutableRead = IoResult (*)(const BackendOps&, void*, FileIdentity, u64 size,
+                                   u64 offset, void*, u32 bytes);
+Status register_backend(const BackendOps&, void* context, bool readonly, MountRef&, bool executable = false,
+                        ImmutableRead immutable = nullptr);
 Status unregister_backend(MountRef&);
 Status attach_root(const MountRef&);
 Status attach_mount(const MountRef&, const PathRef& covered_directory);

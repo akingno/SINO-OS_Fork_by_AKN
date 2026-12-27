@@ -6,6 +6,7 @@ const cases = ['identity', 'avl', 'ownership', 'scan', 'pins', 'nowait']
 runSpecialty({
     name: 'page-cache', cases,
     async run({check, command}) {
+        await require('../../../support/trim-cache')(command);
         for (const [index, item] of cases.entries()) {
             await check(item.name, async () => {
                 const id = index + 1;

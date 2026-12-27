@@ -1,3 +1,24 @@
+#include "../../../src32/vfs/immutable_read.h"
+// Exercise the same read planner against real ext2 blocks; the VM suite owns
+// physical frame allocation, pinning and high mapping coverage.
+struct FixturePages {
+  using Pin = const u8*;
+  std::map<u64,std::vector<u8>> pages;
+  bool get(u64 index, Pin& pin) {
+    auto it = pages.find(index);
+    if (it == pages.end()) { return false; }
+    pin = it->second.data();
+    return true;
+  }
+  void copy(Pin pin,u32 pos,void* out,u32 count) { std::memcpy(out,pin+pos,count); }
+  void put(u64 index,const u8* bytes,u32 n) { pages[index].assign(bytes,bytes+n); }
+  u8* scratch() { return static_cast<u8*>(kmalloc(4096)); }
+  void free_scratch(u8* p) { kfree(p); }
+};
+static FixturePages fixture_pages;
+static IoResult cachedFixture(const BackendOps& ops,void* ctx,FileIdentity file,u64 length,u64 pos,void* out,u32 n) {
+  return vfs::detail::read_pages(fixture_pages,ops,ctx,file,length,pos,out,n);
+}
 static Media load_segments(const std::string& dir) {
   std::ifstream in(dir+"/large.segments",std::ios::binary);assert(in.good());u8 header[16];assert(bool(in.read(reinterpret_cast<char*>(header),16)));assert(!std::memcmp(header,"SINOSEG1",8));
   Media m;m.capacity=le64(header+8);u8 record[12];u64 last=0;
@@ -23,11 +44,36 @@ static void advanced(const std::string& dir,Media& a,Media& b,Media& c) {
       const u32 gdt=(f.first+1)*(f.block_size/512);
       const u32 sectors=((f.group_count*32+f.block_size-1)/f.block_size)*(f.block_size/512);
       for(u32 sector=0;sector<sectors;++sector){assert(m->hits[gdt+sector]==1);}
-      MountRef mount;OK(register_backend(ext::operations(),&f,true,mount));NodeRef root,file,gaps;OK(vfs::root(mount,root));OK(vfs::lookup(root,{"continuous",10},file));
+      MountRef mount;OK(register_backend(ext::operations(),&f,true,mount,false,cachedFixture));NodeRef root,file,gaps;OK(vfs::root(mount,root));OK(vfs::lookup(root,{"continuous",10},file));
       auto key=lookup(f,"continuous");u32 indirect=le(inode_bytes(*m,f,key)+88);assert(indirect);u64 inode_offset=(u64)f.groups[(key-1)/f.inodes_per_group].table*f.block_size+((key-1)%f.inodes_per_group)*f.inode_size;
       m->hits.clear();m->reads=0;u8 data[65536];auto r=vfs::read_at(file,12ull*f.block_size,data,sizeof(data));OK(r.status);assert(r.bytes==sizeof(data));
       for(u32 sector=0;sector<f.block_size/512;++sector)assert(m->hits[indirect*(f.block_size/512)+sector]==1);
-      assert(m->hits[(u32)(inode_offset/512)]==2);release(file);
+      assert(m->hits[(u32)(inode_offset/512)]==1);
+      u32 reads=m->reads;u8 warm[65536];
+      r=vfs::read_at(file,12ull*f.block_size,warm,sizeof(warm));OK(r.status);
+      assert(r.bytes==sizeof(warm)&&m->reads==reads&&!std::memcmp(data,warm,sizeof(data)));
+      // A hot middle page splits two cold runs without changing their offsets.
+      fixture_pages.pages.clear();
+      const u64 first = 12ull * f.block_size;
+      r = vfs::read_at(file, first+4096, warm, 4096); OK(r.status);
+      r = vfs::read_at(file, first+3, warm, 12279); OK(r.status);
+      assert(r.bytes==12279 && !std::memcmp(data+3,warm,r.bytes));
+      reads = m->reads;
+      r = vfs::read_at(file, first, warm, 12288); OK(r.status);
+      assert(r.bytes==12288 && m->reads==reads && !std::memcmp(data,warm,r.bytes));
+      fixture_pages.pages.clear();release(file);
+      OK(vfs::lookup(root,{"sparse",6},file));
+      const u64 tail=5ull*1024*1024*1024;
+      for(u64 at:{1024ull*1024-1,5ull*1024*1024*1024}) {
+        u32 expected=at==tail?123:512;
+        r=vfs::read_at(file,at,data,512);OK(r.status);assert(r.bytes==expected);
+        reads=m->reads;
+        r=vfs::read_at(file,at,warm,512);OK(r.status);
+        assert(r.bytes==expected&&m->reads==reads&&!std::memcmp(data,warm,expected));
+        if(at==tail){assert(!std::memcmp(data,"EXT2",4));}
+        else {for(u32 i=0;i<expected;++i){assert(!data[i]);}}
+      }
+      fixture_pages.pages.clear();release(file);
       OK(vfs::lookup(root,{"gaps",4},gaps));auto gap_key=lookup(f,"gaps");auto blocks=directory_blocks(*m,f,gap_key);assert((u64)blocks.size()*f.block_size>65536);
       u64 cookie=0;DirectoryProgress progress{};u32 total=0,pages=0;bool empty_progress=false;
       do {

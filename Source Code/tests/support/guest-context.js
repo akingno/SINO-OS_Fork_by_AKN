@@ -65,6 +65,7 @@ function createGuest(context) {
     }
     const value = async name => (await memory(symbols[name], 4)).readUInt32LE();
     async function resources() {
+        await require('./trim-cache')(command);
         const objects = await memory(symbols.objects, objectCount * 16);
         let refs = 0, live = 0;
         for (let i = 0; i < objectCount; i++) {

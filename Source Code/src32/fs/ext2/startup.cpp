@@ -1,6 +1,7 @@
 #include "startup.h"
 #ifndef SINO_VFS_HOST
 #include "../memory_device.h"
+#include "../../vfs/immutable_read.h"
 #include "../../boot-handoff.h"
 #include "../../vfs/authority.h"
 #include "../../lib/kstring.h"
@@ -52,7 +53,13 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
     boot.system = state.system.uuid;
     if (!volume::valid_uuid(boot.system)) { close(state.system); return Status::Corrupt; }
   }
-  if (s == Status::Ok) { s = register_backend(operations(),&state.system,true,state.system_mount,true); }
+  if (s == Status::Ok) {
+    ImmutableRead reader = nullptr;
+#ifndef SINO_VFS_HOST
+    reader = vfs::read_immutable;
+#endif
+    s = register_backend(operations(), &state.system, true, state.system_mount, true, reader);
+  }
   if (s == Status::Ok) {
     s = attach_root(state.system_mount);
     if (s != Status::Ok) { unregister_backend(state.system_mount); }

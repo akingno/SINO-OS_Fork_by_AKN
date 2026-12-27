@@ -1,0 +1,40 @@
+#include "immutable_read.h"
+#include "../mm/page_cache.h"
+#include "../mm/kmap.h"
+#include "../lib/kstring.h"
+#ifdef SINO_SHELL_BRIDGE
+#include "../kernel.h"
+#include "../mm/kmalloc.h"
+#endif
+
+namespace vfs {
+namespace {
+static_assert(PAGE_SIZE == 4096, "immutable file page size");
+struct SystemPages {
+  using Pin = mm::cache::Pin;
+  mm::cache::File file;
+  bool get(u64 index, Pin& pin) {
+    return mm::cache::try_get(file, index, pin) == mm::cache::Probe::Hit;
+  }
+  void copy(Pin& pin, u32 within, void* dst, u32 n) {
+    auto* src = static_cast<u8*>(kmap(pin.page()));
+    memcpy(dst, src + within, n);
+    kunmap(src);
+  }
+  void put(u64 index, const u8* bytes, u32 length) {
+    mm::cache::publish(file, index, bytes, length);
+  }
+  u8* scratch() { return mm::cache::try_scratch(); }
+  void free_scratch(u8* bytes) { mm::cache::release_scratch(bytes); }
+};
+}
+
+IoResult read_immutable(const BackendOps& ops, void* context, FileIdentity file, u64 size,
+                        u64 offset, void* buffer, u32 bytes) {
+  SystemPages cache{{file.mount_id, file.object_key}};
+  return detail::read_pages(cache, ops, context, file, size, offset, buffer, bytes);
+}
+#ifdef SINO_SHELL_BRIDGE
+#include "immutable_read_test.inc"
+#endif
+}

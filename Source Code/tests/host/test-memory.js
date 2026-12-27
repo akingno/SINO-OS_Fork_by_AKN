@@ -34,6 +34,7 @@ async function boot(source, label, memoryMiB, verify) {
         const {channel, report, guestLog} = context;
         let seq = 0;
         async function command(text, status = 0) {
+            if (text === 'mem') { await require('../support/trim-cache')(command); }
             const candidate=await require('../support/file-fixture-command')(channel,text);
             const reply = candidate || await channel.request(++seq, text, 5000);
             assert([].concat(status).includes(reply.status), text + ': ' + reply.output.toString());

@@ -10,6 +10,10 @@
 #include "lib/kstring.h"
 #include "mm/page.h"
 #include "mm/page_cache.h"
+#ifdef SINO_SHELL_BRIDGE
+extern "C" u32 disk_io_counts[3], system_read_counts[3];
+namespace vfs { u32 test_immutable(u32 id); }
+#endif
 #include "mm/test_fault.h"
 #define LINE_SIZE 256
 #define PIPE_SIZE 8192u
@@ -121,6 +125,43 @@ static int command(Context* c,int argc,char** argv) {
     return 0;
   }
 #ifdef SINO_SHELL_BRIDGE
+  if (streq(cmd, "mmtest-cache-trim")) {
+    using namespace mm::cache;
+    const auto before = stats();
+    const u32 total = free_pages + before.high.resident + before.low.resident + before.metadataPages;
+    for (u32 i = 0; i < 32; ++i) {
+      if (!evict(true) && !evict(false)) { break; }
+    }
+    const auto after = stats();
+    const u32 remaining = after.high.resident + after.low.resident;
+    if (free_pages + remaining + after.metadataPages != total ||
+        (!remaining && (after.files || after.stale || after.metadataPages))) {
+      return error(out, cmd, "cache accounting mismatch");
+    }
+    num(out, remaining); put(out, "\n");
+    return 0;
+  }
+  if (streq(cmd, "mmtest-cache-stats")) {
+    const auto s = mm::cache::stats();
+    const u32 values[] = {ticks, disk_io_counts[0], system_read_counts[0], system_read_counts[1],
+                          system_read_counts[2], s.hits, s.misses, mm::cache::bypasses, s.high.resident,
+                          s.low.resident, s.metadataPages};
+    for (u32 n : values) { num(out, n); put(out, " "); }
+    put(out, "\n");
+    return 0;
+  }
+  if (streq(cmd, "mmtest-cache-deny")) {
+    u32 mode;
+    if (argc != 2 || !parse_number(argv[1], &mode) || mode > 2) { return 1; }
+    mm::cache::failure = static_cast<mm::cache::Failure>(mode);
+    return 0;
+  }
+  if (streq(cmd, "mmtest-cache-read")) {
+    u32 id;
+    if (argc != 2 || !parse_number(argv[1], &id) || id < 2 || id > 4) { return 1; }
+    num(out, vfs::test_immutable(id)); put(out, "\n");
+    return 0;
+  }
   if (streq(cmd, "mmtest-cache")) {
     u32 id;
     if (argc != 2 || !parse_number(argv[1], &id) || id < 1 || id > 6) { return 1; }

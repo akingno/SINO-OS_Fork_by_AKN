@@ -73,6 +73,18 @@ function indirectBound(node) {
             (item.name.includes('fs::ext2::write::') && /::(?:step|failed_job|dispose|volume_commit)\(/.test(item.name)));
         return Math.max(512, ...callbacks.map(item => depth(item.id).bytes));
     }
+    // Immutable page fills only call the backend reader. Count the planner
+    // itself on the VFS read edge, never as one of its own callbacks.
+    if (file.includes('/vfs/immutable_read.h:') || file.includes('/vfs/immutable_read.cpp:')) {
+        const readers = [...graph.nodes.values()].filter(item =>
+            item.name.includes('vfs::{anonymous}::testRead('));
+        return Math.max(depth(find('fs::ext2::{anonymous}::read_cb(')).bytes,
+            ...readers.map(item => depth(item.id).bytes));
+    }
+    if (file.includes('/vfs/io.cpp:') && /vfs::(?:read_at|read_locked)\(/.test(name)) {
+        return Math.max(1024, depth(find('vfs::read_immutable(')).bytes,
+            depth(find('fs::ext2::{anonymous}::read_cb(')).bytes);
+    }
     if (file.includes('/vfs/') && file.includes('.cpp:')) {
         // Keep the pre-ext2 adapter bound, but follow every real ext2 callback
         // through block I/O, IRQ waits and allocation. A 1 KiB mock-backend
@@ -142,6 +154,9 @@ const contexts = [
     ['VFS executor', 'vfs::execute_request(', 0]
 ];
 contexts.push(['kernel init thread', 'void init_thread()', 32]);
+if ([...graph.nodes.values()].some(node => node.name.includes('vfs::{anonymous}::firstReader('))) {
+    contexts.push(['cache reader probe', 'vfs::{anonymous}::firstReader(', 32]);
+}
 contexts.push(['VFS reclaim worker', 'void vfs::{anonymous}::reclaim_thread()', 32]);
 if ([...graph.nodes.values()].some(node => node.name.includes('void command_thread()'))) {
     contexts.push(['ShellBridge command thread', 'void command_thread()', 32]);

@@ -79,7 +79,10 @@ static IoResult read_locked(const NodeRef& ref, u64 offset, void* buffer, u32 by
   if (offset >= data.size) { return {Status::Ok, 0}; }
   if (data.size - offset < bytes) { bytes = (u32)(data.size - offset); }
   Node* node = Access::get(ref);
-  IoResult result = node->mount->ops->read_at(node->mount->context, node->key, offset, buffer, bytes);
+  Mount& mount = *node->mount;
+  IoResult result = mount.immutable
+      ? mount.immutable(*mount.ops, mount.context, data.identity, data.size, offset, buffer, bytes)
+      : mount.ops->read_at(mount.context, node->key, offset, buffer, bytes);
   return result.bytes <= bytes ? result : IoResult{Status::Corrupt, 0};
 }
 static IoResult write_locked(const NodeRef& ref, u64 offset, const void* buffer, u32 bytes, WriteIntent intent, BackendCallContext* call) {

@@ -13,6 +13,10 @@ struct CacheStorage {};
 void* operator new(decltype(sizeof(0)), void* p, CacheStorage) noexcept { return p; }
 
 namespace mm::cache {
+#ifdef SINO_SHELL_BRIDGE
+Failure failure;
+u32 bypasses;
+#endif
 namespace {
 struct Key {
   u64 first, second;
@@ -324,6 +328,9 @@ public:
     return target.resident < target.limit ? tryCacheFrame(upper) : PHYS_NULL;
   }
   phys_t obtain(bool& upper) {
+#ifdef SINO_SHELL_BRIDGE
+    if (failure == Failure::Frame) { ++bypasses; return PHYS_NULL; }
+#endif
     upper = true;
     phys_t frame = allocate(true);
     if (frame) { return frame; }
@@ -348,7 +355,12 @@ public:
     if (!frame) { return false; }
     // Eviction may have removed the last page and its file record.
     Record* r = lookup(f);
-    Entry* p = entries.take(metadata);
+    Entry* p = nullptr;
+#ifdef SINO_SHELL_BRIDGE
+    if (failure == Failure::Metadata) { ++bypasses; }
+    else
+#endif
+    { p = entries.take(metadata); }
     if (!p) { returnFrame(frame); return false; }
     if (!r) {
       if (last == ~0ull || !(r = records.take(metadata))) {
@@ -417,6 +429,11 @@ bool publish(File f, u64 index, const void* bytes, u32 length) {
 void invalidate(File file) { store.retire(file); }
 bool evict(bool high) { return store.evictOne(store.pool(high)); }
 bool clean_stale() { return store.clean(); }
+u8* try_scratch() {
+  const phys_t frame = tryCacheFrame(false);
+  return frame ? static_cast<u8*>(phys_to_virt(frame)) : nullptr;
+}
+void release_scratch(u8* page) { returnFrame(virt_to_phys(page)); }
 
 #ifdef SINO_SHELL_BRIDGE
 #include "page_cache_test.inc"

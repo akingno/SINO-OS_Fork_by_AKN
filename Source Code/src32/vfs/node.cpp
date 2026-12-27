@@ -63,6 +63,7 @@ Status acquire(Mount& mount, u64 key, NodeRef& out) {
     if (node->next) { node->next->previous = node->previous; }
     kfree(node); --vfs_live_nodes; drop_mount(mount); mount.loaded.notifyAll(); return status;
   }
+  if (mount.immutable && data.kind == NodeKind::Regular) { node->loaded_stat = data; }
   node->kind = data.kind; node->refs.value = 1; node->loading = false;
   Access::set(out, node); mount.loaded.notifyAll(); return Status::Ok;
 }
@@ -121,8 +122,11 @@ Status detail::stat_locked(const NodeRef& ref, NodeStat& out) {
   if (!node) { return Status::BadHandle; }
   Mount& mount = *node->mount;
   BackendStat data{};
-  Status status = mount.ops->stat(mount.context, node->key, data);
-  if (status != Status::Ok) { return status; }
+  if (mount.immutable && node->kind == NodeKind::Regular) { data = node->loaded_stat; }
+  else {
+    Status status = mount.ops->stat(mount.context, node->key, data);
+    if (status != Status::Ok) { return status; }
+  }
   if (data.kind != node->kind) { return Status::Corrupt; }
   out = {{mount.id, node->key}, node->instance, node->change, node->directory_change,
          data.size, data.kind, data.uid, data.gid, data.mode, data.links,
