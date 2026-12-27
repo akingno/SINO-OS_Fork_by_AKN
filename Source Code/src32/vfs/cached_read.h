@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_IMMUTABLE_READ_H
-#define SINO_VFS_IMMUTABLE_READ_H
+#ifndef SINO_VFS_CACHED_READ_H
+#define SINO_VFS_CACHED_READ_H
 #include "backend.h"
 
 namespace vfs {
@@ -75,7 +75,7 @@ IoResult read_pages(Cache& cache, const BackendOps& ops, void* context, FileIden
           auto r = read(base + tail, scratch + tail, length - tail);
           if (r.status != Status::Ok || r.bytes != length - tail || cancelled()) { break; }
         }
-        cache.put(base / page, scratch, length);
+        cache.put(base / page, scratch, length, tail);
       }
       cache.free_scratch(scratch);
     }

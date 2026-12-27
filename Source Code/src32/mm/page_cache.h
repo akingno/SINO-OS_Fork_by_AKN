@@ -14,6 +14,7 @@ public:
   Pin(const Pin&) = delete;
   Pin& operator=(const Pin&) = delete;
   phys_t page() const;
+  void record_read(u32 within, u32 bytes);
   bool release();
   ~Pin() { release(); }
 };
@@ -43,9 +44,9 @@ void init();
 Stats stats();
 // Thread context on the non-preemptive UP kernel. The caller validates the
 // file and holds its node lock across lookup, backend read and publication.
-Probe try_get(File file, u64 index, Pin& out);
+Probe try_get(File file, u64 index, Pin& out, bool deferPromotion = false);
 // Bytes must be resident kernel memory. Short final pages are zero padded.
-bool publish(File file, u64 index, const void* bytes, u32 length);
+bool publish(File file, u64 index, const void* bytes, u32 length, u32 readEnd = 0);
 void invalidate(File file);
 // One unpinned page per call. Stale records are detached in O(log n).
 bool evict(bool high);

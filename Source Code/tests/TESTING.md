@@ -1,14 +1,16 @@
 # 按模块选择测试
 
-11.5 D 可写卷读取、修改和失效用 `node 'Source Code/tests/host/mm/page-cache/writable.js' '<ShellBridge 构建目录>'` 7 项，先用 `--list`。组合 VFS range 6、concurrency 12、cleanup 3、files 2、persistence 4、disk-waits 4、普通 boot 1，共 39 项。详见[文件缓存专项](host/mm/page-cache/README.md)。
+文件缓存选测按实际影响组合。仅改替换或晋升时选基础 6、系统卷 5、分池压力 6、可写卷 7、ext2 read 16、普通 boot 1，共 41 项。改到 ext2 的 read_cb 时纳入 ext2 read 16。改后台匿名准入时纳入 anonymous 7，建线程准入纳入 thread-waits 8，调度主循环按影响纳入 process 8 和 shell-waits 4。按独立改动拆步选测，先去重，每步最多 50 项。
+
+可写卷读取、修改和失效用 `node 'Source Code/tests/host/mm/page-cache/writable.js' '<ShellBridge 构建目录>'` 7 项，先用 `--list`。组合 VFS range 6、concurrency 12、cleanup 3、files 2、persistence 4、disk-waits 4、普通 boot 1，共 39 项。详见[文件缓存专项](host/mm/page-cache/README.md)。
 
 大文件顺序读按需单独运行 `node 'Source Code/tests/host/mm/page-cache/large-read.js' '<ShellBridge 构建目录>'` 1 项，先用 `--list`。同内核比较旁路、冷读、热读、容量不足。详见[测量说明](host/mm/page-cache/README.md)。
 
-11.5 C 文件缓存分池回收、内存等待和后台准入用 `node 'Source Code/tests/host/mm/page-cache/pressure.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list`。组合 pools 5、reclaim 9、purgeable 5、maintenance 4、memory-waits 13、普通 boot 1，共 43 项。全持有与预算耗尽的独立探针已合入基础组 pins，改动此路径另加基础组 6 项。
+文件缓存分池回收、内存等待和后台准入用 `node 'Source Code/tests/host/mm/page-cache/pressure.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list`。组合 pools 5、reclaim 9、purgeable 5、maintenance 4、memory-waits 13、普通 boot 1，共 43 项。全持有与预算耗尽的独立探针已合入基础组 pins，改动此路径另加基础组 6 项。
 
-11.5 B 不可变系统卷读取（`vfs/immutable_read.cpp`、`node.cpp`、ext2 启动注册及加载器）：`node 'Source Code/tests/host/mm/page-cache/system.js' '<ShellBridge 构建目录>'` 5 项，先用 `--list`。组合 VFS reference 6、range 6、ext2 read 16、process 8、普通 boot 1，共 42 项。资源基线以测试通道分批清空后为准，测量冷/热读取之间不清空。
+不可变系统卷读取（`vfs/cached_read.cpp`、`node.cpp`、ext2 启动注册及加载器）：`node 'Source Code/tests/host/mm/page-cache/system.js' '<ShellBridge 构建目录>'` 5 项，先用 `--list`。组合 VFS reference 6、range 6、ext2 read 16、process 8、普通 boot 1，共 42 项。资源基线以测试通道分批清空后为准，测量冷/热读取之间不清空。
 
-11.5 文件页缓存基础（`mm/page_cache.cpp`、Cache 页归属）：独立专项 `node 'Source Code/tests/host/mm/page-cache/test.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list` 预览。新增页类型及双池试分配时选 pools 5、process 8、images 7、anonymous 7、普通 boot 1，共 34 项。仅检查缓存基础，不覆盖 VFS 读取或调度回收。见[文件缓存专项](host/mm/page-cache/README.md)。
+文件页缓存基础（`mm/page_cache.cpp`、Cache 页归属）：独立专项 `node 'Source Code/tests/host/mm/page-cache/test.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list` 预览。新增页类型及双池试分配时选 pools 5、process 8、images 7、anonymous 7、普通 boot 1，共 34 项。仅检查缓存基础，不覆盖 VFS 读取或调度回收。见[文件缓存专项](host/mm/page-cache/README.md)。
 
 11.4 的宿主 ELF 校验器、入口汇编、链接脚本、应用发现与构建工具用 `node 'Source Code/tests/host/test-xqtb.js' --list` 预览，去掉 `--list` 运行 10 项。需要 WSL Debian 的 Clang/LLD、宿主 C++ 头和库、NASM、Binutils、GDB、tar。用 `test-summary.ps1 -ReportFile` 查看本轮精确 xqtb-report.json。此专项不启动 VM，改到共用的线程探针或映像检查时另选 thread-waits 8 和 images 7。
 

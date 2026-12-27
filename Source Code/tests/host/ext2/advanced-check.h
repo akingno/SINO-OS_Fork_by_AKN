@@ -1,4 +1,4 @@
-#include "../../../src32/vfs/immutable_read.h"
+#include "../../../src32/vfs/cached_read.h"
 // Exercise the same read planner against real ext2 blocks; the VM suite owns
 // physical frame allocation, pinning and high mapping coverage.
 struct FixturePages {
@@ -11,7 +11,7 @@ struct FixturePages {
     return true;
   }
   void copy(Pin pin,u32 pos,void* out,u32 count) { std::memcpy(out,pin+pos,count); }
-  void put(u64 index,const u8* bytes,u32 n) { pages[index].assign(bytes,bytes+n); }
+  void put(u64 index,const u8* bytes,u32 n,u32 = 0) { pages[index].assign(bytes,bytes+n); }
   u8* scratch() { return static_cast<u8*>(kmalloc(4096)); }
   void free_scratch(u8* p) { kfree(p); }
 };

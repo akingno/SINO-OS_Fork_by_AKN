@@ -80,7 +80,7 @@ function indirectBound(node) {
     if (name.includes('vfs::detail::Mount::discard(')) {
         return depth(find('vfs::invalidate_file(')).bytes;
     }
-    if (file.includes('/vfs/immutable_read.h:') || file.includes('/vfs/immutable_read.cpp:')) {
+    if (file.includes('/vfs/cached_read.h:') || file.includes('/vfs/cached_read.cpp:')) {
         const readers = [...graph.nodes.values()].filter(item =>
             item.name.includes('vfs::{anonymous}::testRead('));
         return Math.max(depth(find('fs::ext2::{anonymous}::read_cb(')).bytes,

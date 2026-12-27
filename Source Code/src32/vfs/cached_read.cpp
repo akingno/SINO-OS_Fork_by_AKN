@@ -1,4 +1,4 @@
-#include "immutable_read.h"
+#include "cached_read.h"
 #include "../mm/page_cache.h"
 #include "../mm/kmap.h"
 #include "../lib/kstring.h"
@@ -17,15 +17,16 @@ struct FilePages {
   using Pin = mm::cache::Pin;
   mm::cache::File file;
   bool get(u64 index, Pin& pin) {
-    return mm::cache::try_get(file, index, pin) == mm::cache::Probe::Hit;
+    return mm::cache::try_get(file, index, pin, true) == mm::cache::Probe::Hit;
   }
   void copy(Pin& pin, u32 within, void* dst, u32 n) {
     auto* src = static_cast<u8*>(kmap(pin.page()));
     memcpy(dst, src + within, n);
     kunmap(src);
+    pin.record_read(within, n);
   }
-  void put(u64 index, const u8* bytes, u32 length) {
-    mm::cache::publish(file, index, bytes, length);
+  void put(u64 index, const u8* bytes, u32 length, u32 readEnd = 0) {
+    mm::cache::publish(file, index, bytes, length, readEnd);
   }
   u8* scratch() { return mm::cache::try_scratch(); }
   void free_scratch(u8* bytes) { mm::cache::release_scratch(bytes); }
@@ -47,7 +48,7 @@ IoResult read_cached(const BackendOps& ops, void* context, FileIdentity file, u6
   return detail::read_pages(cache, ops, context, file, size, offset, buffer, bytes);
 }
 #ifdef SINO_SHELL_BRIDGE
-#include "immutable_read_test.inc"
+#include "cached_read_test.inc"
 #include "writable_read_test.inc"
 #include "read_benchmark.inc"
 #endif

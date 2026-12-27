@@ -243,6 +243,7 @@ struct Entry : Link {
   phys_t frame;
   u32 pins;
   bool high, hot;
+  u16 readEnd;
 };
 namespace {
 struct Queue {
@@ -294,6 +295,7 @@ public:
   Record* stale;
   u64 last;
   u32 retired, hits, misses;
+  i32 replacementBalance;
   bool busy;
 
   Pool& pool(bool upper) { return upper ? high : low; }
@@ -355,7 +357,7 @@ public:
     }
     return true;
   }
-  Probe get(File f, u64 index, Pin& out) {
+  Probe get(File f, u64 index, Pin& out, bool deferPromotion) {
     if (!f.mount || !f.key || out.entry_) { return Probe::Invalid; }
     if (busy) { return Probe::WouldBlock; }
     Entry* p = entry(lookup(f), index);
@@ -365,7 +367,7 @@ public:
       entries.pin(p);
     }
     ++p->pins;
-    p->hot = true;
+    if (!deferPromotion) { p->hot = true; }
     out.entry_ = p;
     ++hits;
     return Probe::Hit;
@@ -390,16 +392,22 @@ public:
     upper = false;
     frame = allocate(false);
     if (frame) { return frame; }
+    // Growth can also stop one frame above a watermark. Reuse a frame
+    // without crossing that boundary. Weight turns by resident pages.
+    const i32 hi = high.resident, lo = low.resident;
+    if (replacementBalance > hi || replacementBalance < -lo) { replacementBalance = 0; }
+    const bool preferHigh = replacementBalance >= 0;
     for (u32 i = 0; i < 2; ++i) {
-      upper = !i;
-      Pool& target = pool(upper);
-      if (target.resident != target.limit ||
-          (upper ? page_watermark_high() : page_watermark_low()) != PageWatermark::Normal) { continue; }
-      if (evictOne(target)) { return allocate(upper); }
+      upper = i ? !preferHigh : preferHigh;
+      if ((upper ? page_watermark_high() : page_watermark_low()) != PageWatermark::Normal ||
+          !evictOne(pool(upper))) { continue; }
+      if (!i) { replacementBalance += upper ? -lo : hi; }
+      return allocate(upper);
     }
     return PHYS_NULL;
   }
-  bool fill(File f, u64 index, const void* data, u32 length) {
+  bool fill(File f, u64 index, const void* data, u32 length, u32 readEnd) {
+    if (readEnd > length) { return false; }
     if (!f.mount || !f.key || !data || !length || length > PAGE_SIZE ||
         page_watermark_low() != PageWatermark::Normal || page_watermark() != PageWatermark::Normal) { return false; }
     if (entry(lookup(f), index)) { return true; }
@@ -428,6 +436,7 @@ public:
     memcpy(bytes, data, length);
     memset(bytes + length, 0, PAGE_SIZE - length);
     kunmap(bytes);
+    p->readEnd = readEnd;
     p->frame = frame;
     p->high = upper;
     p->owner = r;
@@ -516,11 +525,19 @@ bool Pin::release() {
   entry_ = nullptr;
   return true;
 }
-Probe try_get(File f, u64 index, Pin& out) { return store.get(f, index, out); }
-bool publish(File f, u64 index, const void* bytes, u32 length) {
+void Pin::record_read(u32 within, u32 bytes) {
+  // Count a contiguous sequence of partial copies as one access. A repeated
+  // read at the same nonzero offset is still genuine reuse.
+  if (!within || within != entry_->readEnd) { entry_->hot = true; }
+  entry_->readEnd = within + bytes;
+}
+Probe try_get(File f, u64 index, Pin& out, bool deferPromotion) {
+  return store.get(f, index, out, deferPromotion);
+}
+bool publish(File f, u64 index, const void* bytes, u32 length, u32 readEnd) {
   if (store.busy) { return false; }
   store.busy = true;
-  bool ok = store.fill(f, index, bytes, length);
+  bool ok = store.fill(f, index, bytes, length, readEnd);
   store.busy = false;
   return ok;
 }

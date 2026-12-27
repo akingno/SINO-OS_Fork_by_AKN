@@ -97,6 +97,27 @@ u32 exercise(u32 id) {
     for (u32 i = 3; i < 35; ++i) { CACHE_CHECK(add(a, i) && validIndexes()); }
     CACHE_CHECK(stats().high.protectedPages == 3 && stats().high.probation == 1);
     CACHE_CHECK(!touch(a, 33) && touch(a, 0) && touch(a, 1) && touch(a, 2));
+    u8* page = try_scratch();
+    CACHE_CHECK(page);
+    memset(page, 0, PAGE_SIZE);
+    for (u32 i = 40; i < 72; ++i) {
+      bool ok = publish(a, i, page, PAGE_SIZE, 512);
+      if (!ok) { release_scratch(page); return __LINE__; }
+      for (u32 n = 1; n < 8; ++n) {
+        Pin piece;
+        if (try_get(a, i, piece, true) != Probe::Hit) { release_scratch(page); return __LINE__; }
+        piece.record_read(n * 512, 512);
+      }
+    }
+    release_scratch(page);
+    CACHE_CHECK(touch(a, 0) && touch(a, 1) && touch(a, 2));
+    while (evict(true)) {}
+    store.low.limit = 6;
+    store.high.limit = 2;
+    for (u32 i = 0; i < 8; ++i) { CACHE_CHECK(add(a, i)); }
+    CACHE_CHECK(store.low.resident == 6 && store.high.resident == 2);
+    for (u32 i = 0; i < 8; ++i) { CACHE_CHECK(add(b, i)); }
+    for (u32 i = 0; i < 8; ++i) { CACHE_CHECK(touch(b, i) && !touch(a, i)); }
   } else if (id == 5) {
     Pin held[4];
     for (u32 i = 0; i < 4; ++i) { CACHE_CHECK(add(a, i) && touch(a, i)); }

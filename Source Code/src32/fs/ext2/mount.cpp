@@ -1,6 +1,6 @@
 #include "mount.h"
 #ifndef SINO_VFS_HOST
-#include "../../vfs/immutable_read.h"
+#include "../../vfs/cached_read.h"
 #endif
 #include "../../klog.h"
 extern "C" { volatile i32 ext2_boot_status = (i32)vfs::Status::NotFound; }

@@ -68,6 +68,8 @@ u32 runReadTest(ReadTest& t, NodeRef& file, NodeRef& peer, u32 id) {
       READ_CHECK(r.status == Status::Ok && r.bytes == 512);
       for (u32 j = 0; j < 512; ++j) { READ_CHECK(buf[j] == expected(2, i * 512 + j)); }
     }
+    READ_CHECK(mm::cache::stats().high.protectedPages == 0);
+    READ_CHECK(read(512, 512).bytes == 512 && mm::cache::stats().high.protectedPages == 1);
     READ_CHECK(t.calls[2] == 2); // original 512 and one tail fill
     for (u32 i = 0; i < 2; ++i) {
       auto r = read(PAGE_SIZE - 7, PAGE_SIZE + 64);

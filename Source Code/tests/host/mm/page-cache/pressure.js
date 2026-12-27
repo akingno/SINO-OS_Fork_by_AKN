@@ -63,6 +63,17 @@ async function runCase(api, item) {
         await recover(a => a.lowFree > limit);
         assert.equal(item.after.high, s.high);
         assert.equal(item.after.low, lowPages - release);
+        if (!fallback) {
+            await trim(command);
+            await fill(64);
+            const edge = await stats();
+            await command('mmtest-watermark 0 ' + (edge.lowFree-1) + ' 0 0');
+            await fill(32);
+            const replaced = await stats();
+            assert.equal(replaced.low,64);
+            assert.equal(replaced.free,edge.free);
+            await command('mmtest-watermark reset');
+        }
         await gone(await launch('cache-admit', 'CACHE ADMITTED PASS'));
         break;
     }
