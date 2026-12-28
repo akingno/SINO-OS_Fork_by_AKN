@@ -11,6 +11,15 @@ static int derive(int f,u32 mode) {
   check(h>0,"derive file stream");
   return h;
 }
+static int stream_child(const char* mode,u32 in,u32 out,u32 err=0) {
+  ProcessCreateSpec spec{};
+  u32 offset=0,pid=0;
+  spec.size=sizeof(spec); spec.version=1; spec.policy=PROCESS_STRICT;
+  spec.image_directory=root; spec.path=(u32)"boot/fstest.xqtb";
+  spec.argc=1; spec.argv=(u32)mode; spec.argv_bytes=strlen(mode)+1; spec.offsets=(u32)&offset;
+  spec.in=in; spec.out=out; spec.err=err;
+  return CreateProcess(&spec,&pid);
+}
 static void join_worker(int tid) {
   ThreadResult r{};
   check(tid>0 && !sino::thread::join(tid,&r,1000) && !r.code,"stream worker");
@@ -28,10 +37,7 @@ static void shared() {
   check(!Close(a) && !Close(f) && !Close(other) && !Close(w) && !Close(v) && !Close(independent),"release sources");
   check(StreamReadBlocking(b,data,64,1)==5 && same(data,"efghi",5) && StreamRead(b,data,1)==0 &&
         StreamReady(b)==STREAM_READABLE,"short read and readable EOF");
-  PipePair pair{};
-  check(!PipeCreate(16,&pair) && StreamWrite(pair.write,"a\0cdefghi",9)==9 &&
-        StreamRead(pair.read,data,9)==9 && StreamRead(c,data+9,7)==7 &&
-        same(data+2,data+9,7),"binary pipe and file bytes");
+  check(StreamRead(c,data,7)==7 && same(data,"cdefghi",7),"independent cursor after source close");
 }
 static int active, duplicate;
 static void* target;
@@ -105,16 +111,8 @@ static void rights() {
         api(SYS_STREAM_INFO,w,(u32)&info,sizeof(info)-1)==S_INVALID &&
         api(SYS_DUP,w,FS_READ,0)==S_BADHANDLE && StreamWrite(w,nullptr,0)==0 &&
         StreamWrite(w,data,65537)==S_INVALID && StreamWrite(w,(void*)1,1)==S_INVALID,"no amplification");
-  ProcessCreateSpec child{};
-  const char mode[]="c-stream-child";
-  u32 offset=0,pid=0;
-  child.size=sizeof(child); child.version=1; child.policy=PROCESS_STRICT;
-  child.image_directory=root; child.path=(u32)"boot/fstest.xqtb";
-  child.argc=1; child.argv=(u32)mode; child.argv_bytes=sizeof(mode); child.offsets=(u32)&offset;
-  child.out=w; child.err=ro;
-  check(CreateProcess(&child,&pid)==S_BADHANDLE,"rollback file role");
-  child.err=w;
-  int h=CreateProcess(&child,&pid);
+  check(stream_child("c-stream-child",0,w,ro)==S_BADHANDLE,"rollback file role");
+  int h=stream_child("c-stream-child",0,w,w);
   ProcessCompletion result{};
   check(h>0 && !Close(wo) && !WaitProcess(h,&result,500) && result.reason==PROCESS_EXITED &&
         !result.code && !Close(h),"child file roles");

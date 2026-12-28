@@ -217,13 +217,13 @@ static inline int StreamWrite(int handle, const void *data, u32 bytes) {
   if (bytes & STREAM_BLOCK_FLAG) return S_INVALID;
   return api(SYS_STREAM_WRITE, (u32)handle, (u32)data, bytes);
 }
-/* The flagged stream ABI accepts pipe endpoints and terminal clients. */
+/* File I/O is synchronous. Pipe and terminal waits accept a deadline. */
 static inline int StreamReadBlocking(int handle, void* out, u32 bytes, u32 timeout) {
-  if (bytes > RUN_IO_MAX) return S_INVALID;
+  if (bytes > STREAM_IO_MAX) return S_INVALID;
   return api_wait(SYS_STREAM_READ, handle, out, STREAM_BLOCK_FLAG | bytes, timeout);
 }
 static inline int StreamWriteBlocking(int handle, const void* data, u32 bytes, u32 timeout) {
-  if (bytes > RUN_IO_MAX) return S_INVALID;
+  if (bytes > STREAM_IO_MAX) return S_INVALID;
   return api_wait(SYS_STREAM_WRITE, handle, data, STREAM_BLOCK_FLAG | bytes, timeout);
 }
 /* The caller owns info/argv storage; pointers remain valid while info does. */
@@ -245,8 +245,7 @@ static inline int CliArguments(CliInfo *info, char **argv, u32 capacity) {
 static inline int StreamWriteAll(int handle, const void* data, u32 bytes) {
   const u8* p = (const u8*)data;
   while (bytes) {
-    const u32 terminalLimit = 4096;
-    u32 chunk = bytes > terminalLimit ? terminalLimit : bytes;
+    u32 chunk = bytes > STREAM_IO_MAX ? STREAM_IO_MAX : bytes;
     int n = StreamWrite(handle,p,chunk);
     if (n==S_AGAIN) n=StreamWriteBlocking(handle,p,chunk,0);
     if (n<=0) return n ? n : S_IO;

@@ -46,7 +46,7 @@ struct Client {
   Client *previous, *next;
 };
 static Terminal* sessions[2];
-static constexpr u32 BufferBytes = 4096;
+static constexpr u32 BufferBytes = TERMINAL_IO_MAX;
 static u32 nextIdentity;
 static u32 count;
 static task::WaitKey keyboard_wait;

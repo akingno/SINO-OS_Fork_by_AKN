@@ -33,7 +33,10 @@ static int execute(const CommandView& cli,u32 input) {
   const bool fromFile=cli.argc>index;
   file_commands::Handle file(fromFile ? OpenAtV2(StartDirectory(),cli.argv[index],FS_READ) : 0);
   if (file.value<0) return file.value;
-  const bool terminal=TerminalCall(TERM_READY,cli.out,nullptr,0,0,0)>=0;
+  StreamInfo outputInfo{};
+  int rc=QueryStreamInfo(cli.out,&outputInfo);
+  if (rc<0) return rc;
+  const bool terminal=outputInfo.type==STREAM_TERMINAL;
   const char* pattern=grep ? cli.argv[1] : "";
   const u32 size=strlen(pattern);
   Line row{};
@@ -41,8 +44,9 @@ static int execute(const CommandView& cli,u32 input) {
   u64 bytes=0, words=0, lines=0;
   auto* data=file_commands::buffer;
   for (;;) {
-    int n=fromFile ? FileReadAtV2(file.value,bytes,data,65536) :
-                     StreamReadBlocking(input,data,4096,0);
+    constexpr u32 capacity=sizeof(file_commands::buffer);
+    int n=fromFile ? FileReadAtV2(file.value,bytes,data,capacity) :
+                     StreamReadBlocking(input,data,capacity,0);
     if (n<0) return n;
     bytes+=(u32)n;
     if (!count && !grep) {

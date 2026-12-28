@@ -32,7 +32,7 @@ static inline int StreamWriteFor(int handle, const void* data, u32 bytes, u32 ti
 static inline int StreamWriteAllFor(int handle, const void* data, u32 bytes, u32 timeout, u32* written) {
   if (!written) return S_INVALID;
   *written = 0;
-  if (timeout > STREAM_WAIT_MAX || bytes > RUN_IO_MAX) return S_INVALID;
+  if (timeout > STREAM_WAIT_MAX || bytes > STREAM_IO_MAX) return S_INVALID;
   u32 begin = StreamTicks();
   if (!bytes) return StreamWrite(handle, data, 0);
   while (*written < bytes) {

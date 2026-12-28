@@ -21,7 +21,7 @@ const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
 const pipeline=process.argv.includes('--pipeline');
-const cases = pipeline ? ['quotes','syntax','filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
+const cases = pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
     : jobOOM ? ['console.jobs.oom']
     : jobs ? ['control','durable','deferred','limit-exit'].map(n=>'console.jobs.'+n)
     : background ? ['console.background-edit']
@@ -134,8 +134,14 @@ async function main(arg) {
             'keyboard resumes the idle console and RTC cache stays fresh');
     }
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
-    async function type(text){const codes={' ':'spc','\n':'ret','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash'};
-        for(const c of text){if(c==='|')await key('shift','backslash');else if(c==='&')await key('shift','7');else if(c==='~')await key('shift','grave_accent');else if(c==='\t')await key('tab');else if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
+    async function type(text) {
+        const codes={' ':'spc','\n':'ret','\t':'tab','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash','=':'equal'};
+        const shifted={'|':'backslash','&':'7','~':'grave_accent','>':'dot','<':'comma','"':'apostrophe','$':'4','?':'slash','_':'minus'};
+        for(const c of text) {
+            if(shifted[c] || /[A-Z]/.test(c)) await key('shift',shifted[c] || c.toLowerCase());
+            else await key(codes[c] || c);
+        }
+    }
     async function command(text,expected,prompt='gsh:~ $'){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith(prompt);},text);}
     // Keep the resource-exhaustion thresholds, but type each command only once.
     // Match the latest response so a previous success cannot mask a failed retry.
@@ -165,14 +171,24 @@ async function main(arg) {
             assert(!log().includes('SINO SHELL BRIDGE'));
             for(const id of cases) await check(id,async()=>assert(log().includes('ROOT '+id.split('.').pop()+'\n')));
         } else if(pipeline) {
-            const exe=path.join(directory,'parse.exe');
-            execFileSync(tool('g++'),['-std=c++17','-O2',path.join(__dirname,'test-gsh.cpp'),'-o',exe],{windowsHide:true});
-            for(const [i,arg] of ['quotes','syntax'].entries())
-                await check(cases[i],async()=>execFileSync(exe,[arg],{windowsHide:true}));
+            async function command(text,expected) {
+                const draft='gsh:~ $ '+text;
+                await type(text);
+                await until(async()=> (await screen()).endsWith(draft),'draft '+text);
+                await key('ret');
+                await until(async()=>{
+                    const s=await screen(), pos=s.lastIndexOf(draft+'\n');
+                    return pos>=0 && s.endsWith('gsh:~ $') && s.slice(pos+draft.length).includes(expected);
+                },text);
+            }
             const prompt=async()=> (await screen()).endsWith('gsh:~ $');
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
             await until(prompt,'pipeline prompt');
-            await check(cases[2],async()=>{
+            await check(cases[0],async()=>{
+                await command('echo "A_B=<"','\nA_B=<\n');
+                await command('a mark; echo "bad','syntax error');
+                await command('a mark && echo ok','command lists unavailable');
+                await command('echo "$?"|cat','\n2\n');
                 await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
                 await command('cat nofile|wc','\ncat: file error -4\n0 0 0\n');
                 await command('echo x|wc > out','output redirection unavailable in pipelines');
@@ -181,7 +197,7 @@ async function main(arg) {
                 await command('grep red colors|cat','\nred\n');
                 await command('wc colors','\n1 1 4\n');
             });
-            await check(cases[3],async()=>{
+            await check(cases[1],async()=>{
                 await type('a send|a seven\n');
                 await until(async()=>log().includes('PIPE EARLY CLOSE') && await prompt(),'writer observed close');
                 // The upstream writer failed on close. Only the last exit code counts.
@@ -189,13 +205,13 @@ async function main(arg) {
                 await command('a seven|wc','\n0 0 0\n');
                 await command('status','status code=0');
             });
-            await check(cases[4],async()=>{
+            await check(cases[2],async()=>{
                 await command('a mark|cd|a mark','builtins cannot run in pipelines');
                 await repeatCommand('a mark|bad|cat|a mark','unknown command: bad',9);
                 assert(!log().includes('PIPE MARK RAN'));
                 await command('echo eight|cat|cat|cat|cat|cat|cat|cat','\neight\n');
             });
-            await check(cases[5],async()=>{
+            await check(cases[3],async()=>{
                 const holds=()=> (log().match(/JOB HOLD/g)||[]).length;
                 await command('a|a &','[1] running a|a &');
                 await until(()=>holds()===2,'both running');
@@ -210,7 +226,7 @@ async function main(arg) {
                 const end=log().length;await sleep(1100);
                 assert(!log().slice(end).includes('JOB ALIVE'));
             });
-            await check(cases[6],async()=>{
+            await check(cases[4],async()=>{
                 await type('a send|cat|a slow\n');
                 await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
             });

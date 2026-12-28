@@ -29,6 +29,8 @@ See [floating-point SDK](floating-point.md).
 
 ## 定向文件流与流信息
 
+SYS_STREAM_READ / WRITE 的单次请求上限为 65536 字节。终端客户端按最多 4096 字节的前缀访问用户缓冲区，原生 SYS_TERMINAL 读写仍拒绝超出 4096 字节的请求。正数短传输只确认已传输的字节。宿主 Run 的输入预装上限仍为 4096 字节。
+
 两个调用均允许严格进程使用。句柄只在调用进程内有效。
 
 | 调用 | EBX | ECX | EDX | 返回 |

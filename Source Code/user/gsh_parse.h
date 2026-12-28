@@ -15,164 +15,200 @@ struct ShellWords {
 static inline bool shell_name_char(char c, bool first) {
   return (c>='a' && c<='z') || (c>='A' && c<='Z') || c=='_' || (!first && c>='0' && c<='9');
 }
-/* Explicit input length rejects embedded NUL. Quotes concatenate, and an empty
- * quoted word still has an argv slot. Failed parses never execute a prefix. */
-// Parse a single stage after splitting unquoted operators.
-static int shell_parse(const char *input, u32 length, ShellWords *words,
-                       char* storage=nullptr, u32 capacity=SHELL_LINE,
-                       char* (*lookup)(const char*)=nullptr) {
-  words->bytes = storage ? storage : words->literal;
-  if (!storage) capacity=SHELL_LINE;
-  words->argc = words->used = 0;
-  if (length >= SHELL_LINE)
-    return -1;
-  u32 pos = 0;
-  while (pos < length) {
-    while (pos < length && (input[pos] == ' ' || input[pos] == '\t'))
-      pos++;
-    if (pos == length)
-      break;
-    if (words->argc == SHELL_WORDS)
-      return -1;
-    words->offsets[words->argc++] = words->used;
-    char quote = 0;
-    while (pos < length) {
-      char c = input[pos++];
-      if (!quote && (c == ' ' || c == '\t'))
-        break;
-      if (!c || ((u8)c < 32 && c != '\t'))
-        return -1;
-      if (c == '\\' && quote != '\'') {
-        if (pos == length)
-          return -1;
-        c = input[pos++];
-        if (!c || (u8)c < 32)
-          return -1;
-      } else if (c == '\'' || c == '"') {
-        if (!quote) {
-          quote = c;
-          continue;
-        }
-        if (quote == c) {
-          quote = 0;
-          continue;
-        }
-      } else if (c=='$' && quote!='\'' && lookup) {
-        bool braced=pos<length && input[pos]=='{';
-        if (braced) ++pos;
-        u32 start=pos;
-        while (pos<length && shell_name_char(input[pos],pos==start)) ++pos;
-        if (pos==start) return -1;
-        char name[SHELL_LINE];
-        for (u32 i=start;i<pos;++i) name[i-start]=input[i];
-        name[pos-start]=0;
-        if (braced && (pos==length || input[pos++]!='}')) return -1;
-        for (auto* value=lookup(name);value && *value;++value) {
-          if (words->used+1>=capacity) return -2;
-          words->bytes[words->used++]=*value;
-        }
-        continue;
-      } else if (!quote &&
-                 (c == '|' || c == '&' || c == ';' || c == '<' || c == '>' ||
-                  c == '$' || c == '`' || c == '*' || c == '?'))
-        return -1;
-      if (words->used+1>=capacity) return -2;
-      words->bytes[words->used++] = c;
-    }
-    if (quote)
-      return -1;
-    if (words->used>=capacity) return -2;
-    words->bytes[words->used++] = 0;
-  }
-  return 0;
-}
-/* A single unquoted output operator is recognized by the caller. */
-static inline u32 shell_output_operator(const char* input, u32 length, char symbol='>') {
-  char quote = 0;
-  for (u32 i = 0; i < length; i++) {
-    char c = input[i];
-    if (c == '\\' && quote != '\'') {
-      i++;
-    } else if (c == quote) {
-      quote = 0;
-    } else if (!quote && (c == '\'' || c == '"')) {
-      quote = c;
-    } else if (!quote && c == symbol) {
-      return i;
-    }
-  }
-  return length;
-}
-struct ShellPipeline {
-  u32 count, start[8], sizes[8], end;
-  bool background;
-  const char* error;
+enum class ShellOp : u8 {
+  Word, Input, Output, Append, Error, ErrorAppend, Merge,
+  Pipe, And, Or, Sequence, Background, End
 };
-static inline bool shell_pipeline(const char* text,u32 size,ShellPipeline& p) {
-  p={};
-  p.end=shell_output_operator(text,size,'&');
-  p.background=p.end<size;
-  if (p.background)
-    for (u32 i=p.end+1;i<size;++i) if (text[i]!=' ' && text[i]!='\t') return false;
-  for (u32 pos=0;;) {
-    if (p.count==8) { p.error="pipeline limit (8 stages)\n"; return false; }
-    u32 n=shell_output_operator(text+pos,p.end-pos,'|');
-    u32 first=0;
-    while (first<n && (text[pos+first]==' ' || text[pos+first]=='\t')) ++first;
-    if (first==n && (p.count || p.background || n!=p.end)) return false;
-    p.start[p.count]=pos;
-    p.sizes[p.count++]=n;
-    pos+=n;
-    if (pos==p.end) break;
-    ++pos;
+struct ShellToken { u16 begin,end; ShellOp op; };
+struct ShellStage { u16 first,end,argc; }; // token range, excluding separator
+struct ShellPipeline { u16 first,count; ShellOp next; };
+struct ShellPlan {
+  // Each token consumes a byte. Each extra stage requires a separator
+  // and at least one byte of its own, even for a redirect-only command.
+  ShellToken tokens[SHELL_LINE];
+  ShellStage stages[SHELL_WORDS];
+  ShellPipeline pipes[SHELL_WORDS];
+  u32 count,error;
+  bool tooMany;
+};
+inline bool shell_space(char c) { return c==' ' || c=='\t'; }
+inline bool shell_operator(char c) {
+  return c=='|' || c=='&' || c==';' || c=='<' || c=='>';
+}
+struct ShellExpansion {
+  char* bytes;
+  u32 capacity,used;
+  char* (*lookup)(const char*);
+  i32 status;
+  bool put(char c) {
+    if (used>=capacity) return false;
+    bytes[used++]=c;
+    return true;
   }
-  if (p.count>1 && shell_output_operator(text,p.end)!=p.end) {
-    p.error="output redirection unavailable in pipelines\n"; return false;
+  bool number() {
+    u32 n=(u32)status;
+    if (status<0) { if (!put('-')) return false; n=0u-n; }
+    char digits[10]; u32 i=0;
+    do { digits[i++]=(char)('0'+n%10); n/=10; } while(n);
+    while(i) if (!put(digits[--i])) return false;
+    return true;
+  }
+};
+// A null sink checks spelling without consulting the environment. Completion
+// decodes a literal prefix and tolerates an open quote at the cursor.
+inline int shell_word(const char* s,u32 size,u32& at,ShellExpansion* sink=nullptr,
+                      bool editing=false,u32 cursor=SHELL_LINE) {
+  char quote=0;
+  while(at<size) {
+    char c=s[at];
+    if (!quote && (shell_space(c) || shell_operator(c))) break;
+    if ((u8)c<32 && c!='\t') return -1;
+    u32 source=at++;
+    if (c=='\\' && quote!='\'') {
+      if (at==size || (u8)s[at]<32 || (editing && at==cursor)) return -1;
+      c=s[at++];
+      // Escaping the dollar quotes the entire status spelling, including '?'.
+      if (c=='$' && at<size && s[at]=='?') {
+        if (sink && source<cursor && !sink->put('$')) return -2;
+        source=at;
+        c=s[at++];
+      }
+    } else if (c=='\'' || c=='"') {
+      if (!quote) { quote=c; continue; }
+      if (quote==c) { quote=0; continue; }
+    } else if (c=='$' && quote!='\'') {
+      if (sink && !sink->lookup) return -1;
+      if (at<size && s[at]=='?') {
+        ++at;
+        if (sink && !sink->number()) return -2;
+      } else {
+        bool brace=at<size && s[at]=='{';
+        if (brace) ++at;
+        u32 start=at;
+        while(at<size && shell_name_char(s[at],at==start)) ++at;
+        u32 n=at-start;
+        if (!n || (brace && (at==size || s[at++]!='}'))) { at=source; return -1; }
+        if (sink && sink->lookup) {
+          char name[SHELL_LINE];
+          for(u32 i=0;i<n;++i) name[i]=s[start+i];
+          name[n]=0;
+          for(auto* v=sink->lookup(name);v && *v;++v) if (!sink->put(*v)) return -2;
+        }
+      }
+      continue;
+    } else if (!quote && (c=='\x60' || c=='*' || c=='?')) {
+      at=source; return -1;
+    }
+    if (sink && source<cursor && !sink->put(c)) return -2;
+  }
+  if (quote && !editing) return -1;
+  return sink && !sink->put(0) ? -2 : 0;
+}
+inline bool shell_lex(const char* s,u32 size,u32& at,ShellToken& t,bool editing=false) {
+  using Op=ShellOp;
+  const u32 begin=at;
+  auto finish=[&](Op op) { t={(u16)begin,(u16)at,op}; return true; };
+  if(at==size) return finish(Op::End);
+  auto take=[&](char c){ if(at==size || s[at]!=c) return false; ++at; return true; };
+  if(take('|')) return finish(take('|')?Op::Or:Op::Pipe);
+  if(take('&')) return finish(take('&')?Op::And:Op::Background);
+  if(take(';')) return finish(Op::Sequence);
+  u32 end=at;
+  while(end<size && s[end]>='0' && s[end]<='9') ++end;
+  if(end<size && (s[end]=='<' || s[end]=='>')) {
+    if(end-begin>1) return false;
+    bool input=s[end]=='<';
+    char fd=end==begin ? (input?'0':'1') : s[begin];
+    if(input ? fd!='0' : (fd!='1' && fd!='2')) return false;
+    at=end+1;
+    if(input) return finish(Op::Input);
+    if(take('&')) {
+      if(fd!='2' || !take('1') || (at<size && !shell_space(s[at]) && !shell_operator(s[at]))) return false;
+      return finish(Op::Merge);
+    }
+    bool append=take('>');
+    return finish(fd=='2' ? (append?Op::ErrorAppend:Op::Error) : (append?Op::Append:Op::Output));
+  }
+  return !shell_word(s,size,at,nullptr,editing) && finish(Op::Word);
+}
+inline bool shell_plan(const char* s,u32 size,ShellPlan& p) {
+  using Op=ShellOp;
+  p.count=p.error=0; p.tooMany=false;
+  if(size>=SHELL_LINE) { p.error=SHELL_LINE-1; return false; }
+  u32 at=0;
+  u16 n=0,stages=0;
+  auto spaces=[&](){ while(at<size && shell_space(s[at])) ++at; };
+  spaces();
+  while(at<size) {
+    auto& pipe=p.pipes[p.count++];
+    pipe={stages,0,Op::End};
+    do {
+      if(pipe.count==8) { p.tooMany=true; p.error=at; return false; }
+      ++pipe.count;
+      auto& stage=p.stages[stages++];
+      stage={n,n,0};
+      bool target=false;
+      for(;;) {
+        auto& t=p.tokens[n++];
+        p.error=at;
+        if(!shell_lex(s,size,at,t)) { p.error=at; return false; }
+        if(target && t.op!=Op::Word) return false;
+        if(t.op>=Op::Pipe) {
+          if(stage.first==n-1 || (!stage.argc && (pipe.count>1 || t.op==Op::Pipe || t.op==Op::Background))) return false;
+          stage.end=n-1;
+          pipe.next=t.op;
+          break;
+        }
+        if(t.op==Op::Word && !target) ++stage.argc;
+        target=t.op!=Op::Word && t.op!=Op::Merge;
+        spaces();
+      }
+      spaces();
+    } while(pipe.next==Op::Pipe);
+    if(pipe.next==Op::Background && (p.count!=1 || at!=size)) return false;
+    if(at==size && (pipe.next==Op::And || pipe.next==Op::Or)) { p.error=at; return false; }
   }
   return true;
 }
-/* Normalize within an explicit grant root. Absolute syntax denotes that root.
- */
-static int shell_path(const char *cwd, const char *path, char out[128]) {
-  u32 used = 0, pos = 0;
-  if (*path != '/')
-    while (cwd[used]) {
-      if (used == 127)
-        return -1;
-      out[used] = cwd[used];
-      used++;
-    }
-  while (path[pos]) {
-    while (path[pos] == '/')
-      pos++;
-    if (!path[pos])
-      break;
-    u32 start = pos;
-    while (path[pos] && path[pos] != '/')
-      pos++;
-    u32 length = pos - start;
-    if (length == 1 && path[start] == '.')
-      continue;
-    if (length == 2 && path[start] == '.' && path[start + 1] == '.') {
-      if (!used)
-        return -1;
-      while (used && out[used - 1] != '/')
-        used--;
-      if (used)
-        used--;
-      continue;
-    }
-    if (used + (used != 0) + length >= 128)
-      return -1;
-    if (used)
-      out[used++] = '/';
-    for (u32 i = 0; i < length; i++)
-      out[used++] = path[start + i];
+// Decode argv and targets separately. The target offsets follow source order.
+inline int shell_expand(const char* s,const ShellPlan& p,const ShellStage& stage,
+                        ShellWords& args,ShellWords& targets,char* storage,char* paths,u32 capacity,
+                        char* (*lookup)(const char*),i32 status) {
+  args.argc=args.used=targets.argc=targets.used=0;
+  args.bytes=storage;
+  targets.bytes=paths;
+  bool target=false;
+  for(u32 i=stage.first;i<stage.end;++i) {
+    const auto& t=p.tokens[i];
+    if(t.op!=ShellOp::Word) { target=t.op!=ShellOp::Merge; continue; }
+    auto& w=target?targets:args;
+    ShellExpansion sink{w.bytes,capacity,w.used,lookup,status};
+    u32 at=t.begin;
+    int rc=shell_word(s,t.end,at,&sink);
+    if(rc) return rc;
+    w.offsets[w.argc++]=w.used;
+    w.used=sink.used;
+    target=false;
   }
-  out[used] = 0;
   return 0;
 }
-static int shell_integer(const char *text, i32 *out) {
+// Literal argv helper for editor and filesystem round-trip tests.
+inline int shell_parse(const char* input,u32 size,ShellWords* w) {
+  w->bytes=w->literal;
+  w->argc=w->used=0;
+  if(size>=SHELL_LINE) return -1;
+  ShellExpansion sink{w->bytes,SHELL_LINE,0,nullptr,0};
+  for(u32 at=0;at<size;) {
+    if(shell_space(input[at])) { ++at; continue; }
+    if(shell_operator(input[at])) return -1;
+    w->offsets[w->argc++]=sink.used;
+    int rc=shell_word(input,size,at,&sink);
+    if(rc) return rc;
+    w->used=sink.used;
+  }
+  return 0;
+}
+inline int shell_integer(const char *text, i32 *out) {
   u32 value = 0, limit = 2147483647u;
   int negative = *text == '-';
   if (negative) {

@@ -25,8 +25,11 @@ global. Choose a capacity in 1..65536, including non-powers of two.
 Each pipe holds two of the 512 object slots and allocates 1–16 low-memory
 pages at creation. The ring wraps at the requested capacity, including within
 the last page. The 64 largest rings together use 4 MiB plus metadata.
-The Shell default (PIPE_DEFAULT_BYTES) and host Run transport (RUN_PIPE_BYTES)
-remain independently fixed at 4096. The legacy PIPE_BYTES names the default.
+The Shell default (PIPE_DEFAULT_BYTES) is 65536 bytes. Seven rings in an
+eight-stage pipeline occupy 112 low-memory data pages (448 KiB). At the
+global limit of 64 pipes, ring data occupies at most 4 MiB. The legacy PIPE_BYTES
+names the default. Host Run transport (RUN_PIPE_BYTES) stays at 4096 bytes.
+The 4096-byte atomic write limit is independent of the default capacity.
 Closing only one endpoint does not free a pipe held by its other endpoint.
 
 Queries leave output unchanged on failure and leave capacity tails untouched.
@@ -135,7 +138,11 @@ S_AGAIN. An earlier queued or notified writer blocks new arrivals even when
 space remains. No readers sets HANGUP. Full/empty-but-connected can return zero.
 Readiness queries never consume data.
 
-`StreamWriteAll` waits indefinitely on backpressure, retries only the remaining bytes and returns S_CLOSED when the last reader closes. It limits transfers to 4096 bytes for terminal compatibility.
+`StreamWriteAll` requests up to STREAM_IO_MAX (65536 bytes) per call, retries
+only the remaining suffix and returns S_CLOSED when the last reader closes.
+Call boundaries matter for pipe atomicity. A large write-all does not guarantee
+record boundaries between writers. The gcmd filters reuse their 64 KiB file
+buffer for standard input and continue after every positive short read.
 
 `user/stream.h` supplies bounded helpers for pipe and terminal transfers
 and for completion records. The caller suspends when a transfer is blocked.
@@ -174,18 +181,19 @@ references, so queue registration cannot suppress EOF. See
 
 SYS_STREAM_READ and SYS_STREAM_WRITE support blocking pipe and terminal
 transfers. EBX holds the handle and ECX holds the user buffer. Set
-`STREAM_BLOCK_FLAG` (bit 31) in EDX alongside the byte count (0..65536 for
-pipes, 0..4096 for terminals).
+`STREAM_BLOCK_FLAG` (bit 31) in EDX alongside the byte count (0..65536).
+All stream types share this request ceiling. A terminal client prepares at
+most the first 4096 bytes. Native terminal requests keep their own limit.
 ESI holds the timeout in guest ticks (0..60000), with zero selecting indefinite
 waiting. Calls without the flag ignore ESI and retain the existing behavior.
-The flag requires a pipe endpoint or a terminal client with matching rights.
+The flag also works for file streams, which retain synchronous file semantics.
 See
 [terminal transfers](terminal-sessions.md#blocking-terminal-output) for drain
 and foreground wake conditions.
 
-A flagged call attempts the transfer first. On S_AGAIN the scheduler suspends
+A flagged pipe or terminal call attempts the transfer first. On S_AGAIN the scheduler suspends
 the calling thread. Opposite-end progress or final peer close makes it eligible
-to retry. The scheduler rechecks the handle and the entire user buffer before
+to retry. The scheduler rechecks the handle and the same bounded user range before
 transferring. Another waiter may consume the available bytes or space first.
 In that case the thread waits again with its original deadline. Once that
 deadline expires, the call returns S_TIMEOUT without transferring bytes.
@@ -198,7 +206,44 @@ Process teardown discards the wait and releases the normal handle references.
 The `stream.h` bounded helpers use the remaining deadline for blocking and treat zero
 as a single immediate attempt.
 
+## Choosing the Shell capacity
+
+The opt-in `tests/host/test-pipe-capacity.js` comparison uses the same
+ShellBridge image, one virtual CPU and 1,048,749 verified bytes per trial.
+The two-stage path has one producer and one consumer. The slow consumer
+yields one tick per 64 KiB consumed. The eight-stage path adds six forwarding
+threads and uses seven rings. These are threads in one process, so the
+measurement excludes Shell parsing and program loading. It includes byte
+generation, verification, wakeups and joins. The guest clock uses the kernel's
+100 Hz TSC calibration. Each cell below gives median milliseconds and median
+read/write wait registrations across three trials, with the order rotated.
+Only the initial registration on S_AGAIN is counted for each blocked call.
+
+| Path | Request | 4 KiB ring | 16 KiB ring | 64 KiB ring |
+| --- | ---: | ---: | ---: | ---: |
+| Pair | 4 KiB | 128.01 (256/224) | 66.17 (64/63) | 48.66 (17/16) |
+| Pair | 64 KiB | 124.12 (256/247) | 56.27 (64/64) | 32.68 (16/16) |
+| Slow | 4 KiB | 193.89 (240/241) | 162.67 (51/63) | 163.23 (0/16) |
+| Slow | 64 KiB | 204.40 (240/246) | 163.38 (48/64) | 162.79 (0/16) |
+| Eight stages | 4 KiB | 381.28 (1607/364) | 170.85 (448/64) | 118.66 (112/16) |
+| Eight stages | 64 KiB | 449.74 (1526/484) | 132.57 (448/64) | 73.35 (112/16) |
+
+All rings were allocated together. Excluding Run's three transport pages,
+peak data pages were 1/4/16 per ring and 7/28/112 for the chain. Live pipe
+pages returned to baseline after all 54 trials. The Shell uses 64 KiB rings
+for throughput. With 64 KiB requests, the eight-stage chain took 45% less
+time than with 16 KiB rings and used 336 KiB more low memory. The slow
+reader saw little benefit from the larger rings. These results
+describe QEMU build `regression-20261228-144112-cd46a963`. They are not
+hardware performance guarantees or timing thresholds. The runner writes
+`pipe-capacity-measurements.md` and the raw JSON beside its case report.
+
 ## Validation boundary
+
+`tests/host/test-file-streams.js` connects three directory-free processes
+using file streams and two pipes. It checks binary data, EOF, early sink exit,
+upstream closure and reconstruction. Its separate Run check drains a 256 KiB
+output and a one-byte marker in both directions with a 4096-byte input.
 
 `pipetest.xqtb suite` runs in the `pipes` group. Its
 cases cover exact memory/size/direction limits, short writes, tiny circular

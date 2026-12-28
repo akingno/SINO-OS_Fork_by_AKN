@@ -5,7 +5,7 @@ const {RunSession} = require('../../tools/run-channel');
 const fixture = require('./ext2-system/fixture');
 const files = path.join(__dirname,'../fixtures/ext2');
 const blocks = fs.readFileSync(path.join(files,'ext2-4096-blocks.txt'),'utf8').split(/\r?\n/)[1].trim().split(/\s+/).map(Number);
-const cases = ['shared','gate','memory','append','rights'].map(name=>({id:'streams.file.'+name,name}));
+const cases = ['shared','gate','memory','append','rights','chain','run'].map(name=>({id:'streams.file.'+name,name}));
 runSpecialty({
   name:'file-streams', cases,
   volumes(folder) {
@@ -32,7 +32,26 @@ runSpecialty({
       if (!cancel) assert.equal(r.code,0,r.stderr.toString());
     }
     for (const {name} of cases) await api.check(name,async()=>{
-      if (name==='gate') {
+      if (name==='run') {
+        const bytes=Buffer.alloc(4*65536);
+        for (let i=0;i<bytes.length;i++) bytes[i]=(i*37)^(i>>>8)^(i>>>17);
+        const input=bytes.subarray(0,4096);
+        const bad=RunSession.encodeStart(program,['c-stream-run'],input,500);
+        bad.writeUInt32LE(4097,12);
+        assert.equal((await session.rpc(2,bad)).status,-1);
+        for (const reverse of [false,true]) {
+          const args=reverse?['c-stream-run','reverse']:['c-stream-run'];
+          const token=await session.start(program,args,input,3000);
+          try {
+            assert.equal(await session.poll(token),null,'bulk writer cannot finish before draining');
+            const r=await session.collect(token,{hostTimeoutMs:35000});
+            assert.equal(r.reason,1); assert.equal(r.code,0); assert(!r.incomplete);
+            assert.equal(r.inputBytes,4096);
+            assert((reverse?r.stderr:r.stdout).equals(bytes));
+            assert((reverse?r.stdout:r.stderr).equals(Buffer.from('M')));
+          } finally { await session.release(token); }
+        }
+      } else if (name==='gate') {
         await delayed(false);
         await delayed(true);
       } else {

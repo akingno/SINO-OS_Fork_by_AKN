@@ -19,7 +19,14 @@ typedef struct {
 } Pipe;
 static_assert(sizeof(Pipe) <= 128);
 static u32 pipe_count;
+#ifdef SINO_SHELL_BRIDGE
+// Cumulative allocations and live data pages, sampled outside timed transfers.
+extern "C" { u32 pipe_pages_allocated, pipe_pages_live; }
+#endif
 static void freeBuffer(Pipe* p) {
+#ifdef SINO_SHELL_BRIDGE
+  pipe_pages_live -= p->pageCount;
+#endif
   while (p->pageCount) kpage_free(p->pages[--p->pageCount]);
   kfree(p);
 }
@@ -50,7 +57,7 @@ u32 pipe_peer(const Object* endpoint) {
   return 0;
 }
 void pipe_limits(PipeLimits* out) {
-  *out = (PipeLimits){sizeof(*out), 1, PIPE_COUNT, PIPE_MAX_BYTES, RUN_IO_MAX,
+  *out = (PipeLimits){sizeof(*out), 1, PIPE_COUNT, PIPE_MAX_BYTES, STREAM_IO_MAX,
                       STREAM_WAIT_MAX, 15, 0};
 }
 /* 管道元数据共享 slab 页。字节缓冲按整页分配，数量和容量由固定配额限制。 */
@@ -70,6 +77,10 @@ int pipe_create(Handle* owner, u32 capacity, PipePair* out, const u32* pd) {
     auto* page = static_cast<u8*>(kpage_alloc());
     if (!page) { freeBuffer(p); return S_NOMEM; }
     p->pages[p->pageCount++] = page;
+#ifdef SINO_SHELL_BRIDGE
+    ++pipe_pages_allocated;
+    ++pipe_pages_live;
+#endif
   }
   pipe_count++; p->capacity = capacity;
   int reader = object_new(ObjType::PIPE_READ, (int)p);
@@ -113,7 +124,7 @@ u32 pipe_write_minimum(const Object* o, u32 bytes) {
 // Single CPU, non-preemptible kernel. No waits between admission and publication.
 int pipe_transfer(Object* o, int reading, void* buffer, u32 size) {
   Pipe* p = (Pipe*)o->value;
-  if (size > RUN_IO_MAX) return S_INVALID;
+  if (size > STREAM_IO_MAX) return S_INVALID;
   if (!size) return 0; /* Not a peer-state/EOF probe. */
   u32 count;
   if (reading) {

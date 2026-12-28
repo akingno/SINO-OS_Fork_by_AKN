@@ -1702,7 +1702,7 @@ namespace task {
       reading ? 1 : 2);
   }
   static int transfer_pipe(u32 handle, int reading, u32 buffer, u32 bytes) {
-    if (bytes > RUN_IO_MAX) {
+    if (bytes > STREAM_IO_MAX) {
       return S_INVALID;
     }
     if (bytes) {
@@ -1905,7 +1905,14 @@ namespace task {
     }
   }
 
+#ifdef SINO_SHELL_BRIDGE
+  extern "C" { u32 pipe_read_blocks, pipe_write_blocks; }
+#endif
   static int blockWait(Frame* frame, u32 object, WaitReason reason, u32 timeout, int result, u32 handle = 0) {
+#ifdef SINO_SHELL_BRIDGE
+    if (result==S_AGAIN && reason==WaitReason::PIPE_READ) ++pipe_read_blocks;
+    if (result==S_AGAIN && reason==WaitReason::PIPE_WRITE) ++pipe_write_blocks;
+#endif
     threads[currentThread]->block(object, reason, timeout, handle);
     return waitRegistered(frame, result);
   }
@@ -2389,8 +2396,9 @@ namespace task {
     case SYS_STREAM_WRITE: {
         int reading = f->eax == SYS_STREAM_READ;
         int blocking = (c & STREAM_BLOCK_FLAG) != 0;
+        const u32 bytes = c & ~STREAM_BLOCK_FLAG;
+        if (bytes > STREAM_IO_MAX || (blocking && f->esi > STREAM_WAIT_MAX)) return S_INVALID;
         if ((o=handle_get(current->handles,a,ObjType::FILE_STREAM,reading ? FS_READ : FS_WRITE))) {
-          if (blocking && f->esi>STREAM_WAIT_MAX) return S_INVALID;
           // File I/O owns its sleep and recovery path, never a pipe wait ticket.
           struct MemoryScope {
             bool& flag;
@@ -2398,14 +2406,13 @@ namespace task {
             explicit MemoryScope(bool& value) : flag(value), saved(value) { flag=false; }
             ~MemoryScope() { flag=saved; }
           } scope(threads[currentThread]->deferMemory);
-          return filesys_stream_io(o,reading,user_pd,b,c & ~STREAM_BLOCK_FLAG);
+          return filesys_stream_io(o,reading,user_pd,b,bytes);
         }
         o = handle_get(current->handles, a, ObjType::TERM_CLIENT, 0);
         if (o) {
-          if (blocking && f->esi > STREAM_WAIT_MAX) {
-            return S_INVALID;
-          }
-          TerminalRequest request{reading ? TERM_READ : TERM_WRITE, a, b, c & ~STREAM_BLOCK_FLAG, 0, 0};
+          // Save the same bounded prefix for the first attempt and every wake.
+          const u32 prefix = bytes > TERMINAL_IO_MAX ? TERMINAL_IO_MAX : bytes;
+          TerminalRequest request{reading ? TERM_READ : TERM_WRITE, a, b, prefix, 0, 0};
           r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd, blocking);
           if (blocking && waitNeeded(r)) {
             r = blockTerminal(f, o, request, reading ? WaitReason::TERM_READ : WaitReason::TERM_WRITE, f->esi, r);
@@ -2414,12 +2421,9 @@ namespace task {
         }
         o = pipe_handle(a, reading);
         if (o) {
-          if (blocking && f->esi > STREAM_WAIT_MAX) {
-            return S_INVALID;
-          }
-          r = transfer_pipe(a, reading, b, c & ~STREAM_BLOCK_FLAG);
+          r = transfer_pipe(a, reading, b, bytes);
           if (blocking && waitNeeded(r)) {
-            if (!reading) threads[currentThread]->waitPipeMinimum = pipe_write_minimum(o, c & ~STREAM_BLOCK_FLAG);
+            if (!reading) threads[currentThread]->waitPipeMinimum = pipe_write_minimum(o, bytes);
             const u32 peer = pipe_peer(o);
             r = blockWait(f, peer ? peer : (u32)(o - objects) + 1,
               reading ? WaitReason::PIPE_READ : WaitReason::PIPE_WRITE, f->esi, r, a);

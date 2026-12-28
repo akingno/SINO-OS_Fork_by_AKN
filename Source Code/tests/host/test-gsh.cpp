@@ -2,22 +2,61 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../user/gsh_parse.h"
+#include <string>
+static int lookups;
+static char* lookup(const char* name) {
+  ++lookups;
+  static char value[]="x | y; z";
+  return strcmp(name,"MSG")?nullptr:value;
+}
 int main(int argc,char** argv) {
   if (argc==2) {
-    ShellPipeline p{};
-    auto split=[&](const char* text){return shell_pipeline(text,strlen(text),p);};
+    using Op=ShellOp;
+    ShellPlan p{};
+    auto parse=[&](const char* text){return shell_plan(text,strlen(text),p);};
     if (!strcmp(argv[1],"quotes")) {
-      const char* text="echo 'a|b' \"c&d\" \\| \\& | cat & ";
-      assert(split(text) && p.count==2 && p.background);
-      ShellWords w{};
-      assert(!shell_parse(text,p.sizes[0],&w) && w.argc==5);
-      assert(!strcmp(w.bytes+w.offsets[1],"a|b") && !strcmp(w.bytes+w.offsets[2],"c&d"));
-      assert(!strcmp(w.bytes+w.offsets[3],"|") && !strcmp(w.bytes+w.offsets[4],"&"));
+      const std::string text=R"(echo 'a|b' "c&d" \| \& a\;b "$?" '$?' "\$?" "" "$MSG" ${MSG} | cat <"a b" & )";
+      auto raw=text;
+      assert(parse(raw.c_str()) && p.count==1 && p.pipes[0].count==2 && p.pipes[0].next==Op::Background);
+      assert(!lookups);
+      ShellWords w{},paths{};
+      char buf[1024],targets[1024];
+      auto expand=[&](u32 i,u32 cap=1024) {
+        return shell_expand(raw.c_str(),p,p.stages[i],w,paths,buf,targets,cap,lookup,17);
+      };
+      assert(!expand(0) && lookups==2 && !paths.argc);
+      const char* expected[]={"echo","a|b","c&d","|","&","a;b","17","$?","$?","","x | y; z","x | y; z"};
+      assert(w.argc==sizeof(expected)/sizeof(*expected));
+      for(u32 i=0;i<w.argc;++i) assert(!strcmp(w.bytes+w.offsets[i],expected[i]));
+      assert(!expand(1) && w.argc==1 && paths.argc==1 && !strcmp(paths.bytes,"a b"));
+      assert(raw==text && expand(1,3)==-2);
+      raw=R"(echo \$?)";
+      assert(parse(raw.c_str()) && !expand(0) && !strcmp(buf+w.offsets[1],"$?"));
+      raw=R"(>a echo a2>b "2">c 2 >d \2>e 2>&1)";
+      assert(parse(raw.c_str()) && !expand(0) && w.argc==5 && paths.argc==5);
+      assert(!strcmp(buf+w.offsets[1],"a2"));
+      for(u32 i=0;i<5;++i) assert(targets[paths.offsets[i]]=="abcde"[i]);
     } else {
       assert(!strcmp(argv[1],"syntax"));
-      assert(split("a|b|c|d|e|f|g|h") && p.count==8);
-      const char* invalid[]={"|a","a|","a| |b","a||b","a|&","a&b","a&&","a|b>f","a|b|c|d|e|f|g|h|i"};
-      for (auto* text : invalid) assert(!split(text));
+      assert(parse("a||b|c&&d; e") && p.count==4);
+      assert(p.pipes[0].next==Op::Or && p.pipes[1].next==Op::And && p.pipes[2].next==Op::Sequence);
+      assert(p.pipes[1].first==1 && p.pipes[1].count==2 && p.pipes[3].first==4);
+      assert(p.tokens[1].begin==1 && p.tokens[1].end==3 && p.tokens[p.stages[4].first].begin==11);
+      assert(parse("a|b|c|d|e|f|g|h; i;") && p.pipes[0].count==8);
+      assert(parse("a|b>f") && parse(">f && echo ok") && parse("echo ok && #"));
+      assert(parse("cmd 0<i 1>o 1>>a 2>e 2>>f 2>&1|b"));
+      assert(p.tokens[11].op==Op::Merge && p.tokens[11].end-p.tokens[11].begin==4);
+      assert(!parse("a&&") && p.error==3);
+      assert(!parse("a | | b") && p.error==4);
+      assert(!parse("a; b ${}") && p.error==5);
+      const char* invalid[]={"|a","a|","a|&","a & b","a;b&","a && b &","a||","a;;b","a; ;pwd",
+        "a|b|c|d|e|f|g|h|i","a|>f",">f &","a 12>f","a 3>f","a 1<f","a 0>f","a >&1",
+        "a 2>&1x","a 2>&10","a 2>&1''","a 2>&2","a <<f","a >","a > | b","a || 'b","a; b ${x","a && $("};
+      for(auto* input:invalid) assert(!parse(input));
+      std::string full="x";
+      while(full.size()<1023) full+=";x";
+      assert(parse(full.c_str()) && p.count==512);
+      assert(!parse((full+";").c_str()));
     }
     return 0;
   }
@@ -38,12 +77,6 @@ int main(int argc,char** argv) {
   assert(shell_parse("a a a a a a a a a a a a a a a a a", 33, &w) == 0 && w.argc==17);
   assert(shell_parse("echo a\"b\"c", 10, &w) == 0);
   assert(!strcmp(w.bytes + w.offsets[1], "abc"));
-  char cwd[128];
-  assert(shell_path("a/b", "../c/./", cwd) == 0 && !strcmp(cwd, "a/c"));
-  assert(shell_path("a/b", "/", cwd) == 0 && !strcmp(cwd, ""));
-  assert(shell_path("", "..", cwd) < 0);
-  assert(shell_path("a", "../../x", cwd) < 0);
-  assert(shell_path("a", "你好", cwd) == 0 && !strcmp(cwd, "a/你好"));
   i32 n;
   assert(shell_integer("-2147483648", &n) == 0 && n == (-2147483647 - 1));
   assert(shell_integer("2147483648", &n) < 0);
@@ -53,7 +86,6 @@ int main(int argc,char** argv) {
   memset(maximum, 'a', 255);
   maximum[255] = 0;
   assert(shell_parse(maximum, 255, &w) == 0 && w.used == 256);
-  assert(shell_path("", maximum, cwd) < 0);
   assert(shell_integer("2147483647", &n) == 0 && n == 2147483647);
   assert(shell_integer("-2147483649", &n) < 0);
   puts("GSH PARSER PASS");

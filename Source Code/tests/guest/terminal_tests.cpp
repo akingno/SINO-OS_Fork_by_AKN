@@ -5,6 +5,7 @@ typedef struct {u32 op,handle,buffer,bytes,value,extra;} Request;
 static int call(u32 op,u32 h,const void* b,u32 n,u32 v,u32 x){Request r={op,h,(u32)b,n,v,x};return api(0x14a,(u32)&r,24,0);}
 static void check(int ok,const char* why){if(!ok){Log("TERMINAL SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}}
 static u8 bytes[256];
+static u8 large[TERMINAL_IO_MAX];
 static u32 info[8];
 static int start(const char* mode,int control){return TestSpawn("/boot/termtest.xqtb",mode,control);}
 static int replacement;
@@ -127,7 +128,10 @@ static void writing_child(int term, const char* mode) {
   const bool timeout = streq(mode, "timeout");
   const bool unmap = streq(mode, "unmap");
   memset(bytes, 'a', sizeof(bytes));
-  for (u32 remaining = timeout ? 4095 : 4096; remaining;) {
+  if (streq(mode,"raw")) {
+    memset(large,'a',sizeof(large));
+    check(StreamWrite(term,large,4097)==4096,"generic output takes only terminal prefix");
+  } else for (u32 remaining = timeout ? 4095 : 4096; remaining;) {
     const u32 chunk = remaining < sizeof(bytes) ? remaining : sizeof(bytes);
     check(TerminalWrite(term, bytes, chunk) == (int)chunk, "fill terminal output");
     remaining -= chunk;
@@ -150,7 +154,8 @@ static void writing_child(int term, const char* mode) {
     check(StreamWriteAllFor(term, "ABCD", 4, 200, &written) == S_OK && written == 4,
           "write all resumes from the accepted suffix");
   } else if (unmap) {
-    check(StreamWriteBlocking(term, "OK", 2, 100) == 2 && read_worker_result() == S_INVALID,
+    large[0]='O'; large[1]='K';
+    check(StreamWriteBlocking(term, large, 65536, 100) == 2 && read_worker_result() == S_INVALID,
           "invalidated writer hands available space to the next writer");
   } else if (timeout) {
     const u32 begin = StreamTicks();
@@ -274,7 +279,8 @@ static void blocking_child(int term, const char* mode) {
       check(TerminalWrite(term, "size", 4) == 4, "event checkpoint");
       status = read_worker_result();
     } else {
-      status = StreamReadFor(term, bytes, 4, 200);
+      status = StreamReadFor(term, large, 65536, 200);
+      if (status==3) memcpy(bytes,large,3);
     }
     check(status == 3 && bytes[0] == 'a' &&
           bytes[1] == 0 && bytes[2] == 'b', "feed wakes reader with raw binary input");
@@ -307,6 +313,13 @@ static void blocking_child(int term, const char* mode) {
     check(TerminalWaitInput(term, 10) == S_TIMEOUT && StreamTicks() - start >= 10,
           "empty input wait respects its deadline");
   } else if (streq(mode, "wire")) {
+    check(StreamRead(term,large,4097)==S_AGAIN && StreamRead(term,large,65536)==S_AGAIN &&
+          StreamRead(term,large,65537)==S_INVALID && StreamWrite(term,large,65537)==S_INVALID &&
+          StreamReadBlocking(term,(void*)USER_BASE,65536,1)==S_INVALID &&
+          StreamWriteBlocking(term,(void*)1,4097,1)==S_INVALID &&
+          TerminalWrite(term,large,4097)==S_INVALID,"generic versus native limits");
+    int prefix=StreamWriteBlocking(term,large,65536,100);
+    check(prefix==4092 || prefix==4096,"generic output short count after checkpoint");
     check(blocking_read(term, 0, 0, 0) == 0 &&
           blocking_read(term, bytes, 4097, 1) == S_INVALID &&
           blocking_read(term, bytes, 1, STREAM_WAIT_MAX + 1) == S_INVALID &&

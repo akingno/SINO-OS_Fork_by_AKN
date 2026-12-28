@@ -149,7 +149,8 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 完成记录、取消、观察者 | `.\regression.ps1 -Suite completion`；5 项 | 阻塞/超时/唤醒变化加 `completion-waits`；6 项 |
 | 文件对象、目录授权、VFS 版本与发布 | `.\regression.ps1 -Suite files`；2 项，含自有冷启动 | 提交、Sync、磁盘快照或恢复变化加 `persistence`；4 项；故障注入路径另选针对性边界 |
 | 存储快照、磁盘持久化与恢复 | `.\regression.ps1 -Suite persistence`；4 项 | 发布/目录/文件语义变化加 `files`；额外存储故障检查按具体路径选择，不自动跑 50 项 infrastructure |
-| 定向文件流、位置共享、追加和交付 | `node 'Source Code/tests/host/test-file-streams.js' '<ShellBridge 构建目录>'` 5 项，先 `--list` | 私有 ext2 夹具，覆盖输出页改权、共享读者、阻塞 OOM、取消、ATA 前缀与回收。绑定/分发改动加 files,policy,pipes,process 13、create 4、VFS prepare 和 cleanup 各 3、test-cleanup 4、disk-waits 4、普通 boot 1，共 37。公共 deferMemory 条件变化加 memory-waits 13 |
+| 定向文件流、位置共享、追加和交付 | `node 'Source Code/tests/host/test-file-streams.js' '<ShellBridge 构建目录>'` 7 项，先 `--list` | 私有 ext2 夹具，覆盖输出页改权、共享读者、阻塞 OOM、取消、ATA 前缀、回收、文件与管道连通及 Run 双路排空。绑定/分发改动加 files,policy,pipes,process 13、create 4、VFS prepare 和 cleanup 各 3、test-cleanup 4、disk-waits 4、普通 boot 1，共 39。公共 deferMemory 条件变化另按独立步骤选 memory-waits 13 |
+| 管道容量对照 | `node 'Source Code/tests/host/test-pipe-capacity.js' '<ShellBridge 构建目录>'` 3 项，先 `--list` | 独占运行，双端、慢读、八段链各比较 3 种容量和 2 种请求，每格 3 次。查看构建目录 pipe-capacity-measurements.md 和同名 JSON。计时不设通过门槛。通用流入口配 terminal,terminal-waits,pipes,pipe-waits,shell-waits 共 26 项 |
 | 管道 IPC、标准流；`pipe / transfer_pipe` | `.\regression.ps1 -Suite pipes`；1 项 | 阻塞、关闭、超时或等待缓冲区变化加 `pipe-waits`；9 项 |
 | 终端 IPC / 字节会话后端 | `.\regression.ps1 -Suite terminal`；1 项 | 阻塞读取、控制者关闭或唤醒变化加 `terminal-waits`；11 项 |
 | 终端组合输入和阻塞输出；`TERM_WAIT_INPUT / TerminalWaitInput / StreamWriteBlocking` | `.\regression.ps1 -Suite terminal-waits`；11 项 | Shell/SDK 调用变化加 `shell-waits` 4 项，涉及键盘、前台或分页加普通控制台 9 项。共享等待变化按受影响对象选测 |
@@ -269,4 +270,6 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 
 Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 42 项。
 
-Shell 管道用 `test-console.js <普通目录> --pipeline` 7 项（先 --list --pipeline），含宿主语法 2 项和控制台 5 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 44 项。对象表容量调整时加 policy 2 项。
+Shell 词法与整行检查用 `node 'Source Code/tests/host/test-gsh.js'` 2 项（先 --list），路径及补全加 `test-vfs.js client` 3 项。接入 gsh 时加 shell-commands 2 项和 `test-console.js <普通目录> --pipeline` 5 项（先 --list --pipeline），共 12 项。
+
+Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 44 项。对象表容量调整时加 policy 2 项。

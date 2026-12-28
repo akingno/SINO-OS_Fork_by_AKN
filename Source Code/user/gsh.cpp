@@ -14,7 +14,8 @@ static sino::file_v2::NativeTransport transport;
 static sino::file_v2::Client<sino::file_v2::NativeTransport> files(transport);
 static int raw_path(const char* base,const char* input,char* out) {return sino::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
 static CliInfo cli;
-static ShellWords words;
+static ShellWords words,targets;
+static ShellPlan parsed;
 static const char* args[SHELL_WORDS];
 static char* expanded;
 static int path_prefix(const char*, const char*);
@@ -173,20 +174,16 @@ static int writable_session(void) {
   status(1, PROCESS_EXITED, 0);
   return 0;
 }
-static void redirect_echo(PipelineLaunch& build,u32 op_pos) {
-  int append = line[op_pos + 1] == '>';
-  u32 start = op_pos + 1 + (u32)append;
-  static ShellWords target;
+static void redirect_echo(PipelineLaunch& build,bool append) {
   static char path[SHELL_PATH_BYTES];
-  if (!words.argc || !streq(argument(0), "echo") || words.argc==SHELL_WORDS ||
-      shell_parse(line+start,length-start,&target,expanded+STARTUP_MAX,STARTUP_MAX,getenv) || target.argc!=1) {
+  if (!words.argc || !streq(argument(0), "echo") || words.argc==SHELL_WORDS || targets.argc!=1) {
     put("syntax error: expected echo text > path or echo text >> path\n");
     status(2, PROCESS_EXITED, 0);
     return;
   }
   if (!writable_session())
     return;
-  if (shell_path(target.bytes, path) || !*path) {
+  if (shell_path(targets.bytes, path) || !*path) {
     put("path outside grant or invalid output file\n");
     status(1, PROCESS_EXITED, 0);
     return;
@@ -222,10 +219,10 @@ static void help_catalog(void) {
   put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
 }
-static void stage(PipelineLaunch& build,bool pipeline,u32 output_operator,bool confirmed) {
+static void stage(PipelineLaunch& build,bool pipeline,ShellOp redirect,bool confirmed) {
   for (u32 i=0;i<words.argc;++i) args[i]=words.bytes+words.offsets[i];
-  if (!pipeline && output_operator < length) {
-    redirect_echo(build,output_operator);
+  if (redirect!=ShellOp::End) {
+    redirect_echo(build,redirect==ShellOp::Append);
     return;
   }
   if (!words.argc) {
@@ -455,18 +452,40 @@ static void executeLine(void) {
   pollJobs();
   const bool confirmed=exitWarning;
   exitWarning=false;
-  ShellPipeline plan{};
-  if (!shell_pipeline(line,length,plan)) {
-    put(plan.error ? plan.error : "syntax error\n"); status(2,PROCESS_EXITED,0); return;
+  if (!shell_plan(line,length,parsed)) {
+    put(parsed.tooMany ? "pipeline limit (8 stages)\n" : "syntax error\n");
+    status(2,PROCESS_EXITED,0); return;
   }
-  background=plan.background;
-  length=plan.end;
-  const u32 redirect=shell_output_operator(line,length);
+  if (!parsed.count) return;
+  const auto& plan=parsed.pipes[0];
+  if (plan.next!=ShellOp::End && plan.next!=ShellOp::Background) {
+    put("command lists unavailable\n"); status(2,PROCESS_EXITED,0); return;
+  }
+  background=plan.next==ShellOp::Background;
+  ShellOp redirect=ShellOp::End;
+  // Until general binding is available, accept only a trailing echo > or >>.
+  for (u32 i=0;i<plan.count;++i) {
+    const auto& cmd=parsed.stages[i];
+    for (u32 j=cmd.first;j<cmd.end;++j) {
+      const auto& t=parsed.tokens[j];
+      if (t.op==ShellOp::Word) continue;
+      if (plan.count>1 || j+2!=cmd.end || line[t.begin]!='>' ||
+          (t.op!=ShellOp::Output && t.op!=ShellOp::Append)) {
+        put(plan.count>1?"output redirection unavailable in pipelines\n":"redirection unavailable\n");
+        status(2,PROCESS_EXITED,0); return;
+      }
+      redirect=t.op;
+    }
+  }
+  const i32 previous=last_code;
+  auto expand=[&](u32 i) {
+    return shell_expand(line,parsed,parsed.stages[i],words,targets,expanded,expanded+STARTUP_MAX,STARTUP_MAX,getenv,previous);
+  };
   // Validate all stages before reserving a job. Reuse the expansion buffer
   // on the launch pass so eight stages do not require eight startup arenas.
   if (plan.count>1) {
     for (u32 i=0;i<plan.count;++i) {
-      int rc=shell_parse(line+plan.start[i],plan.sizes[i],&words,expanded,STARTUP_MAX,getenv);
+      int rc=expand(i);
       if (rc || !words.argc) {
         put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
       }
@@ -478,8 +497,7 @@ static void executeLine(void) {
   }
   PipelineLaunch build{};
   for (u32 i=plan.count;i--;) {
-    const u32 bytes=plan.count==1 ? redirect : plan.sizes[i];
-    int rc=shell_parse(line+plan.start[i],bytes,&words,expanded,STARTUP_MAX,getenv);
+    int rc=expand(i);
     if (rc) {
       build.rollback();
       put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;

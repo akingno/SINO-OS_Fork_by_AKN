@@ -453,27 +453,19 @@ int main(void) {
   require(Close((int)pair.read) == 0 && Close((int)pair.write) == 0, "remove parent reader reference");
   wait_result(producer, PROCESS_EXITED); wait_result(consumer, PROCESS_EXITED);
   require(Close(producer) == 0 && Close(consumer) == 0, "early close does not deadlock");
-  Pair diagnostic{};
-  require(make(3, &pair) == 0 && make(3, &diagnostic) == 0, "separate output pipes");
-  producer = start("shared-writer", 0, pair.write, diagnostic.write);
-  require(producer > 0 && !Close(pair.write) && !Close(diagnostic.write), "drop parent writers");
-  require(waiting(1,pair.read,output,2)==1 && output[0]=='X' && !waiting(1,pair.read,output,1) &&
-          waiting(1,diagnostic.read,output,2)==1 && output[0]=='Y' && !waiting(1,diagnostic.read,output,1),
-          "independent stdout and stderr through EOF");
-  wait_result(producer, PROCESS_EXITED);
-  require(!Close(producer) && !Close(pair.read) && !Close(diagnostic.read), "release separate outputs");
-  require(make(3, &pair) == 0, "shared stdout stderr pipe");
-  producer = start("shared-writer", 0, pair.write, pair.write);
-  require(producer > 0 && Close((int)pair.write) == 0, "both role bindings transferred");
-  u32 received = 0;
-  while (received < 2) {
-    int n = waiting(1, pair.read, output + received, 2 - received);
-    require(n > 0, "one role close must not truncate the other"); received += (u32)n;
+  for (int shared=0; shared<=1; ++shared) {
+    Pair diagnostic{};
+    require(!make(3,&pair) && (shared || !make(3,&diagnostic)), "create output pipes");
+    const Pair& err=shared ? pair : diagnostic;
+    producer=start("shared-writer",0,pair.write,err.write);
+    require(producer>0 && !Close(pair.write) && (shared || !Close(err.write)), "drop parent writers");
+    require(waiting(1,pair.read,output,1)==1 && output[0]=='X' &&
+            waiting(1,err.read,output,1)==1 && output[0]=='Y', "stdout and stderr routing");
+    require(!waiting(1,pair.read,output,1) && (shared || !waiting(1,err.read,output,1)),
+            "EOF after last role closes");
+    wait_result(producer,PROCESS_EXITED);
+    require(!Close(producer) && !Close(pair.read) && (shared || !Close(err.read)), "release output pipes");
   }
-  require(output[0] == 'X' && output[1] == 'Y' && waiting(1, pair.read, output, 1) == 0 &&
-          Close((int)pair.read) == 0, "all role references determine EOF");
-  r = wait_result(producer, PROCESS_EXITED);
-  require(Close(producer) == 0, "close shared-writer completion");
   require(make(257, &pair) == 0, "fault pipeline");
   producer = start("fault-writer", 0, pair.write, 0);
   consumer = start("drain", pair.read, 0, 0);

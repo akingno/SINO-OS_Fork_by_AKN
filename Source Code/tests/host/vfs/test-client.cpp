@@ -32,6 +32,16 @@ static void longnames() {
     STATUS(sino::shell_completion::locate(text,(u32)std::strlen(text),(u32)std::strlen(text),word),S_OK);
     assert(!word.command && std::string(word.prefix)=="spa" && word.end==std::strlen(text));
   }
+  for(const char* text : {"cat x|ec", "a&&ec", "a||ec", "a; >out ec", "2>&1 ec", "cat $X|ec"}) {
+    const auto size=(u32)std::strlen(text);
+    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    assert(word.command && std::string(word.prefix)=="ec" && word.begin==size-2);
+  }
+  for(const char* text : {"<in", "a|2>>in", "cat 0<in", "cat 'a|b' in"}) {
+    const auto size=(u32)std::strlen(text);
+    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    assert(!word.command && std::string(word.prefix)=="in");
+  }
   const char* middle="cat 'space wrong' tail";
   STATUS(sino::shell_completion::locate(middle,(u32)std::strlen(middle),11,word),S_OK);
   assert(word.begin==4 && word.end==17 && std::string(word.prefix)=="space ");
@@ -145,6 +155,9 @@ static void failure() {
   STATUS(h.client.open(1, path, FS_READ), S_NOTDIR);
   char small[8] = "keep";
   STATUS(session.path("too-long", small, sizeof(small)), S_LIMIT); assert(std::string(small) == "keep");
+  STATUS(client::join_path("a", "你好", path, sizeof(path)), S_OK);
+  assert(std::string(path) == "a/你好");
+  STATUS(client::join_path("", std::string(255,'x').c_str(), path, sizeof(path)), S_OK);
   std::string oversized(256, 'x'); STATUS(session.path(oversized.c_str(), path, sizeof(path)), S_NAMETOOLONG);
   std::string full;
   for (u32 i = 0; i < 16; ++i) { if (i) { full += '/'; } full += std::string(255, 'p'); }
@@ -181,7 +194,6 @@ static void failure() {
   assert(!heap.live && heap.requests == heap.released + 1);
 }
 int main() {
-  (void)shell_path; (void)shell_output_operator; (void)shell_integer;
   longnames(); assert(!allocations); std::puts("PASS vfs.client.longnames");
   completion(); assert(!allocations); std::puts("PASS vfs.client.completion");
   failure(); assert(!allocations); std::puts("PASS vfs.client.failure");

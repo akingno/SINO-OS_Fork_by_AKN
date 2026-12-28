@@ -151,6 +151,12 @@ original deadline.
 
 ### Blocking terminal output
 
+Generic StreamRead and StreamWrite accept requests through 65536 bytes.
+For terminal clients only the first min(request, 4096) bytes are validated
+and eligible for transfer. A parked call retries that same prefix with its
+original deadline. Counts above 65536 return S_INVALID before dispatch.
+Native TERM_READ, TERM_WRITE and TERM_DRAIN still reject more than 4096 bytes.
+
 Flagged `SYS_STREAM_WRITE` on an authorized foreground or background job client transfers up to 4096
 bytes per call and returns the accepted byte count. If the output queue is
 full, only the calling thread parks. A controller drain wakes a writer

@@ -63,6 +63,11 @@ Expand $NAME or ${NAME} outside single quotes, including inside double quotes.
 Use ASCII letters or underscore for the first character and allow digits thereafter.
 An escaped dollar sign is literal. Missing variables expand to empty strings.
 Values are never split into words or parsed as shell operators.
+ASCII `$?` expands to the previous status, captured once for all stages.
+The parser checks the entire line before expansion or launch. Command lists
+(`;`, `&&`, `||`) and redirects beyond the trailing echo forms are recognized
+but rejected with status 2 before any command runs. Tab completion tracks
+command positions and redirect targets without evaluating variables.
 For example, `args "" "a b"` passes two arguments after
 the command name, one empty and one containing a space.
 
