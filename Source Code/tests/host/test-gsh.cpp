@@ -26,6 +26,16 @@ int main(int argc,char** argv) {
       const char* invalid[]={"wc","-unknown"};
       assert(!filter_args::parse(2,invalid,inputs));
       assert(filter_args::parse(1,invalid,inputs) && !inputs.hasFiles());
+      const char* range[]={"tail","-n","4294967295","--","-rows","more"};
+      assert(filter_args::parse(1,range,inputs) && inputs.lines==10 && !inputs.hasFiles());
+      assert(filter_args::parse(5,range,inputs) && inputs.first==4 && inputs.lines==~0u && inputs.hasFiles());
+      assert(!filter_args::parse(6,range,inputs) && !filter_args::parse(2,range,inputs));
+      for (const char* bad : {"","-1","+1","3x","4294967296"," 1"}) {
+        range[2]=bad;
+        assert(!filter_args::parse(3,range,inputs));
+      }
+      const char* zero[]={"head","-n","00","-"};
+      assert(filter_args::parse(4,zero,inputs) && !inputs.hasFiles() && !inputs.lines);
       const std::string text=R"(echo 'a|b' "c&d" \| \& a\;b "$?" '$?' "\$?" "" "$MSG" ${MSG} | cat <"a b" & )";
       auto raw=text;
       assert(parse(raw.c_str()) && p.count==1 && p.pipes[0].count==2 && p.pipes[0].next==Op::Background);

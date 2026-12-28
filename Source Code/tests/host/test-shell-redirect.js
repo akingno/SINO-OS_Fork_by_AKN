@@ -1,15 +1,22 @@
 const assert=require('node:assert/strict'), path=require('node:path'), fs=require('node:fs');
 const {runSpecialty}=require('../support/specialty');
 const {generate}=require('../../tools/ext2-image');
-const names=['bind','order','feedback','failure'];
+const names=['bind','order','lines','feedback','failure'];
 runSpecialty({
     name:'shell-redirect',
     cases:names.map(name=>({name,id:'shell.redirect.'+name})),
     volumes(folder) {
         const file=path.join(folder,'redirect.img');
+        const padding=Buffer.alloc(14*1024*1024,120);
+        padding.write('p\n');
+        padding.write('\n\n',65535);
+        padding.write('\nz\n',padding.length-3);
         generate({output:file,capacityBytes:16*1024*1024,entries:[
             {path:'/user/rows',data:Buffer.from('x\n'.repeat(32))},
-            {path:'/user/padding',data:Buffer.alloc(14*1024*1024,1)},
+            {path:'/user/padding',data:padding},
+            {path:'/user/no-lf',data:Buffer.from('a\nb')},
+            {path:'/user/lf',data:Buffer.from('a\nb\n')},
+            {path:'/user/blanks',data:Buffer.from('\n\n')},
             {path:'/lost+found',directory:true,reserveBytes:12288}
         ]});
         return [{file,ideIndex:1,readonly:false}];
@@ -23,7 +30,17 @@ runSpecialty({
                 await api.until(()=>api.guestLog().split('REDIRECT FLUSH READY')[1]?.includes('EXT2 COMMIT ARM'),'redirect commit',60000);
                 await api.command('disktest 2 0',1);
             }
-            await api.until(()=>api.guestLog().includes(marker),marker,30000);
+            await api.until(()=>api.guestLog().includes(marker),marker,name==='lines'?90000:30000);
+            if (name==='lines') {
+                const log=api.guestLog().split('REDIRECT ORDER PASS').pop();
+                const stats=[...log.matchAll(/TAIL READ (\d+) QUEUE (\d+)/g)];
+                const reads=stats.map(m=>Number(m[1])).filter(Boolean);
+                const peak=Math.max(...stats.map(m=>Number(m[2])));
+                assert.deepEqual(reads,[65536+2]);
+                assert(peak>3*1024*1024 && peak<=4*1024*1024);
+                fs.writeFileSync(path.join(process.argv[2],'tail-measurements.json'),
+                    JSON.stringify({fileBytes:14*1024*1024,readBytes:reads[0],peakQueueBytes:peak}));
+            }
             if (name==='feedback') {
                 await api.gone(pid);
                 const log=api.guestLog().split('REDIRECT ORDER PASS').pop();

@@ -311,6 +311,9 @@ async function main(arg) {
                     await until(async()=>log().includes('PIPE EARLY CLOSE') && await prompt(),'writer observed close');
                     // The upstream writer failed on close. Only the last exit code counts.
                     await command('status','status code=7');
+                    await command('echo red|head -n 1','\nred\n');
+                    await command('tail -n 0','');
+                    await command('echo blue|tail -n 1','\nblue\n');
                 });
                 await check(cases[2],async()=>{
                     await command('a mark|cd|a mark','builtins cannot run in pipelines');

@@ -1,5 +1,6 @@
 #pragma once
 #include "filter_args.h"
+#include "line_filters.h"
 // gcmd filters share the file worker buffer. Pipe output is binary transparent.
 namespace stream_commands {
 struct Line {
@@ -40,12 +41,19 @@ static int consume(const CommandView& cli,u32 input,Writer write,const StreamInf
   const bool fromFile=!filter_args::stdinOperand(path);
   file_commands::Handle file(fromFile ? OpenAtV2(StartDirectory(),path,FS_READ) : 0);
   if (file.value<0) return file.value;
+  const bool head=inputs.command==filter_args::Kind::Head;
+  const bool tail=inputs.command==filter_args::Kind::Tail;
+  u32 remaining=inputs.lines;
+  FileStatV2 st{};
+  if (fromFile && (head || tail || outputInfo.type==STREAM_FILE)) {
+    int rc=FileGetStatV2(file.value,&st);
+    if (rc<0) return rc;
+    if (st.kind==FILE_DIRECTORY) return S_ISDIR;
+  }
+  if ((head || tail) && !remaining) return S_OK;
   if (outputInfo.type==STREAM_FILE) {
     u64 mount,key,length;
     if (fromFile) {
-      FileStatV2 st{};
-      int rc=FileGetStatV2(file.value,&st);
-      if (rc<0) return rc;
       mount=st.mount_id; key=st.object_key; length=st.length;
     } else {
       StreamInfo st{};
@@ -61,6 +69,13 @@ static int consume(const CommandView& cli,u32 input,Writer write,const StreamInf
     }
   }
   const bool terminal=outputInfo.type==STREAM_TERMINAL;
+  auto emit=[&](u8* data,u32 size) {
+    int rc=output(cli.out,write,terminal,data,size);
+    if (rc<0) result.writeError=rc;
+    return rc;
+  };
+  if (tail) return fromFile ? line_filters::fileTail(file.value,st.length,remaining,emit)
+                            : line_filters::streamTail(input,remaining,emit);
   const char* pattern=grep ? inputs.pattern : "";
   const u32 size=strlen(pattern);
   Line row{};
@@ -75,8 +90,12 @@ static int consume(const CommandView& cli,u32 input,Writer write,const StreamInf
     bytes+=(u32)n;
     if (!count && !grep) {
       if (!n) return 0;
-      int rc=output(cli.out,write,terminal,data,n);
-      if (rc<0) return result.writeError=rc;
+      if (head) {
+        for (int i=0;i<n;++i)
+          if (data[i]=='\n' && !--remaining) return emit(data,(u32)i+1);
+      }
+      int rc=emit(data,n);
+      if (rc<0) return rc;
       continue;
     }
     for (int i=0;i<n || (!n && row.used);++i) {
@@ -95,8 +114,8 @@ static int consume(const CommandView& cli,u32 input,Writer write,const StreamInf
         u32 k=0;
         while (k<size && row.data[at+k]==(u8)pattern[k]) ++k;
         if (k!=size) continue;
-        int rc=output(cli.out,write,terminal,row.data,row.used);
-        if (rc<0) return result.writeError=rc;
+        int rc=emit(row.data,row.used);
+        if (rc<0) return rc;
         result.matched=true;
         break;
       }

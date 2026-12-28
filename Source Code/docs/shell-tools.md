@@ -5,6 +5,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | Commands | Behavior |
 | --- | --- |
 | cat, grep, wc | Read inputs in order. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts per input. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
+| head, tail | Print the first or last N lines of one file or stdin. N defaults to 10. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, staged replacement for a single trailing `>` and ordinary file streams for append and combined redirects. |
 | touch, mkdir, rmdir, rm | Create without truncating, create one directory, remove an empty directory, remove one non-directory entry. No recursive operations. |
@@ -34,6 +35,31 @@ each input boundary and returns 0 if any input matched. wc resets all counts
 between inputs. Input errors identify the command and path on stderr and
 processing continues with the next operand. An input error or no grep match
 returns 1. Usage errors return 2. Output failures stop processing.
+
+## First and last lines
+
+```sh
+cat large | head -n 1 >first
+tail -n 20 build.log
+grep warn build.log | tail
+```
+
+Both commands accept `[-n N] [--] [file]`. N is an unsigned decimal count
+from 0 through 4294967295. Zero checks any named file without consuming
+stdin. Omit the file or use `-` for stdin. LF terminates a line. A nonempty
+unterminated suffix counts as a line and keeps its original bytes. A final
+LF adds no empty line. Display filtering follows cat.
+
+head stops at the requested LF without waiting for EOF. A block read may
+consume bytes beyond that LF. tail searches a named file backwards in
+64 KiB blocks and copies the selected range up to the initial file length.
+An unexpected EOF in that range reports a changed file.
+
+For pipes and redirected stdin, tail reads forward into a queue that grows
+as needed. The 4 MiB budget includes queue links, indices and partially
+occupied blocks. Exceeding the budget fails without printing a partial
+suffix. Prefer `tail -n N file` over `tail -n N <file` for very long lines.
+Neither command follows later appends.
 
 ## File output
 

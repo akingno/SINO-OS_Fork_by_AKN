@@ -55,7 +55,9 @@ template<class... Parts> static void diagnostic(Parts... parts) {
 #include "stream_commands.h"
 static int inputError(const char* path,int rc) {
   const char* prefix=filter_args::stdinOperand(path) ? "" : "/";
-  if (rc==stream_commands::SameFile) {
+  if (rc==line_filters::QueueFull) {
+    diagnostic("tail: stdin exceeds 4 MiB queue budget");
+  } else if (rc==stream_commands::SameFile) {
     diagnostic(cli.argv[0],": input and output are the same file: ",prefix,path);
   } else {
     char code[12]; number(0u-(u32)rc,code);
@@ -150,6 +152,13 @@ int main(int argc,char** argv) {
     result=1;
   }
 #ifdef SINO_SHELL_BRIDGE
+  if ((line_filters::fileBytes || line_filters::queuePeak) && getenv("SINO_TEST_LINES")) {
+    char text[21];
+    process_number(line_filters::fileBytes,text);
+    Log("TAIL READ "); Log(text);
+    process_number(line_filters::queuePeak,text);
+    Log(" QUEUE "); Log(text); Log("\n");
+  }
   if (fileWrites && getenv("SINO_TEST_COUNT")) {
     char n[12]; number(fileWrites,n);
     Log("GCMD OUTPUT CALLS "); Log(n); Log("\n");
