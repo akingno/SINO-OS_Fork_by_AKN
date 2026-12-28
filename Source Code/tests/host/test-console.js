@@ -20,8 +20,10 @@ const startup=process.argv.includes('--startup');
 const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
-const pipeline=process.argv.includes('--pipeline');
-const cases = pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
+const chainExit=process.argv.includes('--chain-exit');
+const pipeline=chainExit || process.argv.includes('--pipeline');
+const cases = chainExit ? ['console.pipeline.exit-save']
+    : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
     : jobOOM ? ['console.jobs.oom']
     : jobs ? ['control','durable','deferred','limit-exit'].map(n=>'console.jobs.'+n)
     : background ? ['console.background-edit']
@@ -170,6 +172,36 @@ async function main(arg) {
             assert(log().includes('SINO BUILD ID: '+build.buildId));
             assert(!log().includes('SINO SHELL BRIDGE'));
             for(const id of cases) await check(id,async()=>assert(log().includes('ROOT '+id.split('.').pop()+'\n')));
+        } else if(chainExit) {
+            await check(cases[0],async()=>{
+                const prompt=async()=> (await screen()).endsWith('gsh:~ $');
+                await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
+                await until(prompt,'initial prompt');
+                await type('a write >front|a seven\n');
+                await until(()=>log().includes('JOB WRITE CONFIRMED'),'foreground file write');
+                await key('ctrl','z');
+                await until(async()=>await prompt() && (await screen()).includes('stopped a write'),'stopped writer');
+                const stopped=log().length;
+                await type('fg\n');
+                await until(()=>log().slice(stopped).includes('JOB WRITER LIVE'),'foreground writer');
+                await key('ctrl','c');
+                await until(prompt,'foreground canceled');
+                await command('status','status code=130');
+                await reboot();
+                await command('cat front','\nconfirmed\n');
+                const offset=log().length;
+                await command('a write >back|a seven &','running a write');
+                await until(()=>log().slice(offset).includes('JOB WRITE CONFIRMED'),'background file write');
+                await command('exit','repeat exit');
+                await type('exit\n');
+                await until(()=>log().slice(offset).includes('CONSOLE SHELL restarting'),'exit after group cleanup');
+                await until(prompt,'replacement Shell');
+                await reboot();
+                assert((await screen()).includes('(read-write)'));
+                await command('cat back','\nconfirmed\n');
+                await command('echo writable >>back','');
+                await command('cat back','\nconfirmed\nwritable\n');
+            });
         } else if(pipeline) {
             async function command(text,expected) {
                 const draft='gsh:~ $ '+text;
@@ -191,7 +223,10 @@ async function main(arg) {
                 await command('echo "$?"|cat','\n2\n');
                 await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
                 await command('cat nofile|wc','\ncat: file error -4\n0 0 0\n');
-                await command('echo x|wc > out','output redirection unavailable in pipelines');
+                await command('echo x|wc > out','');
+                assert((await screen()).endsWith('echo x|wc > out\ngsh:~ $'));
+                await command('cat out','\n1 1 2\n');
+                await command('echo x|wc >','syntax error');
                 await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
                 await command('echo red > colors','');
                 await command('grep red colors|cat','\nred\n');

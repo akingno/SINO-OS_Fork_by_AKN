@@ -34,18 +34,21 @@ static void showJob(ShellJob& j) {
 static void notices() {
   for (auto& j : jobs) if (j.notice) showJob(j);
 }
+static bool pendingSave;
 static int saveWorkspace() {
 #ifdef SINO_SHELL_BRIDGE
   if (streq(shellMode,"shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
 #endif
   CommitInfoV2 saved;
-  return DirectoryCommitV2(homeDirectory,&saved);
+  int rc=DirectoryCommitV2(homeDirectory,&saved);
+  pendingSave=rc<0;
+  return rc;
 }
 static void saveFailure(int rc) {
   put("save failed "); integer(rc);
   put("; published changes are not confirmed durable\n");
 }
-static ShellJob& collectJob(const ProcessCompletion& result) {
+static ShellJob& collectJob(const ProcessCompletion& result,bool draining=false) {
   for (auto& j : jobs) if (j.group==result.pid) {
     j.result=result;
     j.notice=true;
@@ -54,8 +57,10 @@ static ShellJob& collectJob(const ProcessCompletion& result) {
     else {
       Close(j.handle);
       j.handle=0;
-      if (j.redirected || (j.save && (j.pipeline || (result.reason==PROCESS_EXITED && !result.code))))
-        j.saveError=saveWorkspace();
+      if (j.redirected || j.save) {
+        if (draining) pendingSave=true;
+        else j.saveError=saveWorkspace();
+      }
     }
     return j;
   }
@@ -72,6 +77,46 @@ static void pollJobs() {
     collectJob(result);
   }
   notices();
+}
+// Cancel every group first. A leader may already have exited while a
+// descendant still holds writable streams. Only job completion is final.
+static void requestExit(int code,bool confirmed) {
+  pollJobs();
+  if (hasJobs() && !confirmed) {
+    put("active jobs; repeat exit or Ctrl+D to end them\n");
+    exitWarning=true;
+    return;
+  }
+  const u32 begin=StreamTicks();
+  u32 budget=5000;
+#ifdef SINO_SHELL_BRIDGE
+  if (streq(shellMode,"shell-chain-test") && getenv("EXIT_TIMEOUT")) budget=0;
+#endif
+  int failure=0;
+  for (auto& j:jobs) if (j.handle) {
+    int rc=CancelJob(j.group);
+    if (rc<0 && rc!=S_CLOSED && !failure) failure=rc;
+  }
+  for (auto& j:jobs) while (j.handle && !failure) {
+    u32 elapsed=StreamTicks()-begin;
+    if (elapsed>=budget) { failure=S_TIMEOUT; break; }
+    ProcessCompletion result{};
+    int rc=WaitJob(j.handle,&result,budget-elapsed);
+    if (rc<0) { failure=rc; break; }
+    collectJob(result,true);
+  }
+  if (failure) {
+    notices();
+    put("exit: job cleanup failed "); integer(failure); put("; retry exit\n");
+  } else {
+    int rc=pendingSave && writable ? saveWorkspace() : S_OK;
+    if (rc>=0) Exit(code);
+    saveFailure(rc);
+    put("exit: retry to save changes\n");
+    notices();
+  }
+  exitWarning=true;
+  status(1,PROCESS_EXITED,0);
 }
 static void waitForeground(ShellJob& j) {
   ProcessCompletion result{};
@@ -146,7 +191,9 @@ static void resumeJob(bool foreground) {
 struct PipelineLaunch {
   u32 pids[8], count, writer;
   int leader;
-  bool save, needsInput, dirty;
+  bool save, needsInput, dirty, checking, valid;
+  int deferredError;
+  const char* deferredName;
   const ShellStage* redirects;
   ShellJob* slot;
 
@@ -160,30 +207,39 @@ struct PipelineLaunch {
     }
   }
   void rollback() {
-    finishRedirects();
     if (writer) Close(writer);
-    if (!count) return;
-    int rc=CancelJob(pids[0]);
-    if (rc<0 && rc!=S_CLOSED) Exit(1);
-    ProcessCompletion ignored{};
-    if (WaitJob(leader,&ignored,0)<0) Exit(1);
-    Close(leader);
+    if (count) {
+      int rc=CancelJob(pids[0]);
+      if (rc<0 && rc!=S_CLOSED) Exit(1);
+      ProcessCompletion ignored{};
+      if (WaitJob(leader,&ignored,0)<0) Exit(1);
+      Close(leader);
+    }
+    if (deferredError) ShellBindings{}.launchError(deferredError,deferredName);
+    finishRedirects();
   }
   void launch(u32 rights,const char* image=nullptr,bool search=false) {
+    ShellBindings streams;
+    if (checking || (redirects && !needsInput && !count)) {
+      if (!fitsStartup()) { put("argument limit\n"); status(2,PROCESS_EXITED,0); return; }
+      if (redirects && !streams.validate()) return;
+      if (checking) { valid=true; return; }
+    }
     if (!slot) {
       for (auto& j : jobs) if (!j.group) { slot=&j; break; }
       if (!slot) { put("job limit (8)\n"); status(1,PROCESS_EXITED,S_LIMIT); return; }
-    }
-    ShellBindings streams;
-    if (redirects) {
-      if (!fitsStartup()) { put("argument limit\n"); status(2,PROCESS_EXITED,0); return; }
-      if (!streams.apply(*redirects,dirty)) return;
     }
     PipePair pipe{};
     if (needsInput) {
       int rc=PipeCreate(PIPE_DEFAULT_BYTES,&pipe);
       if (rc<0) { start_error(rc); return; }
+      streams.bind(streams.in,pipe.read);
     }
+    const u32 downstream=writer;
+    if (downstream) streams.bind(streams.out,downstream);
+    writer=pipe.write;
+    sampleSlots();
+    if (redirects && !streams.apply(*redirects,dirty)) return;
     ProcessCreateSpec spec{};
     spec.size = sizeof(spec);
     spec.version = 1;
@@ -191,8 +247,8 @@ struct PipelineLaunch {
     spec.job = count ? pids[0] : PROCESS_NEW_JOB;
     spec.image_directory = FS_AT_CWD;
     spec.path = (u32)(image ? image : "/boot/gcmd.xqtb");
-    spec.in = needsInput ? pipe.read : streams.in;
-    spec.out = count ? writer : streams.out;
+    spec.in = streams.in;
+    spec.out = streams.out;
     spec.err = streams.err;
     if (rights) {
       spec.directory = root;
@@ -201,11 +257,15 @@ struct PipelineLaunch {
     u32 pid=0;
     if (image) spec.startup_flags=INHERIT_FS;
     int handle=search ? searchPath(spec,pid) : CreateProcessVector(&spec,&pid,words.argc,args);
-    if (writer) Close(writer);
-    if (pipe.read) Close(pipe.read);
-    writer=pipe.write;
+    sampleSlots();
     if (handle<0) {
-      streams.launchError(handle,search && handle==S_NOTFOUND?image:nullptr);
+      const char* missing=search && handle==S_NOTFOUND?image:nullptr;
+      // No reader can run until ContinueJob. Report on the original stderr
+      // after rollback instead of writing to a parked downstream process.
+      if (downstream && streams.err==downstream) {
+        deferredError=handle;
+        deferredName=missing;
+      } else streams.launchError(handle,missing);
       return;
     }
     if (!count) {
@@ -225,7 +285,7 @@ struct PipelineLaunch {
     }
     else Close(handle);
     pids[count++]=pid;
-    save |= writable && (rights & (FS_WRITE | FS_CREATE | FS_REMOVE));
+    save |= writable && (image || (rights & (FS_WRITE | FS_CREATE | FS_REMOVE)));
   }
   void start() {
     const int rc=ContinueJob(pids[0],background ? 0 : PROCESS_FOREGROUND);

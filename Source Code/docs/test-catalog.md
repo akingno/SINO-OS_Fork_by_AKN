@@ -62,6 +62,8 @@
 | --- | ---: | --- |
 | `test-gsh.js` | 2 | 宿主词法、延迟展开、列表及重定向语法 |
 | `test-shell-redirect.js` | 5 | 单段文件流、合流、打开顺序、自追加与写入及提交故障 |
+| `test-shell-chain.js` | 3 | 多段绑定、回滚与复用、句柄峰值和退出故障 |
+| `test-console.js --chain-exit` | 1 | 前台取消、确认退出与跨重启文件保存 |
 | `test-console.js --pipeline` | 5 | 输入回显、管道传输、关闭、回滚、控制、状态和慢读 |
 | `test-console.js --jobs` 和 `--job-oom` | 4 + 1 | Shell 作业控制、保存、退出、回收 |
 | `test-job-events.js --background` 和 `test-console.js --background` | 各 1 | 后台输入暂停及编辑重画 |

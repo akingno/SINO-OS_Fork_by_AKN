@@ -169,12 +169,6 @@ static int writable_session(void) {
 }
 #include "shell_redirect.h"
 #include "shell_jobs.h"
-static void requestExit(int code, bool confirmed) {
-  pollJobs();
-  if (!hasJobs() || confirmed) Exit(code);
-  put("active jobs; repeat exit or Ctrl+D to end them\n");
-  exitWarning=true;
-}
 static void redirect_echo(PipelineLaunch& build) {
   static char path[SHELL_PATH_BYTES];
   if (!words.argc || !streq(argument(0), "echo") || words.argc==SHELL_WORDS || targets.argc!=1) {
@@ -225,13 +219,13 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   if (!words.argc) {
     if (build.redirects) {
       ShellBindings streams;
-      if (streams.apply(*build.redirects,build.dirty)) status(0,PROCESS_EXITED,0);
+      if (streams.validate() && streams.apply(*build.redirects,build.dirty)) status(0,PROCESS_EXITED,0);
     }
     return;
   }
   const ShellCommand *entry = shell_command(words.bytes);
   const char *command = entry ? entry->name : words.bytes;
-  if (build.redirects && entry) {
+  if ((pipeline || build.redirects) && entry) {
     if (!entry->kind) {
       put("Shell builtin redirection unavailable\n"); status(2,PROCESS_EXITED,0); return;
     }
@@ -239,12 +233,14 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       if (shell_echo(args+1,words.argc-1,nullptr,STARTUP_MAX)<0) {
         put("echo: unsupported escape\n"); status(2,PROCESS_EXITED,0); return;
       }
-      const auto& cmd=*build.redirects;
-      const auto& op=parsed.tokens[cmd.end-2];
-      if (cmd.end-cmd.first==words.argc+2 && op.op==ShellOp::Output && line[op.begin]=='>') {
-        build.redirects=nullptr;
-        redirect_echo(build);
-        return;
+      if (!pipeline) {
+        const auto& cmd=*build.redirects;
+        const auto& op=parsed.tokens[cmd.end-2];
+        if (cmd.end-cmd.first==words.argc+2 && op.op==ShellOp::Output && line[op.begin]=='>') {
+          build.redirects=nullptr;
+          redirect_echo(build);
+          return;
+        }
       }
     }
   }
@@ -482,25 +478,23 @@ static void executeLine(void) {
     put("command lists unavailable\n"); status(2,PROCESS_EXITED,0); return;
   }
   background=plan.next==ShellOp::Background;
-  const ShellStage* redirects=nullptr;
-  for (u32 i=0;i<plan.count;++i) {
-    const auto& cmd=parsed.stages[i];
-    if (cmd.end-cmd.first==cmd.argc) continue;
-    if (plan.count>1) {
-      put("output redirection unavailable in pipelines\n");
-      status(2,PROCESS_EXITED,0); return;
-    }
-    redirects=&cmd;
-  }
   const i32 previous=last_code;
   auto expand=[&](u32 i) {
     return shell_expand(line,parsed,parsed.stages[i],words,targets,expanded,expanded+STARTUP_MAX,STARTUP_MAX,getenv,previous);
   };
+  PipelineLaunch build{};
+  auto prepare=[&](u32 i) {
+    const auto& cmd=parsed.stages[plan.first+i];
+    build.redirects=cmd.end-cmd.first==cmd.argc?nullptr:&cmd;
+    build.needsInput=i!=0;
+    return expand(plan.first+i);
+  };
   // Validate all stages before reserving a job. Reuse the expansion buffer
   // on the launch pass so eight stages do not require eight startup arenas.
   if (plan.count>1) {
+    build.checking=true;
     for (u32 i=0;i<plan.count;++i) {
-      int rc=expand(i);
+      int rc=prepare(i);
       if (rc || !words.argc) {
         put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
       }
@@ -508,20 +502,35 @@ static void executeLine(void) {
       if (entry && !entry->kind) {
         put("Shell builtins cannot run in pipelines\n"); status(2,PROCESS_EXITED,0); return;
       }
+      build.valid=false;
+      stage(build,true,confirmed);
+      if (!build.valid) return;
     }
+    build.checking=false;
   }
-  PipelineLaunch build{};
+#ifdef SINO_SHELL_BRIDGE
+  SlotProbe pressure;
+  if (streq(shellMode,"shell-chain-test") && plan.count>1) {
+    peakHandles=0;
+    sampleSlots();
+    if (getenv("MEASURE_SLOTS")) { put("handles before "); integer(peakHandles); put("\n"); }
+    if (getenv("FILL_SLOTS")) { pressure.fill(); pressure.release(4); }
+  }
+#endif
   for (u32 i=plan.count;i--;) {
-    int rc=expand(i);
+    int rc=prepare(i);
     if (rc) {
       build.rollback();
       put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
     }
-    build.needsInput=i!=0;
-    build.redirects=redirects;
     stage(build,plan.count>1,confirmed);
     if (build.count!=plan.count-i) { build.rollback(); return; }
   }
+#ifdef SINO_SHELL_BRIDGE
+  if (streq(shellMode,"shell-chain-test") && peakHandles) {
+    put("handles peak "); integer(peakHandles); put("\n");
+  }
+#endif
   build.start();
 }
 static void execute() {
@@ -675,7 +684,7 @@ int main(int argc,char** argv) {
   writable = streq(shellMode,"shell-write");
   FileStatV2 workspace{};
 #ifdef SINO_SHELL_BRIDGE
-  writable = writable || streq(shellMode, "shell-commit-test");
+  writable = writable || streq(shellMode, "shell-commit-test") || streq(shellMode,"shell-chain-test");
 #endif
   homeDirectory=Open("/home/user",FS_LOOKUP | (writable ? FS_COMMIT : 0),OPEN_DIRECTORY);
   if(homeDirectory<0 || FileGetStatV2(homeDirectory,&workspace)<0){return 1;}

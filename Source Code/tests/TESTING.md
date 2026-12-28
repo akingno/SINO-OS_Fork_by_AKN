@@ -274,4 +274,6 @@ Shell 词法与整行检查用 `node 'Source Code/tests/host/test-gsh.js'` 2 项
 
 Shell 单段重定向用 `node 'Source Code/tests/host/test-shell-redirect.js' '<ShellBridge 构建目录>'` 5 项，先 --list。使用独立卷，含文件输出调用次数和进程耗时比较（redirect-measurements.csv）、空间耗尽和提交失败。组合 shell-commands 2、普通 test-console.js --pipeline 5、--persistence 3，共 15 项。
 
+Shell 多段重定向用 `node 'Source Code/tests/host/test-shell-chain.js' '<ShellBridge 构建目录>'` 3 项和普通 `test-console.js <普通目录> --chain-exit` 1 项。前者使用私有盘、真实句柄耗尽、零等待预算和提交故障，输出 chain-handles.json。后者验证取消及退出后的冷启动。组合 shell-commands 2、test-jobs.js 5、test-shell-redirect.js 5、普通 --pipeline 5、--jobs 4，共 25 项。各专项先用 --list 预览。
+
 Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 44 项。对象表容量调整时加 policy 2 项。

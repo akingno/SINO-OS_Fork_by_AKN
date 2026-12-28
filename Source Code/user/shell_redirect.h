@@ -1,4 +1,32 @@
 #pragma once
+#ifdef SINO_SHELL_BRIDGE
+// Only the dedicated session fixture probes free slots. Duplicate an existing
+// object so that filling the local table cannot exhaust the global object pool.
+struct SlotProbe {
+  int handles[24];
+  u32 n=0;
+  void fill() {
+    for (;;) {
+      int h=api(SYS_DUP,homeDirectory,FS_LOOKUP,0);
+      if (h==S_LIMIT) return;
+      if (h<0 || n==24) Exit(1);
+      handles[n++]=h;
+    }
+  }
+  void release(u32 count) { while (count-- && n) Close(handles[--n]); }
+  ~SlotProbe() { release(n); }
+};
+static u32 peakHandles;
+static void sampleSlots() {
+  if (!streq(shellMode,"shell-chain-test") || !getenv("MEASURE_SLOTS")) return;
+  SlotProbe probe;
+  probe.fill();
+  if (24-probe.n>peakHandles) peakHandles=24-probe.n;
+}
+#else
+static inline void sampleSlots() {}
+#endif
+
 // Borrow the original CLI handles. A derived stream belongs to the set of
 // roles still referring to it, including snapshots made by 2>&1.
 struct ShellBindings {
@@ -20,8 +48,7 @@ struct ShellBindings {
     status(1,PROCESS_EXITED,0);
     return false;
   }
-  bool apply(const ShellStage& cmd,bool& dirty) {
-    using Op=ShellOp;
+  bool validate() {
     static char path[SHELL_PATH_BYTES];
     // Check all expanded spellings before the first destructive open.
     for (u32 i=0;i<targets.argc;++i) {
@@ -29,6 +56,11 @@ struct ShellBindings {
       int rc=shell_path(name,path);
       if (rc<0) return fail(name,rc);
     }
+    return true;
+  }
+  bool apply(const ShellStage& cmd,bool& dirty) {
+    using Op=ShellOp;
+    static char path[SHELL_PATH_BYTES];
     u32 target=0;
     for (u32 i=cmd.first;i<cmd.end;++i) {
       Op op=parsed.tokens[i].op;
@@ -45,6 +77,7 @@ struct ShellBindings {
       if (file<0) return fail(name,file);
       dirty |= !input;
       int stream=FileStream(file,input?STREAM_MODE_READ:append?STREAM_MODE_APPEND:STREAM_MODE_WRITE);
+      sampleSlots();
       Close(file);
       if (stream<0) return fail(name,stream);
       bind(input?in:(op==Op::Error || op==Op::ErrorAppend)?err:out,stream);

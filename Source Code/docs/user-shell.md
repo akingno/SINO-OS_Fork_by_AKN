@@ -64,7 +64,7 @@ An escaped dollar sign is literal. Missing variables expand to empty strings.
 Values are never split into words or parsed as shell operators.
 ASCII `$?` expands to the previous status, captured once for all stages.
 The parser checks the entire line before expansion or launch. Command lists
-(`;`, `&&`, `||`), redirects on builtins and redirects in multi-stage pipelines are recognized
+(`;`, `&&`, `||`) and redirects on builtins are recognized
 but rejected with status 2 before any command runs. Tab completion tracks
 command positions and redirect targets without evaluating variables.
 For example, `args "" "a b"` passes two arguments after
@@ -99,14 +99,24 @@ status. Background jobs report save errors in their completion notices.
 ## Pipelines
 
 Use up to eight stages, for example `ls | grep txt | wc` or `ps | wc &`.
-Quote or escape literal operators. Builtins and file redirection require
-a single stage. The Shell validates every stage before construction, creates
+Quote or escape literal operators. Builtins still require a single stage.
+Each stage accepts file redirects. For example, `cat <in | grep key 2>err | wc >out`
+sends the count to out and grep diagnostics to err. The Shell validates
+arguments, target spellings and command restrictions before construction, creates
 the last stage as group leader and attaches earlier stages in reverse order.
 All start together. A failed launch cancels the parked group. Each stage keeps
 its own terminal client and stderr. The Shell closes intermediate WAIT handles
 and pipe endpoints immediately after delegation. The last stage determines
 the result once all members finish. If any stage received write rights, the
 Shell commits on group completion even if another stage failed.
+
+Pipe endpoints supply the initial bindings. A stage then applies redirects
+left to right. In `cat missing 2>&1 >out | wc`, wc counts the diagnostic.
+With `cat missing >out 2>&1 | wc`, wc sees EOF and out receives the diagnostic.
+Pipeline echo always uses ordinary streams. File opens across stages follow
+reverse construction order. A later failure can leave a created or truncated
+file. A startup diagnostic bound to a parked pipe goes to the Shell's original
+stderr after rollback so it cannot block waiting for an unstarted reader.
 
 ## Input and task results
 
@@ -140,10 +150,16 @@ stopped or backgrounded job. A background reader stops again until fg gives
 it the terminal. Use fg followed by Ctrl+C to cancel it.
 
 At the prompt, the Shell waits for input or job changes. During a foreground
-command it waits for any job. In both cases it commits successful write
-commands immediately. Background notices including save failures are held
+command it waits for any job. Completed jobs that could write, including
+programs inheriting a writable workspace, trigger a directory commit even
+on cancellation, faults or nonzero exit. Background notices including save failures are held
 until the prompt is available and leave the retained foreground result intact.
-Repeating exit with active jobs ends the session and its remaining jobs.
+Confirming exit cancels all active groups before waiting for their cleanup.
+The waits share a 5000-tick budget. After cleanup the Shell combines pending
+writes into one commit. Cleanup or save failure returns to the prompt for retry.
+Unexpected loss of the Shell can still leave unconfirmed changes. The console
+host cannot verify both cleanup and outstanding writes for a lost session,
+so the next Shell does not unconditionally commit on startup.
 
 ## Verification
 

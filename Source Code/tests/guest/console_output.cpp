@@ -7,6 +7,11 @@ int main() {
   if (info.argc==2 && TerminalCurrent()>0) {
     static u8 bytes[4096];
     const char* mode=argv[1];
+    if (streq(mode,"write")) {
+      if (StreamWriteAll(info.out,"confirmed\n",10)<0) return 6;
+      Log("JOB WRITE CONFIRMED\n");
+      for (;;) { Yield(25); Log("JOB WRITER LIVE\n"); }
+    }
     if (streq(mode,"send")) {
       for (u32 block=0;block<256;++block) {
         for (u32 i=0;i<sizeof(bytes);++i) bytes[i]=(u8)(block+i*37+11);
