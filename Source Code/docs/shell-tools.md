@@ -20,6 +20,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | ps | Show processes in the session. |
 | dmesg | Show the last 20 log lines or specify a positive count. See [crash reports](crash-reports.md). |
 | calc | Evaluate a quoted expression with 15 significant digits. See [floating-point SDK and examples](floating-point.md). |
+| kill PID | Request cancellation of one process. See [job control](user-shell.md#job-control). |
 | jobs, fg, bg | List, foreground or resume a whole [pipeline](user-shell.md#pipelines). |
 | help, pwd, history, env, status, jobs | Display builtins support [foreground output redirection](user-shell.md#single-command-redirection). |
 | cd, export, unset, clear, exit | Change Shell state. cd defaults to /home/user (~). / is the namespace root. Exiting restarts the console Shell. |

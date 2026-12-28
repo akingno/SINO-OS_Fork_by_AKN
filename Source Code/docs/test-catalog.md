@@ -64,10 +64,10 @@
 | `test-console.js --lists` | 4 | 状态、取消与暂停、清屏和退出、带引号的目标补全与历史重放 |
 | `test-shell-redirect.js` | 9 | 单段文件流、合流、cat/grep/wc 多文件与跨块过滤、stat 元数据与身份、uniq/sort 字节分组与预算、tee 双路写入与冲突、打开顺序、head/tail 与提前关闭、自追加与写入及提交故障 |
 | `test-tee-commit.js` | 1 | tee 发布后提交故障与非零状态 |
-| `test-shell-chain.js` | 5 | 连接符与中断、展示内建、多段绑定、回滚与复用、句柄峰值和退出故障 |
+| `test-shell-chain.js` | 5 | 连接符与中断、展示内建、kill 参数及执行限制、多段绑定、回滚与复用、句柄峰值和退出故障 |
 | `test-console.js --chain-exit` | 1 | 前台取消、确认退出与跨重启文件保存 |
 | `test-console.js --pipeline` | 5 | 输入回显、管道传输、关闭、回滚、控制、状态和慢读 |
-| `test-console.js --jobs` 和 `--job-oom` | 4 + 1 | Shell 作业控制、保存、退出、回收 |
+| `test-console.js --jobs` 和 `--job-oom` | 4 + 1 | Shell 作业控制、单 PID 取消与通知、保存、退出、回收 |
 | `test-job-events.js --background` 和 `test-console.js --background` | 各 1 | 后台输入暂停及编辑重画 |
 | `test-job-events.js <ShellBridge 目录>` | 4 | Ctrl+Z、恢复模式、作业上限及任意等待 |
 | `test-job-stop.js <ShellBridge 目录>` | 6 | 暂停边界、新成员、等待期限和退出回收 |

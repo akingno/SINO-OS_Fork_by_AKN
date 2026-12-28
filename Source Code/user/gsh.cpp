@@ -286,6 +286,27 @@ static void displayBuiltin(PipelineLaunch& build,const char* command) {
   if (!rc && streq(command,"status")) execution.condition=0;
   else status(rc,PROCESS_EXITED,0);
 }
+static void killProcess() {
+  if (usage(2,2)) return;
+  u32 pid=0;
+  for (const char* p=args[1];*p;++p) {
+    const u32 digit=(u32)(*p-'0');
+    if (digit>9 || pid>(0xffffffffu-digit)/10) { pid=0; break; }
+    pid=pid*10+digit;
+  }
+  if (!pid) {
+    put("usage: kill PID\n");
+    status(2,PROCESS_EXITED,0);
+    return;
+  }
+  // gsh is neither its own parent nor the session manager. The kernel
+  // checks the full PID and authority together, including self-denial.
+  const int rc=ManageProcess(pid);
+  if (rc==S_DENIED) put("kill: permission denied\n");
+  else if (rc==S_NOTFOUND) put("kill: process not found\n");
+  else if (rc!=S_OK) put("kill: cancel failed\n");
+  status(rc==S_OK?0:1,PROCESS_EXITED,0);
+}
 static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   for (u32 i=0;i<words.argc;++i) args[i]=words.bytes+words.offsets[i];
   if (!words.argc) {
@@ -331,6 +352,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     return;
   }
   args[0]=command;
+  if (streq(command,"kill")) { killProcess(); return; }
   if (streq(command,"fg") || streq(command,"bg")) {
     resumeJob(streq(command,"fg")); return;
   }

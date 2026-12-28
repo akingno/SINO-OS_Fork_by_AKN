@@ -45,6 +45,7 @@ static const ShellCommand shell_commands[] = {
 {"status", 0, "status",
      "Show the result retained from the previous command.\n  code: exit/result code; 0 usually means success.\n  reason: 0=no worker result, 1=exited, 2=faulted,\n          3=canceled, 4=killed, 7=stopped.\n  start: 0=no startup error; negative values explain rejection.\n  status itself preserves this result; builtins can update it."},
 {"jobs", 0, "jobs", "List running and stopped jobs. Start a worker with cmd &."},
+{"kill", 0, "kill PID", "Request cancellation of one process by decimal PID from ps.\n  Success means the request was accepted. Other job members continue."},
 {"fg", 0, "fg [id]", "Move a job to the foreground. Default: most recently stopped or backgrounded."},
 {"bg", 0, "bg [id]", "Resume a stopped job in background. Default: most recently stopped or backgrounded."},
 {"exit", 0, "exit [0..255]",

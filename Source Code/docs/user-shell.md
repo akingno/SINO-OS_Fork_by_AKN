@@ -44,6 +44,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `history` | Print the last 16 submitted nonempty lines, including itself |
 | `status` | Print retained signed code, completion reason and startup status |
 | `jobs` | List active jobs by slot, state and original command |
+| `kill PID` | Request cancellation of one process by its decimal PID from `ps` |
 | `fg [id]`, `bg [id]` | Bring a job to the foreground or resume it in the background |
 | `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
@@ -209,6 +210,21 @@ Without an ID, fg and bg select the most recently
 stopped or backgrounded job. A background reader stops again until fg gives
 it the terminal. Use fg followed by Ctrl+C to cancel it.
 
+Use `kill PID` to cancel a single running or stopped process. Give one
+positive decimal PID (1 through 4294967295). Job slots from `jobs`, signals
+and signed numbers are unsupported. Use this builtin in the foreground
+without pipes or redirects. Rejected redirects do not create files.
+
+The kernel checks the caller against the target's parent and session manager.
+The Shell can cancel its direct children. It cannot cancel itself, and seeing
+a PID in `ps` grants no authority. A missing or unauthorized target returns 1.
+Invalid syntax or execution context returns 2.
+
+Status 0 means the kernel accepted the request. Other pipeline members can
+keep running or encounter EOF or a broken pipe. Even if the leader exits
+first, the job keeps its slot until the group finishes and the Shell reports
+completion. Use `fg` and Ctrl+C to cancel the entire job.
+
 At the prompt, the Shell waits for input or job changes. During a foreground
 command it waits for any job. Completed jobs that could write, including
 programs inheriting a writable workspace, trigger a directory commit even
@@ -226,7 +242,8 @@ so the next Shell does not unconditionally commit on startup.
 `tests/host/test-gsh.js` checks parsing and expansion. `test-shell-redirect.js`
 exercises the live Shell on a private volume, including write and commit failures.
 `test-shell-chain.js` covers conditional execution, builtin output and pipeline
-cleanup. Use `test-console.js --lists` for keyboard and job interactions.
+cleanup. Use `test-console.js --jobs` for single-PID cancellation and
+`test-console.js --lists` for keyboard and job interactions.
 The [text console checks](text-console.md#验证) exercise startup, editing and
 history, workspace commands, cancellation and restart. Run `regression.ps1`
 with `-Suite shell-waits` to check blocking I/O and foreground handoff.
@@ -234,4 +251,4 @@ with `-Suite shell-waits` to check blocking I/O and foreground handoff.
 See [Shell commands](shell-tools.md), [line editing](shell-editing.md) and
 [workspace writes](workspace-shell.md) for their individual contracts.
 
-`run` and `kill` are removed. `ps` uses the session-visible process list; `status` displays the last completion elapsed/user/system microseconds.
+`run` remains unavailable. `ps` uses the session-visible process list; `status` displays the last completion elapsed/user/system microseconds.

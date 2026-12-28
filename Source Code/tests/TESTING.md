@@ -269,6 +269,8 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 
 发行启动器专项：`node "Source Code/tests/host/test-release.js" <本轮普通 BuildOnly 目录>`，2 项，先 `--list`。直接运行发行 launch.ps1 的无窗口测试模式，覆盖新目录实际盘映射、中文路径非清洁盘修复及可写屏幕；使用私有目录和独立 QMP 端口。该入口必须运行真实启动器，不能由 specialty.js 的 ShellBridge VM 启动替代。
 
+gsh 的 `kill PID` 内建选 shell-commands 2、test-shell-chain.js 5（参数、条件链与拒绝副作用）、test-shell-redirect.js 9、test-jobs.js 5、普通启动 1 和普通 test-console.js --jobs 4（实际 PID、授权、暂停、组长先退、通知及槽位复用），共 26 项。
+
 Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 42 项。
 
 Shell 词法与整行检查用 `node 'Source Code/tests/host/test-gsh.js'` 2 项（先 --list），路径及补全加 `test-vfs.js client` 3 项。接入 gsh 时加 shell-commands 2 项和 `test-console.js <普通目录> --pipeline` 5 项（先 --list --pipeline），共 12 项。mkdir -p 与多路径修改选这 12 项，追加 files 2、persistence 4、普通 test-console.js --persistence 3，共 21 项。shell-commands 含逐路径错误、授权、补全与删除边界，普通控制台核对部分成功后的冷启动目录树。

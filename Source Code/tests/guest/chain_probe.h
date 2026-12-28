@@ -46,6 +46,18 @@ static void checkChain(Command& command,int directory) {
   command("cd / >reject\n","builtin redirection unavailable");
   command("pwd >reject &\n","builtins cannot run");
   command("help | cat >reject\n","builtins cannot run");
+  command("help kill\n","kill PID");
+  const char* invalidKills[]={"kill\n","kill ''\n","kill 0\n","kill +1\n","kill -1\n",
+        "kill %1\n","kill 1x\n","kill -9 1\n","kill 1 2\n","kill 4294967296\n","kill 18446744073709551617\n"};
+  for (const char* invalid : invalidKills) {
+    command(invalid,nullptr);
+    command("echo $?\n","2\n");
+  }
+  command("kill 4294967295 && echo wrong || echo $?\n","process not found\n1\n");
+  command("kill 1 >reject || echo $?\n","builtin redirection unavailable\n2\n");
+  command("kill 1 &\n","builtins cannot run");
+  command("echo x >reject | kill 1\n","builtins cannot run");
+  command("kill 1 | cat >reject\n","builtins cannot run");
   require(OpenAtV2(directory,"reject",FS_READ)==S_NOTFOUND,"refused before creating target");
   command("echo hello >input; cat <input | grep hello | wc >counts && cat counts\n","1 1 6\n");
   contents("counts","1 1 6\n");

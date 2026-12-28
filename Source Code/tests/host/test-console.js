@@ -392,6 +392,34 @@ async function main(arg) {
                     await type('fg\n');await cancel();
                     await command('jobs','jobs\n[1] running a &\ngsh:~ $');
                     await type('fg 1\n');await cancel();
+                    const pids=name=>Array.from(log().matchAll(/PROCESS start (\S+) pid=(0x[0-9A-Fa-f]+)/g))
+                        .filter(m=>m[1]===name).map(m=>Number(m[2]));
+                    const shell=pids('gsh.xqtb').at(-1), host=pids('conhost.xqtb').at(-1);
+                    assert(shell && host);
+                    for(const pid of [shell,host]) {
+                        const cmd='kill '+pid+' || echo $?';
+                        await command(cmd,cmd+'\nkill: permission denied\n1\n');
+                    }
+                    // The last stage is created first. All three ignore their pipes.
+                    const count=held();
+                    await command('a | a | a &','[1] running a | a | a &');
+                    await until(()=>held()===count+3,'all pipeline members started');
+                    const [leader,middle,first]=pids('a').slice(-3);
+                    assert.equal(new Set([leader,middle,first]).size,3);
+                    await command('kill '+middle+' && echo mid','\nmid\n');
+                    await command('jobs','jobs\n[1] running a | a | a &\ngsh:~ $');
+                    await command('kill '+leader+' && echo leader','\nleader\n');
+                    await command('kill '+first+' && echo last','\nlast\n');
+                    const notice='[1] ended reason=3 a | a | a &';
+                    await until(async()=> (await screen()).includes(notice) && await prompt(),'pipeline completion');
+                    await command('kill '+middle+' || echo $?','kill: process not found\n1\n');
+                    await command('jobs','jobs\ngsh:~ $');
+                    assert.equal((await screen()).split(notice).length-1,1,'one completion notice');
+                    await hold(); await key('ctrl','z');
+                    await until(async()=> (await screen()).includes('[1] stopped a') && await prompt(),'slot reused');
+                    await command('kill '+pids('a').at(-1)+' && echo stopped','\nstopped\n');
+                    await until(async()=> (await screen()).includes('[1] ended reason=3 a\n') && await prompt(),'stopped member canceled');
+                    assert.equal(pids('gsh.xqtb').at(-1),shell);
                 });
                 await check(cases[1],async()=>{
                     await command('echo durable > saved &','[1] done echo durable');
