@@ -51,6 +51,8 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `cat [-n] [--] [file ...]` | Copy inputs in order, optionally numbering lines continuously |
 | `grep [-ivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
 | `wc [-lwc] [--] [file ...]` | Select newline, word and byte counts. Multiple inputs include a total |
+| `head [-n N] [--] [file]`, `tail [-n N] [--] [file]` | Read the first or last N lines, default 10 |
+| `stat [--] path [path ...]` | Show [file and directory metadata](shell-tools.md#file-and-directory-metadata) |
 
 Input lines contain at most 1023 bytes. Expanded arguments and environment
 share the [128 KiB startup budget](process-management.md).

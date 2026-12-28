@@ -2,13 +2,14 @@
 #include "shell_commands.h"
 
 namespace filter_args {
-enum class Kind { Other, Cat, Grep, Wc, Head, Tail };
+enum class Kind { Other, Cat, Grep, Wc, Head, Tail, Stat };
 inline Kind kind(const char* command) {
   if (shell_equal(command,"cat")) return Kind::Cat;
   if (shell_equal(command,"grep")) return Kind::Grep;
   if (shell_equal(command,"wc")) return Kind::Wc;
   if (shell_equal(command,"head")) return Kind::Head;
   if (shell_equal(command,"tail")) return Kind::Tail;
+  if (shell_equal(command,"stat")) return Kind::Stat;
   return Kind::Other;
 }
 inline bool stdinOperand(const char* arg) { return shell_equal(arg,"-"); }
@@ -72,8 +73,11 @@ inline bool parse(u32 argc, const char* const* argv, Inputs& inputs) {
     if (inputs.first==argc) return false;
     inputs.pattern=argv[inputs.first++];
   }
-  for (u32 i=inputs.first;i<argc;++i)
+  if (inputs.command==Kind::Stat && inputs.first==argc) return false;
+  for (u32 i=inputs.first;i<argc;++i) {
     if (!stdinOperand(argv[i])) inputs.files=true;
+    else if (inputs.command==Kind::Stat) return false;
+  }
   return true;
 }
 }

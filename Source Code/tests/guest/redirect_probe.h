@@ -1,4 +1,74 @@
 #pragma once
+// Keep the observed object open while gcmd looks up the same path. A new
+// live node can receive a new change token even if its contents are unchanged.
+template<class Command>
+static void checkShellStat(Command& command,int directory) {
+  auto check=[&](int handle,const char* cmd,const char* prefix) {
+    FileStatV2 st{};
+    require(handle>0 && FileGetStatV2(handle,&st)==S_OK,"stat oracle");
+    command(cmd,prefix);
+    const char* p=shell_output;
+    auto literal=[&](const char* expected) {
+      while (*expected) require(*p++==*expected++,"stat field label");
+    };
+    auto field=[&](const char* key,u64 value) {
+      literal(key);
+      require(*p>='0' && *p<='9',"stat decimal");
+      u64 actual=0;
+      while (*p>='0' && *p<='9') actual=actual*10+(*p++-'0');
+      require(actual==value,"stat value differs from FileStatV2");
+    };
+    literal(prefix);
+    literal(st.kind==FILE_DIRECTORY ? ": type=directory" : ": type=file");
+    field(" length=",st.length);
+    field(" allocated_bytes=",st.allocated_bytes);
+    field(" mount_id=",st.mount_id);
+    field(" object_key=",st.object_key);
+    field(" change=",st.change);
+    field(" readonly=",st.readonly);
+    require(streq(p,"\n"),"stat single record");
+    return st;
+  };
+  command("help stat\n","stat [--] path [path ...]");
+  command("stat\n","usage: stat");
+  command("status\n","status code=2 ");
+  command("stat -\n","usage: stat");
+  command("stat -- -b\n","/home/user/-b: type=file length=2 ");
+  command("stat /boot/readme.txt\n","/boot/readme.txt: type=file ");
+  require(includes(shell_output," readonly=1\n"),"stat read-only system mount");
+  auto dir=check(directory,"stat /home/user\n","/home/user");
+  require(dir.kind==FILE_DIRECTORY && !dir.readonly,"stat data directory");
+
+  int old=OpenAtV2(directory,"empty",FS_READ);
+  auto before=check(old,"stat empty\n","/home/user/empty");
+  require(!before.length && !before.allocated_bytes,"stat empty");
+  command("echo one >>empty\n",nullptr);
+  auto after=check(old,"stat empty\n","/home/user/empty");
+  require(after.length==4 && before.mount_id==after.mount_id && before.object_key==after.object_key &&
+          before.change!=after.change,"append keeps identity");
+  command("echo two >empty\n",nullptr);
+  int replaced=OpenAtV2(directory,"empty",FS_READ);
+  auto fresh=check(replaced,"stat empty\n","/home/user/empty");
+  require(fresh.length==4 && fresh.mount_id==after.mount_id && fresh.object_key!=after.object_key,
+          "staged replacement changes identity");
+  Close(replaced); Close(old);
+  command(">empty\n",nullptr);
+
+  int sparse=OpenAtV2(directory,"sparse",FS_READ|FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE);
+  require(sparse>0 && FileWriteAtV2(sparse,0x100000003ull,"x",1)==1,"stat sparse fixture");
+  auto wide=check(sparse,"stat sparse\n","/home/user/sparse");
+  require(wide.length==0x100000004ull && wide.allocated_bytes && wide.allocated_bytes<wide.length,
+          "stat sparse allocation");
+  Close(sparse);
+  command("stat empty absent sparse >mix 2>errors\n",nullptr);
+  command("status\n","status code=1 ");
+  expectShellFile(directory,"errors","stat: file error -4: /home/user/absent\n");
+  command("cat mix\n","/home/user/empty: type=file length=0 ");
+  require(includes(shell_output,"\n/home/user/sparse: type=file length=4294967300 "),"stat continues after error");
+  command("rm sparse\n",nullptr);
+  Log("REDIRECT STAT PASS\n");
+}
+
 template<class Command>
 static void checkRedirects(Command& command,int directory) {
   auto contents=[&](const char* name,const char* expected) { expectShellFile(directory,name,expected); };
@@ -68,6 +138,7 @@ static void checkRedirects(Command& command,int directory) {
   command("grep -ivn cd boundary >mix\n",nullptr);
   contents("mix","2:last");
   Log("REDIRECT FILTERS PASS\n");
+  checkShellStat(command,directory);
 
   command("cat <absent >first\n","redirect: absent");
   contents("first","alpha beta\n");

@@ -6,6 +6,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | --- | --- |
 | cat, grep, wc | Read inputs in order. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts per input. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
 | head, tail | Print the first or last N lines of one file or stdin. N defaults to 10. |
+| stat | Report file or directory metadata, one record per successful path. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, staged replacement for a single trailing `>` and ordinary file streams for append and combined redirects. |
 | touch, mkdir, rmdir, rm | Create without truncating, create one directory, remove an empty directory, remove one non-directory entry. No recursive operations. |
@@ -79,6 +80,36 @@ as needed. The 4 MiB budget includes queue links, indices and partially
 occupied blocks. Exceeding the budget fails without printing a partial
 suffix. Prefer `tail -n N file` over `tail -n N <file` for very long lines.
 Neither command follows later appends.
+
+## File and directory metadata
+
+```sh
+stat notes.txt /home/user /boot/readme.txt
+stat -- -draft ./-
+stat logs missing notes.txt >metadata 2>errors
+```
+
+`stat [--] path [path ...]` opens each path for reading and queries
+`FileStatV2` on that handle. It neither reads the file contents nor lists
+directory entries. The Shell grants only read and lookup rights. A missing
+operand or standalone `-` is a usage error (2). Use `./-` for that filename.
+An inaccessible path produces a diagnostic on stderr. Remaining paths are
+still processed and the command returns 1. Success returns 0.
+
+Each line starts with the grant-rooted path and reports these fields in order.
+
+| Field | Meaning |
+| --- | --- |
+| type | `file` or `directory` |
+| length | Logical length in bytes, including holes in a sparse file |
+| allocated_bytes | Storage reported by the backend, independent of logical length |
+| mount_id, object_key | Together identify the object on its mount. Appending keeps the identity. Staged replacement can change it. |
+| change | VFS change token for the live node. It is not a timestamp or a persistent version across remounts. |
+| readonly | 1 for a read-only mount, 0 otherwise. This does not describe the caller's write rights. |
+
+Directory sizes describe the directory itself. The command does not sum
+descendant sizes or infer permissions and timestamps. Use `status` to inspect
+the previous command's exit information.
 
 ## File output
 

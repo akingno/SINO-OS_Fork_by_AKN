@@ -216,6 +216,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("echo many/com\t\t\n","... more matches");
   command("echo redirected>space\\ na\t\n",nullptr);
   command("cat 'space name'\n","redirected\n");
+  command("sta\t 'spa\t\n","/home/user/space name: type=file length=11 ");
   checkShellEnvironment(command,directory);
   command("mkdir lab\n",nullptr);
   static char first[260],second[260],line[1024];

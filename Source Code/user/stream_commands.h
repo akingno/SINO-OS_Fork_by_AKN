@@ -122,6 +122,29 @@ static bool contains(const u8* data,u32 length,const char* pattern,u32 size,bool
 static void sourcePrefix(Output& out,const filter_args::Inputs& inputs,const char* path) {
   if (inputs.multiple()) { out.label(path); out.send(":",1); }
 }
+static int statPath(Output& out,const char* path) {
+  const int root=StartDirectory();
+  file_commands::Handle object(OpenAtV2(root,path,FS_READ));
+  if (object.value==S_ISDIR)
+    object.value=OpenAtV2(root,path,FS_READ,OPEN_DIRECTORY);
+  if (object.value<0) return object.value;
+  FileStatV2 st{};
+  int rc=FileGetStatV2(object.value,&st);
+  if (rc<0) return rc;
+  if (st.kind!=FILE_DIRECTORY && st.kind!=FILE_REGULAR) return S_INVALID;
+
+  // Use one observation for all fields, including sparse allocation and identity.
+  auto text=[&](const char* s) { out.send(s,strlen(s)); };
+  out.label(path);
+  text(st.kind==FILE_DIRECTORY ? ": type=directory" : ": type=file");
+  text(" length="); out.number(st.length);
+  text(" allocated_bytes="); out.number(st.allocated_bytes);
+  text(" mount_id="); out.number(st.mount_id);
+  text(" object_key="); out.number(st.object_key);
+  text(" change="); out.number(st.change);
+  text(" readonly="); out.number(st.readonly,'\n');
+  return out.error;
+}
 static int consume(Output& out,u32 input,const StreamInfo& outputInfo,
                    const filter_args::Inputs& inputs,const char* path,Result& result) {
   const bool grep=inputs.command==filter_args::Kind::Grep;
@@ -239,7 +262,8 @@ static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const S
   u32 i=inputs.first;
   do {
     const char* path=i<inputs.end ? cli.argv[i] : "-";
-    int rc=consume(out,input,*info,inputs,path,result);
+    int rc=inputs.command==filter_args::Kind::Stat ? statPath(out,path)
+                                                  : consume(out,input,*info,inputs,path,result);
     if (out.error) return out.error;
     if (rc!=S_OK) {
       if (!report) return rc;

@@ -45,6 +45,11 @@ int main(int argc,char** argv) {
       assert(filter_args::parse(4,wc,inputs) && inputs.columns==7 && !inputs.hasFiles());
       const char* cat[]={"cat","-n","--","-n"};
       assert(filter_args::parse(4,cat,inputs) && inputs.number && inputs.first==3 && inputs.hasFiles());
+      const char* stat[]={"stat","--","-name","./-","-"};
+      assert(shell_command("stat")->kind==2 && filter_args::kind("status")==filter_args::Kind::Other);
+      assert(!filter_args::parse(1,stat,inputs) && !filter_args::parse(2,stat,inputs));
+      assert(filter_args::parse(4,stat,inputs) && inputs.first==2 && inputs.multiple() && inputs.hasFiles());
+      assert(!filter_args::parse(5,stat,inputs));
       for (const char* cmd : {"cat","grep","wc","head","tail"}) {
         const char* bad[]={cmd,"-nz","a"};
         assert(!filter_args::parse(3,bad,inputs));
