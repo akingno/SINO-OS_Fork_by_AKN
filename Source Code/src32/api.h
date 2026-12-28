@@ -230,7 +230,11 @@ typedef struct { u32 type, value, width, height; } TerminalEvent;
 #define RUN_TIMEOUT_MAX 60000u
 
 #define PIPE_COUNT 64u
-#define PIPE_BYTES 4096u
+#define PIPE_DEFAULT_BYTES 4096u
+#define PIPE_BYTES PIPE_DEFAULT_BYTES /* legacy SDK default, not the capacity limit */
+#define PIPE_MAX_BYTES 65536u
+#define PIPE_ATOMIC_BYTES 4096u
+#define RUN_PIPE_BYTES 4096u
 #define STREAM_WAIT_MAX 60000u
 /* Pipe stream calls: set in EDX alongside the byte count; ESI is the timeout. */
 #define STREAM_BLOCK_FLAG 0x80000000u

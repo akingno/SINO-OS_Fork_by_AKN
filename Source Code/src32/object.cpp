@@ -125,7 +125,7 @@ void object_cleanup_step(mm::MaintenanceBudget& budget) {
       completeOwner(owner);
     }
   }
-  while (releaseHead && budget.available(32)) {
+  while (releaseHead && budget.available(ObjectReleaseReserve)) {
     const u32 slot = releaseHead - 1;
     auto& job = jobs[slot]; auto& object = objects[slot];
     const u32 lowBefore = mm::page_pool_low().free, highBefore = mm::page_pool_high().free;

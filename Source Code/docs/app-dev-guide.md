@@ -101,7 +101,8 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 
 ### 管道
 
-- `PipeCreate(capacity, out)`：创建管道（1–4096 字节）
+- `PipeCreate(capacity, out)`：创建管道（1–65536 字节），按实际容量回绕，默认 Shell 管道仍为 4096 字节。
+- 单次写入至多 `min(4096, capacity)` 字节时保证不交错。空间不足或已有写者排队时非阻塞写返回 `S_AGAIN`，不会写入前缀。更大的写入仍允许短写。读取没有消息边界。
 - `StreamRead(handle, buf, len)` / `StreamWrite(...)`：读写管道端点
 - `StreamReady(handle)`：查询就绪状态
 - `StreamReadBlocking(handle, buf, len, timeout)` / `StreamWriteBlocking(...)`：阻塞读写管道端点或终端客户端

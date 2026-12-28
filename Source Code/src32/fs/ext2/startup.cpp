@@ -92,7 +92,7 @@ SystemSource trusted;
 struct TrustedProgram { const char* path; NodeRef node; FileIdentity identity{}; };
 TrustedProgram programs[] = {{"/boot/conhost.xqtb",{}},{"/boot/probe.xqtb",{}},{"/boot/imageprobe.xqtb",{}},{"/boot/fstest.xqtb",{}},{"/boot/reclaim.xqtb",{}},{"/boot/poltest.xqtb",{}}
 #ifdef SINO_SHELL_BRIDGE
-  ,{"/boot/elf-data.xqtb",{}}
+  ,{"/boot/elf-data.xqtb",{}},{"/boot/pipetest.xqtb",{}}
 #endif
 };
 }

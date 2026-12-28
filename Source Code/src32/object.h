@@ -6,6 +6,7 @@ extern "C" {
 #endif
 #define OBJECTS 512
 #define HANDLES 24
+constexpr u32 ObjectReleaseReserve = 32;
 enum class ObjType : u32 { EVENT = 1, WINDOW, SOCKET, PROCESS, /* 5 retired */
        DIRECTORY = 6, FILE, STAGING, PIPE_READ, PIPE_WRITE,
        TERM_CONTROL, TERM_CLIENT };

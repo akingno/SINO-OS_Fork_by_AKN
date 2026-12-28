@@ -19,11 +19,14 @@ leaves it unchanged. Reserve both objects and local handles transactionally;
 even failure to allocate the second handle must release the first and all pages.
 PipeCreate is allowed in either policy; it creates only process-local authority.
 
-PipeLimits is eight u32 words: size=32, version=1, pipes=64, capacity=4096,
+PipeLimits is eight u32 words: size=32, version=1, pipes=64, capacity=65536,
 io_bytes=65536, timeout_ticks=60000, ready_flags=15, reserved=0. The pipe pool is
-global; capacity is chosen per pipe in 1..4096, including non-powers of two.
-The object table holds 512 entries. At the pipe limit 128 entries hold endpoints, leaving room for 64 completion records, terminal clients and other object types. Each live pipe allocates one data page. Its metadata is a small kernel heap
-object that shares slab pages with other objects.
+global. Choose a capacity in 1..65536, including non-powers of two.
+Each pipe holds two of the 512 object slots and allocates 1–16 low-memory
+pages at creation. The ring wraps at the requested capacity, including within
+the last page. The 64 largest rings together use 4 MiB plus metadata.
+The Shell default (PIPE_DEFAULT_BYTES) and host Run transport (RUN_PIPE_BYTES)
+remain independently fixed at 4096. The legacy PIPE_BYTES names the default.
 Closing only one endpoint does not free a pipe held by its other endpoint.
 
 Queries leave output unchanged on failure and leave capacity tails untouched.
@@ -57,7 +60,14 @@ before the kernel can free the buffer and return the pipe slot.
 - Empty with a writer still alive returns S_AGAIN.
 - After every writer closes, buffered bytes remain readable; drained Read returns
   repeatable 0 (EOF).
-- Write accepts the fitting prefix. Full with a reader alive returns S_AGAIN.
+- A single write up to min(PIPE_ATOMIC_BYTES = 4096, capacity) transfers
+  the entire request without interleaving, even across page and ring boundaries.
+  If it cannot fit, a nonblocking call returns S_AGAIN without changing the ring.
+  A blocking call waits for the whole request. Timeout or peer closure leaves
+  no prefix from that request.
+- Larger writes can still accept a prefix. For example, with one byte free
+  in a four-byte pipe, a two-byte write must wait but a five-byte write can
+  transfer one byte when no older writer is queued.
 - With no remaining reader, a nonempty write returns S_CLOSED.
 - A zero-byte call validates the handle and direction, then returns 0 without
   accessing a buffer or probing peer state. A closed handle is still an error.
@@ -65,9 +75,9 @@ before the kernel can free the buffer and return the pipe slot.
 Nonempty calls validate the entire supplied user range before changing the
 buffer, with at most 65536 bytes requested per call and actual progress bounded
 by the pipe. Failed validation cannot consume bytes. No NUL/UTF-8/newline
-transformation occurs. There are no message, whole-write, whole-line or
-multi-writer atomicity guarantees. Each kernel operation is bounded and runs
-without sleeping in the existing non-preemptible single-CPU kernel.
+transformation occurs. Reads have no message boundaries. Atomicity does not
+span separate writes, including SDK retries. Once admitted, a transfer does
+not sleep before publishing progress in the single-CPU kernel.
 
 ## Explicit startup binding
 
@@ -98,8 +108,10 @@ cleanup; unread bytes survive writer exit while a reader remains.
 
 StreamReady returns a nonnegative bit mask: READABLE=1, WRITABLE=2, EOF=4,
 HANGUP=8. Bit 16 is retired. For pipe readers, pending data sets READABLE; no writers sets
-HANGUP, and when drained sets EOF|READABLE too. For pipe writers, available space
-sets WRITABLE; no readers sets HANGUP. Full/empty-but-connected can return zero.
+HANGUP, and when drained sets EOF|READABLE too. For pipe writers, WRITABLE
+means a new one-byte write can proceed. A larger atomic write may still get
+S_AGAIN. An earlier queued or notified writer blocks new arrivals even when
+space remains. No readers sets HANGUP. Full/empty-but-connected can return zero.
 Readiness queries never consume data.
 
 `StreamWriteAll` waits indefinitely on backpressure, retries only the remaining bytes and returns S_CLOSED when the last reader closes. It limits transfers to 4096 bytes for terminal compatibility.
@@ -127,7 +139,11 @@ CliWriteAll waits indefinitely for space and returns the byte count on success.
 
 ### Opt-in blocking pipe calls
 
-Waiters use per-object-generation, per-operation FIFO queues. Data/space
+Waiters use per-object-generation, per-operation FIFO queues. A writer at
+the head needs its full atomic length or one byte for a larger write.
+New writes cannot take its space. A timed-out or canceled head hands off
+to the next eligible writer. A writer leaving for memory recovery or an
+address-space gate gives up its turn and may have to queue again. Data/space
 notifications select one waiter while that queue has no outstanding retry;
 successful transfer, cancellation or timeout hands the opportunity onward if
 resources remain. No bytes or space are reserved at notification time. EOF,
@@ -165,7 +181,8 @@ as a single immediate attempt.
 
 `pipetest.xqtb suite` runs in the `pipes` group. Its
 cases cover exact memory/size/direction limits, short writes, tiny circular
-buffers, binary NUL, quota and second-handle rollback, duplicate writer EOF,
+buffers, multi-page wrap, concurrent atomic records, FIFO handoff, binary NUL,
+quota, second-page and second-handle rollback, duplicate writer EOF,
 explicit v3 startup and rollback, real concurrent 12289-byte transport through a
 257-byte pipe, early reader close, stdout/stderr sharing, producer #UD, blocked
 writer cancellation/timeout, runtime deadline/progress and synthetic tick wrap.

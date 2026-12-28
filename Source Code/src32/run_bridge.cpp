@@ -12,7 +12,7 @@ static u32 nonce[2], last_id, lease;
 static int active;
 // Payload and handles belong to the worker until its final publication. Session
 // replacement can close owner but cannot invalidate this private launch table.
-static u8 launch_body[208+RUN_ARGS+PIPE_BYTES];
+static u8 launch_body[208+RUN_ARGS+RUN_PIPE_BYTES];
 static u32 launch_size,launch_rights,launch_nonce[2];
 static u32 launch_state; // 0 idle, 1 executing, 2 result awaiting the identical retry
 static int launch_status;
@@ -99,7 +99,7 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
     if (length < 208) return 8;
     const u32* header = (const u32*)body;
     u32 argc = header[1], argv_bytes = header[2], input_bytes = header[3];
-    if (argc > RUN_ARGC || argv_bytes > RUN_ARGS || input_bytes > PIPE_BYTES ||
+    if (argc > RUN_ARGC || argv_bytes > RUN_ARGS || input_bytes > RUN_PIPE_BYTES ||
         header[0] > RUN_TIMEOUT_MAX || length != 208 + argv_bytes + input_bytes) return 8;
     const char* path = (const char*)body + 16;
     u32 end = 0; while (end < 128 && path[end]) end++;
@@ -140,10 +140,10 @@ u32 run_bridge_request(const u8* bytes, u32 size, u32 id, u8* out, int* status) 
     // counts in the 8192-byte SCS2 response budget.
     lease=ticks+RUN_BRIDGE_LEASE;
     const u32 handle=*(const u32*)body;
-    int n=process_run_read(owner,handle,1,out+16,PIPE_BYTES);
+    int n=process_run_read(owner,handle,1,out+16,RUN_PIPE_BYTES);
     if (n<0) { *status=n; return 8; }
     u32 room=8192-16-(u32)n;
-    int m=process_run_read(owner,handle,2,out+16+n,room<PIPE_BYTES ? room : PIPE_BYTES);
+    int m=process_run_read(owner,handle,2,out+16+n,room<RUN_PIPE_BYTES ? room : RUN_PIPE_BYTES);
     if (m<0) { *status=m; return 8; }
     *(u32*)(out+8)=n;
     *(u32*)(out+12)=m;

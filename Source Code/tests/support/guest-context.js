@@ -66,6 +66,11 @@ function createGuest(context) {
     const value = async name => (await memory(symbols[name], 4)).readUInt32LE();
     async function resources() {
         await require('./trim-cache')(command);
+        return resourceSnapshot();
+    }
+    // QMP only. After a deliberate serial disconnect both snapshots must
+    // include the same warmed executable cache.
+    async function resourceSnapshot() {
         const objects = await memory(symbols.objects, objectCount * 16);
         let refs = 0, live = 0;
         for (let i = 0; i < objectCount; i++) {
@@ -109,6 +114,6 @@ function createGuest(context) {
     }
 
     return {directory, build, job, qmp, channel, report, guestLog, check, command,
-        resources, value, until, launch, processes, gone, stop, native, memory, symbols};
+        resources, resourceSnapshot, value, until, launch, processes, gone, stop, native, memory, symbols};
 }
 module.exports = {createGuest};

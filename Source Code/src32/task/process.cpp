@@ -1039,6 +1039,8 @@ namespace task {
       probe_mode = run->cli.argc == 1 ? run->cli.bytes : "";
     }
     p->testReadyMarker=nullptr;
+    if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/pipetest.xqtb") && streq(probe_mode,"pipe-oom"))
+      mmtest::arm(p->space.pd, mmtest::Stage::PipePage, 1);
     if(LOADED_BOOT("/boot/probe.xqtb")) {
       if(streq(probe_mode,"/disk-output")) p->testReadyMarker="DISK COMMIT READY\n";
       if(streq(probe_mode,"/j17-storage")) p->testReadyMarker="JOB STORAGE READY\n";
@@ -1366,13 +1368,13 @@ namespace task {
   void runLimits(RunLimits* out) {
     *out = (RunLimits){
       sizeof(RunLimits), 2, HANDLES < PIPE_COUNT/3 ? HANDLES : PIPE_COUNT/3,
-      RUN_ARGC, RUN_ARGS, PIPE_BYTES, RUN_IO_MAX, RUN_TIMEOUT_MAX};
+      RUN_ARGC, RUN_ARGS, RUN_PIPE_BYTES, RUN_IO_MAX, RUN_TIMEOUT_MAX};
   }
   // Use the launch worker's private table only for constructing the pair.
   // The completion owns the read end. The pending end transfers at launch.
   static int bindRunPipe(Handle* owner,RunData& run,u32 role,const RunSpec& spec) {
     PipePair pair{};
-    int rc=pipe_create(owner,PIPE_BYTES,&pair);
+    int rc=pipe_create(owner,RUN_PIPE_BYTES,&pair);
     if (rc<0) return rc;
     int reader=pipe_acquire(owner,pair.read,0);
     if (reader<0) rc=reader;
@@ -1394,7 +1396,7 @@ namespace task {
   int runStart(Handle* owner, const RunSpec* spec, u32 directory, u32 rights) {
     if (spec->size != sizeof(RunSpec) || spec->version != 1 || spec->flags ||
       spec->reserved || spec->argc > RUN_ARGC || spec->argv_bytes > RUN_ARGS ||
-      spec->input_bytes > PIPE_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
+      spec->input_bytes > RUN_PIPE_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
       (!spec->argc && spec->argv_bytes)) {
       return S_INVALID;
     }
@@ -1577,7 +1579,7 @@ namespace task {
     return object ? run_result(object, out) : S_BADHANDLE;
   }
   int runRead(Handle* owner,u32 handle,u32 role,void* out,u32 cap) {
-    if (role<1 || role>2 || cap>PIPE_BYTES) return S_INVALID;
+    if (role<1 || role>2 || cap>RUN_PIPE_BYTES) return S_INVALID;
     Object* o=handle_get(owner,handle,ObjType::PROCESS,PROCESS_WAIT);
     if (!o) return S_BADHANDLE;
     auto& c=completions[o->value];
@@ -1653,6 +1655,10 @@ namespace task {
     }
     Object* endpoint = pipe_handle(handle, reading);
     if (!endpoint) { return S_BADHANDLE; }
+    if (!reading && bytes && !threads[currentThread]->waitNotified) {
+      const u32 reader = pipe_peer(endpoint);
+      if (reader && pipeWritersQueued(reader)) return S_AGAIN;
+    }
     int result = pipe_transfer(endpoint, reading, (void*)buffer, bytes);
     if (result > 0) {
       pipeWake(endpoint);
@@ -2146,7 +2152,7 @@ namespace task {
           return S_INVALID;
         }
         UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(PipePair), UserAccess::WRITE));
-        PipePair pair; r = pipe_create(current->handles, a, &pair);
+        PipePair pair; r = pipe_create(current->handles, a, &pair, user_pd);
         if (!r) {
           memcpy((void*)b, &pair, sizeof(pair));
         }
@@ -2172,6 +2178,10 @@ namespace task {
           o = handle_get(current->handles, a, ObjType::PIPE_WRITE, 2);
         }
         if (o) {
+          if (o->type == ObjType::PIPE_WRITE) {
+            const u32 reader = pipe_peer(o);
+            if (reader && pipeWritersQueued(reader)) return 0;
+          }
           return pipe_ready(o);
         }
         return S_BADHANDLE;
@@ -2310,6 +2320,7 @@ namespace task {
           }
           r = transfer_pipe(a, reading, b, c & ~STREAM_BLOCK_FLAG);
           if (blocking && waitNeeded(r)) {
+            if (!reading) threads[currentThread]->waitPipeMinimum = pipe_write_minimum(o, c & ~STREAM_BLOCK_FLAG);
             const u32 peer = pipe_peer(o);
             r = blockWait(f, peer ? peer : (u32)(o - objects) + 1,
               reading ? WaitReason::PIPE_READ : WaitReason::PIPE_WRITE, f->esi, r, a);

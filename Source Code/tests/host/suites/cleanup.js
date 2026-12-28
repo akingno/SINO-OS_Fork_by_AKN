@@ -15,6 +15,8 @@ async function run(api) {
     }
     const log=offset=>guestLog().slice(offset);
     async function pressure() {
+        // Target anonymous purge, not eviction of the executable just loaded.
+        await require('../../support/trim-cache')(command);
         const total=Number((await command('mem')).match(/\/ (\d+) pages/)?.[1]);assert(total);
         assert.equal(await command('mmtest-watermark 0 '+(total+1)),'1\n');
     }
@@ -44,6 +46,7 @@ async function run(api) {
                 assert(!log(offset).includes('CLEANUP WAIT PUBLISHED'),'no premature completion');
                 victim=await start('hold-large');
                 await until(()=>log(offset).includes('RECLAIM HOLD READY'),'memory victim resident');
+                await require('../../support/trim-cache')(command);
                 const free=await value('free_pages');
                 await command('mmtest-watermark '+(free+1)+' '+(free+2));
                 await until(()=>new RegExp('MEM reclaim pid=(?:0x)?0*'+victim.toString(16)+'\\b','i').test(log(offset)),
@@ -80,6 +83,9 @@ async function run(api) {
                     const va=Number(log(offset).match(/CLEANUP OUTPUT (\d+)/)?.[1]);assert(pd&&va,'read-only output inspection');
                     await command('mmtest-hold 2 2'); await pressure();
                     await until(()=>log(offset).includes('MEM test transaction held pid='),'commit held'); const heldAt=await value('ticks');
+                    // The transaction is now pinned by mmtest-hold. Restore cache
+                    // admission before the independent writer creates its feed.
+                    await command('mmtest-watermark reset');
                     await command('echo ready > /home/user/.cleanup-feed');
                     await until(()=>log(offset).includes('CLEANUP FEED'),'another address space feeds input');
                     assert(!log(offset).includes('MEM purge pid='),'owner still gated at observation');
@@ -87,7 +93,7 @@ async function run(api) {
                     if(variant==='timeout') await until(async()=>((await value('ticks')-heldAt)>>>0)>=110,'wait deadline behind gate');
                     await command('mmtest-hold 0 0');
                     await until(()=>log(offset).includes('CLEANUP PARENT PASS'),'original wait resumes after commit');await gone(pid);
-                    await command('mmtest-watermark reset');await command('rm /home/user/.cleanup-feed');await settled(baseline);
+                    await command('rm /home/user/.cleanup-feed');await settled(baseline);
                 }
                 const after=await stats();assert(after.gateBlocks>before.gateBlocks,'frozen waiters use gate queue');
                 assert(after.transactionsDone>=before.transactionsDone+2,'both live transactions publish');

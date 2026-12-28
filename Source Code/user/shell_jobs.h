@@ -156,7 +156,7 @@ struct PipelineLaunch {
     }
     PipePair pipe{};
     if (needsInput) {
-      int rc=PipeCreate(PIPE_BYTES,&pipe);
+      int rc=PipeCreate(PIPE_DEFAULT_BYTES,&pipe);
       if (rc<0) { start_error(rc); return; }
     }
     ProcessCreateSpec spec{};

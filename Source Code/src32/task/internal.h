@@ -90,6 +90,7 @@ struct Thread {
   u32 waitDeadline;
   int waitTimed;
   union {
+    u32 waitPipeMinimum;
     TerminalRequest waitTerminal;
     ConsoleWaitRequest waitConsole;
   };

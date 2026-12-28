@@ -116,8 +116,11 @@ async function run(api) {
         assert.deepEqual(await resources(),baseline);
     });
     await check('v2 disconnect lease cancels only its managed tasks',async item=>{
+        // Warm the identical image before timing the lease. Once disconnected
+        // the serial command used by resources() to trim caches is unavailable.
+        assert.equal((await session.run('/boot/clitest.xqtb',['exit'])).code,-17);
         const output=await command('run /boot/spin.xqtb');assert.match(output,/Started user process/);
-        const independent=await resources(),beforeLog=guestLog().length;
+        const independent=await api.resourceSnapshot(),beforeLog=guestLog().length;
         const began=await value('ticks');
         await session.start('/boot/clitest.xqtb',['bulk'],Buffer.alloc(0),0);
         await until(()=>guestLog().slice(beforeLog).includes('CLI PIPE FULL'),'blocked before disconnect');
@@ -125,7 +128,7 @@ async function run(api) {
         await until(()=>guestLog().slice(beforeLog).includes('RUN BRIDGE lease expired'),'disconnect lease',5000);
         item.leaseGuestTicks=((await value('ticks'))-began)>>>0;
         assert(item.leaseGuestTicks>=200 && item.leaseGuestTicks<=275,'two-second lease plus bounded request/observation delay');
-        await until(async()=>JSON.stringify(await resources())===JSON.stringify(independent),'disconnected run cleanup');
+        await until(async()=>JSON.stringify(await api.resourceSnapshot())===JSON.stringify(independent),'disconnected run cleanup');
         const switches=await value('process_switches'), observedAt=await value('ticks');
         await until(async()=>(await value('process_switches'))>switches,'unrelated user process remains runnable',1000);
         assert((((await value('ticks'))-observedAt)>>>0)<=32,'progress within two maximum user slices');

@@ -66,23 +66,25 @@ static int blocking_transfer(int reading, u32 handle, void* buffer, u32 bytes, u
 }
 typedef struct {
   int reading;
-  u32 handle, timeout;
+  u32 handle, timeout, bytes;
   u8* buffer;
   volatile int started, done, result;
   volatile u32 elapsed;
+  volatile u32 finished;
 } WaitProbe;
 static WaitProbe probes[2];
 static int pipe_wait_worker(void* argument) {
   auto* probe = static_cast<WaitProbe*>(argument);
   u32 start = StreamTicks();
   probe->started = 1;
-  probe->result = blocking_transfer(probe->reading, probe->handle, probe->buffer, 1, probe->timeout);
-  probe->elapsed = StreamTicks() - start;
+  probe->result = blocking_transfer(probe->reading, probe->handle, probe->buffer, probe->bytes, probe->timeout);
+  probe->finished = StreamTicks();
+  probe->elapsed = probe->finished - start;
   probe->done = 1;
   return S_OK;
 }
-static void begin_wait(int i, int reading, u32 handle, u8* buffer, u32 timeout) {
-  probes[i] = (WaitProbe){.reading=reading, .handle=handle, .timeout=timeout, .buffer=buffer};
+static void begin_wait(int i, int reading, u32 handle, u8* buffer, u32 timeout, u32 bytes=1) {
+  probes[i] = (WaitProbe){.reading=reading, .handle=handle, .timeout=timeout, .bytes=bytes, .buffer=buffer};
   require(sino::thread::create(pipe_wait_worker, &probes[i], ThreadCreateFlags::Detached) > 0,
           "start pipe waiter");
   u32 start = StreamTicks();
@@ -188,6 +190,19 @@ static int child(void) {
   require(QueryStartInfo(&info) == 0 && info.policy == PROCESS_STRICT && !info.caps,
           "pipe binding does not downgrade policy");
   if (mode[0] == 'b' && mode[1] == ':') return blocking_case(mode + 2);
+  if (streq(mode,"pipe-oom")) {
+    Pair p{77,88};
+    require(make(4097,&p)==S_NOMEM && p.read==77 && p.write==88, "second page failure preserves output");
+    require(make(4097,&p)==0 && Close(p.read)==0 && Close(p.write)==0, "retry after page rollback");
+    return 0;
+  }
+  if (streq(mode,"atomic-a") || streq(mode,"atomic-b")) {
+    const u32 length = mode[7]=='a' ? 113 : 79;
+    memset(data,mode[7],length);
+    for (u32 i=0;i<64;++i)
+      require(waiting(0,cli.out,data,length)==(int)length,"atomic writer must not return a prefix");
+    return 0;
+  }
   if (streq(mode,"quota")) {
     for (auto& p : quota) require(make(1,&p)==0,"reserve eight pipes");
     require(StreamWrite(cli.out,"R",1)==1,"quota ready");
@@ -244,11 +259,112 @@ static int child(void) {
   }
   return 0;
 }
+static bool same_bytes(const u8* a, const void* other, u32 bytes) {
+  const auto* b=static_cast<const u8*>(other);
+  for (u32 i=0;i<bytes;++i) if (a[i]!=b[i]) return false;
+  return true;
+}
+static void release_pair(Pair pair) {
+  require(Close(pair.read)==0 && Close(pair.write)==0,"release test pipe");
+}
+static void page_cases() {
+  int child = start("pipe-oom",0,0,0);
+  wait_result(child,PROCESS_EXITED);
+  require(Close(child)==0,"release fault probe");
+  const u32 address=AnonMap(2*PIPE_MAX_BYTES);
+  require(AnonMapStatus(address)==S_OK,"large transfer buffers");
+  auto* src=(u8*)address;
+  auto* dst=src+PIPE_MAX_BYTES;
+  for (u32 i=0;i<PIPE_MAX_BYTES;++i) src[i]=(u8)(i*37+(i>>8));
+  const u32 sizes[]={1,4095,4096,4097,8191,65536};
+  for (u32 capacity : sizes) {
+    Pair p{};
+    require(make(capacity,&p)==0,"multi-page capacity");
+    const int shift=capacity>4095 ? 4095 : 1;
+    require(transfer(0,p.write,src,shift)==shift && transfer(1,p.read,dst,shift)==shift,"move ring head");
+    const int block=capacity>=4096 ? 4096 : (int)capacity;
+    require(transfer(0,p.write,src,block)==block && transfer(1,p.read,dst,block)==block &&
+            same_bytes(src,dst,block),"atomic cross-page and wrap");
+    require(transfer(0,p.write,src,capacity)==(int)capacity && ready(p.write)==0 &&
+            transfer(1,p.read,dst,capacity)==(int)capacity && same_bytes(src,dst,capacity),
+            "full ring preserves all bytes");
+    release_pair(p);
+  }
+  Pair p{};
+  require(make(4097,&p)==0 && transfer(0,p.write,src,2)==2 &&
+          transfer(0,p.write,src,4096)==S_AGAIN && transfer(0,p.write,src,4097)==4095,
+          "4096 is atomic, 4097 may return a prefix");
+  release_pair(p);
+  // Warm pages above. Measure the whole syscall and the reader's dispatch
+  // separately at PIT resolution. Use a generous liveness bound, not a speed target.
+  require(make(65536,&p)==0,"large wake fixture");
+  begin_wait(0,1,p.read,dst,100);
+  const u32 begin=StreamTicks();
+  require(transfer(0,p.write,src,65536)==65536 && StreamTicks()-begin<50,
+          "64 KiB write returns without a long stall");
+  require(finish_wait(0)==1 && probes[0].finished-begin<50 && dst[0]==src[0],
+          "reader runs after large copy");
+  release_pair(p);
+  require(AnonUnmap(src)==S_OK,"release transfer buffers");
+}
+static void atomic_cases() {
+  Pair p{};
+  require(make(4,&p)==0 && StreamWrite(p.write,"abc",3)==3 &&
+          ready(p.write)==STREAM_WRITABLE && StreamWrite(p.write,"de",2)==S_AGAIN &&
+          StreamWrite(p.write,"12345",5)==1 && StreamRead(p.read,output,4)==4 &&
+          same_bytes(output,"abc1",4),"capacity bounds atomic size");
+  memcpy(data,"XYz",3);
+  require(StreamWrite(p.write,"abc",3)==3,"leave one byte free");
+  begin_wait(0,0,p.write,data,100,2);
+  begin_wait(1,0,p.write,data+2,100,1);
+  require(!probes[0].done && !probes[1].done && !ready(p.write) &&
+          StreamWrite(p.write,"!",1)==S_AGAIN,"fresh writer cannot bypass queue");
+  require(StreamRead(p.read,output,1)==1 && output[0]=='a' && finish_wait(0)==2 &&
+          StreamRead(p.read,output,4)==4 && same_bytes(output,"bcXY",4) &&
+          finish_wait(1)==1 && StreamRead(p.read,output,1)==1 && output[0]=='z',"FIFO whole write");
+  for (int cancel=0;cancel<2;++cancel) {
+    require(StreamWrite(p.write,"abc",3)==3,"reserve timeout fixture");
+    int head=api(SYS_DUP,p.write,2,0);
+    require(head>0,"duplicate head writer");
+    begin_wait(0,0,head,data,cancel ? 0 : 40,2);
+    begin_wait(1,0,p.write,data+2,150,1);
+    if (cancel) require(Close(head)==0,"cancel first writer");
+    require(finish_wait(0)==(cancel ? S_BADHANDLE : S_TIMEOUT) && finish_wait(1)==1 &&
+            StreamRead(p.read,output,4)==4 && same_bytes(output,"abcz",4),"head removal hands off without partial write");
+    if (!cancel) require(Close(head)==0,"close timed out handle");
+  }
+  require(StreamWrite(p.write,"abc",3)==3,"prepare atomic disconnect");
+  begin_wait(0,0,p.write,data,100,2);
+  require(Close(p.read)==0 && finish_wait(0)==S_CLOSED && Close(p.write)==0,"disconnect during atomic wait");
+
+  require(make(127,&p)==0,"contended atomic pipe");
+  int a=start("atomic-a",0,p.write,0), b=start("atomic-b",0,p.write,0);
+  require(a>0 && b>0 && Close(p.write)==0,"two writers share endpoint");
+  u32 left=0, na=0, nb=0;
+  u8 tag=0;
+  for (;;) {
+    int n=waiting(1,p.read,output,47);
+    require(n>=0,"atomic reader progress");
+    if (!n) break;
+    for (int i=0;i<n;++i) {
+      if (!left) {
+        tag=output[i];
+        if (tag=='a') { left=113; ++na; }
+        else { require(tag=='b',"writer tag"); left=79; ++nb; }
+      }
+      if (tag!=output[i]) require(false,"interleaved atomic records");
+      --left;
+    }
+  }
+  require(!left && na==64 && nb==64 && Close(p.read)==0,"all atomic records delivered");
+  wait_result(a,PROCESS_EXITED); wait_result(b,PROCESS_EXITED);
+  require(Close(a)==0 && Close(b)==0,"release writer completions");
+}
 int main(void) {
   if (!streq(Arguments(), "suite")) return child();
   u32 limits[9]; for (u32 i = 0; i < 9; i++) limits[i] = 0xccccccccu;
   require(api(PIPE_LIMITS_CALL, (u32)limits, 36, 0) == 0 && limits[0] == 32 &&
-          limits[1] == 1 && limits[2] == 64 && limits[3] == 4096 && limits[4] == 65536 &&
+          limits[1] == 1 && limits[2] == 64 && limits[3] == 65536 && limits[4] == 65536 &&
           limits[5] == 60000 && limits[6] == 15 && !limits[7] && limits[8] == 0xccccccccu, "pipe limits wire contract");
   SystemInfo system;
   require(QuerySystemInfo(&system) == 0 && (system.features & 64), "pipe feature advertised");
@@ -256,8 +372,10 @@ int main(void) {
   require((system.features & FEATURE_THREAD_WAIT) && QueryStartInfo(&startup) == 0 &&
           (startup.features & FEATURE_THREAD_WAIT), "blocking wait discovery from both queries");
   Pair pair = {0xccccccccu, 0xccccccccu};
-  require(make(0, &pair) == S_INVALID && make(4097, &pair) == S_INVALID && pair.read == 0xccccccccu,
+  require(make(0, &pair) == S_INVALID && make(65537, &pair) == S_INVALID && pair.read == 0xccccccccu,
           "capacity errors preserve output");
+  page_cases();
+  atomic_cases();
   require(api(PIPE_CREATE_CALL, 1, USER_BASE, 8) == S_INVALID &&
           api(PIPE_CREATE_CALL, 1, (u32)&pair, 7) == S_INVALID &&
           api(PIPE_LIMITS_CALL, (u32)limits, 31, 0) == S_INVALID &&

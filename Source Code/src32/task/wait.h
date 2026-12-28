@@ -14,6 +14,7 @@ void objectCreated(u32 object);
 void objectClosed(u32 object);
 void notify(u32 object, WaitReason reason, bool all = false);
 bool waitOccupied(WaitKey key);
+bool pipeWritersQueued(u32 reader);
 void handoff(WaitKey key);
 }
 #endif

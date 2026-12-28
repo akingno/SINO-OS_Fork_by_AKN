@@ -6,16 +6,26 @@
 #include "mm/kmalloc.h"
 #include "mm/page.h"
 #include "mm/maintenance.h"
+#include "mm/addr.h"
+#include "mm/test_fault.h"
+static constexpr u32 MaxPipePages = (PIPE_MAX_BYTES + PAGE_SIZE - 1) / PAGE_SIZE;
+// Validate the endpoint, unmap each data page, then release the metadata.
+static_assert(MaxPipePages + 2 <= ObjectReleaseReserve);
 typedef struct {
-  u8* data;
+  u8* pages[MaxPipePages];
+  u32 pageCount;
   u32 capacity, head, used, readers, writers, ends;
   u32 readerObject, writerObject, readerGeneration, writerGeneration;
 } Pipe;
+static_assert(sizeof(Pipe) <= 128);
 static u32 pipe_count;
-static void destroy(Pipe* p) {
-  object_cleanup_charge(mm::MaintenanceWork::Unmap, 2);
-  kpage_free(p->data);
+static void freeBuffer(Pipe* p) {
+  while (p->pageCount) kpage_free(p->pages[--p->pageCount]);
   kfree(p);
+}
+static void destroy(Pipe* p) {
+  object_cleanup_charge(mm::MaintenanceWork::Unmap, p->pageCount + 1);
+  freeBuffer(p);
   pipe_count--;
 }
 void pipe_close(Object* endpoint) {
@@ -40,17 +50,27 @@ u32 pipe_peer(const Object* endpoint) {
   return 0;
 }
 void pipe_limits(PipeLimits* out) {
-  *out = (PipeLimits){sizeof(*out), 1, PIPE_COUNT, PIPE_BYTES, RUN_IO_MAX,
+  *out = (PipeLimits){sizeof(*out), 1, PIPE_COUNT, PIPE_MAX_BYTES, RUN_IO_MAX,
                       STREAM_WAIT_MAX, 15, 0};
 }
 /* 管道元数据共享 slab 页。字节缓冲按整页分配，数量和容量由固定配额限制。 */
-int pipe_create(Handle* owner, u32 capacity, PipePair* out) {
-  if (!capacity || capacity > PIPE_BYTES) return S_INVALID;
+int pipe_create(Handle* owner, u32 capacity, PipePair* out, const u32* pd) {
+  if (!capacity || capacity > PIPE_MAX_BYTES) return S_INVALID;
   if (pipe_count >= PIPE_COUNT) return S_LIMIT;
   auto* p = static_cast<Pipe*>(kzalloc(sizeof(Pipe)));
   if (!p) return S_NOMEM;
-  p->data = (u8*)kpage_alloc();
-  if (!p->data) { kfree(p); return S_NOMEM; }
+  (void)pd;
+  while (p->pageCount * PAGE_SIZE < capacity) {
+#ifdef SINO_SHELL_BRIDGE
+    if (pd && mmtest::fail(pd, mmtest::Stage::PipePage)) {
+      freeBuffer(p);
+      return S_NOMEM;
+    }
+#endif
+    auto* page = static_cast<u8*>(kpage_alloc());
+    if (!page) { freeBuffer(p); return S_NOMEM; }
+    p->pages[p->pageCount++] = page;
+  }
   pipe_count++; p->capacity = capacity;
   int reader = object_new(ObjType::PIPE_READ, (int)p);
   if (reader < 0) { destroy(p); return reader; }
@@ -82,10 +102,15 @@ int pipe_ready(Object* o) {
   return (p->used || !p->writers ? STREAM_READABLE : 0) |
          (!p->writers ? STREAM_HANGUP | (!p->used ? STREAM_EOF : 0) : 0);
 }
-/* 【简化实现：传输并发】按当前可用空间搬运前缀，逐字节处理环形回绕；
- * 正确性依赖单 CPU、内核不可抢占，不提供跨调用的多写者整段写入原子性。
- * 替换方向：可将回绕拆成两段复制；引入内核抢占/SMP 时，必须为状态更新与
- * 等待登记/唤醒建立同步协议。如需小块原子写入，再定义大小界限及背压规则。 */
+u32 pipe_space(const Object* o) {
+  const auto* p = (const Pipe*)o->value;
+  return p->capacity - p->used;
+}
+u32 pipe_write_minimum(const Object* o, u32 bytes) {
+  const auto* p = (const Pipe*)o->value;
+  return bytes <= PIPE_ATOMIC_BYTES && bytes <= p->capacity ? bytes : 1;
+}
+// Single CPU, non-preemptible kernel. No waits between admission and publication.
 int pipe_transfer(Object* o, int reading, void* buffer, u32 size) {
   Pipe* p = (Pipe*)o->value;
   if (size > RUN_IO_MAX) return S_INVALID;
@@ -96,15 +121,24 @@ int pipe_transfer(Object* o, int reading, void* buffer, u32 size) {
     if (!count) return p->writers ? S_AGAIN : 0;
   } else {
     if (!p->readers) return S_CLOSED;
-    count = p->capacity - p->used;
-    if (!count) return S_AGAIN;
+    count = pipe_space(o);
+    if (count < pipe_write_minimum(o, size)) return S_AGAIN;
   }
   if (count > size) count = size;
   u32 offset = reading ? p->head : (p->head + p->used) % p->capacity;
   u8* bytes = (u8*)buffer;
-  for (u32 i = 0; i < count; i++) {
-    if (reading) bytes[i] = p->data[offset]; else p->data[offset] = bytes[i];
-    if (++offset == p->capacity) offset = 0;
+  for (u32 left = count; left;) {
+    const u32 within = page_offset(offset);
+    u32 n = PAGE_SIZE - within;
+    if (n > p->capacity - offset) n = p->capacity - offset;
+    if (n > left) n = left;
+    u8* chunk = p->pages[offset >> PAGE_SHIFT] + within;
+    if (reading) memcpy(bytes, chunk, n);
+    else memcpy(chunk, bytes, n);
+    left -= n;
+    bytes += n;
+    offset += n;
+    if (offset == p->capacity) offset = 0;
   }
   if (reading) { p->head = offset; p->used -= count; }
   else p->used += count;

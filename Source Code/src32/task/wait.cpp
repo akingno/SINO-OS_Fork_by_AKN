@@ -206,6 +206,12 @@ void notify(u32 object, WaitReason reason, bool all) {
   }
   bool again = all;
   do {
+    // Only the FIFO head can use the next write ticket. Closure broadcasts
+    // bypass admission, including when the last reader leaves a full pipe.
+    if (!all && reason == WaitReason::PIPE_WRITE) {
+      auto* head = b.waiters.front();
+      if (!head || pipe_space(&objects[object-1]) < head->waitPipeMinimum) break;
+    }
     Thread* t = b.waiters.pop();
     if (!t) { break; }
     task_schedule_stats.wakeVisited++;
@@ -264,6 +270,12 @@ void observeMemoryWait(Thread& thread) {
     thread.memoryWatch.thread = &thread;
     b.memory.push(thread.memoryWatch);
   }
+}
+bool pipeWritersQueued(u32 reader) {
+  sync::IrqGuard guard;
+  const auto& b = buckets[reader-1][(u32)WaitReason::PIPE_WRITE];
+  // A writer waiting for user memory has handed off its turn.
+  return b.inFlight || !b.waiters.empty();
 }
 bool waitOccupied(WaitKey key) {
   sync::IrqGuard guard;

@@ -4,7 +4,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-int pipe_create(Handle*, u32, PipePair*);
+int pipe_create(Handle*, u32, PipePair*, const u32* pd = nullptr);
+u32 pipe_write_minimum(const Object*, u32);
+u32 pipe_space(const Object*);
 void pipe_release(Object*);
 void pipe_close(Object*);
 u32 pipe_peer(const Object*);

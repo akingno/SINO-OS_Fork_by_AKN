@@ -233,7 +233,8 @@ static inline int CliArguments(CliInfo *info, char **argv, u32 capacity) {
 static inline int StreamWriteAll(int handle, const void* data, u32 bytes) {
   const u8* p = (const u8*)data;
   while (bytes) {
-    u32 chunk = bytes > PIPE_BYTES ? PIPE_BYTES : bytes;
+    const u32 terminalLimit = 4096;
+    u32 chunk = bytes > terminalLimit ? terminalLimit : bytes;
     int n = StreamWrite(handle,p,chunk);
     if (n==S_AGAIN) n=StreamWriteBlocking(handle,p,chunk,0);
     if (n<=0) return n ? n : S_IO;
