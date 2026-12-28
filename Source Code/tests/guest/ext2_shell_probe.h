@@ -3,6 +3,7 @@
 // Runs the real gsh and gcmd through their normal foreground session protocol.
 static char shell_output[98304];
 static bool includes(const char* text,const char* part) {for(;*text;++text){u32 i=0;while(part[i]&&part[i]==text[i]){++i;}if(!part[i]){return true;}}return false;}
+#include "redirect_probe.h"
 static int ext2_mount_check(bool fallback){
   int root=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(root>0,"workspace always available");
   FileStatV2 stat{};require(FileGetStatV2(root,&stat)==0&&!!stat.readonly==fallback,"workspace readonly state");
@@ -62,7 +63,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   int control=TerminalCreate(120,25);
   int directory=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);
   int shell=TestSpawnRoot(control,StartDirectory(),FS_RIGHTS,"boot/gsh.xqtb",
-      streq(mode,"ext2-commit-failure")?"shell-commit-test":"shell-write");
+      (streq(mode,"ext2-commit-failure") || streq(mode,"redirect-failure"))?"shell-commit-test":"shell-write");
   require(control>0&&directory>0&&shell>0,"ext2 shell startup");
   TerminalInfo initial{};
   require(TerminalGetInfo(control,&initial)==S_OK && initial.foreground,"shell foreground");
@@ -147,7 +148,9 @@ static int ext2_shell(const char* mode="ext2-shell") {
     Close(control);Close(shell);Close(directory);
     Log("DMESG SHELL PASS\n");return 0;
   }
-  if(streq(mode,"calc")){
+  if(streq(mode,"redirect")) checkRedirects(command,directory);
+  else if(streq(mode,"redirect-failure")) checkRedirectFailure(command,directory);
+  else if(streq(mode,"calc")){
     command("calc '2*(3+0.5)'\n","7\n");
     command("calc 0.1+0.2\n","0.3\n");
     command("calc '2^3^2-4/2+1e-2'\n","510.01\n");

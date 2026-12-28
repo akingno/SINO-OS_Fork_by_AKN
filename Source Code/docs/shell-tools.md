@@ -6,7 +6,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | --- | --- |
 | cat, grep, wc | Read stdin or a file. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
-| echo | Text output, -n/-e, replacement `>` and append `>>`. |
+| echo | Text output, -n/-e, staged replacement for a single trailing `>` and ordinary file streams for append and combined redirects. |
 | touch, mkdir, rmdir, rm | Create without truncating, create one directory, remove an empty directory, remove one non-directory entry. No recursive operations. |
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
@@ -19,3 +19,27 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
 
 Successful mutations commit before returning success. A failed commit reports unconfirmed persistence. Read-only fallback reports its mode and rejects writes. Names, offsets and file data use the [VFS contract](vfs-core.md); the terminal display remains ASCII. See [workspace semantics](workspace-shell.md) and [C evidence](ext2-c-implementation.md).
+
+## File output
+
+gcmd batches file stdout in a separate 64 KiB buffer. A full-size input
+chunk can go directly to the writer. Terminal and pipe output bypass the
+buffer. Before reporting a diagnostic or returning, gcmd flushes pending
+bytes and retains the first error. A failed flush makes a successful
+command fail. The SDK retries only the remaining suffix of a short write.
+
+The ShellBridge redirect test compares direct and buffered output to a
+private ext2 volume. These are single QEMU samples with one virtual CPU
+from build `regression-20261228-152426-05bec25b`. Calls count submissions
+to StreamWriteAll, including any confirmed short writes within one call.
+Elapsed time comes from the process completion record and excludes the
+Shell's later directory commit. These figures are observations only.
+
+| Command | Output checked | Direct calls / ms | Buffered calls / ms |
+| --- | --- | ---: | ---: |
+| ps | PID and PPID header | 45 / 240 | 1 / 40 |
+| wc rows | `32 32 64` plus newline | 6 / 50 | 1 / 30 |
+| grep x rows | 32 lines of x | 32 / 170 | 1 / 20 |
+| cat rows | same 64 input bytes | 1 / 40 | 1 / 40 |
+
+The specialty saves `redirect-measurements.csv` in the build directory.

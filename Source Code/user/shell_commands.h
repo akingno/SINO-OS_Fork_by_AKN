@@ -47,7 +47,7 @@ static const ShellCommand shell_commands[] = {
 {"exit", 0, "exit [0..255]",
      "Exit the Shell.\n  code: optional integer 0..255; omitted uses the retained code.\n  The text console starts a fresh Shell after exit."},
 {"echo", 1, "echo [-n] [-e] [text...]",
-     "Print text arguments separated by spaces.\n  -n: do not append a newline.\n  -e: interpret \\n (newline), \\t (tab) and \\\\ (backslash).\n  Options may be combined as separate arguments: -n -e, not -ne.\n  Use single quotes to preserve backslashes through Shell parsing.\n  Example: echo -e 'first\\nsecond'\n  > path: replace a file; >> path: append (writable session)."},
+     "Print text arguments separated by spaces.\n  -n: do not append a newline.\n  -e: interpret \\n (newline), \\t (tab) and \\\\ (backslash).\n  Options may be combined as separate arguments: -n -e, not -ne.\n  Use single quotes to preserve backslashes through Shell parsing.\n  Example: echo -e 'first\\nsecond'\n  A single trailing > path publishes a replacement atomically.\n  >> appends. Combined redirects use ordinary file streams."},
 {"ls", 2, "ls [-a|-l|-la|-al] [path]",
      "List entries in a directory; omitted path means current directory.\n  -a: include names beginning with a dot.\n  -l: print kind (f=file, d=directory) and byte length.\n  -la or -al: combine both options."},
 {"grep", 2, "grep text [file]", "Print lines containing literal text. Reads stdin when file is omitted."},

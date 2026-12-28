@@ -1,0 +1,121 @@
+#pragma once
+template<class Command>
+static void checkRedirects(Command& command,int directory) {
+  auto contents=[&](const char* name,const char* expected) {
+    int file=OpenAtV2(directory,name,FS_READ);
+    require(file>0,"read redirected file");
+    char data[256]{};
+    int n=FileReadAtV2(file,0,data,sizeof(data));
+    require(n==(int)strlen(expected) && streq(data,expected),"redirected bytes");
+    Close(file);
+  };
+  command(">empty\n",nullptr);
+  command("status\n","status code=0 ");
+  contents("empty","");
+  command("1>~/first echo alpha 2>errors beta\n",nullptr);
+  contents("first","alpha beta\n");
+  command("cat 0<first 1>copy\n",nullptr);
+  command("echo more 1>>copy\n",nullptr);
+  contents("copy","alpha beta\nmore\n");
+  command("export MSG='a | b=x'\n",nullptr);
+  command("hello-fixture.xqtb check-env >env-out \"$MSG\"\n",nullptr);
+  contents("env-out","env received\n");
+  command("/boot/hello-fixture.xqtb one two >explicit\n",nullptr);
+  contents("explicit","hello one two\n");
+  command("ps >processes\n",nullptr);
+  command("status\n","status code=0 ");
+  command("grep PID processes\n","PID PPID");
+  Log("REDIRECT BIND PASS\n");
+
+  command("cat absent >all 2>&1\n",nullptr);
+  require(!*shell_output,"merged diagnostic not on terminal");
+  contents("all","cat: file error -4\n");
+  command("cat absent 2>&1 >alone\n","cat: file error -4",false,true);
+  contents("alone","");
+  command("missing_cmd 2>err\n",nullptr);
+  command("status\n","status code=127 ");
+  command("missing_cmd 2>>err\n",nullptr);
+  contents("err","unknown command: missing_cmd\nunknown command: missing_cmd\n");
+  command("cp /boot/hello-fixture.xqtb prog\n",nullptr);
+  command("~/prog >~/out 2>denied\n",nullptr);
+  command("status\n","status code=126 ");
+  command("cat denied\n","execution denied");
+  Log("REDIRECT MERGE PASS\n");
+
+  command("cat <absent >first\n","redirect: absent");
+  contents("first","alpha beta\n");
+  command("cat >first <absent\n","redirect: absent");
+  contents("first","");
+  command("echo no >first >/boot/forbidden\n","redirect: /boot/forbidden");
+  command("status\n","status code=1 ");
+  command("echo old >keep\n",nullptr);
+  command("echo -e '\\q' >>never\n","unsupported escape");
+  command("echo -e '\\q' >keep\n","unsupported escape");
+  command("cat >keep <''\n","redirect:");
+  command("cat >keep <\n","syntax error at byte");
+  contents("keep","old\n");
+  require(OpenAtV2(directory,"never",FS_READ)==S_NOTFOUND,"invalid append has no side effect");
+  command("echo ok >a >b >a >b >a >b >a >b >a >b >a >b >a >b >a >b >a >b >a >b >a >b >a >b >a >b\n",nullptr);
+  contents("b","ok\n");
+  Log("REDIRECT ORDER PASS\n");
+
+  command("cat <keep >>keep\n","same file");
+  command("grep old ./keep >>keep\n","same file");
+  command("status\n","status code=1 ");
+  contents("keep","old\n");
+  command("wc <keep >>keep\n",nullptr);
+  contents("keep","old\n1 1 4\n");
+  command("cat <keep >keep\n",nullptr);
+  contents("keep","");
+
+  command("export SINO_TEST_COUNT=1\n",nullptr);
+  for (int pass=0;pass<2;++pass) {
+    command(pass?"unset SINO_TEST_DIRECT\n":"export SINO_TEST_DIRECT=1\n",nullptr);
+    const char* runs[]={"ps >bench\n","wc rows >bench\n","grep x rows >bench\n","cat rows >bench\n"};
+    for (u32 i=0;i<4;++i) {
+      command(runs[i],nullptr);
+      command("status\n","status code=0 ");
+      if (!i) command("grep PID bench\n","PID PPID");
+      else if (i==1) contents("bench","32 32 64\n");
+      else contents("bench","x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n");
+    }
+  }
+  Log("REDIRECT FEEDBACK PASS\n");
+}
+
+template<class Command>
+static void checkRedirectFailure(Command& command,int directory) {
+  int file=OpenAtV2(directory,"filler",FS_WRITE,OPEN_CREATE);
+  require(file>0,"space fixture");
+  u32 at=0,chunk=FILE_V2_IO_MAX;
+  for (;;) {
+    int n=FileWriteAtV2(file,at,shell_output,chunk);
+    if (n==S_NOSPC && chunk>1024) { chunk=1024; continue; }
+    if (n==S_NOSPC) break;
+    require(n>0 && at<16*1024*1024,"fill private volume");
+    at+=n;
+  }
+  Close(file);
+  // A large file may also need an indirect block. Exhaust individual
+  // direct blocks on a fresh inode before testing the worker's final flush.
+  int tail=OpenAtV2(directory,"tail-fill",FS_WRITE,OPEN_CREATE);
+  require(tail>0,"tail fixture");
+  for (u32 i=0;;++i) {
+    int n=FileWriteAtV2(tail,i*1024,shell_output,1024);
+    if (n==S_NOSPC) break;
+    require(n==1024 && i<11,"remaining direct blocks");
+  }
+  Close(tail);
+  command("wc rows >empty\n","wc: output error -14",false,true);
+  command("status\n","status code=1 ");
+  int empty=OpenAtV2(directory,"empty",FS_READ);
+  FileStatV2 st{};
+  require(empty>0 && !FileGetStatV2(empty,&st) && !st.length,"failed flush left no data");
+  Close(empty);
+  require(RemoveAt(directory,"filler",false)==0,"release space");
+  Log("REDIRECT FLUSH READY\n");
+  command("ps >empty\n","save failed",false,true);
+  require(includes(shell_output,"command status 0"),"successful worker distinguished from save");
+  command("status\n","status code=1 ");
+  Log("REDIRECT FAILURE PASS\n");
+}

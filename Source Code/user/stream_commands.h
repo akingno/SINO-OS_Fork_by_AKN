@@ -17,25 +17,48 @@ struct Line {
     return true;
   }
 };
-static int output(u32 out,bool terminal,u8* data,u32 bytes) {
+using Writer=int (*)(const void*,u32);
+static constexpr int SameFile=3;
+static int output(u32 out,Writer write,bool terminal,u8* data,u32 bytes) {
   if (terminal) {
     for (u32 i=0;i<bytes;++i) {
       u8 c=data[i];
       if ((c<32 && c!='\n' && c!='\t') || c==127) data[i]='?';
     }
   }
-  return StreamWriteAll(out,data,bytes);
+  return write ? write(data,bytes) : StreamWriteAll(out,data,bytes);
 }
-static int execute(const CommandView& cli,u32 input) {
+static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const StreamInfo* info=nullptr) {
   const bool grep=streq(cli.argv[0],"grep"), count=streq(cli.argv[0],"wc");
   const u32 index=grep ? 2 : 1;
   if (cli.argc<index || cli.argc>index+1) return 2;
   const bool fromFile=cli.argc>index;
   file_commands::Handle file(fromFile ? OpenAtV2(StartDirectory(),cli.argv[index],FS_READ) : 0);
   if (file.value<0) return file.value;
-  StreamInfo outputInfo{};
-  int rc=QueryStreamInfo(cli.out,&outputInfo);
-  if (rc<0) return rc;
+  StreamInfo queried{};
+  if (!info) {
+    int rc=QueryStreamInfo(cli.out,&queried);
+    if (rc<0) return rc;
+    info=&queried;
+  }
+  const auto& outputInfo=*info;
+  if (!count && outputInfo.type==STREAM_FILE) {
+    u64 mount,key,length;
+    if (fromFile) {
+      FileStatV2 st{};
+      int rc=FileGetStatV2(file.value,&st);
+      if (rc<0) return rc;
+      mount=st.mount_id; key=st.object_key; length=st.length;
+    } else {
+      StreamInfo st{};
+      int rc=QueryStreamInfo(input,&st);
+      if (rc<0) return rc;
+      mount=st.mount_id; key=st.object_key; length=st.length;
+    }
+    if (length && mount==outputInfo.mount_id && key==outputInfo.object_key) {
+      return SameFile;
+    }
+  }
   const bool terminal=outputInfo.type==STREAM_TERMINAL;
   const char* pattern=grep ? cli.argv[1] : "";
   const u32 size=strlen(pattern);
@@ -51,7 +74,7 @@ static int execute(const CommandView& cli,u32 input) {
     bytes+=(u32)n;
     if (!count && !grep) {
       if (!n) return 0;
-      int rc=output(cli.out,terminal,data,n);
+      int rc=output(cli.out,write,terminal,data,n);
       if (rc<0) return rc;
       continue;
     }
@@ -71,7 +94,7 @@ static int execute(const CommandView& cli,u32 input) {
         u32 k=0;
         while (k<size && row.data[at+k]==(u8)pattern[k]) ++k;
         if (k!=size) continue;
-        int rc=output(cli.out,terminal,row.data,row.used);
+        int rc=output(cli.out,write,terminal,row.data,row.used);
         if (rc<0) return rc;
         matched=true;
         break;

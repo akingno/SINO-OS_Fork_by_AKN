@@ -3,7 +3,7 @@
 struct ShellJob {
   u32 group;
   int handle;
-  bool save, pipeline, stopped, notice;
+  bool save, redirected, pipeline, stopped, notice;
   u64 order;
   int saveError;
   ProcessCompletion result;
@@ -34,6 +34,17 @@ static void showJob(ShellJob& j) {
 static void notices() {
   for (auto& j : jobs) if (j.notice) showJob(j);
 }
+static int saveWorkspace() {
+#ifdef SINO_SHELL_BRIDGE
+  if (streq(shellMode,"shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
+#endif
+  CommitInfoV2 saved;
+  return DirectoryCommitV2(homeDirectory,&saved);
+}
+static void saveFailure(int rc) {
+  put("save failed "); integer(rc);
+  put("; published changes are not confirmed durable\n");
+}
 static ShellJob& collectJob(const ProcessCompletion& result) {
   for (auto& j : jobs) if (j.group==result.pid) {
     j.result=result;
@@ -43,13 +54,8 @@ static ShellJob& collectJob(const ProcessCompletion& result) {
     else {
       Close(j.handle);
       j.handle=0;
-      if (j.save && (j.pipeline || (result.reason==PROCESS_EXITED && !result.code))) {
-#ifdef SINO_SHELL_BRIDGE
-        if (streq(shellMode, "shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
-#endif
-        CommitInfoV2 saved;
-        j.saveError=DirectoryCommitV2(homeDirectory, &saved);
-      }
+      if (j.redirected || (j.save && (j.pipeline || (result.reason==PROCESS_EXITED && !result.code))))
+        j.saveError=saveWorkspace();
     }
     return j;
   }
@@ -100,9 +106,9 @@ static void waitForeground(ShellJob& j) {
     else { put("task ended reason="); integer((i32)reason); put("\n"); }
   }
   if (j.saveError<0) {
-    put("save failed "); integer(j.saveError);
-    put("; published changes are not confirmed durable\n");
-    code=1;
+    saveFailure(j.saveError);
+    put("command status "); integer(code); put("\n");
+    if (!code) code=1;
   }
   if (result.detail & JOB_INPUT_CANCELED) { code=130; reason=PROCESS_CANCELED; }
   status(code, reason, 0);
@@ -140,10 +146,21 @@ static void resumeJob(bool foreground) {
 struct PipelineLaunch {
   u32 pids[8], count, writer;
   int leader;
-  bool save, needsInput;
+  bool save, needsInput, dirty;
+  const ShellStage* redirects;
   ShellJob* slot;
 
+  void finishRedirects() {
+    if (!dirty) return;
+    dirty=false;
+    int rc=saveWorkspace();
+    if (rc<0) {
+      saveFailure(rc);
+      if (!last_code) status(1,PROCESS_EXITED,0);
+    }
+  }
   void rollback() {
+    finishRedirects();
     if (writer) Close(writer);
     if (!count) return;
     int rc=CancelJob(pids[0]);
@@ -157,6 +174,11 @@ struct PipelineLaunch {
       for (auto& j : jobs) if (!j.group) { slot=&j; break; }
       if (!slot) { put("job limit (8)\n"); status(1,PROCESS_EXITED,S_LIMIT); return; }
     }
+    ShellBindings streams;
+    if (redirects) {
+      if (!fitsStartup()) { put("argument limit\n"); status(2,PROCESS_EXITED,0); return; }
+      if (!streams.apply(*redirects,dirty)) return;
+    }
     PipePair pipe{};
     if (needsInput) {
       int rc=PipeCreate(PIPE_DEFAULT_BYTES,&pipe);
@@ -169,9 +191,9 @@ struct PipelineLaunch {
     spec.job = count ? pids[0] : PROCESS_NEW_JOB;
     spec.image_directory = FS_AT_CWD;
     spec.path = (u32)(image ? image : "/boot/gcmd.xqtb");
-    spec.in = needsInput ? pipe.read : cli.in;
-    spec.out = count ? writer : cli.out;
-    spec.err = cli.err;
+    spec.in = needsInput ? pipe.read : streams.in;
+    spec.out = count ? writer : streams.out;
+    spec.err = streams.err;
     if (rights) {
       spec.directory = root;
       spec.directory_rights = rights;
@@ -182,10 +204,10 @@ struct PipelineLaunch {
     if (writer) Close(writer);
     if (pipe.read) Close(pipe.read);
     writer=pipe.write;
-    if (search && handle==S_NOTFOUND) {
-      put("unknown command: "); put(image); put("\n"); status(127,PROCESS_EXITED,handle); return;
+    if (handle<0) {
+      streams.launchError(handle,search && handle==S_NOTFOUND?image:nullptr);
+      return;
     }
-    if (handle < 0) { start_error(handle); return; }
     if (!count) {
       leader=handle;
       // Only the immutable system mount permits execution. Save the winning
@@ -217,6 +239,8 @@ struct PipelineLaunch {
     j.group=pids[0];
     j.handle=leader;
     j.save=save;
+    j.redirected=dirty;
+    dirty=false;
     j.pipeline=count>1;
     j.saveError=0;
     j.stopped=false;

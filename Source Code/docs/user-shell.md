@@ -58,23 +58,48 @@ Single/double quotes preserve spaces and empty arguments; adjacent quoted and
 unquoted fragments concatenate. Backslash escapes the next byte except inside
 single quotes. UTF-8 argument bytes are preserved. Unterminated quotes, trailing
 escapes, embedded NUL and unsupported control bytes are syntax errors.
-The Shell accepts one unquoted `>` or `>>` for echo in a writable session.
 Expand $NAME or ${NAME} outside single quotes, including inside double quotes.
 Use ASCII letters or underscore for the first character and allow digits thereafter.
 An escaped dollar sign is literal. Missing variables expand to empty strings.
 Values are never split into words or parsed as shell operators.
 ASCII `$?` expands to the previous status, captured once for all stages.
 The parser checks the entire line before expansion or launch. Command lists
-(`;`, `&&`, `||`) and redirects beyond the trailing echo forms are recognized
+(`;`, `&&`, `||`), redirects on builtins and redirects in multi-stage pipelines are recognized
 but rejected with status 2 before any command runs. Tab completion tracks
 command positions and redirect targets without evaluating variables.
 For example, `args "" "a b"` passes two arguments after
 the command name, one empty and one containing a space.
 
+## Single-command redirection
+
+External programs and gcmd accept `<` or `0<` for input, `>` or `1>` for
+stdout, and `2>` for stderr. Double the output operator to append. Only an
+unquoted, adjacent numeric word selects a role. Targets may precede the
+command or appear between arguments. They are removed from argv.
+
+Bindings change left to right. With `cat missing >all 2>&1`, both outputs
+share the file position. In `cat missing 2>&1 >out`, stderr retains the
+original stdout. A foreground line such as `>empty` needs no child.
+Open failures report the target on the original console and return 1.
+After binding, startup diagnostics use the selected stderr (127 or 126).
+
+An ordinary output open creates or truncates immediately. For example,
+`cat >out <missing` can leave an empty out even when no child starts.
+Simple trailing `echo text >path` retains staged replacement. Append,
+numbered and combined echo redirects use ordinary streams. The Shell
+validates echo escapes before opening targets. Direct feedback into a
+nonempty input file is rejected by cat and grep. wc finishes reading
+before writing, so `wc <f >>f` is valid.
+
+The Shell commits writable opens after job completion or failed setup,
+including lookup errors. Stopped jobs defer the commit until termination.
+A failed save turns success into status 1 and reports the original command
+status. Background jobs report save errors in their completion notices.
+
 ## Pipelines
 
 Use up to eight stages, for example `ls | grep txt | wc` or `ps | wc &`.
-Quote or escape literal operators. Builtins and echo file redirection require
+Quote or escape literal operators. Builtins and file redirection require
 a single stage. The Shell validates every stage before construction, creates
 the last stage as group leader and attaches earlier stages in reverse order.
 All start together. A failed launch cancels the parked group. Each stage keeps
@@ -122,7 +147,8 @@ Repeating exit with active jobs ends the session and its remaining jobs.
 
 ## Verification
 
-`tests/host/test-gsh.cpp` checks the shared parser, path and integer helpers.
+`tests/host/test-gsh.js` checks parsing and expansion. `test-shell-redirect.js`
+exercises the live Shell on a private volume, including write and commit failures.
 The [text console checks](text-console.md#验证) exercise startup, editing and
 history, workspace commands, cancellation and restart. Run `regression.ps1`
 with `-Suite shell-waits` to check blocking I/O and foreground handoff.

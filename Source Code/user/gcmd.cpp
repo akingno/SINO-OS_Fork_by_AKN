@@ -5,27 +5,60 @@
 #include "shell_echo.h"
 static int put(const char*);
 #include "file_commands.h"
+static CommandView cli;
 static u32 errorStream;
+static StreamInfo outputInfo;
+static int outputError;
+static u8 pending[STREAM_IO_MAX];
+static u32 used;
+static bool buffered;
+#ifdef SINO_SHELL_BRIDGE
+static u32 fileWrites;
+#endif
+// Never replay a confirmed prefix after an error. Pipes and terminals go
+// straight to the blocking SDK writer, even for small fragments.
+static int sendOutput(const void* data,u32 bytes) {
+  if (outputError) return outputError;
+#ifdef SINO_SHELL_BRIDGE
+  if (outputInfo.type==STREAM_FILE) ++fileWrites;
+#endif
+  return outputError=StreamWriteAll(cli.out,data,bytes);
+}
+static int flushOutput() {
+  u32 n=used;
+  used=0;
+  return n ? sendOutput(pending,n) : outputError;
+}
+static int writeOutput(const void* data,u32 bytes) {
+  if (outputError) return outputError;
+  if (!buffered) return sendOutput(data,bytes);
+  if (bytes>sizeof(pending)-used && flushOutput()<0) return outputError;
+  if (bytes>=sizeof(pending)) return sendOutput(data,bytes);
+  memcpy(pending+used,data,bytes);
+  used+=bytes;
+  return S_OK;
+}
 // Each diagnostic fits in one short write, including its trailing newline.
 template<class... Parts> static void diagnostic(Parts... parts) {
+  flushOutput();
   char line[256];
   u32 used=0;
   const char* fragments[]={parts...};
   for (const char* part : fragments)
     while (*part && used<sizeof(line)-1) line[used++]=*part++;
   line[used++]='\n';
-  StreamWriteAll(errorStream,line,used);
+  int rc=StreamWriteAll(errorStream,line,used);
+  if (!outputError && rc<0) outputError=rc;
 }
 #include "calc.h"
 #include "dmesg.h"
 #include "stream_commands.h"
-static CommandView cli;
 static int put(const char *text) {
-  int rc=StreamWriteAll(cli.out,text,strlen(text));
+  int rc=writeOutput(text,strlen(text));
   if (rc==S_CLOSED) Exit(1);
   return rc;
 }
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
   u32 input;
   if (const auto* d=StartupVector()) { cli={(u32)argc,d->out,argv}; input=d->in; errorStream=d->err; }
   else {
@@ -40,10 +73,19 @@ int main(int argc, char** argv) {
       !cli.argc || TerminalCurrent() < 0
       )
     return 2;
+  if (QueryStreamInfo(cli.out,&outputInfo)<0) return 1;
+  buffered=outputInfo.type==STREAM_FILE;
+#ifdef SINO_SHELL_BRIDGE
+  if (buffered && getenv("SINO_TEST_DIRECT")) buffered=false;
+#endif
   const char *command = cli.argv[0];
   const bool filter=streq(command,"cat") || streq(command,"grep") || streq(command,"wc");
-  int fileStatus=filter ? stream_commands::execute(cli,input) : file_commands::execute(cli);
+  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo) : file_commands::execute(cli);
   if (filter && fileStatus>=0) {
+    if (fileStatus==stream_commands::SameFile) {
+      diagnostic(command,": input and output are the same file");
+      return 1;
+    }
     if (fileStatus==2) diagnostic("usage: ",command,streq(command,"grep") ? " pattern [file]" : " [file]");
     return fileStatus;
   }
@@ -86,7 +128,25 @@ int main(int argc, char** argv) {
       diagnostic("echo: unsupported escape");
       return 2;
     }
-    return StreamWriteAll(cli.out,out.data,bytes)<0 ? 1 : 0;
+    return writeOutput(out.data,bytes)<0 ? 1 : 0;
   }
   diagnostic("unknown command"); return 127;
+}
+
+int main(int argc,char** argv) {
+  int result=run(argc,argv);
+  if (flushOutput()<0 && !result) {
+    if (outputError!=S_CLOSED) {
+      char n[12]; number(0u-(u32)outputError,n);
+      diagnostic(cli.argv[0],": output error -",n);
+    }
+    result=1;
+  }
+#ifdef SINO_SHELL_BRIDGE
+  if (fileWrites && getenv("SINO_TEST_COUNT")) {
+    char n[12]; number(fileWrites,n);
+    Log("GCMD OUTPUT CALLS "); Log(n); Log("\n");
+  }
+#endif
+  return result;
 }

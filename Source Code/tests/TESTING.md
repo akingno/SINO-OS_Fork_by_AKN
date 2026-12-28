@@ -272,4 +272,6 @@ Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oo
 
 Shell 词法与整行检查用 `node 'Source Code/tests/host/test-gsh.js'` 2 项（先 --list），路径及补全加 `test-vfs.js client` 3 项。接入 gsh 时加 shell-commands 2 项和 `test-console.js <普通目录> --pipeline` 5 项（先 --list --pipeline），共 12 项。
 
+Shell 单段重定向用 `node 'Source Code/tests/host/test-shell-redirect.js' '<ShellBridge 构建目录>'` 5 项，先 --list。使用独立卷，含文件输出调用次数和进程耗时比较（redirect-measurements.csv）、空间耗尽和提交失败。组合 shell-commands 2、普通 test-console.js --pipeline 5、--persistence 3，共 15 项。
+
 Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 44 项。对象表容量调整时加 policy 2 项。

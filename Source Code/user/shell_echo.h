@@ -6,7 +6,7 @@ extern "C" {
 #endif
 
 /* Format completely before writing to a stream or publishing a file. */
-static int shell_echo(char* const* argv, u32 count,
+static int shell_echo(const char* const* argv, u32 count,
                       char* output, u32 capacity) {
     u32 first = 0, used = 0;
     int newline = 1, escapes = 0;
@@ -23,7 +23,8 @@ static int shell_echo(char* const* argv, u32 count,
     for (u32 i = first; i < count; i++) {
         if (i > first) {
             if (used == capacity) return -1;
-            output[used++] = ' ';
+            if (output) output[used] = ' ';
+            ++used;
         }
         for (const char* p = argv[i]; *p; p++) {
             char c = *p;
@@ -34,12 +35,14 @@ static int shell_echo(char* const* argv, u32 count,
                 else if (c != '\\') return -1;
             }
             if (used == capacity) return -1;
-            output[used++] = c;
+            if (output) output[used] = c;
+            ++used;
         }
     }
     if (newline) {
         if (used == capacity) return -1;
-        output[used++] = '\n';
+        if (output) output[used] = '\n';
+        ++used;
     }
     return (int)used;
 }

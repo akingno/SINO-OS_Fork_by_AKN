@@ -105,7 +105,7 @@ inline int list(const CommandView& cli,int root) {
 inline int execute(const CommandView& cli) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
   bool cp=streq(cmd,"cp"),mv=streq(cmd,"mv");
-  bool echo=streq(cmd,"echo>")||streq(cmd,"echo>>");
+  bool echo=streq(cmd,"echo>");
   bool recognized=cp||mv||echo||streq(cmd,"ls")||streq(cmd,"touch")||streq(cmd,"mkdir")||streq(cmd,"rm")||streq(cmd,"rmdir");
   if(!recognized){return NotAFileCommand;}
   if(root<=0){return root<0?root:S_BADHANDLE;}
@@ -120,9 +120,7 @@ inline int execute(const CommandView& cli) {
   }
   if(echo) {
     EchoText output{};int bytes=output.render(cli.argv+2,cli.argc-2);char* text=output.data;if(bytes<0){return bytes;}
-    if(streq(cmd,"echo>")){return replace(root,path,0,text,(u32)bytes);}
-    Handle file(OpenAtV2(root,path,FS_WRITE,OPEN_CREATE));if(file.value<0){return file.value;}
-    u32 done=0;while(done<(u32)bytes){int n=FileAppendV2(file.value,text+done,(u32)bytes-done>65536?65536:(u32)bytes-done);if(n<=0){return n<0?n:S_IO;}done+=(u32)n;}return S_OK;
+    return replace(root,path,0,text,(u32)bytes);
   }
   if(streq(cmd,"rm")||streq(cmd,"rmdir")){return RemoveAt(root,path,streq(cmd,"rmdir"));}
   if(streq(cmd,"touch")||streq(cmd,"mkdir")) {

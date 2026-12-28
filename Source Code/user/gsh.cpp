@@ -3,7 +3,7 @@
 #include "stream.h"
 #include "elf_symbols.h"
 #include "gsh_parse.h"
-#include "shell_commands.h"
+#include "shell_echo.h"
 #include "shell_banner.h"
 #include "line_edit.h"
 #include "fs_client.h"
@@ -139,13 +139,6 @@ static int searchPath(ProcessCreateSpec& spec,u32& pid) {
   }
   return denied ? S_DENIED : S_NOTFOUND;
 }
-#include "shell_jobs.h"
-static void requestExit(int code, bool confirmed) {
-  pollJobs();
-  if (!hasJobs() || confirmed) Exit(code);
-  put("active jobs; repeat exit or Ctrl+D to end them\n");
-  exitWarning=true;
-}
 static int path_prefix(const char *path, const char *prefix) {
   while (*prefix)
     if (*path++ != *prefix++)
@@ -174,7 +167,15 @@ static int writable_session(void) {
   status(1, PROCESS_EXITED, 0);
   return 0;
 }
-static void redirect_echo(PipelineLaunch& build,bool append) {
+#include "shell_redirect.h"
+#include "shell_jobs.h"
+static void requestExit(int code, bool confirmed) {
+  pollJobs();
+  if (!hasJobs() || confirmed) Exit(code);
+  put("active jobs; repeat exit or Ctrl+D to end them\n");
+  exitWarning=true;
+}
+static void redirect_echo(PipelineLaunch& build) {
   static char path[SHELL_PATH_BYTES];
   if (!words.argc || !streq(argument(0), "echo") || words.argc==SHELL_WORDS || targets.argc!=1) {
     put("syntax error: expected echo text > path or echo text >> path\n");
@@ -189,7 +190,7 @@ static void redirect_echo(PipelineLaunch& build,bool append) {
     return;
   }
   for (u32 i=words.argc;i>1;--i) args[i]=args[i-1];
-  args[0]=append?"echo>>":"echo>";
+  args[0]="echo>";
   args[1]=path;
   words.argc++;
   build.launch(FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
@@ -219,21 +220,39 @@ static void help_catalog(void) {
   put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
 }
-static void stage(PipelineLaunch& build,bool pipeline,ShellOp redirect,bool confirmed) {
+static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   for (u32 i=0;i<words.argc;++i) args[i]=words.bytes+words.offsets[i];
-  if (redirect!=ShellOp::End) {
-    redirect_echo(build,redirect==ShellOp::Append);
-    return;
-  }
   if (!words.argc) {
-    if (background) { put("syntax error\n"); status(2,PROCESS_EXITED,0); }
+    if (build.redirects) {
+      ShellBindings streams;
+      if (streams.apply(*build.redirects,build.dirty)) status(0,PROCESS_EXITED,0);
+    }
     return;
   }
-  const ShellCommand *entry = shell_command(words.bytes + words.offsets[0]);
-  const char *command = entry ? entry->name : words.bytes + words.offsets[0];
+  const ShellCommand *entry = shell_command(words.bytes);
+  const char *command = entry ? entry->name : words.bytes;
+  if (build.redirects && entry) {
+    if (!entry->kind) {
+      put("Shell builtin redirection unavailable\n"); status(2,PROCESS_EXITED,0); return;
+    }
+    if (streq(command,"echo")) {
+      if (shell_echo(args+1,words.argc-1,nullptr,STARTUP_MAX)<0) {
+        put("echo: unsupported escape\n"); status(2,PROCESS_EXITED,0); return;
+      }
+      const auto& cmd=*build.redirects;
+      const auto& op=parsed.tokens[cmd.end-2];
+      if (cmd.end-cmd.first==words.argc+2 && op.op==ShellOp::Output && line[op.begin]=='>') {
+        build.redirects=nullptr;
+        redirect_echo(build);
+        return;
+      }
+    }
+  }
   if (!entry) {
-    const char* image=expand_home(command);
-    if (!image) { start_error(S_NAMETOOLONG); return; }
+    static char image[SHELL_PATH_BYTES];
+    const char* spelling=expand_home(command);
+    if (!spelling || strlen(spelling)>=sizeof(image)) { start_error(S_NAMETOOLONG); return; }
+    copy(image,spelling);
     const char* p=image;
     while (*p && *p!='/') ++p;
     build.launch(0,image,!*p);
@@ -453,7 +472,8 @@ static void executeLine(void) {
   const bool confirmed=exitWarning;
   exitWarning=false;
   if (!shell_plan(line,length,parsed)) {
-    put(parsed.tooMany ? "pipeline limit (8 stages)\n" : "syntax error\n");
+    put(parsed.tooMany ? "pipeline limit (8 stages)" : "syntax error");
+    put(" at byte "); integer(parsed.error+1); put("\n");
     status(2,PROCESS_EXITED,0); return;
   }
   if (!parsed.count) return;
@@ -462,20 +482,15 @@ static void executeLine(void) {
     put("command lists unavailable\n"); status(2,PROCESS_EXITED,0); return;
   }
   background=plan.next==ShellOp::Background;
-  ShellOp redirect=ShellOp::End;
-  // Until general binding is available, accept only a trailing echo > or >>.
+  const ShellStage* redirects=nullptr;
   for (u32 i=0;i<plan.count;++i) {
     const auto& cmd=parsed.stages[i];
-    for (u32 j=cmd.first;j<cmd.end;++j) {
-      const auto& t=parsed.tokens[j];
-      if (t.op==ShellOp::Word) continue;
-      if (plan.count>1 || j+2!=cmd.end || line[t.begin]!='>' ||
-          (t.op!=ShellOp::Output && t.op!=ShellOp::Append)) {
-        put(plan.count>1?"output redirection unavailable in pipelines\n":"redirection unavailable\n");
-        status(2,PROCESS_EXITED,0); return;
-      }
-      redirect=t.op;
+    if (cmd.end-cmd.first==cmd.argc) continue;
+    if (plan.count>1) {
+      put("output redirection unavailable in pipelines\n");
+      status(2,PROCESS_EXITED,0); return;
     }
+    redirects=&cmd;
   }
   const i32 previous=last_code;
   auto expand=[&](u32 i) {
@@ -503,7 +518,8 @@ static void executeLine(void) {
       put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
     }
     build.needsInput=i!=0;
-    stage(build,plan.count>1,redirect,confirmed);
+    build.redirects=redirects;
+    stage(build,plan.count>1,confirmed);
     if (build.count!=plan.count-i) { build.rollback(); return; }
   }
   build.start();
