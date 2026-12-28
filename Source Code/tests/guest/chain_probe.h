@@ -1,14 +1,56 @@
 #pragma once
 template<class Command>
 static void checkChain(Command& command,int directory) {
-  auto contents=[&](const char* name,const char* expected) {
-    int file=OpenAtV2(directory,name,FS_READ);
-    require(file>0,"chain result exists");
-    char data[128]{};
-    int n=FileReadAtV2(file,0,data,sizeof(data));
-    require(n==(int)strlen(expected) && streq(data,expected),"exact pipeline result");
-    Close(file);
-  };
+  auto contents=[&](const char* name,const char* expected) { expectShellFile(directory,name,expected); };
+  command("echo $?\n","0\n");
+  command("echo ok || echo skip && echo next\n","ok\nnext\n");
+  command("missing_cmd && echo no || echo $?\n","127\n");
+  command("missing_cmd && echo skip >never; echo $?\n","127\n");
+  require(OpenAtV2(directory,"never",FS_READ)==S_NOTFOUND,"no skipped creation");
+  command("echo ok || missing_cmd <bad >never\n","ok\n");
+  require(streq(shell_output,"ok\n"),"no skipped diagnostics");
+  command("echo before >untouched; echo bad &&\n","syntax error");
+  require(OpenAtV2(directory,"untouched",FS_READ)==S_NOTFOUND,"whole line before effects");
+  command("echo ok || echo 'bad\n","syntax error");
+  require(!includes(shell_output,"ok\n"),"skipped syntax still checked");
+  command("export MSG=hello; echo \"$MSG\"; unset MSG; echo a\"$MSG\"b\n","hello\nab\n");
+  command("mkdir work && cd work && echo abc >in; cat in\n","abc\n");
+  command("pwd; cd ..; cat work/in\n","/home/user/work\nabc\n");
+  command("ps >f && grep PID f\n","PID PPID");
+  command("echo abc | grep z; echo $?\n","1\n");
+  command("echo ok; echo \"$?\" '$?' \\$\\?\n","0 $? $?\n");
+  command("missing_cmd; echo $? | grep $? && echo found\n","127\nfound\n");
+  command("cat <missing || echo $?\n","\n1\n");
+  command("export PATH=/missing; hello-fixture || echo $?; export PATH=/boot:/apps\n","127\n");
+  command("clear; >blocked; echo unexpected\n",nullptr);
+  require(!*shell_output && OpenAtV2(directory,"blocked",FS_READ)==S_NOTFOUND,"interrupt prevented side effects");
+  command("status\n","status code=130 reason=3");
+  Log("CHAIN LISTS PASS\n");
+
+  command("pwd >here; cat here; pwd\n","/home/user\n/home/user\n");
+  require(streq(shell_output,"/home/user\n/home/user\n"),"only cat and final pwd print");
+  contents("here","/home/user\n");
+  command("missing_cmd 2>err; status >saved && echo $?\n","127\n");
+  command("cat saved\n","status code=127 ");
+  command("help unknown >quiet 2>diagnostic || echo $?\n","1\n");
+  contents("quiet",""); contents("diagnostic","help: unavailable command\n");
+  command("pwd bad >quiet 2>&1\n",nullptr);
+  contents("quiet","usage error\n");
+  command("help pwd >info; grep workspace info\n","workspace directory");
+  command("export VALUE=passed; env >vars; grep VALUE vars\n","VALUE=passed\n");
+  command("history >past; grep 'history >past' past\n","history >past");
+  command("pwd >/boot/forbidden || echo $?; pwd\n","1\n/home/user\n");
+  command("pwd >reject <src\n","output redirection only");
+  command("cd / >reject\n","builtin redirection unavailable");
+  command("pwd >reject &\n","builtins cannot run");
+  command("help | cat >reject\n","builtins cannot run");
+  require(OpenAtV2(directory,"reject",FS_READ)==S_NOTFOUND,"refused before creating target");
+  command("echo hello >input; cat <input | grep hello | wc >counts && cat counts\n","1 1 6\n");
+  contents("counts","1 1 6\n");
+  command("cat missing 2>errors || cat errors\n","cat: file error -4",false,true);
+  command("cat <input | grep absent || echo $?\n","1\n");
+  Log("CHAIN BUILTINS PASS\n");
+
   command("cat <src | grep key 2>err | wc >out\n",nullptr);
   require(!*shell_output,"no pipeline data on terminal");
   contents("out","1 2 6\n"); contents("err","");
@@ -28,8 +70,7 @@ static void checkChain(Command& command,int directory) {
 
   command("cat <src | grep key 2>missing/sub | wc >out\n","redirect: missing/sub");
   contents("out","");
-  command("cat <src | grep key | wc >out\n",nullptr);
-  contents("out","1 2 6\n");
+  command("cat <src | grep key | wc\n","1 2 6\n");
   command("export FILL_SLOTS=1\n",nullptr);
   command("cat <src | cat | wc >out\n","start failed -8",false,true);
   command("status\n","start=-8");

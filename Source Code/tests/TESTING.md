@@ -272,10 +272,11 @@ Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oo
 
 Shell 词法与整行检查用 `node 'Source Code/tests/host/test-gsh.js'` 2 项（先 --list），路径及补全加 `test-vfs.js client` 3 项。接入 gsh 时加 shell-commands 2 项和 `test-console.js <普通目录> --pipeline` 5 项（先 --list --pipeline），共 12 项。
 
-Shell 条件执行与状态传播用 `node 'Source Code/tests/host/test-shell-lists.js' '<ShellBridge 构建目录>'` 2 项和普通 `test-console.js <普通目录> --lists` 3 项，先分别用 --list 和 --list --lists 预览。含短路、延迟展开、命令交接取消、组长先退、停止恢复、清屏和退出确认。组合 shell-commands、shell-waits 共 6 项，test-jobs.js 5 项，普通 --pipeline 5、--jobs 4，共 25 项。
+Shell 执行专项均先用 --list 预览，入口相对 `Source Code/tests/host/`。一次 ShellBridge 构建共用以下两个私有卷专项。
 
-Shell 单段重定向用 `node 'Source Code/tests/host/test-shell-redirect.js' '<ShellBridge 构建目录>'` 5 项，先 --list。使用独立卷，含文件输出调用次数和进程耗时比较（redirect-measurements.csv）、空间耗尽和提交失败。组合 shell-commands 2、普通 test-console.js --pipeline 5、--persistence 3，共 15 项。
-
-Shell 多段重定向用 `node 'Source Code/tests/host/test-shell-chain.js' '<ShellBridge 构建目录>'` 3 项和普通 `test-console.js <普通目录> --chain-exit` 1 项。前者使用私有盘、真实句柄耗尽、零等待预算和提交故障，输出 chain-handles.json。后者验证取消及退出后的冷启动。组合 shell-commands 2、test-jobs.js 5、test-shell-redirect.js 5、普通 --pipeline 5、--jobs 4，共 25 项。各专项先用 --list 预览。
+- `test-shell-chain.js <ShellBridge 目录>` 5 项。条件短路与交接取消、展示内建、管道合流、回滚复用、句柄峰值及退出故障。原 test-shell-lists.js 已并入。输出 chain-handles.json。
+- `test-shell-redirect.js <ShellBridge 目录>` 4 项。单段绑定与诊断、打开顺序、自追加与文件输出测量、磁盘满和提交故障。输出 redirect-measurements.csv。
+- 内建或重定向改动选上述两组、shell-commands 2、普通 `test-console.js --pipeline` 5，共 16 项。多段作业退出另选 test-jobs.js 5、普通 --chain-exit 1（前台取消与确认退出后的冷启动）。
+- 普通 `test-console.js <普通目录> --lists` 4 项（--list --lists），覆盖状态、后台通知、暂停恢复、清屏、退出、补全和历史。行编辑组合普通控制台 9、--namespace 4，共 17 项。条件执行组合 test-shell-chain.js 5、shell-commands 和 shell-waits 6、test-jobs.js 5、普通 --lists 4、--pipeline 5、--jobs 4，共 29 项。
 
 Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 44 项。对象表容量调整时加 policy 2 项。

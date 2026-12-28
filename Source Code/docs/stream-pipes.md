@@ -95,6 +95,9 @@ keeps its session and primary client even with all three roles on pipes.
 A zero role is unbound.
 Each nonzero role requires the matching direction. The child is strict,caps=0.
 See [creation](process-management.md) for executable and directory authority.
+The [Shell's display builtins](user-shell.md#single-command-redirection)
+borrow their output roles locally. They never prefill a pipe while the
+downstream process is parked.
 
 The launch transaction acquires endpoint references, then transfers them to
 new child-local handles. It rolls back all acquired references on failure,

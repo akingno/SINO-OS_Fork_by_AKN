@@ -3,6 +3,14 @@
 // Runs the real gsh and gcmd through their normal foreground session protocol.
 static char shell_output[98304];
 static bool includes(const char* text,const char* part) {for(;*text;++text){u32 i=0;while(part[i]&&part[i]==text[i]){++i;}if(!part[i]){return true;}}return false;}
+static void expectShellFile(int directory,const char* name,const char* expected) {
+  int file=OpenAtV2(directory,name,FS_READ);
+  require(file>0,"read redirected file");
+  char data[257]{};
+  int n=FileReadAtV2(file,0,data,sizeof(data)-1);
+  require(n==(int)strlen(expected) && streq(data,expected),"exact redirected bytes");
+  Close(file);
+}
 #include "redirect_probe.h"
 #include "chain_probe.h"
 static int ext2_mount_check(bool fallback){
@@ -84,7 +92,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
       TerminalEdit edit{};
       int e=TerminalCall(TERM_EDIT_VIEW,control,&edit,sizeof(edit),0,0);
       if(e==S_OK){
-        if(edit.action==2 && streq(mode,"lists")) {
+        if(edit.action==2 && streq(mode,"chain")) {
           // The Shell is blocked on this ACK between two commands.
           require(!edit.bytes && !edit.cursor,"mid-list clear has no prompt");
           require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"interrupt before next command");
@@ -157,36 +165,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
     Close(control);Close(shell);Close(directory);
     Log("DMESG SHELL PASS\n");return 0;
   }
-  if(streq(mode,"lists")) {
-    command("echo $?\n","0\n");
-    command("echo ok || echo skip && echo next\n","ok\nnext\n");
-    command("missing_cmd && echo no || echo $?\n","127\n");
-    command("missing_cmd && echo skip >never; echo $?\n","127\n");
-    require(OpenAtV2(directory,"never",FS_READ)==S_NOTFOUND,"no skipped creation");
-    command("echo ok || missing_cmd <bad >never\n","ok\n");
-    require(streq(shell_output,"ok\n"),"no skipped diagnostics");
-    command("echo before >untouched; echo bad &&\n","syntax error");
-    require(OpenAtV2(directory,"untouched",FS_READ)==S_NOTFOUND,"whole line before effects");
-    command("echo ok || echo 'bad\n","syntax error");
-    require(!includes(shell_output,"ok\n"),"skipped syntax still checked");
-    command("export MSG=hello; echo \"$MSG\"; unset MSG; echo a\"$MSG\"b\n","hello\nab\n");
-    command("mkdir work && cd work && echo abc >in; cat in\n","abc\n");
-    command("pwd; cd ..; cat work/in\n","/home/user/work\nabc\n");
-    command("ps >f && grep PID f\n","PID PPID");
-    command("missing_cmd; status && echo $?\n","status code=127 ");
-    require(includes(shell_output,"\n127\n"),"status success preserves previous code");
-    command("echo abc | grep z; echo $?\n","1\n");
-    command("echo ok; echo \"$?\" '$?' \\$\\?\n","0 $? $?\n");
-    command("missing_cmd; echo $? | grep $? && echo found\n","127\nfound\n");
-    command("cat <missing || echo $?\n","\n1\n");
-    command("export PATH=/missing; hello-fixture || echo $?; export PATH=/boot:/apps\n","127\n");
-    Log("LIST LOGIC PASS\n");
-    command("clear; >blocked; echo unexpected\n",nullptr);
-    require(!*shell_output && OpenAtV2(directory,"blocked",FS_READ)==S_NOTFOUND,"interrupt prevented side effects");
-    command("status\n","status code=130 reason=3");
-    Log("LIST HANDOFF PASS\n");
-  }
-  else if(streq(mode,"chain")) checkChain(command,directory);
+  if(streq(mode,"chain")) checkChain(command,directory);
   else if(streq(mode,"chain-save")) checkExitCommit(command);
   else if(streq(mode,"redirect")) checkRedirects(command,directory);
   else if(streq(mode,"redirect-failure")) checkRedirectFailure(command,directory);

@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'), path=require('node:path'), fs=require('node:fs');
 const {runSpecialty}=require('../support/specialty');
 const {generate}=require('../../tools/ext2-image');
-const names=['bind','merge','order','feedback','failure'];
+const names=['bind','order','feedback','failure'];
 runSpecialty({
     name:'shell-redirect',
     cases:names.map(name=>({name,id:'shell.redirect.'+name})),

@@ -18,7 +18,7 @@ static bool hasJobs() {
   for (auto& j : jobs) if (j.group) return true;
   return false;
 }
-static void showJob(ShellJob& j) {
+void ShellDisplay::job(const ShellJob& j) {
   put("["); integer(1 + (&j-jobs)); put("] ");
   if (j.stopped) put(j.result.detail==STOP_BACKGROUND_INPUT ? "stopped (input)" : "stopped");
   else if (j.handle) put("running");
@@ -28,6 +28,13 @@ static void showJob(ShellJob& j) {
   else if (j.result.reason==PROCESS_EXITED) { put("exit "); integer(j.result.code); }
   else { put("ended reason="); integer(j.result.reason); }
   put(" "); put(j.command); put("\n");
+}
+// Only publishing a terminal notification consumes it. A jobs snapshot
+// must never steal a completion from the prompt.
+static void showJob(ShellJob& j) {
+  ShellDisplay display(cli.out,cli.err);
+  display.job(j);
+  if (display.flush()<0) Exit(1);
   j.notice=false;
   if (!j.handle) j.group=0;
 }
@@ -208,7 +215,7 @@ struct PipelineLaunch {
     int rc=saveWorkspace();
     if (rc<0) {
       saveFailure(rc);
-      if (!last_code) status(1,PROCESS_EXITED,0);
+      if (!execution.condition) status(1,PROCESS_EXITED,0);
     }
   }
   void rollback() {
@@ -292,7 +299,7 @@ struct PipelineLaunch {
     pids[count++]=pid;
     save |= writable && (image || (rights & (FS_WRITE | FS_CREATE | FS_REMOVE)));
   }
-  void start() {
+  void start(const ShellPipeline& plan) {
     const int rc=ContinueJob(pids[0],background ? 0 : PROCESS_FOREGROUND);
     if (rc<0) {
       rollback();
@@ -309,7 +316,11 @@ struct PipelineLaunch {
     j.pipeline=count>1;
     j.saveError=0;
     j.stopped=false;
-    copy(j.command,line);
+    const auto& last=parsed.stages[plan.first+plan.count-1];
+    u32 begin=parsed.tokens[parsed.stages[plan.first].first].begin;
+    u32 end=background ? parsed.tokens[last.end].end : parsed.tokens[last.end-1].end;
+    memcpy(j.command,line+begin,end-begin);
+    j.command[end-begin]=0;
     if (background) {
       j.order=++jobOrder;
       showJob(j);

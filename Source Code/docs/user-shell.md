@@ -63,9 +63,10 @@ Use ASCII letters or underscore for the first character and allow digits thereaf
 An escaped dollar sign is literal. Missing variables expand to empty strings.
 Values are never split into words or parsed as shell operators.
 ASCII `$?` expands to the previous status, captured once for all stages.
-The parser checks the entire line before expansion or launch. Redirects on
-builtins remain unavailable. Tab completion tracks
-command positions and redirect targets without evaluating variables.
+The parser checks the entire line before expansion or launch. Tab completes
+commands after connectors and filenames after redirects, including partially
+quoted names. Up recalls the whole submitted line. Enter expands it again
+using the current environment and status.
 For example, `args "" "a b"` passes two arguments after
 the command name, one empty and one containing a space.
 
@@ -105,6 +106,22 @@ External programs and gcmd accept `<` or `0<` for input, `>` or `1>` for
 stdout, and `2>` for stderr. Double the output operator to append. Only an
 unquoted, adjacent numeric word selects a role. Targets may precede the
 command or appear between arguments. They are removed from argv.
+
+In a single foreground stage, `pwd`, `help`, `history`, `env`, `status` and
+`jobs` accept output redirects and `2>&1`. Input redirects are rejected
+before opening any target. Other Shell builtins reject all redirects.
+Shell builtins cannot run in pipelines or background jobs.
+
+| Role | Display builtin behavior |
+| --- | --- |
+| stdout | Command data, including the explicit listing from `jobs` |
+| stderr | Usage errors and command diagnostics |
+| Shell terminal | Prompt, editing, binding errors and asynchronous job notifications |
+
+Each call flushes its own output and releases temporary handles before
+committing changes. A write or commit failure makes the command fail.
+Successful `status >saved` preserves the status it printed and satisfies
+`&&`. In `pwd >here; cat here`, only cat prints the path on the terminal.
 
 Bindings change left to right. With `cat missing >all 2>&1`, both outputs
 share the file position. In `cat missing 2>&1 >out`, stderr retains the
@@ -174,7 +191,9 @@ Display output shares one terminal stream. Commands write data to stdout and dia
 A trailing unquoted, unescaped `&` starts a worker or external program in the
 background. Shell builtins run synchronously. Each of eight slots holds one
 WAIT handle until the group ends. Ctrl+Z in processed mode returns the prompt
-and keeps the stopped job. Without an ID, fg and bg select the most recently
+and keeps the stopped job. The job text contains only that pipeline from
+the original line, including a trailing `&` when present.
+Without an ID, fg and bg select the most recently
 stopped or backgrounded job. A background reader stops again until fg gives
 it the terminal. Use fg followed by Ctrl+C to cancel it.
 
@@ -194,6 +213,8 @@ so the next Shell does not unconditionally commit on startup.
 
 `tests/host/test-gsh.js` checks parsing and expansion. `test-shell-redirect.js`
 exercises the live Shell on a private volume, including write and commit failures.
+`test-shell-chain.js` covers conditional execution, builtin output and pipeline
+cleanup. Use `test-console.js --lists` for keyboard and job interactions.
 The [text console checks](text-console.md#验证) exercise startup, editing and
 history, workspace commands, cancellation and restart. Run `regression.ps1`
 with `-Suite shell-waits` to check blocking I/O and foreground handoff.

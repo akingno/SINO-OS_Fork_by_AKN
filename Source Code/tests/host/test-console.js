@@ -23,7 +23,7 @@ const background=process.argv.includes('--background');
 const chainExit=process.argv.includes('--chain-exit');
 const lists=process.argv.includes('--lists');
 const pipeline=chainExit || lists || process.argv.includes('--pipeline');
-const cases = lists ? ['status','cancel-stop','clear-exit'].map(n=>'console.lists.'+n)
+const cases = lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
     : chainExit ? ['console.pipeline.exit-save']
     : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
     : jobOOM ? ['console.jobs.oom']
@@ -224,9 +224,16 @@ async function main(arg) {
                     await command('a cancelcode || echo $?','\n130\n');
                     await command('a stopcode; echo $?','\n148\n');
                     await command('a seven|wc && echo last','\n0 0 0\nlast\n');
-                    await command('a seven &','running a seven');
-                    await until(async()=> (await screen()).includes('exit 7 a seven'),'background notice');
+                    // A fast job may finish before the next command. Check the
+                    // notice, retained status, released slot and saved file.
+                    await command('ps | wc >snapshot &','done ps | wc >snapshot &');
+                    // A nonzero background exit distinguishes launch success
+                    // from the asynchronous result reported by the notice.
+                    await command('a seven &','exit 7 a seven &');
                     await command('echo $?','\n0\n');
+                    await command('jobs >slots; wc slots','\n0 0 0\n');
+                    await command('cat snapshot','');
+                    assert.match(await screen(),/cat snapshot\n[1-9]\d* [1-9]\d* [1-9]\d*\ngsh:~ \$$/);
                 });
                 await check(cases[1],async()=>{
                     await type('a linger|echo last; a mark\n');
@@ -234,11 +241,12 @@ async function main(arg) {
                     await key('ctrl','c');
                     await until(async()=> (await screen()).endsWith('\ncanceled\ngsh:~ $'),'whole job canceled');
                     await command('status','status code=130 reason=3');
-                    await type('a; a mark\n');
+                    await type('echo prefix; a; a mark\n');
                     await until(()=>log().includes('JOB HOLD'),'foreground hold');
                     await key('ctrl','z');
                     await until(async()=>await prompt() && (await screen()).includes('[1] stopped a'),'stopped');
                     await command('status','status code=148 reason=7');
+                    await command('jobs >stopped; cat stopped','\n[1] stopped a\n');
                     const at=log().length;
                     await type('fg; a mark\n');
                     await until(()=>log().slice(at).includes('JOB ALIVE'),'resumed');
@@ -262,57 +270,73 @@ async function main(arg) {
                     await command('exit','repeat exit');
                     await type('exit; a mark\n');
                     await until(()=>log().slice(at).includes('CONSOLE SHELL restarting'),'confirmed exit');
+                    await until(async()=>await prompt() && !(await screen()).includes('repeat exit'),'new list session');
                     assert(!log().includes('PIPE MARK RAN'));
                 });
+                await check(cases[3],async()=>{
+                    await command('touch "space name"','');
+                    await type('pwd >"space na\t');
+                    await until(async()=> (await screen()).endsWith('pwd >space\\ name'),'quoted target');
+                    await type('&& pw\t');
+                    await until(async()=> (await screen()).endsWith('&& pwd'),'command after &&');
+                    await key('ret');
+                    await until(async()=> (await screen()).endsWith('\n/home/user\ngsh:~ $'),'one terminal copy');
+                    await command('cat "space name"','\n/home/user\n');
+                    await command('export WORD=first','');
+                    const original='echo "$WORD" $?; export WORD=again; bad';
+                    await command(original,'\nfirst 0\nunknown command: bad\n');
+                    await key('up');
+                    await until(async()=> (await screen()).endsWith('gsh:~ $ '+original),'raw list recalled once');
+                    await key('ret');
+                    await until(async()=> (await screen()).endsWith('\nagain 127\nunknown command: bad\ngsh:~ $'),'fresh expansion');
+                });
             } else {
-            await check(cases[0],async()=>{
-                await command('echo "A_B=<"','\nA_B=<\n');
-                await command('a mark; echo "bad','syntax error');
-                await command('echo "$?"|cat','\n2\n');
-                await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
-                await command('cat nofile|wc','\ncat: file error -4\n0 0 0\n');
-                await command('echo x|wc > out','');
-                assert((await screen()).endsWith('echo x|wc > out\ngsh:~ $'));
-                await command('cat out','\n1 1 2\n');
-                await command('echo x|wc >','syntax error');
-                await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
-                await command('echo red > colors','');
-                await command('grep red colors|cat','\nred\n');
-                await command('wc colors','\n1 1 4\n');
-            });
-            await check(cases[1],async()=>{
-                await type('a send|a seven\n');
-                await until(async()=>log().includes('PIPE EARLY CLOSE') && await prompt(),'writer observed close');
-                // The upstream writer failed on close. Only the last exit code counts.
-                await command('status','status code=7');
-                await command('a seven|wc','\n0 0 0\n');
-                await command('status','status code=0');
-            });
-            await check(cases[2],async()=>{
-                await command('a mark|cd|a mark','builtins cannot run in pipelines');
-                await repeatCommand('a mark|bad|cat|a mark','unknown command: bad',9);
-                assert(!log().includes('PIPE MARK RAN'));
-                await command('echo eight|cat|cat|cat|cat|cat|cat|cat','\neight\n');
-            });
-            await check(cases[3],async()=>{
-                const holds=()=> (log().match(/JOB HOLD/g)||[]).length;
-                await command('a|a &','[1] running a|a &');
-                await until(()=>holds()===2,'both running');
-                await type('fg\n');await key('ctrl','z');
-                await until(async()=> (await screen()).includes('[1] stopped a|a &') && await prompt(),'pipeline stopped');
-                await sleep(200);
-                const at=log().length;await sleep(1100);
-                assert(!log().slice(at).includes('JOB ALIVE'));
-                await type('fg\n');
-                await until(()=>log().slice(at).includes('JOB ALIVE'),'continued');
-                await key('ctrl','c');await until(prompt,'pipeline canceled');
-                const end=log().length;await sleep(1100);
-                assert(!log().slice(end).includes('JOB ALIVE'));
-            });
-            await check(cases[4],async()=>{
-                await type('a send|cat|a slow\n');
-                await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
-            });
+                await check(cases[0],async()=>{
+                    await command('echo "A_B=<"','\nA_B=<\n');
+                    await command('a mark; echo "bad','syntax error');
+                    await command('echo "$?"|cat','\n2\n');
+                    await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
+                    await command('cat nofile|wc','\ncat: file error -4\n0 0 0\n');
+                    await command('echo x|wc > out','');
+                    assert((await screen()).endsWith('echo x|wc > out\ngsh:~ $'));
+                    await command('cat out','\n1 1 2\n');
+                    await command('echo x|wc >','syntax error');
+                    await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
+                    await command('echo red > colors','');
+                    await command('grep red colors|cat','\nred\n');
+                    await command('wc colors','\n1 1 4\n');
+                });
+                await check(cases[1],async()=>{
+                    await type('a send|a seven\n');
+                    await until(async()=>log().includes('PIPE EARLY CLOSE') && await prompt(),'writer observed close');
+                    // The upstream writer failed on close. Only the last exit code counts.
+                    await command('status','status code=7');
+                });
+                await check(cases[2],async()=>{
+                    await command('a mark|cd|a mark','builtins cannot run in pipelines');
+                    await repeatCommand('a mark|bad|cat|a mark','unknown command: bad',9);
+                    assert(!log().includes('PIPE MARK RAN'));
+                    await command('echo eight|cat|cat|cat|cat|cat|cat|cat','\neight\n');
+                });
+                await check(cases[3],async()=>{
+                    const holds=()=> (log().match(/JOB HOLD/g)||[]).length;
+                    await command('a|a &','[1] running a|a &');
+                    await until(()=>holds()===2,'both running');
+                    await type('fg\n');await key('ctrl','z');
+                    await until(async()=> (await screen()).includes('[1] stopped a|a &') && await prompt(),'pipeline stopped');
+                    await sleep(200);
+                    const at=log().length;await sleep(1100);
+                    assert(!log().slice(at).includes('JOB ALIVE'));
+                    await type('fg\n');
+                    await until(()=>log().slice(at).includes('JOB ALIVE'),'continued');
+                    await key('ctrl','c');await until(prompt,'pipeline canceled');
+                    const end=log().length;await sleep(1100);
+                    assert(!log().slice(end).includes('JOB ALIVE'));
+                });
+                await check(cases[4],async()=>{
+                    await type('a send|cat|a slow\n');
+                    await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
+                });
             }
         } else if(jobs || jobOOM) {
             const prompt=async()=> (await screen()).endsWith('gsh:~ $');

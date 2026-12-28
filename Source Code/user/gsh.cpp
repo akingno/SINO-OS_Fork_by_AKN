@@ -105,24 +105,6 @@ static bool interrupted() {
   cancelLine();
   return true;
 }
-static void printStatus() {
-  // One bounded write so a failed display has a condition of its own.
-  char text[192]="status code=";
-  auto append=[&](const char* part) { copy(text+strlen(text),part); };
-  auto signedNumber=[&](i32 value) {
-    if (value<0) append("-");
-    number(value<0?0u-(u32)value:(u32)value,text+strlen(text));
-  };
-  signedNumber(last_code);
-  append(" reason="); signedNumber((i32)last_reason);
-  append(" start="); signedNumber(last_start);
-  append(" elapsed_us="); process_number(last_completion.elapsed_us,text+strlen(text));
-  append(" user_us="); process_number(last_completion.user_us,text+strlen(text));
-  append(" system_us="); process_number(last_completion.system_us,text+strlen(text));
-  append("\n");
-  if (StreamWriteAll(cli.out,text,strlen(text))<0) status(1,PROCESS_EXITED,0);
-  else execution.condition=0;
-}
 static int usage(u32 minimum, u32 maximum) {
   if (words.argc >= minimum && words.argc <= maximum)
     return 0;
@@ -198,6 +180,7 @@ static int writable_session(void) {
   return 0;
 }
 #include "shell_redirect.h"
+#include "shell_display.h"
 #include "shell_jobs.h"
 static void redirect_echo(PipelineLaunch& build) {
   static char path[SHELL_PATH_BYTES];
@@ -219,7 +202,7 @@ static void redirect_echo(PipelineLaunch& build) {
   words.argc++;
   build.launch(FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
 }
-static void help_catalog(void) {
+void ShellDisplay::catalog() {
   put("Commands: help NAME for purpose, parameters and options.\n");
   const u32 kinds[] = {0, 1, 2, 5};
   const char *labels[] = {"Shell", "Text/system", "Read files",
@@ -238,12 +221,67 @@ static void help_catalog(void) {
     put("\n");
   }
   put("echo text > path / >> path: replace / append to a file.\n");
+  put("Redirect pwd, help, env, history, status or jobs with >, >>, 2> or 2>&1.\n");
+  put("Builtins run in the foreground without pipes. Try pwd >here; cat here.\n");
   put("Connect up to eight workers with |. Try ps | wc.\n");
   put("Use ; for sequence, && on success, || on failure. $? is the last status.\n");
   put("cmd & runs a worker in background. Ctrl+Z stops the foreground job.\n");
   put("Aliases: DIR/dir/LS=ls TYPE/type/CAT=cat VER=ver cls=clear\n");
   put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
+}
+static bool displayCommand(const char* cmd) {
+  return streq(cmd,"pwd") || streq(cmd,"help") || streq(cmd,"history") ||
+         streq(cmd,"env") || streq(cmd,"status") || streq(cmd,"jobs");
+}
+int ShellDisplay::run(const char* command) {
+  if (words.argc>(streq(command,"help")?2u:1u)) return fail(2,"usage error\n");
+  if (streq(command,"pwd")) {
+    put("/"); put(cwd); put("\n");
+  } else if (streq(command,"help")) {
+    if (words.argc==1) catalog();
+    else {
+      const ShellCommand* item=shell_command(argument(1));
+      if (!item) return fail(1,"help: unavailable command\n");
+      put(item->usage); put("\n"); put(item->details); put("\n");
+    }
+  } else if (streq(command,"history")) {
+    for (u32 i=history_total-history_count;i!=history_total;++i) {
+      integer((i32)(i+1)); put(" "); put(history[i%16]); put("\n");
+    }
+  } else if (streq(command,"env")) {
+    char** env=nullptr;
+    if (ExportEnvironment(&env)) return fail(1,"env: not enough memory\n");
+    for (u32 i=0;env[i] && !error;++i) { put(env[i]); put("\n"); }
+    free(env);
+  } else if (streq(command,"jobs")) {
+    for (auto& j:jobs) if (j.group) job(j);
+  } else {
+    put("status code="); integer(last_code);
+    put(" reason="); integer((i32)last_reason);
+    put(" start="); integer(last_start);
+    char time[21];
+    put(" elapsed_us="); process_number(last_completion.elapsed_us,time); put(time);
+    put(" user_us="); process_number(last_completion.user_us,time); put(time);
+    put(" system_us="); process_number(last_completion.system_us,time); put(time);
+    put("\n");
+  }
+  return flush()<0?1:0;
+}
+static void displayBuiltin(PipelineLaunch& build,const char* command) {
+  ShellBindings streams;
+  if (build.redirects) {
+    const auto& cmd=*build.redirects;
+    for (u32 i=cmd.first;i<cmd.end;++i) if (parsed.tokens[i].op==ShellOp::Input) {
+      put("display builtins accept output redirection only\n");
+      status(2,PROCESS_EXITED,0); return;
+    }
+    if (!streams.validate() || !streams.apply(cmd,build.dirty)) return;
+  }
+  ShellDisplay display(streams.out,streams.err);
+  int rc=display.run(command);
+  if (!rc && streq(command,"status")) execution.condition=0;
+  else status(rc,PROCESS_EXITED,0);
 }
 static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   for (u32 i=0;i<words.argc;++i) args[i]=words.bytes+words.offsets[i];
@@ -256,22 +294,26 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   }
   const ShellCommand *entry = shell_command(words.bytes);
   const char *command = entry ? entry->name : words.bytes;
-  if ((pipeline || build.redirects) && entry) {
-    if (!entry->kind) {
+  if (entry && !entry->kind) {
+    if (background || pipeline) {
+      put("Shell builtins cannot run in pipelines or background\n"); status(2,PROCESS_EXITED,0); return;
+    }
+    if (displayCommand(command)) { displayBuiltin(build,command); return; }
+    if (build.redirects) {
       put("Shell builtin redirection unavailable\n"); status(2,PROCESS_EXITED,0); return;
     }
-    if (streq(command,"echo")) {
-      if (shell_echo(args+1,words.argc-1,nullptr,STARTUP_MAX)<0) {
-        put("echo: unsupported escape\n"); status(2,PROCESS_EXITED,0); return;
-      }
-      if (!pipeline) {
-        const auto& cmd=*build.redirects;
-        const auto& op=parsed.tokens[cmd.end-2];
-        if (cmd.end-cmd.first==words.argc+2 && op.op==ShellOp::Output && line[op.begin]=='>') {
-          build.redirects=nullptr;
-          redirect_echo(build);
-          return;
-        }
+  }
+  if ((pipeline || build.redirects) && entry && streq(command,"echo")) {
+    if (shell_echo(args+1,words.argc-1,nullptr,STARTUP_MAX)<0) {
+      put("echo: unsupported escape\n"); status(2,PROCESS_EXITED,0); return;
+    }
+    if (!pipeline) {
+      const auto& cmd=*build.redirects;
+      const auto& op=parsed.tokens[cmd.end-2];
+      if (cmd.end-cmd.first==words.argc+2 && op.op==ShellOp::Output && line[op.begin]=='>') {
+        build.redirects=nullptr;
+        redirect_echo(build);
+        return;
       }
     }
   }
@@ -286,25 +328,8 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     return;
   }
   args[0]=command;
-  if ((background || pipeline) && !entry->kind) {
-    put("Shell builtins cannot run in pipelines or background\n"); status(2,PROCESS_EXITED,0); return;
-  }
-  if (streq(command,"jobs")) {
-    if (usage(1,1)) return;
-    for (auto& j : jobs) if (j.group) showJob(j);
-    status(0,PROCESS_EXITED,0); return;
-  }
   if (streq(command,"fg") || streq(command,"bg")) {
     resumeJob(streq(command,"fg")); return;
-  }
-  if (streq(command,"env")) {
-    if (usage(1,1)) return;
-    char** env=nullptr;
-    if (ExportEnvironment(&env)) { start_error(S_NOMEM); return; }
-    for (u32 i=0;env[i];++i) { put(env[i]); put("\n"); }
-    free(env);
-    status(0,PROCESS_EXITED,0);
-    return;
   }
   if (streq(command,"export") || streq(command,"unset")) {
     if (usage(2,2)) return;
@@ -319,12 +344,6 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     int result=assign ? setenv(name,name+n+1,1) : unsetenv(name);
     if (result) put("environment update failed\n");
     status(result?1:0,PROCESS_EXITED,0);
-    return;
-  }
-  if (streq(command, "status")) {
-    if (usage(1, 1))
-      return;
-    printStatus();
     return;
   }
   if (streq(command, "exit")) {
@@ -348,20 +367,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     status(0, PROCESS_EXITED, 0);
     return;
   }
-  if (streq(command, "help")) {
-    if (usage(1,2)) return;
-    if(words.argc==2){
-      const ShellCommand* item=shell_command(argument(1));
-      if(!item){put("help: unavailable command\n");status(1,PROCESS_EXITED,0);return;}
-      put(item->usage);put("\n");put(item->details);put("\n");
-    }else{help_catalog();}
-  } else if (streq(command, "pwd")) {
-    if (usage(1, 1))
-      return;
-    put("/");
-    put(cwd);
-    put("\n");
-  } else if (streq(command, "cd")) {
+  if (streq(command, "cd")) {
     if (usage(1, 2))
       return;
     const char* target=expand_home(words.argc==1?"~":argument(1));
@@ -377,15 +383,6 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     if (setenv("PWD",cwd,1)) Exit(1);
     filesystem.sync_cwd(cwd);
     copy(cwd,filesystem.cwd());
-  } else if (streq(command, "history")) {
-    if (usage(1, 1))
-      return;
-    for (u32 i = history_total - history_count; i != history_total; i++) {
-      integer((i32)(i + 1));
-      put(" ");
-      put(history[i % 16]);
-      put("\n");
-    }
   } else if (entry && entry->kind == 1) {
     build.launch(0);
     return;
@@ -532,7 +529,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
     put("handles peak "); integer(peakHandles); put("\n");
   }
 #endif
-  build.start();
+  build.start(plan);
 }
 static void executeLine(void) {
   if (!length)

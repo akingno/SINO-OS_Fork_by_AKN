@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'), path=require('node:path'), fs=require('node:fs');
 const {runSpecialty}=require('../support/specialty');
 const {generate}=require('../../tools/ext2-image');
-const names=['merge','rollback','slots'];
+const names=['lists','builtins','merge','rollback','slots'];
 runSpecialty({
     name:'shell-chain',
     cases:names.map(name=>({name,id:'shell.chain.'+name})),
@@ -18,6 +18,7 @@ runSpecialty({
         for(const name of names) await api.check(name,async()=>{
             const marker='CHAIN '+name.toUpperCase()+' PASS';
             await api.until(()=>api.guestLog().includes(marker),marker,30000);
+            if(name==='lists') assert(api.guestLog().includes('LIST INTERRUPT QUEUED'));
             if(name!=='slots') return;
             await api.gone(pid);
             const counts=api.guestLog().match(/handles before (\d+)\s+handles peak (\d+)/);

@@ -95,15 +95,15 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 严格进程使用显式目录授权。
 
 - `GrantDirectory(path, rights)`：兼容启动者获取目录句柄
-- `OpenAt(dir, name, rights, flags)`：相对打开文件
-- `FileReadAt(file, offset, buf, len)` / `FileWriteAt(...)`：区间读写
+- 用 `OpenAtV2(dir, name, rights, flags)` 相对打开文件，用 `FileReadAtV2(file, offset, buf, len)` 和 `FileWriteAtV2(...)` 按位置读写。
+- 用 `FileStream(file, mode)` 派生单向流。输入选 `STREAM_MODE_READ`，输出选 `STREAM_MODE_WRITE` 或 `STREAM_MODE_APPEND`。同一流的副本共享位置，关闭原文件句柄后流仍有效。需要持久化时显式提交所在卷。
 - `FileStageV2`、`FilePublishV2` 和 `FileCommitV2` 用于暂存、发布和提交单文件。`DirectoryCommitV2` 提交目录所在卷
 
 ### 管道
 
-- `PipeCreate(capacity, out)`：创建管道（1–65536 字节），按实际容量回绕，默认 Shell 管道仍为 4096 字节。
+- `PipeCreate(capacity, out)` 创建 1–65536 字节的管道，按实际容量回绕。Shell 默认使用 65536 字节，宿主 Run 通道使用 4096 字节。
 - 单次写入至多 `min(4096, capacity)` 字节时保证不交错。空间不足或已有写者排队时非阻塞写返回 `S_AGAIN`，不会写入前缀。更大的写入仍允许短写。读取没有消息边界。
-- `StreamRead(handle, buf, len)` / `StreamWrite(...)`：读写管道端点
+- 用 `QueryStreamInfo(handle, &info)` 查询流类型和方向。程序通过 `cli.in` 读取输入，向 `cli.out` 写数据，向 `cli.err` 写诊断。用 `if (StreamWriteAll(cli.out, buf, len) != S_OK) return 1;` 检查整段输出结果。
 - `StreamReady(handle)`：查询就绪状态
 - `StreamReadBlocking(handle, buf, len, timeout)` / `StreamWriteBlocking(...)`：阻塞读写管道端点或终端客户端
 

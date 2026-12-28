@@ -50,7 +50,9 @@ The stream owns one reference to the FILE object. Its last release drops that
 reference under the same cleanup owner, so the final OpenFile close and
 reclamation fence still follow normal VFS rules. A stream cannot be passed to
 the positioned file, directory or publication APIs. Use DirectoryCommitV2
-on the affected volume when durability is required.
+on the affected volume when durability is required. In the Shell,
+[`2>&1`](user-shell.md#single-command-redirection) takes the current stdout
+binding. Reopening the same path separately would give a different position.
 
 The kernel pins the stream before preparing user memory. It snapshots writes
 and reserves their reclamation fence before locking the shared position.

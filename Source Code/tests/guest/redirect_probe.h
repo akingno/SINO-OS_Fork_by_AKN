@@ -1,14 +1,7 @@
 #pragma once
 template<class Command>
 static void checkRedirects(Command& command,int directory) {
-  auto contents=[&](const char* name,const char* expected) {
-    int file=OpenAtV2(directory,name,FS_READ);
-    require(file>0,"read redirected file");
-    char data[256]{};
-    int n=FileReadAtV2(file,0,data,sizeof(data));
-    require(n==(int)strlen(expected) && streq(data,expected),"redirected bytes");
-    Close(file);
-  };
+  auto contents=[&](const char* name,const char* expected) { expectShellFile(directory,name,expected); };
   command(">empty\n",nullptr);
   command("status\n","status code=0 ");
   contents("empty","");
@@ -22,11 +15,6 @@ static void checkRedirects(Command& command,int directory) {
   contents("env-out","env received\n");
   command("/boot/hello-fixture.xqtb one two >explicit\n",nullptr);
   contents("explicit","hello one two\n");
-  command("ps >processes\n",nullptr);
-  command("status\n","status code=0 ");
-  command("grep PID processes\n","PID PPID");
-  Log("REDIRECT BIND PASS\n");
-
   command("cat absent >all 2>&1\n",nullptr);
   require(!*shell_output,"merged diagnostic not on terminal");
   contents("all","cat: file error -4\n");
@@ -40,7 +28,7 @@ static void checkRedirects(Command& command,int directory) {
   command("~/prog >~/out 2>denied\n",nullptr);
   command("status\n","status code=126 ");
   command("cat denied\n","execution denied");
-  Log("REDIRECT MERGE PASS\n");
+  Log("REDIRECT BIND PASS\n");
 
   command("cat <absent >first\n","redirect: absent");
   contents("first","alpha beta\n");
@@ -108,6 +96,7 @@ static void checkRedirectFailure(Command& command,int directory) {
   Close(tail);
   command("wc rows >empty\n","wc: output error -14",false,true);
   command("status\n","status code=1 ");
+  command("missing_cmd; status >empty || echo $?\n","\n1\n",false,true);
   int empty=OpenAtV2(directory,"empty",FS_READ);
   FileStatV2 st{};
   require(empty>0 && !FileGetStatV2(empty,&st) && !st.length,"failed flush left no data");
