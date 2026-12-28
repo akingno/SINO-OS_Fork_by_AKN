@@ -15,6 +15,8 @@ static const ShellCommand shell_commands[] = {
 {"unset", 0, "unset NAME", "Remove an exported variable."},
 {"env", 0, "env", "Print the exported environment. Expand $NAME or ${NAME} outside single quotes."},
 {"date", 1, "date", "Print the RTC calendar as YYYY-MM-DD HH:MM:SS without timezone conversion."},
+{"uptime", 1, "uptime", "Print elapsed kernel timer time as up Nd HH:MM:SS. Independent of the RTC."},
+{"free", 1, "free", "Print total, used and free managed memory in KiB. Used includes cached pages."},
 {"dmesg", 1, "dmesg [lines]", "Print recent kernel log lines (default 20, 16 KiB retained)."},
 {"calc", 1, "calc 'expression'", "Evaluate + - * / ^, parentheses, pi and scientific notation. Quote *.\n  sqrt sin cos tan asin acos atan atan2 exp exp2 log ln log2 log10 pow. Angles in radians."},
 {"ps", 1, "ps", "List processes in this session, including CPU time and resident memory."},

@@ -47,6 +47,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `fg [id]`, `bg [id]` | Bring a job to the foreground or resume it in the background |
 | `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
+| `uptime`, `free` | [Show elapsed kernel time or managed memory in KiB](shell-tools.md#uptime-and-memory) |
 | `date` | [Print one RTC calendar sample](shell-tools.md#reading-the-calendar) |
 | `mkdir [-p] [--] path [path ...]` | [Create directories and optionally their parents](shell-tools.md#creating-and-removing-paths) |
 | `touch`, `rm`, `rmdir` followed by `[--] path [path ...]` | Process files or empty directories in order and continue after errors |

@@ -162,6 +162,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 进程目录继承与路径接口 | test-vfs.js path 4、prepare 3、authority 3、concurrency 12，先 --list | 布局变更加 test-process.js create 4。真实提示符、线程与孙进程选 shell-waits 4。优先用 shell-commands 2 的本轮目录执行 lifecycle.js cold 2 核对父先退出和跨重启提交。独立 ext2-system/vm.js 2 是同一组用例，两者只选一个。控制台与保存按下表分步选测 |
 | 根 Shell 直接创建 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
 | 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
+| 系统只读快照、uptime、free | policy 2、rtc-driver 1（含 KiB 边界）、shell-commands 2、普通 test-boot.js 1 和 test-console.js --pipeline 5，共 11 项 | policy 核对两种策略、旧布局、跨页与受控触页。真实 gsh 核对两次时间及内存守恒，普通镜像验证管道。 |
 | RTC 采样、解码、缓存、date 与计时换算 | `.\regression.ps1 -Suite rtc-driver`；1 项 | date 接入选 shell-commands 2、policy 2、普通 test-console.js --pipeline 5。PIT 进位加 process 8、普通 test-boot.js 1，网络自检计时变化加 network 1，共 20 项。回绕用局部样本 |
 | 测试计划、ID、去重或数量限制 | `node 'Source Code/tests/host/test-regression-plan.js'`；12 项 | 报告选择变化加 `test-report-summary.js --group selections`；4 项；报告文件读取变化加 `io` 组，12 项；报告契约变化选 `contracts` 组，18 项 |
 | 键盘扫描码解码 | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需启动镜像；不启动 VM |

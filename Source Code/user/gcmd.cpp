@@ -2,6 +2,7 @@
 // Shell commands keep diagnostics separate from pipeline data.
 #include "stream.h"
 #include "clock_text.h"
+#include "system_stats.h"
 #include "gsh_parse.h"
 #include "shell_echo.h"
 static int put(const char*);
@@ -87,7 +88,47 @@ static int put(const char *text) {
   if (rc==S_CLOSED) Exit(1);
   return rc;
 }
-static int run(int argc, char** argv) {
+static int systemCommand(const char* command,bool uptime) {
+  if (cli.argc!=1) { diagnostic("usage: ",command); return 2; }
+  SystemSnapshot sample{};
+  if (QuerySystemSnapshot(&sample)!=S_OK || sample.size!=sizeof(sample) ||
+      sample.version!=SYSTEM_SNAPSHOT_VERSION) {
+    diagnostic(command,": system snapshot unavailable");
+    return 1;
+  }
+  // At most three 20-digit u64 values and the fixed field labels.
+  char line[96];
+  char* p=line;
+  auto field=[&](const char* prefix,u64 n) {
+    while (*prefix) *p++=*prefix++;
+    process_number(n,p);
+    p+=strlen(p);
+  };
+  if (uptime) {
+    clock_text::Elapsed time{};
+    if (!clock_text::elapsed(sample.ticks,sample.ticks_hz,time)) {
+      diagnostic("uptime: invalid tick frequency");
+      return 1;
+    }
+    field("up ",time.days);
+    *p++='d'; *p++=' ';
+    clock_text::pair(p,time.hours); p+=2; *p++=':';
+    clock_text::pair(p,time.minutes); p+=2; *p++=':';
+    clock_text::pair(p,time.seconds); p+=2;
+  } else {
+    system_stats::MemoryKiB mem{};
+    if (!system_stats::memory(sample,mem)) {
+      diagnostic("free: invalid memory counters");
+      return 1;
+    }
+    field("KiB total=",mem.total);
+    field(" used=",mem.used);
+    field(" free=",mem.free);
+  }
+  *p++='\n';
+  return writeOutput(line,(u32)(p-line))<0 ? 1 : 0;
+}
+static int run(int argc,char** argv) {
   u32 input;
   if (const auto* d=StartupVector()) { cli={(u32)argc,d->out,argv}; input=d->in; errorStream=d->err; }
   else {
@@ -108,6 +149,8 @@ static int run(int argc, char** argv) {
   if (buffered && getenv("SINO_TEST_DIRECT")) buffered=false;
 #endif
   const char *command = cli.argv[0];
+  if (streq(command,"uptime") || streq(command,"free"))
+    return systemCommand(command,streq(command,"uptime"));
   if (streq(command,"date")) {
     if (cli.argc!=1) { diagnostic("usage: date"); return 2; }
     char line[21];

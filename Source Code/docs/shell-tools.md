@@ -14,6 +14,8 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files and rmdir removes empty directories. |
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
+| uptime | Show elapsed kernel timer time in days and HH:MM:SS. |
+| free | Show total, used and free managed memory in KiB. |
 | date | Print the RTC calendar as `YYYY-MM-DD HH:MM:SS`. |
 | ps | Show processes in the session. |
 | dmesg | Show the last 20 log lines or specify a positive count. See [crash reports](crash-reports.md). |
@@ -25,6 +27,32 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
 
 Successful mutations commit before returning success. A failed commit reports unconfirmed persistence. Read-only fallback reports its mode and rejects writes. Names, offsets and file data use the [VFS contract](vfs-core.md); the terminal display remains ASCII. See [workspace semantics](workspace-shell.md) and [C evidence](ext2-c-implementation.md).
+
+## Uptime and memory
+
+```sh
+uptime
+free >memory.txt
+free | wc -w
+```
+
+Both commands take no arguments and make one read-only
+[system snapshot](os-interface.md) query each. They support pipes and
+redirection. An extra argument returns 2. If the query fails or the
+record is invalid, the command reports the error on stderr and returns 1.
+
+`uptime` prints a line such as `up 2d 03:04:05`. The value counts timer
+interrupts from the start of kernel PIT service, divided by the reported
+frequency and rounded down to whole seconds. It is independent of the RTC
+and continues across a 32-bit tick rollover.
+
+`free` prints one line in the form `KiB total=1200 used=800 free=400`.
+These example numbers correspond to 300 managed pages of 4 KiB each,
+100 of them free. The kernel reports low and high pools separately.
+The command sums their published pages to obtain total memory, sums their
+free pages, then subtracts free from total. Reserved or inaccessible memory
+is excluded. Cached pages count as used until released. Total can be
+smaller than the RAM configured for the VM.
 
 ## Reading the calendar
 

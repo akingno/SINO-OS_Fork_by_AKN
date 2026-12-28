@@ -2025,7 +2025,7 @@ namespace task {
     case SYS_THREAD_CREATE: case SYS_THREAD_JOIN: case SYS_THREAD_DETACH: case SYS_THREAD_EXIT_CODE:
     case SYS_EVENT_CREATE: case SYS_EVENT_SET: case SYS_EVENT_WAIT: case SYS_EVENT_WAIT_BLOCK:
     case SYS_DIRECTORY_COMMIT: case SYS_TIME: case SYS_CALENDAR:
-    case SYS_SYSTEM_INFO: case SYS_START_INFO:
+    case SYS_SYSTEM_INFO: case SYS_START_INFO: case SYS_SYSTEM_SNAPSHOT:
     case SYS_PROCESS_CREATE: case SYS_PROCESS_MANAGE: case SYS_PROCESS_LIST: case SYS_PROCESS_INFO:
     case SYS_PROCESS_RESULT:
     case SYS_CLI_INFO: case SYS_STREAM_READ: case SYS_STREAM_WRITE:
@@ -2447,6 +2447,20 @@ namespace task {
       if (c || !b || b>KERNEL_LOG_BYTES) return S_INVALID;
       UACCESS_TRY(uaccess_prepare(user_pd,a,b,UserAccess::WRITE));
       return (int)klog_read((void*)a,b);
+    case SYS_SYSTEM_SNAPSHOT: {
+        if (c || b < sizeof(SystemSnapshot)) return S_INVALID;
+        UACCESS_TRY(uaccess_prepare(user_pd,a,sizeof(SystemSnapshot),UserAccess::WRITE));
+        SystemSnapshot info{};
+        {
+          // No user access or page walks while IRQ0 is masked.
+          sync::IrqGuard guard;
+          const auto low=mm::page_pool_low(), high=mm::page_pool_high();
+          info={sizeof(info),SYSTEM_SNAPSHOT_VERSION,kernel_ticks64(),pit::Hz,PAGE_SIZE,
+                low.published,low.free,high.published,high.free};
+        }
+        memcpy((void*)a,&info,sizeof(info));
+        return S_OK;
+      }
     case SYS_SYSTEM_INFO: {
         if (c || b < sizeof(SystemInfo)) {
           return S_INVALID;

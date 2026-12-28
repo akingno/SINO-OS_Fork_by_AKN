@@ -3,6 +3,7 @@
 /* Fixed wire contracts deliberately independent of the new SDK wrappers. */
 #include "sdk.h"
 #include "thread_probe.h"
+#include "system_stats.h"
 static_assert(SYS_EXIT == 0x100, "ABI 1 syscall number");
 static_assert(SYS_YIELD == 0x101, "ABI 1 syscall number");
 static_assert(SYS_LOG == 0x102, "ABI 1 syscall number");
@@ -123,6 +124,51 @@ static int paging_window_tests() {
   Log("PAGING C WINDOW PASS\n");
   return 0;
 }
+static_assert(SYS_SYSTEM_SNAPSHOT==0x166 && sizeof(SystemSnapshot)==40 &&
+              alignof(SystemSnapshot)==4,"i386 system snapshot wire contract");
+static void snapshot_tests() {
+  SystemInfo old{};
+  StartInfo start{};
+  require(!QuerySystemInfo(&old) && !QueryStartInfo(&start) &&
+          (old.features&FEATURE_SYSTEM_SNAPSHOT) && start.features==old.features,
+          "snapshot discovery");
+  for (auto& word:buffer) word=0xccccccccu;
+  require(api(0x166,(u32)buffer,39,0)==S_INVALID && api(0x166,(u32)buffer,40,1)==S_INVALID &&
+          api(0x166,USER_ARGUMENTS,40,0)==S_INVALID && api(0x166,0xfffffff0u,40,0)==S_INVALID,
+          "snapshot bounds and rights");
+  for (auto word:buffer) require(word==0xccccccccu,"failed snapshot unchanged");
+  require(!api(0x166,(u32)buffer,sizeof(buffer),0) && buffer[0]==40 && buffer[1]==1 &&
+          buffer[4]==old.ticks_hz && buffer[5]==4096 && buffer[7]<=buffer[6] &&
+          buffer[9]<=buffer[8] && buffer[10]==0xccccccccu,"snapshot wire layout and tail");
+
+  auto sample=[&](const char* label) {
+    SystemSnapshot s{};
+    system_stats::MemoryKiB m{};
+    const u32 before=(u32)api(SYS_TICKS,0,0,0);
+    require(QuerySystemSnapshot(&s)==S_OK && s.ticks_hz==old.ticks_hz &&
+            (u32)s.ticks-before<=(u32)api(SYS_TICKS,0,0,0)-before &&
+            system_stats::memory(s,m) && m.total && m.used+m.free==m.total,"live snapshot");
+    char low[12],high[12];
+    number(s.low_free,low); number(s.high_free,high);
+    Log(label); Log(low); Log(" high="); Log(high); Log("\n");
+    return s;
+  };
+  auto before=sample("SNAPSHOT before low=");
+  const u32 base=AnonMap(65*4096);
+  require(AnonMapStatus(base)==S_OK && !AnonUnmapRange((void*)(base+64*4096),4096),
+          "snapshot fixture with trailing hole");
+  auto* end=(volatile u32*)(base+64*4096-4);
+  *end=0xdeadbeef;
+  require(api(0x166,(u32)end,40,0)==S_INVALID && *end==0xdeadbeef,"no partial cross-page output");
+  require(!api(0x166,base+4096-8,40,0),"cross-page snapshot on lazy pages");
+  for (u32 i=0;i<64;++i) *(volatile u8*)(base+i*4096)=1;
+  auto touched=sample("SNAPSHOT touched low=");
+  require(!AnonUnmap((void*)base),"release snapshot fixture");
+  auto released=sample("SNAPSHOT released low=");
+  require(before.ticks<=touched.ticks && touched.ticks<=released.ticks &&
+          before.low_published==released.low_published && before.high_published==released.high_published,
+          "monotonic ticks and stable published pools");
+}
 static void query_tests(int strict) {
   SystemInfo system;
   StartInfo launch;
@@ -199,6 +245,7 @@ int main(void) {
   if (streq(Arguments(), "paging-c")) return paging_window_tests();
   int strict=streq(Arguments(),"strict");
   query_tests(strict);
+  snapshot_tests();
   require(FileStream(0,STREAM_MODE_READ)==S_BADHANDLE && FileStream(0,3)==S_INVALID &&
           api(SYS_FILE_STREAM,0,STREAM_MODE_WRITE,1)==S_INVALID &&
           QueryStreamInfo(0,nullptr)==S_BADHANDLE,"stream derivation requires explicit capability");

@@ -13,6 +13,61 @@ static void expectShellFile(int directory,const char* name,const char* expected)
 }
 #include "redirect_probe.h"
 #include "chain_probe.h"
+template<class Command>
+static void checkSystemCommands(Command& command,int directory) {
+  const char* p=shell_output;
+  auto literal=[&](const char* expected) {
+    while (*expected) require(*p++==*expected++,"system command field label");
+  };
+  auto decimal=[&](u32 width=0) {
+    u64 value=0;
+    const char* first=p;
+    while (*p>='0' && *p<='9') {
+      require(p-first<10,"system command field too long");
+      value=10*value+(*p++-'0');
+    }
+    require(p!=first && (!width || (u32)(p-first)==width),"system command decimal width");
+    return value;
+  };
+  auto uptime=[&](bool redirect) {
+    SystemSnapshot start{},end{};
+    require(QuerySystemSnapshot(&start)==S_OK,"before uptime");
+    command(redirect?"uptime >up-out\n":"uptime\n",nullptr);
+    require(QuerySystemSnapshot(&end)==S_OK,"after uptime");
+    if (redirect) command("cat up-out\n",nullptr);
+    p=shell_output;
+    literal("up "); u64 days=decimal();
+    literal("d "); u64 hours=decimal(2);
+    literal(":"); u64 minutes=decimal(2);
+    literal(":"); u64 seconds=decimal(2);
+    require(streq(p,"\n") && hours<24 && minutes<60 && seconds<60,"uptime layout");
+    u64 total=((days*24+hours)*60+minutes)*60+seconds;
+    require(start.ticks_hz && start.ticks_hz==end.ticks_hz &&
+            start.ticks<(total+1)*start.ticks_hz && total*end.ticks_hz<=end.ticks,
+            "uptime within measured tick interval");
+    return total;
+  };
+  command("help uptime\n","HH:MM:SS");
+  command("help free\n","KiB");
+  const u64 first=uptime(false);
+  require(uptime(true)>=first,"uptime nondecreasing");
+  command("free >mem-out\n",nullptr);
+  command("cat mem-out\n",nullptr);
+  p=shell_output;
+  literal("KiB total="); u64 total=decimal();
+  literal(" used="); u64 used=decimal();
+  literal(" free="); u64 idle=decimal();
+  SystemSnapshot s{};
+  require(QuerySystemSnapshot(&s)==S_OK && streq(p,"\n") && total && used+idle==total &&
+          total*1024==((u64)s.low_published+s.high_published)*s.page_bytes,"managed KiB conserved");
+  command("free extra >mem-out 2>up-out\n",nullptr);
+  command("status\n","status code=2 ");
+  expectShellFile(directory,"mem-out","");
+  expectShellFile(directory,"up-out","usage: free\n");
+  command("uptime extra\n","usage: uptime");
+  command("status\n","status code=2 ");
+  command("rm up-out mem-out\n",nullptr);
+}
 static int ext2_mount_check(bool fallback){
   int root=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);require(root>0,"workspace always available");
   FileStatV2 stat{};require(FileGetStatV2(root,&stat)==0&&!!stat.readonly==fallback,"workspace readonly state");
@@ -346,6 +401,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   expectShellFile(directory,"stamp","");
   expectShellFile(directory,"date-error","usage: date\n");
   command("rm stamp date-error\n",nullptr);
+  checkSystemCommands(command,directory);
   checkShellEnvironment(command,directory);
   checkPathCommands(command,directory);
   command("mkdir lab\n",nullptr);

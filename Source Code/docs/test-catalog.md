@@ -28,7 +28,7 @@
 | 选择 | 用例数 | 范围 |
 | --- | ---: | --- |
 | `process` | 8 | 进程、故障隔离、抢占、资源与冷启动 |
-| `policy` | 2 | 严格策略、权限与全部退役编号 |
+| `policy` | 2 | 严格策略、权限、系统快照、跨页与全部退役编号 |
 | `completion` | 5 | 完成记录与观察者生命周期 |
 | `cli` | 1 | 结构化启动参数、显式管道与完成记录 |
 | `managed-cli` | 12 | SCS2 管理协议、双路管道、慢读、取消、配额和故障 |
@@ -43,9 +43,9 @@
 | `terminal-waits` | 11 | 字节读取、事件或字节就绪、输出背压及等待撤销 |
 | `shell-waits` | 4 | Shell/SDK 等待、前台交接、零时长与分段 sleep |
 | `infrastructure` | 8 | 日志和 4 个宿主模型 |
-| `rtc-driver` | 1 | RTC 解码、采样和缓存，date 格式、PIT 进位与整数换算 |
+| `rtc-driver` | 1 | RTC 解码、采样和缓存，date 格式、PIT 进位、整数换算与内存 KiB 边界 |
 | `shell-transport` | 6 | 私有宿主控制通道和帧恢复 |
-| `shell-commands` | 2 | 真实 gsh/gcmd、date 输出、多路径修改、补全、文件与复制集成 |
+| `shell-commands` | 2 | 真实 gsh/gcmd、date、uptime、free 输出、多路径修改、补全、文件与复制集成 |
 | `runner-rejects-failure` | 1 | 测试器拒绝客户机失败 |
 
 `process` 和 `files` 包含各自的冷启动读取组；`persistence` 包含独立写入与读取组。这些数据依赖由注册表显式标明，业务套件不互相调用。

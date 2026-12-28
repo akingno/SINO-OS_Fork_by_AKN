@@ -3,6 +3,7 @@
 #include "../../src32/rtc.cpp"
 #include "../../src32/pit.h"
 #include "../../user/clock_text.h"
+#include "../../user/system_stats.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +15,23 @@ static void check(int ok,const char *name){if(!ok){fprintf(stderr,"FAIL RTC: %s\
 static RawTime raw(u8 h,u8 m,u8 s,u8 mode){RawTime value={s,m,h,3,11,26,20,mode};if(!(mode&4)){value.month=0x11;value.year=0x26;value.century=0x20;}return value;}
 static void load(void){for(int i=0;i<128;i++)registers[i]=0;registers[11]=6;registers[4]=12;registers[2]=34;registers[0]=56;registers[7]=3;registers[8]=11;registers[9]=26;registers[0x32]=20;busy=unstable=mode_change=reads=0;}
 static void clock_checks() {
+  SystemSnapshot samplePages{40,1,0,100,4096,100,25,200,75};
+  system_stats::MemoryKiB mem{};
+  check(system_stats::memory(samplePages,mem) && mem.total==1200 && mem.free==400 &&
+        mem.used==800,"two memory pools");
+  samplePages={40,1,0,100,4096,65536,12,983040,983039};
+  check(system_stats::memory(samplePages,mem) && mem.total==4194304 &&
+        mem.free==3932204 && mem.used+mem.free==mem.total,"4 GiB byte boundary");
+  samplePages.high_published--;
+  check(system_stats::memory(samplePages,mem) && mem.total==4194300,"last page below 4 GiB");
+  samplePages.high_free++;
+  check(!system_stats::memory(samplePages,mem),"invalid high pool cannot hide behind low pool");
+  samplePages={40,1,0,100,4096,1,2,100,0};
+  check(!system_stats::memory(samplePages,mem),"invalid low pool");
+  samplePages={40,1,0,100,0,1,0,100,0};
+  check(!system_stats::memory(samplePages,mem),"invalid page size");
+  samplePages={40,1,0,100,4096,~0u,1,1,0};
+  check(system_stats::memory(samplePages,mem) && mem.total==(1ull<<34),"wide page sum");
   CalendarTime sample{sizeof(CalendarTime),1,2000,2,29,3,4,5};
   char line[21]{};
   int calls=0;

@@ -68,6 +68,9 @@ static inline void Yield(u32 ticks) {
 static inline int QuerySystemInfo(SystemInfo *out) {
   return api(SYS_SYSTEM_INFO, (u32)out, sizeof(*out), 0);
 }
+static inline int QuerySystemSnapshot(SystemSnapshot *out) {
+  return api(SYS_SYSTEM_SNAPSHOT, (u32)out, sizeof(*out), 0);
+}
 static inline int QueryStartInfo(StartInfo *out) {
   return api(SYS_START_INFO, (u32)out, sizeof(*out), 0);
 }

@@ -61,7 +61,7 @@ Older kernels return S_INVALID for these unknown calls. Both policies may query.
 The zero-flags v1 calls retain these fixed sizes; a future larger version needs
 an explicit selector or new call, not a larger minimum for existing callers.
 
-All fields below are little-endian u32, in listed order, aligned to four bytes.
+SystemInfo and StartInfo fields are little-endian u32, in listed order, aligned to four bytes.
 `size` is the bytes returned, `version` is 1, and reserved output fields are zero.
 
 SystemInfo (48 bytes): size, version, features, ticks_hz, max_processes,
@@ -78,6 +78,26 @@ tick. `kernel_ticks64()` reads both words with interrupts temporarily masked
 on the single CPU. This internal count is independent of RTC calendar time.
 The network self-test expires its own socket deadlines without advancing
 the clock. No high word is added to SystemInfo or SYS_TICKS.
+
+`QuerySystemSnapshot(SystemSnapshot*)` calls SYS_SYSTEM_SNAPSHOT (0x166).
+Both policies may read it without extra capabilities. EBX points to writable
+output, ECX gives its capacity (at least 40 bytes), and EDX must be zero.
+Invalid capacity, flags or addresses return S_INVALID without writing output.
+Only the first 40 bytes are prepared and written. Success returns S_OK.
+
+| Offset | v1 field | Type |
+| --- | --- | --- |
+| 0, 4 | size (40), version (1) | u32 each |
+| 8 | ticks since PIT service began | u64 |
+| 16, 20 | ticks_hz, page_bytes | u32 each |
+| 24, 28 | low_published, low_free | u32 pages each |
+| 32, 36 | high_published, high_free | u32 pages each |
+
+The kernel prepares the output range before sampling. It reads the tick
+counter and both pools under one interrupt guard, then copies the record
+after restoring interrupts. Sampling uses allocator counters only. The
+published counts cover managed memory, excluding reserved or inaccessible
+pages. A page held by the file cache counts as used until it is freed.
 
 StartInfo (24 bytes): size, version, policy, caps, features, reserved. This is a
 query of immutable launch policy and current granted capability bits, not an
@@ -97,7 +117,7 @@ THREAD_WAIT=16384.
 `FEATURE_MPROTECT=1048576` advertises anonymous mapping protection.
 `FEATURE_MPROTECT_RANGE=2097152` extends protection to page-aligned subranges.
 `FEATURE_ANON_UNMAP_RANGE=4194304` advertises partial anonymous unmap.
-FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. FEATURE_PROCESS_FS=33554432 advertises INHERIT_FS, SYS_GETCWD (0x161) and SYS_CHDIR (0x162). FEATURE_STARTUP_VECTOR=67108864 enables the [92-byte create layout](process-management.md) with a shared 128 KiB argument and environment budget. The current feature mask is 134209519. Clients detect features by testing individual bits.
+FEATURE_PROCESS_CREATE=8388608 advertises generic creation and PID management. FEATURE_FOREGROUND_JOB=16777216 advertises parked creation, ContinueJob and WaitJob. FEATURE_PROCESS_FS=33554432 advertises INHERIT_FS, SYS_GETCWD (0x161) and SYS_CHDIR (0x162). FEATURE_STARTUP_VECTOR=67108864 enables the [92-byte create layout](process-management.md) with a shared 128 KiB argument and environment budget. FEATURE_SYSTEM_SNAPSHOT=134217728 advertises QuerySystemSnapshot. The current feature mask is 268427247. Clients detect features by testing individual bits.
 These indicate implemented mechanisms, not grants to use every mechanism.
 Unknown feature bits must not be interpreted as authority. Unknown syscalls
 return S_INVALID. Add future syscall IDs before `SYS_CALL_END` in api.h.

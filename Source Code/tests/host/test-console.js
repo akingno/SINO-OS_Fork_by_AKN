@@ -303,6 +303,8 @@ async function main(arg) {
                     await command('echo x|wc >','syntax error');
                     await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
                     await command('date | wc -c','\n20\n');
+                    await command('uptime | wc -w','\n3\n');
+                    await command('free | wc -w','\n4\n');
                     await command('echo red > colors','');
                     await command('mkdir sized','');
                     await command('echo red > sized/a','');
