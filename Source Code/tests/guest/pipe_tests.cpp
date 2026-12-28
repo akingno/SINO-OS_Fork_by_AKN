@@ -112,8 +112,13 @@ static int blocking_case(const char* mode) {
               finish_wait(0) == 1 && transfer(1, pair.read, output, 1) == 1 &&
               output[0] == 'B', "read wakes writer and preserves byte order");
     } else {
-      require(Close((int)pair.read) == 0 && finish_wait(0) == S_CLOSED, "last reader close wakes writer");
+      int duplicate = api(SYS_DUP, pair.read, 1, 0);
+      require(duplicate > 0 && Close((int)pair.read) == 0, "close one of two readers");
       pair.read = 0;
+      Yield(4);
+      require(!probes[0].done && ready(pair.write) == 0, "remaining reader keeps full pipe connected");
+      require(Close(duplicate) == 0 && finish_wait(0) == S_CLOSED &&
+              ready(pair.write) == STREAM_HANGUP, "last reader close wakes writer with hangup");
     }
   } else if (streq(mode, "read-eof")) {
     int duplicate = api(SYS_DUP, pair.write, 2, 0);

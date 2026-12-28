@@ -20,7 +20,7 @@ even failure to allocate the second handle must release the first and all pages.
 PipeCreate is allowed in either policy; it creates only process-local authority.
 
 PipeLimits is eight u32 words: size=32, version=1, pipes=64, capacity=4096,
-io_bytes=65536, timeout_ticks=60000, ready_flags=31, reserved=0. The pipe pool is
+io_bytes=65536, timeout_ticks=60000, ready_flags=15, reserved=0. The pipe pool is
 global; capacity is chosen per pipe in 1..4096, including non-powers of two.
 The object table holds 512 entries. At the pipe limit 128 entries hold endpoints, leaving room for 64 completion records, terminal clients and other object types. Each live pipe allocates one data page. Its metadata is a small kernel heap
 object that shares slab pages with other objects.
@@ -46,6 +46,12 @@ Read uses READ=1 and write uses WRITE=2, on distinct endpoint object types. Dup
 retains the same endpoint and cannot reverse direction. A pipe does not retain
 user pointers or run records. Only the last object reference closes an endpoint,
 including all duplicate handles, pending startup references and child bindings.
+
+While a full pipe still has a reader, closing one of several read handles leaves
+the writer blocked with no readiness flags. Closing the last reader publishes
+HANGUP and wakes the writer with S_CLOSED. The endpoint close notification
+precedes storage reclamation. Both endpoint objects must release their shares
+before the kernel can free the buffer and return the pipe slot.
 
 - Read returns available bytes, possibly fewer than requested.
 - Empty with a writer still alive returns S_AGAIN.
