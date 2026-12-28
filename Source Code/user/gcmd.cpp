@@ -93,11 +93,16 @@ static int run(int argc, char** argv) {
   const char *command = cli.argv[0];
   const bool filter=filter_args::kind(command)!=filter_args::Kind::Other;
   int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli);
-  if (filter && fileStatus>=0) {
-    if (fileStatus==2) diagnostic("usage: ",shell_command(command)->usage);
-    return fileStatus;
+  if (filter) {
+    if (fileStatus==stream_commands::Usage) {
+      diagnostic("usage: ",shell_command(command)->usage);
+      return 2;
+    }
+    if (fileStatus>=0) return fileStatus;
+    if (outputError) return 0; // main reports the first write failure.
+    if (fileStatus!=S_CLOSED) inputError("-",fileStatus);
+    return streq(command,"grep") ? 2 : 1;
   }
-  if (filter && outputError) return 0; // main reports the first write failure.
   if (fileStatus==S_CLOSED) return 1;
   if (fileStatus<0) {
     char text[12]; number(0u-(u32)fileStatus,text);
@@ -144,12 +149,15 @@ static int run(int argc, char** argv) {
 
 int main(int argc,char** argv) {
   int result=run(argc,argv);
-  if (flushOutput()<0 && !result) {
+  // grep -c can have buffered a zero count while returning "no match".
+  // A failed flush takes precedence over either match status.
+  const bool grep=cli.argc && streq(cli.argv[0],"grep");
+  if (flushOutput()<0 && (!result || grep)) {
     if (outputError!=S_CLOSED) {
       char n[12]; number(0u-(u32)outputError,n);
       diagnostic(cli.argv[0],": output error -",n);
     }
-    result=1;
+    result=grep ? 2 : 1;
   }
 #ifdef SINO_SHELL_BRIDGE
   if ((line_filters::fileBytes || line_filters::queuePeak) && getenv("SINO_TEST_LINES")) {

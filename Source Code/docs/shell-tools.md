@@ -24,17 +24,36 @@ Successful mutations commit before returning success. A failed commit reports un
 
 ## Filter inputs
 
-Use `cat [--] [file ...]`, `grep [--] text [file ...]` or `wc [--] [file ...]`.
+Use `cat [-n] [--] [file ...]`, `grep [-ivnc] [--] text [file ...]` or
+`wc [-lwc] [--] [file ...]`. Short options can be combined or repeated.
 With no file operands the command reads stdin. Each standalone `-` reads
 from the current position of that same stream. For example, `cat a - b <c`
 copies a, c and b. Use `./-` for a file named `-` and `--` before an initial
 option-like filename or grep pattern. Only paths require a directory grant.
 
-Each file is closed before the next is opened. grep starts a fresh line at
-each input boundary and returns 0 if any input matched. wc resets all counts
-between inputs. Input errors identify the command and path on stderr and
-processing continues with the next operand. An input error or no grep match
-returns 1. Usage errors return 2. Output failures stop processing.
+Each file is closed before the next is opened. Input errors identify the
+command and path on stderr and processing continues with the next operand.
+Output errors stop processing. Usage errors return 2.
+
+- `cat -n` prefixes each line with a decimal number starting at 1 and a tab.
+  Inputs concatenate without an extra LF. If a file ends mid-line, the next
+  file continues that line without a second number.
+- `grep` matches literal bytes within a line. An empty pattern matches every
+  line. `-i` folds ASCII letters only, `-v` inverts selection and `-n` prints
+  the original one-based line number per input. `-c` prints selected line
+  counts instead of numbered lines. Multiple inputs use colon-separated
+  source prefixes and terminate each selected record with LF. A single input
+  preserves an unterminated last line. Exit status is 0 for any selected line,
+  1 for none and 2 for any error, including a failed final output flush.
+- `wc` prints the selected columns in newline (`-l`), word (`-w`), byte (`-c`)
+  order regardless of option order. All three are enabled by default. Only
+  LF counts as a newline. With several inputs each successful count has a
+  source label, followed by a total over the successful inputs.
+
+Source labels use the Shell's grant-rooted paths and `-` for stdin.
+cat and wc return 1 on input or output errors. Check grep's own status
+directly with `grep -ic warn log; echo $?`. In a pipeline the Shell reports
+the last stage's status.
 
 ## First and last lines
 

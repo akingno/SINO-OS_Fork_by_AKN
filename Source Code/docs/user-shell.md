@@ -48,9 +48,9 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
 | `ls [-a\|-l\|-la\|-al] [path]` | List cwd or another granted directory |
-| `cat [file]` | Copy a file or stdin, preserving binary bytes in pipes |
-| `grep text [file]` | Print lines containing literal text, return 1 for no match |
-| `wc [file]` | Count newlines, whitespace-separated words and bytes |
+| `cat [-n] [--] [file ...]` | Copy inputs in order, optionally numbering lines continuously |
+| `grep [-ivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
+| `wc [-lwc] [--] [file ...]` | Select newline, word and byte counts. Multiple inputs include a total |
 
 Input lines contain at most 1023 bytes. Expanded arguments and environment
 share the [128 KiB startup budget](process-management.md).

@@ -21,20 +21,108 @@ struct Line {
 };
 using Writer=int (*)(const void*,u32);
 static constexpr int SameFile=3;
-static int output(u32 out,Writer write,bool terminal,u8* data,u32 bytes) {
-  if (terminal) {
-    for (u32 i=0;i<bytes;++i) {
-      u8 c=data[i];
-      if ((c<32 && c!='\n' && c!='\t') || c==127) data[i]='?';
+static constexpr int Usage=5;
+struct Output {
+  u32 handle;
+  Writer writer;
+  bool terminal;
+  int error=0;
+  int send(const void* data,u32 bytes) {
+    if (error<0) return error;
+    int rc=writer ? writer(data,bytes) : StreamWriteAll(handle,data,bytes);
+    if (rc<0) error=rc;
+    return rc;
+  }
+  int data(u8* bytes,u32 size) {
+    if (terminal) {
+      for (u32 i=0;i<size;++i) {
+        u8 c=bytes[i];
+        if ((c<32 && c!='\n' && c!='\t') || c==127) bytes[i]='?';
+      }
+    }
+    return send(bytes,size);
+  }
+  void number(u64 value,char suffix=0) {
+    char text[22];
+    process_number(value,text);
+    u32 n=strlen(text);
+    if (suffix) text[n++]=suffix;
+    send(text,n);
+  }
+  void label(const char* path) {
+    if (!filter_args::stdinOperand(path)) send("/",1);
+    if (!terminal) { send(path,strlen(path)); return; }
+    // Path storage belongs to argv. Never sanitize it in place.
+    while (*path) {
+      u8 part[128];
+      u32 n=0;
+      while (*path && n<sizeof(part)) {
+        u8 c=*path++;
+        part[n++]=c<32 || c==127 ? '?' : c;
+      }
+      if (send(part,n)<0) return;
     }
   }
-  return write ? write(data,bytes) : StreamWriteAll(out,data,bytes);
-}
-struct Result {
-  bool matched=false;
-  int writeError=0;
 };
-static int consume(const CommandView& cli,u32 input,Writer write,const StreamInfo& outputInfo,
+struct Counts {
+  u64 lines=0, words=0, bytes=0;
+  void add(const Counts& value) {
+    lines+=value.lines;
+    words+=value.words;
+    bytes+=value.bytes;
+  }
+  void print(Output& out,u32 columns,const char* path,bool total=false) const {
+    const u64 fields[]={lines,words,bytes};
+    bool space=false;
+    for (u32 i=0;i<3;++i) {
+      if (!(columns & (1u<<i))) continue;
+      if (space) out.send(" ",1);
+      out.number(fields[i]);
+      space=true;
+    }
+    if (total) out.send(" total",6);
+    else if (path) { out.send(" ",1); out.label(path); }
+    out.send("\n",1);
+  }
+};
+struct Result {
+  Counts total;
+  bool matched=false;
+  u64 catLine=0;
+  bool lineStart=true;
+
+  int numbered(Output& out,u8* data,u32 size) {
+    u32 start=0;
+    while (start<size) {
+      if (lineStart) out.number(++catLine,'\t');
+      u32 end=start;
+      while (end<size && data[end]!='\n') ++end;
+      lineStart=end<size;
+      if (lineStart) ++end;
+      if (out.data(data+start,end-start)<0) return out.error;
+      start=end;
+    }
+    return S_OK;
+  }
+};
+inline u8 fold(u8 c) { return c>='A' && c<='Z' ? c+('a'-'A') : c; }
+static bool contains(const u8* data,u32 length,const char* pattern,u32 size,bool ignoreCase) {
+  if (size>length) return false;
+  for (u32 at=0;at<=length-size;++at) {
+    u32 k=0;
+    while (k<size) {
+      u8 a=data[at+k], b=(u8)pattern[k];
+      if (ignoreCase ? fold(a)!=fold(b) : a!=b) break;
+      ++k;
+    }
+    if (k==size) return true;
+  }
+  return false;
+}
+static void sourcePrefix(Output& out,const filter_args::Inputs& inputs,const char* path) {
+  if (inputs.multiple()) { out.label(path); out.send(":",1); }
+}
+static int consume(Output& out,u32 input,const StreamInfo& outputInfo,
                    const filter_args::Inputs& inputs,const char* path,Result& result) {
   const bool grep=inputs.command==filter_args::Kind::Grep;
   const bool count=inputs.command==filter_args::Kind::Wc;
@@ -63,95 +151,96 @@ static int consume(const CommandView& cli,u32 input,Writer write,const StreamInf
     }
     // A lone wc reads to EOF before writing. Multiple inputs can feed
     // earlier output back into a later operand even if it started empty.
-    const bool multiple=inputs.end-inputs.first>1;
+    const bool multiple=inputs.multiple();
     if ((multiple || (length && !count)) && mount==outputInfo.mount_id && key==outputInfo.object_key) {
       return SameFile;
     }
   }
-  const bool terminal=outputInfo.type==STREAM_TERMINAL;
-  auto emit=[&](u8* data,u32 size) {
-    int rc=output(cli.out,write,terminal,data,size);
-    if (rc<0) result.writeError=rc;
-    return rc;
-  };
+  auto emit=[&](u8* data,u32 size) { return out.data(data,size); };
   if (tail) return fromFile ? line_filters::fileTail(file.value,st.length,remaining,emit)
                             : line_filters::streamTail(input,remaining,emit);
-  const char* pattern=grep ? inputs.pattern : "";
-  const u32 size=strlen(pattern);
+  const u32 size=grep ? strlen(inputs.pattern) : 0;
   Line row{};
+  Counts counts{};
+  u64 selected=0;
   bool word=false;
-  u64 bytes=0, words=0, lines=0;
   auto* data=file_commands::buffer;
   for (;;) {
     constexpr u32 capacity=sizeof(file_commands::buffer);
-    int n=fromFile ? FileReadAtV2(file.value,bytes,data,capacity) :
+    int n=fromFile ? FileReadAtV2(file.value,counts.bytes,data,capacity) :
                      StreamReadBlocking(input,data,capacity,0);
     if (n<0) return n;
-    bytes+=(u32)n;
+    counts.bytes+=(u32)n;
     if (!count && !grep) {
-      if (!n) return 0;
+      if (!n) return S_OK;
       if (head) {
         for (int i=0;i<n;++i)
           if (data[i]=='\n' && !--remaining) return emit(data,(u32)i+1);
       }
-      int rc=emit(data,n);
+      int rc=inputs.number ? result.numbered(out,data,n) : emit(data,n);
       if (rc<0) return rc;
       continue;
     }
     for (int i=0;i<n || (!n && row.used);++i) {
       const u8 c=n ? data[i] : 0;
       if (count) {
-        if (c=='\n') ++lines;
+        if (c=='\n') ++counts.lines;
         bool space=c==' ' || (c>=9 && c<=13);
-        if (!word && !space) ++words;
+        if (!word && !space) ++counts.words;
         word=!space;
         continue;
       }
       if (n && !row.append(c)) return S_NOMEM;
       if (n && c!='\n') continue;
+      ++counts.lines;
       const u32 end=row.used-(n ? 1u : 0u);
-      for (u32 at=0;at+size<=end;++at) {
-        u32 k=0;
-        while (k<size && row.data[at+k]==(u8)pattern[k]) ++k;
-        if (k!=size) continue;
-        int rc=emit(row.data,row.used);
-        if (rc<0) return rc;
-        result.matched=true;
-        break;
+      if (contains(row.data,end,inputs.pattern,size,inputs.ignoreCase)!=inputs.invert) {
+        ++selected;
+        if (!inputs.count) {
+          sourcePrefix(out,inputs,path);
+          if (inputs.number) out.number(counts.lines,':');
+          emit(row.data,row.used);
+          // Keep the next source prefix on a separate line.
+          if (!n && inputs.multiple()) out.send("\n",1);
+          if (out.error) return out.error;
+        }
       }
       row.used=0;
     }
     if (!n) break;
   }
-  if (grep) return S_OK;
-  const u64 fields[]={lines,words,bytes};
-  for (u32 i=0;i<3;++i) {
-    char text[21];
-    process_number(fields[i],text);
-    int rc=put(text);
-    if (rc>=0) rc=put(i==2 ? "\n" : " ");
-    if (rc<0) return result.writeError=rc;
+  if (grep) {
+    if (selected) result.matched=true;
+    if (inputs.count) {
+      sourcePrefix(out,inputs,path);
+      out.number(selected,'\n');
+    }
+  } else {
+    // Only a complete input contributes to the aggregate.
+    result.total.add(counts);
+    counts.print(out,inputs.columns,inputs.multiple() ? path : nullptr);
   }
-  return S_OK;
+  return out.error;
 }
 using Report=int (*)(const char*,int);
 static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const StreamInfo* info=nullptr,
                    Report report=nullptr) {
   filter_args::Inputs inputs{};
-  if (!filter_args::parse(cli.argc,cli.argv,inputs)) return 2;
+  if (!filter_args::parse(cli.argc,cli.argv,inputs)) return Usage;
   StreamInfo queried{};
   if (!info) {
     int rc=QueryStreamInfo(cli.out,&queried);
     if (rc<0) return rc;
     info=&queried;
   }
+  Output out{cli.out,write,info->type==STREAM_TERMINAL};
   Result result{};
   bool failed=false;
   u32 i=inputs.first;
   do {
     const char* path=i<inputs.end ? cli.argv[i] : "-";
-    int rc=consume(cli,input,write,*info,inputs,path,result);
-    if (result.writeError) return result.writeError;
+    int rc=consume(out,input,*info,inputs,path,result);
+    if (out.error) return out.error;
     if (rc!=S_OK) {
       if (!report) return rc;
       int error=report(path,rc);
@@ -159,6 +248,11 @@ static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const S
       failed=true;
     }
   } while (++i<inputs.end);
-  return failed || (inputs.pattern && !result.matched) ? 1 : 0;
+  if (inputs.command==filter_args::Kind::Wc && inputs.multiple()) {
+    result.total.print(out,inputs.columns,nullptr,true);
+    if (out.error) return out.error;
+  }
+  if (failed) return inputs.command==filter_args::Kind::Grep ? 2 : 1;
+  return inputs.pattern && !result.matched ? 1 : 0;
 }
 }

@@ -33,14 +33,41 @@ static void checkRedirects(Command& command,int directory) {
   contents("mix","A\nC\nB\nC\n");
   command("cat -- -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b | wc\n","25 25 50\n");
   command("grep -- B absent -b >mix 2>errors\n",nullptr);
-  command("status\n","status code=1 ");
-  contents("mix","B\n");
+  command("status\n","status code=2 ");
+  contents("mix","/home/user/-b:B\n");
   contents("errors","grep: file error -4: /home/user/absent\n");
   command("wc 'a b' - <./- >mix\n",nullptr);
-  contents("mix","1 1 2\n1 1 2\n");
+  contents("mix","1 1 2 /home/user/a b\n1 1 2 -\n2 2 4 total\n");
   command("cat 'a b' absent ./- >mix 2>&1\n",nullptr);
   contents("mix","A\ncat: file error -4: /home/user/absent\nC\n");
   Log("REDIRECT BIND PASS\n");
+
+  command("cat -n part1 empty part2 blanks no-lf >mix\n",nullptr);
+  contents("mix","1\tabcd\n2\t\n3\t\n4\ta\n5\tb");
+  command("grep -c ab part1 absent part2 >mix 2>errors\n",nullptr);
+  command("status\n","status code=2 ");
+  contents("mix","/home/user/part1:1\n/home/user/part2:0\n");
+  contents("errors","grep: file error -4: /home/user/absent\n");
+  command("grep -in B no-lf lf >mix\n",nullptr);
+  contents("mix","/home/user/no-lf:2:b\n/home/user/lf:2:b\n");
+  command("grep -ivnc A lf >mix\n",nullptr);
+  contents("mix","1\n");
+  command("grep -v -c '' blanks >mix\n",nullptr);
+  command("status\n","status code=1 ");
+  contents("mix","0\n");
+  command("grep -n '' blanks >mix\n",nullptr);
+  contents("mix","1:\n2:\n");
+  command("wc -l part1 absent part2 >mix 2>errors\n",nullptr);
+  command("status\n","status code=1 ");
+  contents("mix","0 /home/user/part1\n1 /home/user/part2\n1 total\n");
+  contents("errors","wc: file error -4: /home/user/absent\n");
+  command("wc -cw -l boundary\n","1 2 65545\n");
+  command("cat -n boundary | wc -c\n","65549\n");
+  command("grep -i xab boundary | wc\n","1 1 65541\n");
+  command("grep -ic cd boundary\n","1\n");
+  command("grep -ivn cd boundary >mix\n",nullptr);
+  contents("mix","2:last");
+  Log("REDIRECT FILTERS PASS\n");
 
   command("cat <absent >first\n","redirect: absent");
   contents("first","alpha beta\n");
@@ -96,7 +123,7 @@ static void checkRedirects(Command& command,int directory) {
 
   command("cat <keep >>keep\n","same file");
   command("grep old ./keep >>keep\n","same file");
-  command("status\n","status code=1 ");
+  command("status\n","status code=2 ");
   contents("keep","old\n");
   command("wc <keep >>keep\n",nullptr);
   contents("keep","old\n1 1 4\n");
@@ -146,6 +173,8 @@ static void checkRedirectFailure(Command& command,int directory) {
   Close(tail);
   command("wc rows >empty\n","wc: output error -14",false,true);
   command("status\n","status code=1 ");
+  command("grep -c absent rows >empty\n","grep: output error -14",false,true);
+  command("status\n","status code=2 ");
   command("missing_cmd; status >empty || echo $?\n","\n1\n",false,true);
   int empty=OpenAtV2(directory,"empty",FS_READ);
   FileStatV2 st{};

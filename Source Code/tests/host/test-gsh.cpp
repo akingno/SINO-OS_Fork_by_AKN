@@ -36,6 +36,19 @@ int main(int argc,char** argv) {
       }
       const char* zero[]={"head","-n","00","-"};
       assert(filter_args::parse(4,zero,inputs) && !inputs.hasFiles() && !inputs.lines);
+      const char* grep[]={"grep","-iv","-nc","--","-key","-","-file"};
+      assert(filter_args::parse(7,grep,inputs) && inputs.number && inputs.count);
+      assert(inputs.ignoreCase && inputs.invert && !strcmp(inputs.pattern,"-key"));
+      assert(inputs.first==5 && inputs.multiple() && inputs.hasFiles());
+      assert(!filter_args::parse(4,grep,inputs));
+      const char* wc[]={"wc","-ccl","-w","-"};
+      assert(filter_args::parse(4,wc,inputs) && inputs.columns==7 && !inputs.hasFiles());
+      const char* cat[]={"cat","-n","--","-n"};
+      assert(filter_args::parse(4,cat,inputs) && inputs.number && inputs.first==3 && inputs.hasFiles());
+      for (const char* cmd : {"cat","grep","wc","head","tail"}) {
+        const char* bad[]={cmd,"-nz","a"};
+        assert(!filter_args::parse(3,bad,inputs));
+      }
       const std::string text=R"(echo 'a|b' "c&d" \| \& a\;b "$?" '$?' "\$?" "" "$MSG" ${MSG} | cat <"a b" & )";
       auto raw=text;
       assert(parse(raw.c_str()) && p.count==1 && p.pipes[0].count==2 && p.pipes[0].next==Op::Background);

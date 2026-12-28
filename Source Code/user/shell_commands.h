@@ -52,10 +52,12 @@ static const ShellCommand shell_commands[] = {
      "List entries in a directory; omitted path means current directory.\n  -a: include names beginning with a dot.\n  -l: print kind (f=file, d=directory) and byte length.\n  -la or -al: combine both options."},
 {"head", 2, "head [-n N] [--] [file]", "Print the first N lines (default 10). Use - or omit file for stdin."},
 {"tail", 2, "tail [-n N] [--] [file]", "Print the last N lines (default 10). Use - or omit file for stdin.\n  Stdin uses a bounded 4 MiB queue. Specify a file for larger tails."},
-{"grep", 2, "grep [--] text [file ...]", "Print lines containing literal text. Use - or omit files for stdin."},
-{"wc", 2, "wc [--] [file ...]", "Count newlines, words and bytes per input. Use - or omit files for stdin."},
-{"cat", 2, "cat [--] [file ...]",
-     "Copy inputs in order. Use - or omit files for stdin. Use ./- for a file named -.\n  Display control bytes as ? on the terminal."},
+{"grep", 2, "grep [-ivnc] [--] text [file ...]",
+     "Select literal text. Use - or omit files for stdin.\n  -i: ignore ASCII case. -v: invert selection.\n  -n: number lines per input. -c: print counts instead.\n  Status: 0 selected, 1 none, 2 error."},
+{"wc", 2, "wc [-lwc] [--] [file ...]",
+     "Count newlines (-l), words (-w) and bytes (-c), in that order.\n  Default: all three. Multiple inputs include a total. Use - for stdin."},
+{"cat", 2, "cat [-n] [--] [file ...]",
+     "Copy inputs in order. Use - or omit files for stdin. Use ./- for a file named -.\n  -n: number lines across all inputs. Display control bytes as ? on the terminal."},
 
 };
 static int shell_equal(const char *a, const char *b) {

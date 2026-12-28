@@ -51,6 +51,10 @@ static void checkChain(Command& command,int directory) {
   contents("counts","1 1 6\n");
   command("cat missing 2>errors || cat errors\n","cat: file error -4",false,true);
   command("cat <input | grep absent || echo $?\n","1\n");
+  command("grep -i HELLO input && echo $?\n","hello\n0\n");
+  command("grep missing input || echo $?\n","1\n");
+  command("grep hello absent input 2>errors || echo $?\n","/home/user/input:hello\n2\n");
+  contents("errors","grep: file error -4: /home/user/absent\n");
   Log("CHAIN BUILTINS PASS\n");
 
   command("cat <src | grep key 2>err | wc >out\n",nullptr);

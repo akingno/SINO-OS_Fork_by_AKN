@@ -12,6 +12,7 @@ inline Kind kind(const char* command) {
   return Kind::Other;
 }
 inline bool stdinOperand(const char* arg) { return shell_equal(arg,"-"); }
+enum Column : u32 { Lines=1, Words=2, Bytes=4 };
 struct Inputs {
   Kind command;
   const char* pattern;
@@ -19,7 +20,27 @@ struct Inputs {
   bool hasFiles() const { return files; }
   bool files;
   u32 lines=10;
+  bool number=false, ignoreCase=false, invert=false, count=false;
+  u32 columns=0;
+  bool multiple() const { return end-first>1; }
 };
+inline bool option(Inputs& inputs,char c) {
+  if (inputs.command==Kind::Wc) {
+    if (c=='l') inputs.columns|=Lines;
+    else if (c=='w') inputs.columns|=Words;
+    else if (c=='c') inputs.columns|=Bytes;
+    else return false;
+    return true;
+  }
+  if (inputs.command!=Kind::Grep && inputs.command!=Kind::Cat) return false;
+  if (c=='n') inputs.number=true;
+  else if (inputs.command!=Kind::Grep) return false;
+  else if (c=='i') inputs.ignoreCase=true;
+  else if (c=='v') inputs.invert=true;
+  else if (c=='c') inputs.count=true;
+  else return false;
+  return true;
+}
 inline bool lineCount(const char* text,u32& value) {
   if (!*text) return false;
   value=0;
@@ -40,10 +61,12 @@ inline bool parse(u32 argc, const char* const* argv, Inputs& inputs) {
     if (argc<3 || !lineCount(argv[2],inputs.lines)) return false;
     inputs.first=3;
   }
-  if (inputs.first<argc && argv[inputs.first][0]=='-' && argv[inputs.first][1]) {
-    if (!shell_equal(argv[inputs.first],"--")) return false;
-    ++inputs.first;
+  while (inputs.first<argc && argv[inputs.first][0]=='-' && argv[inputs.first][1]) {
+    const char* arg=argv[inputs.first++];
+    if (shell_equal(arg,"--")) break;
+    for (++arg;*arg;++arg) if (!option(inputs,*arg)) return false;
   }
+  if (inputs.command==Kind::Wc && !inputs.columns) inputs.columns=Lines|Words|Bytes;
   if (limited && argc-inputs.first>1) return false;
   if (inputs.command==Kind::Grep) {
     if (inputs.first==argc) return false;
