@@ -168,6 +168,103 @@ Status reserve_reclaim(void*, vfs::ReleaseFence*& out) {
 }
 void finish_reclaim(void*, vfs::ReleaseFence* fence) { object_finish_reclaim(fence); }
 }
+namespace {
+struct StreamStorage {};
+}
+void* operator new(decltype(sizeof(0)), void* storage, StreamStorage) noexcept { return storage; }
+namespace {
+struct SequentialFile {
+  sync::Mutex mutex;
+  u64 position;
+  u32 mode;
+  vfs::RequestBinding binding; // lease owns one reference to the underlying FILE
+};
+struct StreamRequest {
+  Object* stream;
+  void* buffer = nullptr;
+  vfs::ReleaseFence* fence = nullptr;
+  explicit StreamRequest(Object* object) : stream(object) { ++stream->refs; }
+  ~StreamRequest() {
+    if (fence) filesys_adapter::finish_reclaim(nullptr,fence);
+    kfree(buffer);
+    object_unref(stream-objects);
+  }
+};
+}
+int filesys_stream(Handle* owner, u32 file, u32 mode) {
+  if (mode!=STREAM_MODE_READ && mode!=STREAM_MODE_WRITE && mode!=STREAM_MODE_APPEND) return S_INVALID;
+  const u32 rights = mode==STREAM_MODE_READ ? FS_READ : FS_WRITE;
+  Object* source = handle_get(owner,file,ObjType::FILE,rights);
+  if (!source) return S_BADHANDLE;
+  void* storage = kmalloc(sizeof(SequentialFile));
+  if (!storage) return S_NOMEM;
+  auto* stream = new(storage,StreamStorage{}) SequentialFile{};
+  stream->mode = mode;
+  auto rc = vfs::open_file_binding(*reinterpret_cast<vfs::OpenFile*>(source->value),rights,source,stream->binding);
+  if (rc!=vfs::Status::Ok) { kfree(stream); return (int)rc; }
+  int index = object_new(ObjType::FILE_STREAM,(int)stream);
+  if (index<0) { kfree(stream); return index; }
+  ++source->refs;
+  int h = handle_open(owner,index,rights);
+  if (h<0) object_unref(index);
+  return h;
+}
+void filesys_stream_release(int pointer) {
+  auto* stream = reinterpret_cast<SequentialFile*>(pointer);
+  object_unref(static_cast<Object*>(stream->binding.lease)-objects);
+  object_cleanup_charge(mm::MaintenanceWork::Unmap);
+  kfree(stream);
+}
+int filesys_stream_ready(Object* object) {
+  return reinterpret_cast<SequentialFile*>(object->value)->mode==STREAM_MODE_READ ? STREAM_READABLE : STREAM_WRITABLE;
+}
+int filesys_stream_info(Object* object, StreamInfo& info) {
+  StreamRequest pin(object);
+  auto& stream = *reinterpret_cast<SequentialFile*>(object->value);
+  vfs::NodeStat s{};
+  auto rc = vfs::stat(*stream.binding.file,s);
+  if (rc!=vfs::Status::Ok) return (int)rc;
+  info = {sizeof(info),1,STREAM_FILE,stream.mode,s.identity.mount_id,s.identity.object_key,s.size};
+  return S_OK;
+}
+int filesys_stream_io(Object* object, bool reading, u32* pd, u32 address, u32 bytes) {
+  if (bytes>FILE_V2_IO_MAX) return S_INVALID;
+  if (!bytes) return 0;
+  StreamRequest request(object);
+  auto& stream = *reinterpret_cast<SequentialFile*>(object->value);
+  const bool append = stream.mode==STREAM_MODE_APPEND;
+  UACCESS_TRY(uaccess_prepare(pd,address,bytes,reading ? UserAccess::WRITE : UserAccess::READ));
+  request.buffer = kmalloc(bytes);
+  if (!request.buffer) return S_NOMEM;
+  if (!reading) {
+    memcpy(request.buffer,(void*)address,bytes);
+    auto s = filesys_adapter::reserve_reclaim(nullptr,request.fence);
+    if (s!=vfs::Status::Ok) return (int)s;
+  }
+  for (;;) {
+    // Never wait for user memory with the position mutex held. A failed
+    // delivery discards the old snapshot before another reader can advance.
+    u32 retry = 0;
+    {
+      sync::Lock lock(stream.mutex);
+      if (!lock) return S_CLOSED;
+      auto result = vfs::execute_sequential(stream.binding,reading,append ? 0 : stream.position,
+          request.buffer,bytes,append ? FILE_IO_APPEND : 0,request.fence);
+      if (!result.bytes) return (int)result.status;
+      if (reading) {
+        int ready = uaccess_resident(pd,address,result.bytes,UserAccess::WRITE);
+        if (ready==S_AGAIN) retry=result.bytes;
+        else if (ready) return ready;
+        else memcpy((void*)address,request.buffer,result.bytes);
+      }
+      if (!retry) {
+        if (!append) stream.position += result.bytes;
+        return (int)result.bytes;
+      }
+    }
+    UACCESS_TRY(uaccess_prepare(pd,address,retry,UserAccess::WRITE));
+  }
+}
 int filesys_root_directory(Handle* owner, const char* path, u32 rights) {
   using namespace vfs;
   Status status = directory_rights(rights);

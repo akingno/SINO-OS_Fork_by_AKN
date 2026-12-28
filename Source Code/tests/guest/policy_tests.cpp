@@ -199,6 +199,9 @@ int main(void) {
   if (streq(Arguments(), "paging-c")) return paging_window_tests();
   int strict=streq(Arguments(),"strict");
   query_tests(strict);
+  require(FileStream(0,STREAM_MODE_READ)==S_BADHANDLE && FileStream(0,3)==S_INVALID &&
+          api(SYS_FILE_STREAM,0,STREAM_MODE_WRITE,1)==S_INVALID &&
+          QueryStreamInfo(0,nullptr)==S_BADHANDLE,"stream derivation requires explicit capability");
   char tail[32];
   require(ReadKernelLog(tail,sizeof(tail))==32 && ReadKernelLog((void*)USER_BASE,4)==S_INVALID &&
           ReadKernelLog(tail,0)==S_INVALID && ReadKernelLog(tail,KERNEL_LOG_BYTES+1)==S_INVALID &&

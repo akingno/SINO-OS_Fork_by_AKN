@@ -137,6 +137,7 @@ void object_cleanup_step(mm::MaintenanceBudget& budget) {
       // Fixed-size payloads. RunData can release pending grants and pipe endpoints.
       budget.take(mm::MaintenanceWork::Validate);
       if (object.type == ObjType::PROCESS) { process_completion_release(object.value); }
+      else if (object.type == ObjType::FILE_STREAM) { filesys_stream_release(object.value); }
       else if (object.type == ObjType::PIPE_READ || object.type == ObjType::PIPE_WRITE) { pipe_release(&object); }
       else if (object.type == ObjType::TERM_CONTROL || object.type == ObjType::TERM_CLIENT) { terminal::release(object); }
     }
@@ -224,7 +225,8 @@ void object_unref(int index) {
   Object* o = &objects[index];
   if (!--o->refs) {
     ObjectCleanup* owner = releaseOwner;
-    if (!owner && (o->type == ObjType::DIRECTORY || o->type == ObjType::FILE || o->type == ObjType::STAGING)) {
+    if (!owner && (o->type == ObjType::DIRECTORY || o->type == ObjType::FILE || o->type == ObjType::STAGING ||
+                   o->type == ObjType::FILE_STREAM)) {
       owner = task::objectCleanupOwner();
     }
     jobs[index] = {true, 0, 0, owner};

@@ -83,5 +83,8 @@ struct RequestAdapter {
 // precede execution; post-execution output failures never authorize replay.
 // Backend data uses an owned kernel buffer, not a retained user mapping.
 RequestOutcome execute_request(const RequestInput&, const RequestAdapter&);
+// Kernel-only, pinned regular file and owned buffer. No handles or user headers.
+IoResult execute_sequential(const RequestBinding&, bool reading, u64 offset, void* data,
+                            u32 bytes, u32 flags, ReleaseFence*);
 }
 #endif

@@ -79,6 +79,7 @@
 | `test-maintenance.js <ShellBridge 目录>` | 4 | 共享维护预算、稀疏页表跳过、无关 VMA 缺页不重置游标、高低池公平、失效候选轮转；密集提交/清理由 cleanup 覆盖；支持 --list，独立私有 VM，不自动加入 core |
 | `test-pids.js <ShellBridge 目录>` | 8 | PID 槽复用/旧 kill 拒绝、容量/畸形标识、历史完成记录取消隔离、映像失败回滚；Shell/文件/管道/Event/线程实际编号消耗；支持 --list，不自动加入 core |
 | `test-ranges.js <ShellBridge 目录>` | 2 | 范围事务准备/提交/元数据替换、通知与原期限、回滚和退出接管；--list 预览，不自动加入 core |
+| `test-file-streams.js <ShellBridge 目录>` | 5 | 定向文件流、共享位置、读期间改权与取消、匿名页恢复、并发追加、ATA 部分错误及释放。先 --list，使用私有 ext2 夹具 |
 | `test-cleanup.js <ShellBridge 目录>` | 4 | 统一分批清理、嵌套对象先于完成发布、门禁内通知/绝对超时、准备取消与提交退出接管、磁盘等待时 HLT/内存回收及延后完成发布；支持 --list，不自动加入 core |
 | `mm/page-cache/test.js <ShellBridge 目录>` | 6 | 文件页身份、AVL、SLRU 与持有 |
 | `mm/page-cache/system.js <ShellBridge 目录>` | 5 | 不可变卷冷热读取、并发与故障 |

@@ -82,10 +82,15 @@ static void c_io(bool dir) {
   }
 }
 
+#include "file_stream_probe.h"
 int file_io_probe() {
   char* argv[17];
   int argc = CliArguments(&cli, argv, 17);
-  check(argc > 0, "arguments"); root = StartDirectory(); check(root > 0, "start directory");
+  check(argc > 0, "arguments");
+  if (streq(argv[0],"c-stream-child"))
+    return StreamWrite(cli.out,"X",1)==1 && !Close(cli.out) && StreamWrite(cli.err,"Y",1)==1 ? 0 : 1;
+  root = StartDirectory(); check(root > 0, "start directory");
+  if (argc==1 && strlen(argv[0])>=9 && same(argv[0],"c-stream-",9)) return stream_probe(argv[0]+9);
   if(streq(argv[0],"fixture")){
     const CommandView args{cli.argc-1,cli.out,argv+1};
     const bool sync=args.argc && streq(argv[1],"sync");

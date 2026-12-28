@@ -150,7 +150,17 @@ int main(void) {
   flags[0] = PAGE_PRESENT | PAGE_WRITE;
   assert(uaccess_prepare(&directory, BASE, 1, UserAccess::READ) == S_INVALID);
   flags[0] = 0;
+  // A missing image page is invalid. A sparse stack page may be populated,
+  // but not by the resident-only check used under a file position lock.
+  region(0, VmaType::Image);
   assert(uaccess_prepare(&directory, BASE, 1, UserAccess::READ) == S_INVALID && !populated);
+  assert(uaccess_resident(&directory, BASE, 1, UserAccess::READ) == S_INVALID && !populated);
+  region(0, VmaType::Stack, true);
+  assert(uaccess_resident(&directory, BASE, 1, UserAccess::WRITE) == S_AGAIN && !populated);
+  assert(uaccess_prepare(&directory, BASE, 1, UserAccess::WRITE) == S_OK && populated==1);
+  assert(uaccess_resident(&directory, BASE, 1, UserAccess::WRITE) == S_OK && populated==1);
+  space.transaction.phase = mm::TransactionPhase::Commit;
+  assert(uaccess_resident(&directory, BASE, 1, UserAccess::WRITE) == S_AGAIN && populated==1);
   puts("PASS mm.boundaries.uaccess-permissions-and-bounds");
   reset(); region(0, VmaType::Anonymous, true); char out[4] = "old";
   assert(copy_from_user(&directory, out, BASE + PAGE_SIZE - 2, 4) == S_INVALID);

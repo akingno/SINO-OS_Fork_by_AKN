@@ -27,6 +27,19 @@ See [floating-point SDK](floating-point.md).
 
 进程创建、管理、ProcessInfoV2 状态和CPU记账见[进程契约](process-management.md)。旧创建/取消/枚举及有限运行编号全部退役。
 
+## 定向文件流与流信息
+
+两个调用均允许严格进程使用。句柄只在调用进程内有效。
+
+| 调用 | EBX | ECX | EDX | 返回 |
+| --- | --- | --- | --- | --- |
+| SYS_FILE_STREAM (0x164) | 普通文件句柄 | STREAM_MODE_READ=1、WRITE=2、APPEND=4 三选一 | 0 | 新流句柄或负状态 |
+| SYS_STREAM_INFO (0x165) | 流句柄 | 可写 StreamInfo 地址 | 40 | 0 或负状态 |
+
+`FileStream` 要求源句柄持有 FS_READ 或对应的 FS_WRITE。未知模式、组合模式和非零保留参数返回 S_INVALID。目录、Stage、错误方向和无效句柄返回 S_BADHANDLE。派生不创建或截断文件。复制流时读流用 FS_READ，写和追加流用 FS_WRITE。
+
+`QueryStreamInfo` 输出 v1 的四个 u32（size、version、type、mode）和三个 u64（mount_id、object_key、length）。类型 STREAM_FILE=1、STREAM_PIPE=2、STREAM_TERMINAL=3。终端主客户端可同时具有读写模式。非文件的三个 u64 为零。只写流也可查询自身身份和当前长度。与 FileStatV2 比较时同时检查卷和对象身份，并保持两端打开。长度只是查询时的值。详见[文件流](file-objects.md#sequential-streams)。
+
 ## Crash diagnostics
 
 SYS_KLOG_READ (0x163) takes a writable EBX destination, ECX capacity

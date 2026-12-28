@@ -146,6 +146,12 @@ static inline int WaitProcess(int handle, ProcessCompletion* out, u32 timeout) {
 static inline int PipeCreate(u32 capacity, PipePair *out) {
   return api(SYS_PIPE_CREATE, capacity, (u32)out, sizeof(*out));
 }
+static inline int FileStream(int file, u32 mode) {
+  return api(SYS_FILE_STREAM, file, mode, 0);
+}
+static inline int QueryStreamInfo(int stream, StreamInfo* out) {
+  return api(SYS_STREAM_INFO, stream, (u32)out, sizeof(StreamInfo));
+}
 static inline int StreamReady(int handle) {
   return api(SYS_STREAM_READY, (u32)handle, 0, 0);
 }

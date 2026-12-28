@@ -81,7 +81,11 @@ not sleep before publishing progress in the single-CPU kernel.
 
 ## Explicit startup binding
 
-ProcessCreateSpec names explicit terminal roles or pipe endpoints for stdin/stdout/stderr.
+ProcessCreateSpec accepts explicit terminal roles, pipe endpoints and
+[directional file streams](file-objects.md#sequential-streams) for stdin/stdout/stderr.
+File streams require a read capability for stdin and write or append for output.
+Ordinary FILE handles cannot be bound directly. Merged stdout and stderr
+share the same stream position while retaining independent child handles.
 The terminal checks session, group and delegation rights, then creates a client
 for the child. A control binding excludes all explicit roles. A direct job
 keeps its session and primary client even with all three roles on pipes.
@@ -116,6 +120,12 @@ Exit, fault, owned cancellation, timeout and external kill use normal handle
 cleanup; unread bytes survive writer exit while a reader remains.
 
 ## Readiness and bounded waits
+
+File streams always advertise their permitted direction, including READABLE at
+EOF. They have no peer or hangup. Both forms of StreamRead and StreamWrite
+perform synchronous file I/O up to 65536 bytes. A pipe wait timeout does not
+interrupt a disk operation. StreamRead returns zero at EOF. Zero-length
+requests validate the direction but do not touch memory or move the cursor.
 
 StreamReady returns a nonnegative bit mask: READABLE=1, WRITABLE=2, EOF=4,
 HANGUP=8. Bit 16 is retired. For pipe readers, pending data sets READABLE; no writers sets

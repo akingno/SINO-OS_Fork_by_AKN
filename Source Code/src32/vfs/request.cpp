@@ -29,6 +29,14 @@ struct HeldParent { BackendCallContext* call; ParentPath value; ~HeldParent() { 
 struct HeldReservation { NodeReservation value; ~HeldReservation() { release(value); } };
 void take_node(NodeRef& source, NodeRef& out) { Access::set(out, Access::get(source)); Access::set<detail::Node>(source, nullptr); }
 
+IoResult regular_io(const RequestBinding& binding, Operation op, u64 offset, void* data,
+                    u32 bytes, bool appending, BackendCallContext* call) {
+  Status status = file_authority(binding.rights, op);
+  if (status != Status::Ok) return {status,0};
+  if (op == Operation::ReadAt) return read_at(*binding.file, offset, data, bytes);
+  return appending ? append(*binding.file, data, bytes, call) :
+                     write_at(*binding.file, offset, data, bytes, call);
+}
 class PreparedRequest {
   const RequestInput& input;
   const RequestAdapter& adapter;
@@ -221,11 +229,7 @@ class PreparedRequest {
     Operation op = input.kind == RequestKind::Read ? Operation::ReadAt : Operation::WriteAt;
     IoResult transfer{Status::BadHandle, 0};
     if (binding.kind == BindingKind::File) {
-      Status status = file_authority(binding.rights, op);
-      if (status != Status::Ok) { return status; }
-      transfer = op == Operation::ReadAt ? read_at(*binding.file, spec.offset, data, spec.data.bytes) :
-          has(spec.flags, RequestFlag::Append) ? append(*binding.file, data, spec.data.bytes, call) :
-          write_at(*binding.file, spec.offset, data, spec.data.bytes, call);
+      transfer = regular_io(binding,op,spec.offset,data,spec.data.bytes,has(spec.flags,RequestFlag::Append),call);
     } else if (binding.kind == BindingKind::Stage) {
       u32 needed = op == Operation::ReadAt ? FS_READ : FS_WRITE;
       if (!(binding.rights & needed) || (binding.rights & ~(FS_READ | FS_WRITE | FS_COMMIT))) { return Status::BadHandle; }
@@ -375,6 +379,18 @@ public:
     return result;
   }
 };
+}
+IoResult execute_sequential(const RequestBinding& binding, bool reading, u64 offset, void* data,
+                            u32 bytes, u32 flags, ReleaseFence* fence) {
+  if (binding.kind != BindingKind::File || !binding.file || !binding.lease) return {Status::BadHandle,0};
+  if (flags && (flags!=FILE_IO_APPEND || reading || offset)) return {Status::Invalid,0};
+  if (bytes > IoMax) return {Status::Limit,0};
+  if (bytes > ~0ull-offset) return {Status::FileTooLarge,0};
+  if (reading) return regular_io(binding,Operation::ReadAt,offset,data,bytes,false,nullptr);
+  if (!fence) return {Status::Invalid,0};
+  ReclaimSink sink(*fence);
+  BackendCallContext context{sink};
+  return regular_io(binding,Operation::WriteAt,offset,data,bytes,flags!=0,&context);
 }
 RequestOutcome execute_request(const RequestInput& input, const RequestAdapter& adapter) {
   PreparedRequest prepared(input, adapter); return prepared.run();

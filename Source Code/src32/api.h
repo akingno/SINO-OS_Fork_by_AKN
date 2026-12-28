@@ -154,6 +154,7 @@ enum {
   SYS_PROCESS_INFO,
   SYS_GETCWD, SYS_CHDIR,
   SYS_KLOG_READ,
+  SYS_FILE_STREAM, SYS_STREAM_INFO,
   SYS_CALL_END /* Append future calls before this sentinel. */
 };
 
@@ -297,6 +298,13 @@ typedef struct { u32 source_dir, source_path, target_dir, target_path; } RenameS
 #define FILE_V2_NAME_MAX 255u
 #define FILE_V2_PATH_BYTES 4096u
 #define FILE_V2_IO_MAX 65536u
+enum : u32 { STREAM_FILE = 1, STREAM_PIPE, STREAM_TERMINAL };
+enum : u32 { STREAM_MODE_READ = 1, STREAM_MODE_WRITE = 2, STREAM_MODE_APPEND = 4 };
+struct StreamInfo {
+  u32 size, version, type, mode;
+  u64 mount_id, object_key, length;
+};
+static_assert(sizeof(StreamInfo)==40, "StreamInfo v1");
 #define FILE_IO_APPEND 1u
 #define FILE_STAGE_EXPECT_ABSENT 1u
 typedef struct {

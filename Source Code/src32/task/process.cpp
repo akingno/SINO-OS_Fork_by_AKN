@@ -113,6 +113,11 @@ namespace task {
   struct PendingStream {
     u32 reference;
     int acquire(Handle* owner, u32 handle, u32 role) {
+      if (auto* file = handle_get(owner,handle,ObjType::FILE_STREAM,role ? FS_WRITE : FS_READ)) {
+        ++file->refs;
+        reference = (u32)(file-objects)+1;
+        return S_OK;
+      }
       int index = pipe_acquire(owner, handle, role != 0);
       if (index < 0) return index;
       reference = (u32)index + 1;
@@ -1100,6 +1105,9 @@ namespace task {
     }
     if(LOADED_BOOT("/boot/fstest.xqtb") && (streq(probe_mode,"c-exit")||streq(probe_mode,"c-cancel")))
       p->testReadyMarker="EXT2 C cleanup ready\n";
+    if (policy==PROCESS_STRICT && LOADED_BOOT("/boot/fstest.xqtb") &&
+        (streq(probe_mode,"c-stream-gate") || streq(probe_mode,"c-stream-cancel")))
+      p->testReadyMarker="STREAM read ready\n";
     if (policy == PROCESS_STRICT && LOADED_BOOT("/boot/probe.xqtb") &&
         (streq(probe_mode, "/stack-lazy") || streq(probe_mode, "/stack-admission") ||
          streq(probe_mode, "/stack-oom") || streq(probe_mode, "/stack-oom-hard") ||
@@ -1162,7 +1170,8 @@ namespace task {
     // Stable file-output preparation tests: exact immutable system inode and strict policy.
     if (policy == PROCESS_STRICT && LOADED_PACKAGED &&
         LOADED_BOOT("/boot/fstest.xqtb")) {
-      const bool anon = streq(probe_mode, "c-read-anon") || streq(probe_mode, "c-dir-anon");
+      const bool anon = streq(probe_mode, "c-read-anon") || streq(probe_mode, "c-dir-anon") ||
+                        streq(probe_mode,"c-stream-memory");
       const bool table = streq(probe_mode, "c-read-table") || streq(probe_mode, "c-dir-table");
       if (anon || table) { mmtest::arm(p->space.pd, anon ? mmtest::Stage::Anonymous : mmtest::Stage::Table, 0); }
     }
@@ -2018,6 +2027,7 @@ namespace task {
     case SYS_DIR_READ: case SYS_REMOVE_AT: case SYS_RENAME_AT:
     case SYS_FILE_STAGE: case SYS_FILE_PUBLISH: case SYS_FILE_COMMIT:
     case SYS_PIPE_CREATE: case SYS_STREAM_READY: case SYS_PIPE_LIMITS:
+    case SYS_FILE_STREAM: case SYS_STREAM_INFO:
     case SYS_TERMINAL:
     case SYS_ANON_MAP: case SYS_ANON_UNMAP: case SYS_ANON_UNMAP_RANGE: case SYS_MPROTECT:
     case SYS_ANON_PURGEABLE: case SYS_ANON_LOCK: case SYS_ANON_UNLOCK:
@@ -2213,10 +2223,32 @@ namespace task {
         UACCESS_TRY(uaccess_prepare(user_pd, a, sizeof(PipeLimits), UserAccess::WRITE));
         PipeLimits limits; pipe_limits(&limits); memcpy((void*)a, &limits, sizeof(limits)); return 0;
       }
+    case SYS_FILE_STREAM:
+      return c ? S_INVALID : filesys_stream(current->handles,a,b);
+    case SYS_STREAM_INFO: {
+        if (c!=sizeof(StreamInfo)) return S_INVALID;
+        StreamInfo info{sizeof(info),1};
+        if ((o=handle_get(current->handles,a,ObjType::FILE_STREAM,0))) {
+          int rc=filesys_stream_info(o,info);
+          if (rc) return rc;
+        } else if (handle_get(current->handles,a,ObjType::PIPE_READ,1)) {
+          info.type=STREAM_PIPE; info.mode=STREAM_MODE_READ;
+        } else if (handle_get(current->handles,a,ObjType::PIPE_WRITE,2)) {
+          info.type=STREAM_PIPE; info.mode=STREAM_MODE_WRITE;
+        } else if (handle_get(current->handles,a,ObjType::TERM_CLIENT,0)) {
+          info.type=STREAM_TERMINAL;
+          const u32 rights=current->handles[(a&255)-1].rights;
+          if (rights & (1|2)) info.mode|=STREAM_MODE_READ;
+          if (rights & (1|4)) info.mode|=STREAM_MODE_WRITE;
+          if (!info.mode) return S_BADHANDLE;
+        } else return S_BADHANDLE;
+        return copy_to_user(user_pd,b,&info,sizeof(info));
+      }
     case SYS_STREAM_READY: {
         if (b || c) {
           return S_INVALID;
         }
+        if ((o=handle_get(current->handles,a,ObjType::FILE_STREAM,0))) return filesys_stream_ready(o);
         if(handle_get(current->handles,a,ObjType::TERM_CLIENT,0)){
           TerminalRequest q={TERM_READY,a,0,0,0,0};
           return terminal_call(current->handles,current->pid,current->policy,&q,user_pd);
@@ -2357,6 +2389,17 @@ namespace task {
     case SYS_STREAM_WRITE: {
         int reading = f->eax == SYS_STREAM_READ;
         int blocking = (c & STREAM_BLOCK_FLAG) != 0;
+        if ((o=handle_get(current->handles,a,ObjType::FILE_STREAM,reading ? FS_READ : FS_WRITE))) {
+          if (blocking && f->esi>STREAM_WAIT_MAX) return S_INVALID;
+          // File I/O owns its sleep and recovery path, never a pipe wait ticket.
+          struct MemoryScope {
+            bool& flag;
+            bool saved;
+            explicit MemoryScope(bool& value) : flag(value), saved(value) { flag=false; }
+            ~MemoryScope() { flag=saved; }
+          } scope(threads[currentThread]->deferMemory);
+          return filesys_stream_io(o,reading,user_pd,b,c & ~STREAM_BLOCK_FLAG);
+        }
         o = handle_get(current->handles, a, ObjType::TERM_CLIENT, 0);
         if (o) {
           if (blocking && f->esi > STREAM_WAIT_MAX) {

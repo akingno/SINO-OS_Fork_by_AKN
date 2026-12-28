@@ -5,9 +5,10 @@
 #include "address_space.h"
 #include "../lib/kstring.h"
 
-int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
+static int prepare_range(u32* pd, u32 address, u32 bytes, UserAccess access, bool resident) {
   auto* space = task::userAddressSpace(pd);
   if (!space || !paging_is_active(pd)) { return S_INVALID; }
+  if (resident && space->closed()) return S_AGAIN;
   UACCESS_TRY(task::awaitUserAccess());
   const bool write = access == UserAccess::WRITE;
   if ((!write && access != UserAccess::READ) || address < space->layout.begin || address >= space->layout.end ||
@@ -26,6 +27,7 @@ int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
     }
     // Validate the complete span before acquiring backing or touching external objects.
     if (missing) {
+      if (resident) return S_AGAIN;
       for (u32 page = first;; page += PAGE_SIZE) {
         if (!(paging_user_flags(pd, page) & PAGE_PRESENT)) { UACCESS_TRY(task::prepareUserPage(pd, page, write)); }
         if (page == last) { break; }
@@ -35,6 +37,12 @@ int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
   }
 }
 
+int uaccess_prepare(u32* pd, u32 address, u32 bytes, UserAccess access) {
+  return prepare_range(pd,address,bytes,access,false);
+}
+int uaccess_resident(u32* pd, u32 address, u32 bytes, UserAccess access) {
+  return prepare_range(pd,address,bytes,access,true);
+}
 int copy_from_user(u32* pd, void* out, u32 address, u32 bytes) {
   UACCESS_TRY(uaccess_prepare(pd, address, bytes, UserAccess::READ));
   if (bytes) memcpy(out, reinterpret_cast<const void*>(address), bytes);

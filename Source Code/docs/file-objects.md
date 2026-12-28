@@ -41,6 +41,30 @@ A feature bit grants no authority. Strict callers receive directory handles thro
 
 StartDirectory returns the handed-in handle, not a new duplicate. Closing it does not recreate authority. OpenAt resolves a relative raw path beneath its anchor, with no global cwd. Names are case sensitive, at most 255 bytes; paths including NUL fit 4096 bytes. `..` cannot escape the anchor. Symlinks and unsupported special inodes are reported as unsupported. Trailing slashes require a directory.
 
+## Sequential streams
+
+`FileStream(file, mode)` derives a directional capability from a live regular
+FILE handle. Each derivation starts at offset zero. Dup and explicit child
+bindings share that stream's position. Closing the source handle is safe.
+The stream owns one reference to the FILE object. Its last release drops that
+reference under the same cleanup owner, so the final OpenFile close and
+reclamation fence still follow normal VFS rules. A stream cannot be passed to
+the positioned file, directory or publication APIs. Use DirectoryCommitV2
+on the affected volume when durability is required.
+
+The kernel pins the stream before preparing user memory. It snapshots writes
+and reserves their reclamation fence before locking the shared position.
+The position mutex precedes the VFS volume and node locks. Only a confirmed
+prefix advances sequential writes. Append uses FILE_IO_APPEND at offset zero
+on every backend operation. Separate append calls can interleave.
+
+Reads keep the position mutex until delivery. On the single non-preemptible
+kernel CPU, a resident-only permission check and copy have no scheduling point
+between them. Invalid destinations receive no bytes and leave the position
+unchanged. A closed address-space gate or missing backing page releases the
+lock before recovery. The retry reads afresh at the then-current position.
+No operation looks up a possibly reused handle after sleeping.
+
 ## I/O and publication
 
 FileIoV2, FileStatV2, FileStageV2 and CommitInfoV2 use 64-bit offsets, sizes, identities and change numbers. The 64 KiB limit applies to a single I/O call, not the file. Callers resume at the returned byte count. A failed ATA read contributes only previously confirmed groups (single sectors in ordinary mode). A failure within the first group can yield an I/O error with zero bytes. Incomplete cache fills are discarded. APPEND passes offset zero and chooses EOF under the node/volume lock. Directory v2 enumerates bounded pages without an implicit stat per entry.

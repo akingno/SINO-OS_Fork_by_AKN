@@ -25,6 +25,7 @@ struct Channel {
 Channel channels[2];
 #ifdef SINO_SHELL_BRIDGE
 u32 testDelay, testDrop;
+int delayedDevice;
 u32 fixtureMode;
 bool suppressNext;
 #endif
@@ -84,8 +85,8 @@ void quarantine(int d) {
 bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
   auto& ch = channels[d / 2];
 #ifdef SINO_SHELL_BRIDGE
-  // Delay the private data disk only. Program loads now issue real ATA reads.
-  if (testDelay && d == 0) {
+  // Delay only the selected private disk. Executable loads also issue ATA reads.
+  if (testDelay && d == delayedDevice) {
     const u32 delayUntil = ticks + testDelay; testDelay = 0;
     task::WaitQueue delayed{};
     pr_debug("ATA test delayed wait\n");
@@ -167,8 +168,9 @@ int disk_test(u32 mode, u32 duration) {
     if (setMultiple(d, 3)) { disks[d].readGroup = 0; return S_IO; }
     return disks[d].present && !disks[d].readGroup ? 0 : S_IO;
   }
-  if (mode > 3 || duration > 500) return S_INVALID;
-  if (!mode) { testDelay = duration; return 0; }
+  if (duration > 500) return S_INVALID;
+  if (!mode || mode==5) { delayedDevice = mode==5 ? 1 : 0; testDelay = duration; return S_OK; }
+  if (mode > 3) return S_INVALID;
   if (mode == 3) { testDrop = 0; return 0; }
   testDrop = mode;
   u8 sector[512];
