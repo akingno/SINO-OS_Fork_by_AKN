@@ -58,6 +58,16 @@ static void c_cleanup(bool cancel) {
 }
 
 
+static void grouped_file_io() {
+  int f=open_file("continuous");
+  check(FileReadAtV2(f,0,data,8192)==S_IO,"first group failed");
+  check(FileReadAtV2(f,8192,data,16384)==8192,"only first group confirmed");
+  send(data,8192);
+  check(FileReadAtV2(f,16384,data,8192)==S_IO,"failed group not cached");
+  // Even the good part of the incomplete fill must be fetched again.
+  check(FileReadAtV2(f,8192,data,8192)==8192,"refetch confirmed group");
+  Close(f);
+}
 static void c_io(bool dir) {
   if(!dir){
     int f=open_file("continuous");check(FileReadAtV2(f,0,data,8192)==512,"C confirmed sector prefix");send(data,512);
@@ -89,7 +99,8 @@ int file_io_probe() {
   }
   { int home=OpenAtV2(root,"home",FS_READ|FS_LOOKUP|FS_ENUM|FS_DELEGATE,OPEN_DIRECTORY);check(home>0,"candidate data root");Close(root);root=home; }
   check(GrantDirectory("/", FS_READ) == S_DENIED, "strict ambient denial");
-  if (streq(argv[0], "c-io-file")) { c_io(false); }
+  if (streq(argv[0], "c-io-group")) { grouped_file_io(); }
+  else if (streq(argv[0], "c-io-file")) { c_io(false); }
   else if (streq(argv[0], "c-io-dir")) { c_io(true); }
   else if (streq(argv[0], "c-read-anon") || streq(argv[0], "c-read-table")) { c_oom(false); }
   else if (streq(argv[0], "c-dir-anon") || streq(argv[0], "c-dir-table")) { c_oom(true); }

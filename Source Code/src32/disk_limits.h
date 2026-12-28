@@ -13,6 +13,16 @@ inline Address address(u64 capacity, bool extended, u64 first, u32 count) {
   if (first <= Lba28Sectors - count) return Address::Legacy;
   return extended && first <= Lba48Sectors - count ? Address::Extended : Address::Invalid;
 }
+// Word 47 advertises capability. Word 59 describes a previous setting,
+// which we never rely on: only a successful SET MULTIPLE enables grouping.
+inline u8 read_group(const u16* words) {
+  const u32 limit = words[47] & 0xff;
+  if ((words[47] >> 8) != 0x80 || limit < 2 || limit > 128 || (limit & (limit - 1))) return 0;
+  return limit > 16 ? 16 : (u8)limit;
+}
+inline u8 read_command(bool extended, u8 group) {
+  return group ? (extended ? 0x29 : 0xc4) : (extended ? 0x24 : 0x20);
+}
 inline u64 identify(const u16* words, bool& extended, bool& unsupported) {
   unsupported = (words[106] & 0xd000) == 0x5000 && (words[117] != 256 || words[118]);
   extended = (words[83] & 0xc400) == 0x4400;

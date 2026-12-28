@@ -59,6 +59,8 @@ void quarantine(int d) {
   // stop the whole channel: no subsequent command can overlap its data phase.
   const u8 status = inb(port(d) + 7);
   if (!(status & (128 | 8))) return;
+  // SRST resets both devices, even if one was not selected.
+  disks[d & ~1].readGroup = disks[d | 1].readGroup = 0;
   outb(control(d), 6); // nIEN + SRST, retain channel ownership throughout reset.
   task::WaitQueue reset{};
   reset.wait(reset.epoch(), ticks + 1, true);
@@ -117,6 +119,19 @@ u32 issue(int d, u8 command) {
   const u32 epoch = ch.completion.epoch();
   ch.active = true; outb(port(d) + 7, command); delay(d); return epoch;
 }
+// Called with the channel locked. An idle ABRT leaves ordinary PIO usable.
+bool setMultiple(int d, u8 group) {
+  disks[d].readGroup = 0;
+  const u32 deadline = ticks + CommandTicks;
+  select(d, 0);
+  if (!shortWait(d, false, deadline, false)) { quarantine(d); return false; }
+  outb(port(d) + 2, group);
+  const u32 epoch = issue(d, 0xc6);
+  if (!waitIrq(d, epoch, false, deadline)) { quarantine(d); return false; }
+  channels[d / 2].active = false;
+  disks[d].readGroup = group;
+  return true;
+}
 }
 Disk disks[4];
 extern "C" u32 disk_wait_stats[4];
@@ -144,12 +159,20 @@ void disk_irq(u32 irq) {
 }
 #ifdef SINO_SHELL_BRIDGE
 int disk_test(u32 mode, u32 duration) {
+  if (mode == 4 && duration < 4) {
+    // QEMU rejects a non-power-of-two group. Exercise the real ABRT path.
+    const int d = (int)duration;
+    sync::Lock lock(channels[d / 2].mutex, false);
+    if (!lock || !disks[d].present || !disks[d].readGroup) return S_INVALID;
+    if (setMultiple(d, 3)) { disks[d].readGroup = 0; return S_IO; }
+    return disks[d].present && !disks[d].readGroup ? 0 : S_IO;
+  }
   if (mode > 3 || duration > 500) return S_INVALID;
   if (!mode) { testDelay = duration; return 0; }
   if (mode == 3) { testDrop = 0; return 0; }
   testDrop = mode;
   u8 sector[512];
-  int device = 0;
+  int device = duration == 3 ? 3 : 0;
   while (device < 3 && !disks[device].present) { ++device; }
   const int result = disk_read(device, 0, 1, sector);
   testDrop = 0;
@@ -208,6 +231,8 @@ void disk_init(void) {
     u64 sectors = ata::identify(words, disks[d].extended, disks[d].unsupported_sector);
     if (!sectors) continue;
     disks[d].present = 1; disks[d].sectors = sectors;
+    const u8 group = ata::read_group(words);
+    if (group) setMultiple(d, group);
     for (int i = 0; i < 20; ++i) {
       disks[d].model[i * 2] = (char)(words[27 + i] >> 8);
       disks[d].model[i * 2 + 1] = (char)words[27 + i];
@@ -236,7 +261,8 @@ static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sector
   if (write) ++disk_io_counts[1];
   else { ch.reading = &disk_reads[d]; ++ch.reading->commands; }
 #endif
-  const u32 epoch = issue(d, ext ? (write ? 0x34 : 0x24) : (write ? 0x30 : 0x20));
+  const u8 group = disks[d].readGroup;
+  const u32 epoch = issue(d, write ? (ext ? 0x34 : 0x30) : ata::read_command(ext, group));
   u32 done = 0;
   if (write) {
     if (shortWait(d, true, deadline)) {
@@ -247,8 +273,8 @@ static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sector
       if (waitIrq(d, epoch, false, deadline)) done = 1;
     }
   } else {
-    // READ SECTORS has one DRQ/IRQ per sector. Capture the next generation
-    // before draining the current DRQ: the next IRQ can precede waitIrq().
+    // Each DRQ covers one group (one sector in ordinary mode).
+    // Capture the next epoch before draining DRQ: IRQ can precede waitIrq().
     u32 phase = epoch;
     while (done < sectors && (i32)(ticks - deadline) < 0 &&
            waitIrq(d, phase, true, deadline)) {
@@ -256,20 +282,21 @@ static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sector
 #ifdef SINO_SHELL_BRIDGE
       if (d == 1 && fixtureMode == 2 && !done) suppressNext = true;
 #endif
-      u32 words = ata::SectorBytes / 2;
+      const u32 remaining = sectors - done;
+      const u32 batch = group ? (remaining < group ? remaining : group) : 1;
+      u32 words = batch * (ata::SectorBytes / 2);
       __asm__ volatile("rep insw" : "+D"(buffer), "+c"(words) : "d"(p) : "memory");
 #ifdef SINO_SHELL_BRIDGE
-      ++disk_io_counts[0]; ++disk_reads[d].sectors;
+      disk_io_counts[0] += batch; disk_reads[d].sectors += batch;
       if (d == 1 && fixtureMode == 1 && !done) {
         task::WaitQueue pause{};
         pause.wait(pause.epoch(), ticks + 3, true);
       }
 #endif
       delay(d);
-      // Only the final sector must reach idle. Intermediate DRQ belongs
-      // to the next sector, not a failure to finish the previous one.
-      if (done + 1 == sectors && !shortWait(d, false, deadline)) break;
-      ++done;
+      // Never count a partially confirmed group, even after copying it.
+      if (batch == remaining && !shortWait(d, false, deadline)) break;
+      done += batch;
     }
   }
   ch.active = false;

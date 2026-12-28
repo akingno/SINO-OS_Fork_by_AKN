@@ -146,7 +146,10 @@ async function main(args) {
         await until(()=>guestLog().slice(offset2).includes('DISK OUTPUT REVALIDATED'),'output revalidated');await gone(pid);
       }
       assert(guestLog().slice(offset2).includes('DISK OUTPUT REMOVED'));
+      const groups=async()=> (await command('ata-groups')).trim().split(/\s+/).map(Number);
+      assert.deepEqual(await groups(),[16,0,16,0]);
       await command('disktest 1 0',1); // lost data-input IRQ; reset quiesces channel
+      assert.deepEqual(await groups(),[0,0,16,0]);
       await command('echo reset-ok > reset.txt'); await command('sync');
       await command('disktest 2 0',1); // failed reset disables incomplete channel
       assert(guestLog().includes('ATA channel stopped after incomplete command'));
@@ -159,6 +162,8 @@ async function main(args) {
     await phase('protocol',cases[3],async api=>{
       const {channel,command,until,guestLog}=api;
 
+      await command('disktest 4 0'); // SET MULTIPLE rejected, data disk still usable
+      assert.deepEqual((await command('ata-groups')).trim().split(/\s+/).map(Number),[0,0,16,0]);
       await command('echo pending > pending.txt');await command('cp /boot/probe.xqtb /home/user/protocol-probe.xqtb');await command('disktest 0 40');const session=new RunSession(channel);await session.hello();
       const original=channel.receive, frames=[]; let bytes=Buffer.alloc(0);
       channel.receive=function(chunk){ bytes=Buffer.concat([bytes,chunk]); while(bytes.length>=20){

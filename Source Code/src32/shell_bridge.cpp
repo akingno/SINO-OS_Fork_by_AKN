@@ -179,6 +179,15 @@ static int command(Context* c,int argc,char** argv) {
     mm::cache::failure = static_cast<mm::cache::Failure>(mode);
     return 0;
   }
+  if (streq(cmd, "ata-groups")) {
+    for (const auto& disk : disks) { num(out, disk.readGroup); put(out, " "); }
+    put(out, "\n");
+    return 0;
+  }
+  if (streq(cmd, "ata-content")) {
+    num(out, disk_reads[1].content); put(out, "\n");
+    return 0;
+  }
   if (streq(cmd, "ata-sample")) {
     u32 offset, bytes, mode, sample[7]{};
     if (argc != 4 || !parse_number(argv[1], &offset) || !parse_number(argv[2], &bytes) ||

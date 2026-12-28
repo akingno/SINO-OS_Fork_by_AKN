@@ -209,6 +209,17 @@ int main() {
   constexpr u64 edge = ata::Lba28Sectors, large = 1ull << 30;
   u16 words[256]{};
   bool ext, unsupported;
+  words[59] = 0x110; // a previous mode cannot replace capability
+  for (u16 invalid : {0, 0xffff, 0x801, 0x8001, 0x8003, 0x80ff}) {
+    words[47] = invalid;
+    assert(ata::read_group(words) == 0);
+  }
+  for (u16 cap : {2,4,8,16,32,64,128}) {
+    words[47] = 0x8000 | cap;
+    assert(ata::read_group(words) == (cap > 16 ? 16 : cap));
+  }
+  assert(ata::read_command(false, 0) == 0x20 && ata::read_command(true, 0) == 0x24);
+  assert(ata::read_command(false, 16) == 0xc4 && ata::read_command(true, 16) == 0x29);
   words[60] = 123;
   assert(ata::identify(words, ext, unsupported) == 123 && !ext && !unsupported);
   assert(ata::address(large, ext, edge, 1) == Address::Invalid);

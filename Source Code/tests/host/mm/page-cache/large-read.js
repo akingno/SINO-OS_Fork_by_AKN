@@ -42,6 +42,9 @@ function volumes(folder) {
     return [{file,ideIndex:1,readonly:false}];
 }
 
+// Independent histogram from the fixed scan.bin inode, including index/group
+// gaps and the final short DRQ of each command. Keys are sectors, not bytes.
+const contentRuns = four ? {32:4,96:4,128:252} : {24:64,26:1,44:1,84:1,102:1,104:64,128:190};
 async function scan(command, mode) {
     const sample = {mode, ms:0, commands:0, content:0, hits:0, pages:0, metadata:0};
     for (let i = 0; i < chunks; ++i) {
@@ -73,7 +76,12 @@ async function scan(command, mode) {
     assert.equal(sample.len64K,active ? (four ? 252 : 190) : 0);
     assert.equal(sample.len1K+sample.len4K,0);
     assert.equal(sample.metadataReads,active ? (four ? 451 : 571) : 0);
-    assert.equal(sample.readyIRQs,sample.sectors);
+    const group = Number((await command('ata-groups')).trim().split(/\s+/)[1]);
+    sample.group = group;
+    assert.equal(group,16,'grouped QEMU read required, unexpected fallback');
+    const expectedIRQs = Object.entries(contentRuns).reduce((n,[sectors,count]) =>
+        n + count*Math.ceil(Number(sectors)/group),0) + sample.metadataReads*Math.ceil(blockSize/512/group);
+    assert.equal(sample.readyIRQs,active ? expectedIRQs : 0);
     assert.equal(sample.commands,sample.contentReads+sample.metadataReads);
     assert.equal(sample.sectors,(sample.content+sample.metadataReads*blockSize)/512);
     if (mode === 'hot') assert.equal(sample.commands,0);
@@ -86,6 +94,8 @@ runSpecialty({name, memoryMiB:4096, volumes,
         await check('sequential',async item => {
             item.imageHash = imageHash;
             item.blockSize = blockSize;
+            item.group = Number((await command('ata-groups')).trim().split(/\s+/)[1]);
+            assert.equal(item.group,16,'SET MULTIPLE MODE did not enable 16 sectors');
             const rows = item.samples = [];
             async function direct() {
                 await trim(command);
@@ -107,6 +117,7 @@ runSpecialty({name, memoryMiB:4096, volumes,
             }
             const lines = ['# Sequential VFS reads','',
                 'Build ' + path.basename(path.dirname(directory)) + ', 4096 MiB RAM, 16 MiB ext2 file, 64 KiB requests, ' + blockSize/1024 + ' KiB ext2 blocks, 4 KiB cache pages.',
+                'READ MULTIPLE: '+item.group+' sectors/DRQ, no fallback. Setup IRQ excluded.',
                 'Guest TSC calibrated at 100 Hz. Excludes open, close and hashing. Host and QEMU caches were left intact.',
                 'Direct bypasses file pages. Limited caps content at 4 MiB. Cache sizes sampled every 2 MiB.','',
                 '| Mode | ms | MiB/s | ATA commands | Content bytes | Page hits | Content pages | Metadata pages | ' + metrics.join(' | ') + ' |',

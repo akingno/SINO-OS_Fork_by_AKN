@@ -43,7 +43,7 @@ StartDirectory returns the handed-in handle, not a new duplicate. Closing it doe
 
 ## I/O and publication
 
-FileIoV2, FileStatV2, FileStageV2 and CommitInfoV2 use 64-bit offsets, sizes, identities and change numbers. The 64 KiB limit applies to a single I/O call, not the file. Confirmed prefixes are returned before errors; callers resume by the returned count. APPEND passes offset zero and chooses EOF under the node/volume lock. Directory v2 enumerates bounded pages without an implicit stat per entry.
+FileIoV2, FileStatV2, FileStageV2 and CommitInfoV2 use 64-bit offsets, sizes, identities and change numbers. The 64 KiB limit applies to a single I/O call, not the file. Callers resume at the returned byte count. A failed ATA read contributes only previously confirmed groups (single sectors in ordinary mode). A failure within the first group can yield an I/O error with zero bytes. Incomplete cache fills are discarded. APPEND passes offset zero and chooses EOF under the node/volume lock. Directory v2 enumerates bounded pages without an implicit stat per entry.
 
 Stage keeps an observation of the target identity and change. Publish swaps in a new inode; old open handles and other hard links continue to refer to the old inode. Unlink does not invalidate an already opened file. The final reference hands disk reclamation to the budgeted worker through a ReleaseFence. Completion waits for cleanup or explicit failure handoff.
 

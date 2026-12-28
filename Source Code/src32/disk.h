@@ -9,6 +9,7 @@ typedef struct {
   int present;
   u64 sectors;
   bool extended, unsupported_sector;
+  u8 readGroup; // Zero selects ordinary READ SECTORS.
   char model[41];
 } Disk;
 extern Disk disks[4];
