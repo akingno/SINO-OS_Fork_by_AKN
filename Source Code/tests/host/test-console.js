@@ -296,7 +296,7 @@ async function main(arg) {
                     await command('a mark; echo "bad','syntax error');
                     await command('echo "$?"|cat','\n2\n');
                     await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
-                    await command('cat nofile|wc','\ncat: file error -4\n0 0 0\n');
+                    await command('cat nofile|wc','\ncat: file error -4: /home/user/nofile\n0 0 0\n');
                     await command('echo x|wc > out','');
                     assert((await screen()).endsWith('echo x|wc > out\ngsh:~ $'));
                     await command('cat out','\n1 1 2\n');

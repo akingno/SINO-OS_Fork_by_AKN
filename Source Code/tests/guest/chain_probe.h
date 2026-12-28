@@ -9,6 +9,8 @@ static void checkChain(Command& command,int directory) {
   require(OpenAtV2(directory,"never",FS_READ)==S_NOTFOUND,"no skipped creation");
   command("echo ok || missing_cmd <bad >never\n","ok\n");
   require(streq(shell_output,"ok\n"),"no skipped diagnostics");
+  command("echo ok || cat missing - another >never\n","ok\n");
+  require(streq(shell_output,"ok\n") && OpenAtV2(directory,"never",FS_READ)==S_NOTFOUND,"skipped inputs");
   command("echo before >untouched; echo bad &&\n","syntax error");
   require(OpenAtV2(directory,"untouched",FS_READ)==S_NOTFOUND,"whole line before effects");
   command("echo ok || echo 'bad\n","syntax error");
@@ -54,10 +56,10 @@ static void checkChain(Command& command,int directory) {
   command("cat <src | grep key 2>err | wc >out\n",nullptr);
   require(!*shell_output,"no pipeline data on terminal");
   contents("out","1 2 6\n"); contents("err","");
-  command("cat missing 2>&1 | wc\n","1 4 19\n");
+  command("cat missing 2>&1 | wc\n","1 5 39\n");
   command("cat missing >all 2>&1 | wc\n","0 0 0\n");
-  contents("all","cat: file error -4\n");
-  command("cat missing 2>&1 >alone | wc\n","1 4 19\n");
+  contents("all","cat: file error -4: /home/user/missing\n");
+  command("cat missing 2>&1 >alone | wc\n","1 5 39\n");
   contents("alone","");
   command("echo unused | cat <src | wc\n","2 3 11\n");
   command("echo value >file | wc\n","0 0 0\n");

@@ -134,8 +134,10 @@ An ordinary output open creates or truncates immediately. For example,
 Simple trailing `echo text >path` retains staged replacement. Append,
 numbered and combined echo redirects use ordinary streams. The Shell
 validates echo escapes before opening targets. Direct feedback into a
-nonempty input file is rejected by cat and grep. wc finishes reading
-before writing, so `wc <f >>f` is valid.
+nonempty input file is rejected by cat and grep. With one input wc finishes
+reading before writing, so `wc <f >>f` is valid. With multiple inputs all
+three filters skip any operand sharing stdout's file identity, report it
+on stderr and return failure. This includes stdin supplied via `-`.
 
 The Shell commits writable opens after job completion or failed setup,
 including lookup errors. Stopped jobs defer the commit until termination.

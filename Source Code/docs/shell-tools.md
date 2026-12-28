@@ -4,7 +4,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 
 | Commands | Behavior |
 | --- | --- |
-| cat, grep, wc | Read stdin or a file. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
+| cat, grep, wc | Read inputs in order. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts per input. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, staged replacement for a single trailing `>` and ordinary file streams for append and combined redirects. |
 | touch, mkdir, rmdir, rm | Create without truncating, create one directory, remove an empty directory, remove one non-directory entry. No recursive operations. |
@@ -20,6 +20,20 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
 
 Successful mutations commit before returning success. A failed commit reports unconfirmed persistence. Read-only fallback reports its mode and rejects writes. Names, offsets and file data use the [VFS contract](vfs-core.md); the terminal display remains ASCII. See [workspace semantics](workspace-shell.md) and [C evidence](ext2-c-implementation.md).
+
+## Filter inputs
+
+Use `cat [--] [file ...]`, `grep [--] text [file ...]` or `wc [--] [file ...]`.
+With no file operands the command reads stdin. Each standalone `-` reads
+from the current position of that same stream. For example, `cat a - b <c`
+copies a, c and b. Use `./-` for a file named `-` and `--` before an initial
+option-like filename or grep pattern. Only paths require a directory grant.
+
+Each file is closed before the next is opened. grep starts a fresh line at
+each input boundary and returns 0 if any input matched. wc resets all counts
+between inputs. Input errors identify the command and path on stderr and
+processing continues with the next operand. An input error or no grep match
+returns 1. Usage errors return 2. Output failures stop processing.
 
 ## File output
 

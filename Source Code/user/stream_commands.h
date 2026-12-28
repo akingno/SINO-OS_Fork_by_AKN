@@ -1,4 +1,5 @@
 #pragma once
+#include "filter_args.h"
 // gcmd filters share the file worker buffer. Pipe output is binary transparent.
 namespace stream_commands {
 struct Line {
@@ -28,21 +29,18 @@ static int output(u32 out,Writer write,bool terminal,u8* data,u32 bytes) {
   }
   return write ? write(data,bytes) : StreamWriteAll(out,data,bytes);
 }
-static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const StreamInfo* info=nullptr) {
-  const bool grep=streq(cli.argv[0],"grep"), count=streq(cli.argv[0],"wc");
-  const u32 index=grep ? 2 : 1;
-  if (cli.argc<index || cli.argc>index+1) return 2;
-  const bool fromFile=cli.argc>index;
-  file_commands::Handle file(fromFile ? OpenAtV2(StartDirectory(),cli.argv[index],FS_READ) : 0);
+struct Result {
+  bool matched=false;
+  int writeError=0;
+};
+static int consume(const CommandView& cli,u32 input,Writer write,const StreamInfo& outputInfo,
+                   const filter_args::Inputs& inputs,const char* path,Result& result) {
+  const bool grep=inputs.command==filter_args::Kind::Grep;
+  const bool count=inputs.command==filter_args::Kind::Wc;
+  const bool fromFile=!filter_args::stdinOperand(path);
+  file_commands::Handle file(fromFile ? OpenAtV2(StartDirectory(),path,FS_READ) : 0);
   if (file.value<0) return file.value;
-  StreamInfo queried{};
-  if (!info) {
-    int rc=QueryStreamInfo(cli.out,&queried);
-    if (rc<0) return rc;
-    info=&queried;
-  }
-  const auto& outputInfo=*info;
-  if (!count && outputInfo.type==STREAM_FILE) {
+  if (outputInfo.type==STREAM_FILE) {
     u64 mount,key,length;
     if (fromFile) {
       FileStatV2 st{};
@@ -55,15 +53,18 @@ static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const S
       if (rc<0) return rc;
       mount=st.mount_id; key=st.object_key; length=st.length;
     }
-    if (length && mount==outputInfo.mount_id && key==outputInfo.object_key) {
+    // A lone wc reads to EOF before writing. Multiple inputs can feed
+    // earlier output back into a later operand even if it started empty.
+    const bool multiple=inputs.end-inputs.first>1;
+    if ((multiple || (length && !count)) && mount==outputInfo.mount_id && key==outputInfo.object_key) {
       return SameFile;
     }
   }
   const bool terminal=outputInfo.type==STREAM_TERMINAL;
-  const char* pattern=grep ? cli.argv[1] : "";
+  const char* pattern=grep ? inputs.pattern : "";
   const u32 size=strlen(pattern);
   Line row{};
-  bool word=false, matched=false;
+  bool word=false;
   u64 bytes=0, words=0, lines=0;
   auto* data=file_commands::buffer;
   for (;;) {
@@ -75,7 +76,7 @@ static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const S
     if (!count && !grep) {
       if (!n) return 0;
       int rc=output(cli.out,write,terminal,data,n);
-      if (rc<0) return rc;
+      if (rc<0) return result.writeError=rc;
       continue;
     }
     for (int i=0;i<n || (!n && row.used);++i) {
@@ -95,18 +96,50 @@ static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const S
         while (k<size && row.data[at+k]==(u8)pattern[k]) ++k;
         if (k!=size) continue;
         int rc=output(cli.out,write,terminal,row.data,row.used);
-        if (rc<0) return rc;
-        matched=true;
+        if (rc<0) return result.writeError=rc;
+        result.matched=true;
         break;
       }
       row.used=0;
     }
     if (!n) break;
   }
-  if (grep) return matched ? 0 : 1;
-  char text[21];
-  process_number(lines,text); put(text); put(" ");
-  process_number(words,text); put(text); put(" ");
-  process_number(bytes,text); put(text); return put("\n");
+  if (grep) return S_OK;
+  const u64 fields[]={lines,words,bytes};
+  for (u32 i=0;i<3;++i) {
+    char text[21];
+    process_number(fields[i],text);
+    int rc=put(text);
+    if (rc>=0) rc=put(i==2 ? "\n" : " ");
+    if (rc<0) return result.writeError=rc;
+  }
+  return S_OK;
+}
+using Report=int (*)(const char*,int);
+static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const StreamInfo* info=nullptr,
+                   Report report=nullptr) {
+  filter_args::Inputs inputs{};
+  if (!filter_args::parse(cli.argc,cli.argv,inputs)) return 2;
+  StreamInfo queried{};
+  if (!info) {
+    int rc=QueryStreamInfo(cli.out,&queried);
+    if (rc<0) return rc;
+    info=&queried;
+  }
+  Result result{};
+  bool failed=false;
+  u32 i=inputs.first;
+  do {
+    const char* path=i<inputs.end ? cli.argv[i] : "-";
+    int rc=consume(cli,input,write,*info,inputs,path,result);
+    if (result.writeError) return result.writeError;
+    if (rc!=S_OK) {
+      if (!report) return rc;
+      int error=report(path,rc);
+      if (error<0) return error;
+      failed=true;
+    }
+  } while (++i<inputs.end);
+  return failed || (inputs.pattern && !result.matched) ? 1 : 0;
 }
 }

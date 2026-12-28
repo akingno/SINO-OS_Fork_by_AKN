@@ -53,6 +53,16 @@ template<class... Parts> static void diagnostic(Parts... parts) {
 #include "calc.h"
 #include "dmesg.h"
 #include "stream_commands.h"
+static int inputError(const char* path,int rc) {
+  const char* prefix=filter_args::stdinOperand(path) ? "" : "/";
+  if (rc==stream_commands::SameFile) {
+    diagnostic(cli.argv[0],": input and output are the same file: ",prefix,path);
+  } else {
+    char code[12]; number(0u-(u32)rc,code);
+    diagnostic(cli.argv[0],": file error -",code,": ",prefix,path);
+  }
+  return outputError;
+}
 static int put(const char *text) {
   int rc=writeOutput(text,strlen(text));
   if (rc==S_CLOSED) Exit(1);
@@ -79,16 +89,13 @@ static int run(int argc, char** argv) {
   if (buffered && getenv("SINO_TEST_DIRECT")) buffered=false;
 #endif
   const char *command = cli.argv[0];
-  const bool filter=streq(command,"cat") || streq(command,"grep") || streq(command,"wc");
-  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo) : file_commands::execute(cli);
+  const bool filter=filter_args::kind(command)!=filter_args::Kind::Other;
+  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli);
   if (filter && fileStatus>=0) {
-    if (fileStatus==stream_commands::SameFile) {
-      diagnostic(command,": input and output are the same file");
-      return 1;
-    }
-    if (fileStatus==2) diagnostic("usage: ",command,streq(command,"grep") ? " pattern [file]" : " [file]");
+    if (fileStatus==2) diagnostic("usage: ",shell_command(command)->usage);
     return fileStatus;
   }
+  if (filter && outputError) return 0; // main reports the first write failure.
   if (fileStatus==S_CLOSED) return 1;
   if (fileStatus<0) {
     char text[12]; number(0u-(u32)fileStatus,text);

@@ -17,7 +17,7 @@ static void checkRedirects(Command& command,int directory) {
   contents("explicit","hello one two\n");
   command("cat absent >all 2>&1\n",nullptr);
   require(!*shell_output,"merged diagnostic not on terminal");
-  contents("all","cat: file error -4\n");
+  contents("all","cat: file error -4: /home/user/absent\n");
   command("cat absent 2>&1 >alone\n","cat: file error -4",false,true);
   contents("alone","");
   command("missing_cmd 2>err\n",nullptr);
@@ -28,6 +28,18 @@ static void checkRedirects(Command& command,int directory) {
   command("~/prog >~/out 2>denied\n",nullptr);
   command("status\n","status code=126 ");
   command("cat denied\n","execution denied");
+  command("echo A >'a b'; echo B >-b; echo C >-\n",nullptr);
+  command("cat -- 'a b' - - -b ./- <./- >mix\n",nullptr);
+  contents("mix","A\nC\nB\nC\n");
+  command("cat -- -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b -b | wc\n","25 25 50\n");
+  command("grep -- B absent -b >mix 2>errors\n",nullptr);
+  command("status\n","status code=1 ");
+  contents("mix","B\n");
+  contents("errors","grep: file error -4: /home/user/absent\n");
+  command("wc 'a b' - <./- >mix\n",nullptr);
+  contents("mix","1 1 2\n1 1 2\n");
+  command("cat 'a b' absent ./- >mix 2>&1\n",nullptr);
+  contents("mix","A\ncat: file error -4: /home/user/absent\nC\n");
   Log("REDIRECT BIND PASS\n");
 
   command("cat <absent >first\n","redirect: absent");
@@ -53,6 +65,9 @@ static void checkRedirects(Command& command,int directory) {
   contents("keep","old\n");
   command("wc <keep >>keep\n",nullptr);
   contents("keep","old\n1 1 4\n");
+  command("cat 'a b' ./keep ./- >>keep\n","same file");
+  command("status\n","status code=1 ");
+  contents("keep","old\n1 1 4\nA\nC\n");
   command("cat <keep >keep\n",nullptr);
   contents("keep","");
 

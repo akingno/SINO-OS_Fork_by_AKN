@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../user/gsh_parse.h"
+#include "../../user/filter_args.h"
 #include <string>
 static int lookups;
 static char* lookup(const char* name) {
@@ -15,6 +16,16 @@ int main(int argc,char** argv) {
     ShellPlan p{};
     auto parse=[&](const char* text){return shell_plan(text,strlen(text),p);};
     if (!strcmp(argv[1],"quotes")) {
+      filter_args::Inputs inputs{};
+      const char* mixed[]={shell_command("CAT")->name,"--","-","-name","./-"};
+      assert(filter_args::parse(5,mixed,inputs) && inputs.first==2 && inputs.hasFiles());
+      assert(filter_args::parse(3,mixed,inputs) && !inputs.hasFiles());
+      const char* pattern[]={"grep","--","-x","-","-"};
+      assert(filter_args::parse(5,pattern,inputs) && inputs.first==3 && !inputs.hasFiles());
+      assert(!strcmp(inputs.pattern,"-x") && !filter_args::parse(2,pattern,inputs));
+      const char* invalid[]={"wc","-unknown"};
+      assert(!filter_args::parse(2,invalid,inputs));
+      assert(filter_args::parse(1,invalid,inputs) && !inputs.hasFiles());
       const std::string text=R"(echo 'a|b' "c&d" \| \& a\;b "$?" '$?' "\$?" "" "$MSG" ${MSG} | cat <"a b" & )";
       auto raw=text;
       assert(parse(raw.c_str()) && p.count==1 && p.pipes[0].count==2 && p.pipes[0].next==Op::Background);

@@ -4,6 +4,7 @@
 #include "elf_symbols.h"
 #include "gsh_parse.h"
 #include "shell_echo.h"
+#include "filter_args.h"
 #include "shell_banner.h"
 #include "line_edit.h"
 #include "fs_client.h"
@@ -426,10 +427,40 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       rights |= FS_READ | FS_WRITE | FS_CREATE;
     build.launch(rights);
     return;
+  } else if (entry && entry->kind == 2 && !streq(command,"ls")) {
+    filter_args::Inputs inputs{};
+    if (!filter_args::parse(words.argc,args,inputs)) {
+      put("usage: "); put(entry->usage); put("\n");
+      status(2,PROCESS_EXITED,0);
+      return;
+    }
+    // Expansion and redirect targets are still live until launch returns.
+    // Pack only the rewritten paths, not a 4 KiB slot for every word.
+    static char paths[STARTUP_MAX], path[SHELL_PATH_BYTES];
+    u32 used=0;
+    for (u32 i=inputs.first;i<inputs.end;++i) {
+      if (filter_args::stdinOperand(args[i])) continue;
+      if (shell_path(args[i],path)) {
+        put("path outside grant or too long\n");
+        status(1,PROCESS_EXITED,0);
+        return;
+      }
+      // A root-relative spelling of /- must not turn into stdin or an option.
+      const u32 prefix=path[0]=='-' ? 2 : 0;
+      const u32 bytes=strlen(path)+1;
+      if (prefix+bytes>sizeof(paths)-used || prefix+bytes>SHELL_PATH_BYTES) {
+        put("argument limit\n"); status(2,PROCESS_EXITED,0); return;
+      }
+      args[i]=paths+used;
+      if (prefix) { paths[used++]='.'; paths[used++]='/'; }
+      memcpy(paths+used,path,bytes);
+      used+=bytes;
+    }
+    build.launch(inputs.hasFiles() ? FS_READ | FS_LOOKUP : 0);
+    return;
   } else if (entry && entry->kind == 2) {
-    int ls = streq(command, "ls");
     u32 index = 1;
-    if (ls && index < words.argc && words.bytes[words.offsets[index]] == '-') {
+    if (index < words.argc && words.bytes[words.offsets[index]] == '-') {
       const char *option = words.bytes + words.offsets[index++];
       if (!streq(option, "-a") && !streq(option, "-l") &&
           !streq(option, "-la") && !streq(option, "-al")) {
@@ -438,11 +469,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
         return;
       }
     }
-    if (streq(command,"grep")) ++index;
-    if (!ls && words.argc==index) { build.launch(0); return; }
-    u32 maximum = index + 1;
-    if (words.argc > maximum || (!ls && words.argc != index + 1) ||
-        words.argc < index) {
+    if (words.argc > index+1) {
       put("usage: ");
       put(entry->usage);
       put("\n");
@@ -462,7 +489,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
      * command/options. No ambient cwd or global path enters the worker. */
     args[index]=path;
     words.argc=index+1;
-    build.launch(FS_READ | FS_LOOKUP | (ls ? FS_ENUM : 0));
+    build.launch(FS_READ | FS_LOOKUP | FS_ENUM);
     return;
   } else {
     put("unknown command: ");
