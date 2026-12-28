@@ -81,7 +81,10 @@ not sleep before publishing progress in the single-CPU kernel.
 
 ## Explicit startup binding
 
-ProcessCreateSpec names explicit pipe endpoints for stdin/stdout/stderr.
+ProcessCreateSpec names explicit terminal roles or pipe endpoints for stdin/stdout/stderr.
+The terminal checks session, group and delegation rights, then creates a client
+for the child. A control binding excludes all explicit roles. A direct job
+keeps its session and primary client even with all three roles on pipes.
 A zero role is unbound.
 Each nonzero role requires the matching direction. The child is strict,caps=0.
 See [creation](process-management.md) for executable and directory authority.
@@ -91,6 +94,14 @@ new child-local handles. It rolls back all acquired references on failure,
 including a later binding or executable/loader failure. Stdout and stderr may
 explicitly share a writer; closing one role must not close the other. No arbitrary
 handle table is inherited, and directory delegation still requires DELEGATE.
+
+Each PendingStream holds an object index plus one until installation. A successful
+handle_open clears that entry. On a later failure child cleanup closes installed
+handles and run_free releases only remaining entries. Of 24 child slots, startup
+uses at most five (directory, primary terminal client and three roles). The
+parent reserves one WAIT slot per creation. A reverse pipeline adds at most five
+slots over the Shell's existing handles (leader WAIT, previous writer, next pair
+and new WAIT). Exhaustion returns S_LIMIT before publication.
 
 CliInfo v2 and its opaque in/out/err roles remain unchanged. Pipe endpoints use owned type/rights checks, so a child can use an explicitly received pipe or
 one it creates locally. Knowing another process's handle number grants nothing.

@@ -6,7 +6,7 @@
 
 每个会话最多同时保留 8 个作业，最多一个占用前台。第 9 个创建请求返回 S_LIMIT。会话根 Shell 用 ContinueJob(group, PROCESS_FOREGROUND) 启动或恢复到前台，也可将正在运行的后台作业调入前台。flags 为 0 时只放行停放的作业，终端留给 Shell。查找使用完整组号，不依赖组长仍然存活。
 
-管道从右向左创建。最后一级为组长，其余各级由根 Shell 用 job=组长 PID 加入，同样持有主终端客户端。加载期间禁止放行，加载后复查组状态。首次放行前有成员退出则禁止继续创建和放行。Shell 在失败时逐 PID 取消并等待整组收尾，成功时只保留组长 WAIT。作业状态取最后一级，整组退出后才发布。
+管道从右向左创建。最后一级为组长，其余各级由根 Shell 用 job=组长 PID 加入，同样持有主终端客户端。加载期间禁止放行，加载后复查组状态。首次放行前有成员退出则禁止继续创建和放行。Shell 在失败时用 CancelJob 取消整组并等待收尾，成功时只保留组长 WAIT。作业状态取最后一级，整组退出后才发布。
 
 Ctrl+Z 对应 TERM_KEY 26。提示符下忽略，原始模式交给程序。PROCESSED 开启时记录输入模式、暂停整组并立即归还前台。返回用户态前的停放边界见 [task 子系统](task-subsystem.md)。WaitJob 返回 PROCESS_STOPPED（7），detail 为 STOP_CTRL_Z。后台阻塞读、等待输入或修改模式触发 STOP_BACKGROUND_INPUT，原调用在前台继续，后台恢复后仍需输入会再次暂停。每次暂停最多报告一次，成功继续时清除未取走的暂停通知，整组结束优先。
 
@@ -35,6 +35,10 @@ ConsoleWait 只观察根 Shell 完成及终端与键盘事件。关闭最后一�
 终端维护实际Client链表。输入和事件按前台组通知，输出空间释放通知所有可写成员；多个成员及同一对象的多个等待者都能重新检查条件。普通访问仍检查调用者PID、会话和组。后台成员可写，轮询输入返回 S_AGAIN，Ready 隐藏读就绪；终端流委派不会给后台组前台回收评分。关闭一个成员Client不使仍有成员的作业丢失前台。
 
 ## Ctrl+C与模式交接
+
+Shell 持有前台时，原始事件队列中的 Ctrl+C 同时充当待处理中断。gsh 在执行一行前后调用 `TakeShellInterrupt()`。`ContinueJob` 在放行和重置终端前也执行同一检查。检查只移除已排队的 Ctrl+C，保留其余事件的顺序。命中返回 `S_INTERRUPTED`（-27），前台和作业状态不变。新建管道回滚，fg/bg 保留原作业。提示符仍由编辑器消费按键。交接之后的输入由新前台组的模式解释。
+
+处理模式下成功取消活动组会记录 `JOB_INPUT_CANCELED`。最后一个成员清理时将来源保存到作业完成记录。最终 WaitJob / PollJob 结果的 detail 高位置位，低位用 `PROCESS_DETAIL_MASK` 读取。即使组长先正常退出，gsh 也据此设置状态 130。WaitProcess、GetProcessResult 和停止通知不带该位。管理取消、挂断、回滚及原始按键不会设置该位。
 
 TERM_MODE位：LINE=1、ECHO=2、PROCESSED=4。默认模式为7；0为无回显原始输入。conhost如实上报TERM_KEY/value=3，由终端决定：
 

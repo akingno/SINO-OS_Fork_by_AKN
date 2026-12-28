@@ -42,7 +42,7 @@ void jobResumed(u32 record);
 void jobStopped(u32 record, u32 detail);
 bool groupReadyToStart(u32 session, u32 group, u32 members);
 void setGroupStopped(u32 session, u32 group, bool stopped);
-int cancelGroup(u32 session, u32 group);
+int cancelGroup(u32 session, u32 group, bool input);
 #ifdef SINO_SHELL_BRIDGE
 bool testContinueReady();
 bool testStopGroup(u32 pid, bool stop);

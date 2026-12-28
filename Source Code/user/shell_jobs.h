@@ -24,7 +24,7 @@ static void showJob(ShellJob& j) {
   else if (j.handle) put("running");
   else if (j.saveError < 0) { put("save failed "); integer(j.saveError); }
   else if (j.result.reason==PROCESS_EXITED && !j.result.code) put("done");
-  else if (j.result.detail==PROCESS_DETAIL_OOM) put("not enough memory");
+  else if ((j.result.detail & PROCESS_DETAIL_MASK)==PROCESS_DETAIL_OOM) put("not enough memory");
   else if (j.result.reason==PROCESS_EXITED) { put("exit "); integer(j.result.code); }
   else { put("ended reason="); integer(j.result.reason); }
   put(" "); put(j.command); put("\n");
@@ -81,9 +81,9 @@ static void waitForeground(ShellJob& j) {
            : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
                                        : 137;
     if (reason == PROCESS_STOPPED) { showJob(j); code=148; }
-    else if (result.detail == PROCESS_DETAIL_OOM) { put("ended: not enough memory\n"); }
+    else if ((result.detail & PROCESS_DETAIL_MASK) == PROCESS_DETAIL_OOM) { put("ended: not enough memory\n"); }
     else if (reason==PROCESS_FAULTED) {
-      const char* why=result.detail==PROCESS_DETAIL_STACK?"stack exhausted":
+      const char* why=(result.detail & PROCESS_DETAIL_MASK)==PROCESS_DETAIL_STACK?"stack exhausted":
         result.vector==0?"divide error":result.vector==6?"illegal instruction":
         result.vector==13?"general protection":result.vector==14?"bad memory access":
         result.vector==16?"floating point error":"CPU exception";
@@ -104,6 +104,7 @@ static void waitForeground(ShellJob& j) {
     put("; published changes are not confirmed durable\n");
     code=1;
   }
+  if (result.detail & JOB_INPUT_CANCELED) { code=130; reason=PROCESS_CANCELED; }
   status(code, reason, 0);
   last_completion=result;
   notices();
@@ -124,6 +125,7 @@ static void resumeJob(bool foreground) {
   // Once foreground changes the Shell can no longer print.
   if (foreground) { put(j.command); put("\n"); }
   int rc=ContinueJob(j.group,foreground ? PROCESS_FOREGROUND : 0);
+  if (rc==S_INTERRUPTED) { status(130,PROCESS_CANCELED,0); return; }
   if (rc<0) {
     put(rc==S_BUSY ? "job already running\n" : "job unavailable\n");
     status(1,PROCESS_EXITED,rc);
@@ -144,7 +146,8 @@ struct PipelineLaunch {
   void rollback() {
     if (writer) Close(writer);
     if (!count) return;
-    for (u32 i=0;i<count;++i) ManageProcess(pids[i]);
+    int rc=CancelJob(pids[0]);
+    if (rc<0 && rc!=S_CLOSED) Exit(1);
     ProcessCompletion ignored{};
     if (WaitJob(leader,&ignored,0)<0) Exit(1);
     Close(leader);
@@ -204,7 +207,12 @@ struct PipelineLaunch {
   }
   void start() {
     const int rc=ContinueJob(pids[0],background ? 0 : PROCESS_FOREGROUND);
-    if (rc<0) { rollback(); start_error(rc); return; }
+    if (rc<0) {
+      rollback();
+      if (rc==S_INTERRUPTED) status(130,PROCESS_CANCELED,0);
+      else start_error(rc);
+      return;
+    }
     ShellJob& j=*slot;
     j.group=pids[0];
     j.handle=leader;

@@ -518,7 +518,7 @@ SYS_CONSOLE=0x150 is restricted to the conhost process created by the trusted ke
 
 ProcessInfoV2大小168，保留152字节前缀协商，追加调度类别/最高有效级别/级别总数；见task-subsystem.md。SYS_RECLAIM_SCORE沿用0x156及原权限/数值语义，仅改名。
 
-完成记录ProcessCompletion的detail位于偏移24（原保留字）：0 无附加原因，1 为 OOM，2 为栈保护区故障。v2 仍为 72 字节。偏移 28 为 fault_eip，仅 PROCESS_FAULTED 填写。普通分配返回错误不等于进程OOM终止。RunSpec/RunLimits/RunResult仅属run_protocol.h私有测试通道，不是SDK用户接口。
+完成记录 ProcessCompletion v2 仍为 72 字节。偏移 24 的 detail 低 31 位（PROCESS_DETAIL_MASK）为 0 无附加原因、1 OOM、2 栈保护区故障。仅最终作业结果可叠加 JOB_INPUT_CANCELED（0x80000000）。PROCESS_STOPPED 单独解释 STOP_*，详见[作业控制](job-control.md)。偏移 28 为 fault_eip，仅 PROCESS_FAULTED 填写。普通分配返回错误不等于进程OOM终止。RunSpec/RunLimits/RunResult 仅属 run_protocol.h 私有测试通道。
 
 Stage 10.2 C: SystemInfo.max_file is reserved zero. File v2 retains its
 65536-byte per-request I/O limit and u64 offsets. image_bytes reports the executable address window. All builds use ext2; see ext2-startup.md.

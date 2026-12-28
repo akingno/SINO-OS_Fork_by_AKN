@@ -443,7 +443,7 @@ static void stage(PipelineLaunch& build,bool pipeline,u32 output_operator,bool c
   }
   status(0, PROCESS_EXITED, 0);
 }
-static void execute(void) {
+static void executeLine(void) {
   if (!length)
     return;
   if (history_total == 0xffffffffu)
@@ -489,6 +489,11 @@ static void execute(void) {
     if (build.count!=plan.count-i) { build.rollback(); return; }
   }
   build.start();
+}
+static void execute() {
+  if (TakeShellInterrupt()==S_INTERRUPTED) { status(130,PROCESS_CANCELED,0); return; }
+  executeLine();
+  if (TakeShellInterrupt()==S_INTERRUPTED) status(130,PROCESS_CANCELED,0);
 }
 static int starts(const char *s, const char *prefix) {
   while (*prefix)

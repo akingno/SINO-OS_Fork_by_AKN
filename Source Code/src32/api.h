@@ -33,7 +33,8 @@ enum {
   S_FILETOOLARGE = -23,
   S_LOOP = -24,
   S_UNSUPPORTED_SECTOR = -25,
-  S_BADLABEL = -26
+  S_BADLABEL = -26,
+  S_INTERRUPTED = -27
 };
 /* SYS_ANON_MAP reserves the EAX encodings of -32 through -1 for errors. */
 #define ANON_MAP_ERROR_BASE 0xffffffe0u
@@ -50,7 +51,8 @@ static_assert((u32)S_INVALID >= ANON_MAP_ERROR_BASE && (u32)S_NOMEM >= ANON_MAP_
   (u32)S_ISDIR >= ANON_MAP_ERROR_BASE && (u32)S_NOTEMPTY >= ANON_MAP_ERROR_BASE &&
   (u32)S_NAMETOOLONG >= ANON_MAP_ERROR_BASE && (u32)S_CORRUPT >= ANON_MAP_ERROR_BASE &&
   (u32)S_FILETOOLARGE >= ANON_MAP_ERROR_BASE && (u32)S_LOOP >= ANON_MAP_ERROR_BASE &&
-  (u32)S_UNSUPPORTED_SECTOR >= ANON_MAP_ERROR_BASE && (u32)S_BADLABEL >= ANON_MAP_ERROR_BASE,
+  (u32)S_UNSUPPORTED_SECTOR >= ANON_MAP_ERROR_BASE && (u32)S_BADLABEL >= ANON_MAP_ERROR_BASE &&
+  (u32)S_INTERRUPTED >= ANON_MAP_ERROR_BASE,
   "all status codes fit the mapping error range");
 #endif
 enum {
@@ -365,7 +367,7 @@ static_assert(sizeof(StartupInfo) == 40, "startup descriptor");
 #define INHERIT_FS 2u
 #define FS_AT_CWD 0x7fffffffu // default paths and process-relative image lookup
 #define PROCESS_NEW_JOB 1u
-enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1 };
+enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1, CancelJob = 2, TakeInterrupt = 3 };
 
 #define KERNEL_LOG_BYTES 16384u
 #define PROCESS_COMPLETIONS 64
@@ -373,6 +375,8 @@ enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1 };
 #define RESULT_BLOCK_FLAG 1u
 #define RESULT_JOB_FLAG 2u
 #define PROCESS_FOREGROUND 1u
+#define JOB_INPUT_CANCELED 0x80000000u
+#define PROCESS_DETAIL_MASK 0x7fffffffu
 enum { PROCESS_EXITED = 1, PROCESS_FAULTED, PROCESS_CANCELED, PROCESS_KILLED,
        /* 5 retired */ PROCESS_TIMEOUT = 6, PROCESS_STOPPED };
 enum { STOP_CTRL_Z = 1, STOP_BACKGROUND_INPUT = 2 };

@@ -108,6 +108,29 @@ namespace task {
     }
     return S_OK;
   }
+  // Each role owns one reference until handle_open transfers it. Zero means
+  // unbound, terminal-managed, or already installed.
+  struct PendingStream {
+    u32 reference;
+    int acquire(Handle* owner, u32 handle, u32 role) {
+      int index = pipe_acquire(owner, handle, role != 0);
+      if (index < 0) return index;
+      reference = (u32)index + 1;
+      return S_OK;
+    }
+    int install(Handle* child, u32 role, u32& target) {
+      if (!reference) return S_OK;
+      int h = handle_open(child, reference - 1, role ? 2 : 1);
+      if (h < 0) return h;
+      target = (u32)h;
+      reference = 0;
+      return S_OK;
+    }
+    void release() {
+      if (reference) object_unref(reference - 1);
+      reference = 0;
+    }
+  };
   typedef struct {
     CliInfo cli;
     StartupSnapshot startup;
@@ -127,7 +150,7 @@ namespace task {
     u32 readers[3], inputBytes, tail[2];
     u64 drained[2];
     u32 pending_directory, directory_rights;
-    u32 pending_pipe[3]; /* Object index + 1, owned until transferred to child. */
+    PendingStream streams[3];
   } RunData;
   static_assert(sizeof(RunData) <= PAGE_SIZE, "run metadata fits one page");
   static void run_free(RunData* run) {
@@ -141,9 +164,7 @@ namespace task {
       object_unref((int)run->pending_directory - 1);
     }
     for (int i = 0; i < 3; i++) {
-      if (run->pending_pipe[i]) {
-        object_unref((int)run->pending_pipe[i] - 1);
-      }
+      run->streams[i].release();
       if (run->readers[i]) object_unref(run->readers[i]-1);
     }
     object_cleanup_charge(mm::MaintenanceWork::Unmap);
@@ -151,7 +172,7 @@ namespace task {
   }
   static struct {
     int used, complete;
-    bool leader, jobComplete, processReported, jobReported;
+    bool leader, jobComplete, processReported, jobReported, inputCanceled;
     u32 parent, stopDetail;
     ProcessCompletion result;
     RunData* run;
@@ -238,6 +259,27 @@ namespace task {
     gdt[i * 2 + 1] = (base & 0xff000000) | ((base >> 16) & 255) | (access << 8) |
     (limit & 0xf0000) | (flags << 20);
   }
+#ifdef SINO_SHELL_BRIDGE
+  static void testStreamRollback() {
+    Handle owner[HANDLES]{}, child[HANDLES]{};
+    // Leave just one free slot so stderr fails after stdout was transferred.
+    for (u32 i=1; i<HANDLES; ++i) child[i].generation = 1;
+    PipePair pair{};
+    PendingStream out{}, err{};
+    u32 first=0, second=0;
+    if (pipe_create(owner, 1, &pair) || out.acquire(owner,pair.write,1) ||
+        err.acquire(owner,pair.write,2) || out.install(child,1,first) ||
+        err.install(child,2,second)!=S_LIMIT || second || out.reference || !err.reference)
+      panic("Stream installation rollback", first, second);
+    handle_close(child, first);
+    out.release();
+    err.release();
+    Object* writer = handle_get(owner,pair.write,ObjType::PIPE_WRITE,2);
+    if (!writer || writer->refs!=1) panic("Stream owner reference", first, second);
+    handle_close(owner,pair.write);
+    handle_close(owner,pair.read);
+  }
+#endif
   void init(void) {
     initScheduler();
     KernelStack::selfTest();
@@ -265,6 +307,9 @@ namespace task {
       : "eax", "memory");
     arch_double_fault_gate(0x30);
     object_tests();
+#ifdef SINO_SHELL_BRIDGE
+    testStreamRollback();
+#endif
     pr_debug("USER GDT/TSS ready, CPL3 selectors 1B/23, I/O denied\n");
   }
   static void serviceCleanupBudget(mm::MaintenanceBudget& budget, Process* selected = nullptr);
@@ -360,12 +405,14 @@ namespace task {
       }
     }
   }
-  int cancelGroup(u32 session, u32 group) {
+  int cancelGroup(u32 session, u32 group, bool input) {
     if (!session || !group) { return S_NOTFOUND; }
     bool found = false;
     for (auto& p : processes) {
-      if (p.pid && p.sessionId == session && p.group_id == group) {
-        found = true; p.retire(PROCESS_CANCELED, 0, 0, Process::TerminationSource::Input);
+      if (p.life == ProcessLife::Live && p.sessionId == session && p.group_id == group) {
+        found = true;
+        p.retire(PROCESS_CANCELED, 0, 0, input ? Process::TerminationSource::Input
+                                              : Process::TerminationSource::Manager);
       }
     }
     return found ? S_OK : S_NOTFOUND;
@@ -395,10 +442,12 @@ namespace task {
         microseconds(totalCycles), userTime(p, microseconds(totalCycles)),
         microseconds(totalCycles) - userTime(p, microseconds(totalCycles)), microseconds(p.childCycles)};
       completions[slot].complete = 1;
-      const u32 job = terminal::processFinished(p.sessionId, p.group_id, completions[slot].result);
+      bool inputCanceled = false;
+      const u32 job = terminal::processFinished(p.sessionId, p.group_id, completions[slot].result, inputCanceled);
       if (job) {
         auto& leader = completions[objects[job - 1].value];
         leader.jobComplete = true;
+        leader.inputCanceled = inputCanceled;
         leader.stopDetail = 0;
         if (job != record) notifyParent(leader.parent);
         if (job != record) { notify(job, WaitReason::COMPLETION, true); }
@@ -1229,11 +1278,8 @@ namespace task {
       }
       u32* handles[3] = {&run->cli.in, &run->cli.out, &run->cli.err};
       for (int i = 0; i < 3; i++) {
-        if (!run->pending_pipe[i]) continue;
-        int handle=handle_open(p->handles,run->pending_pipe[i]-1,i==0 ? 1 : 2);
-        if (handle<0) { abortBuild(*p); return handle; }
-        run->pending_pipe[i]=0;
-        *handles[i]=(u32)handle;
+        int rc = run->streams[i].install(p->handles, i, *handles[i]);
+        if (rc < 0) { abortBuild(*p); return rc; }
       }
     }
     status = source.unchanged();
@@ -1244,6 +1290,9 @@ namespace task {
       int ready = uaccess_prepare(current->space.pd, run->pidOutput, sizeof(u32), UserAccess::WRITE);
       if (ready != S_OK) { abortBuild(*p); return ready; }
     }
+    // A descendant loading from disk can lose its group while asleep, even
+    // with all three streams detached from the terminal.
+    if (parent && parent->life != ProcessLife::Live) { abortBuild(*p); return S_CLOSED; }
     if (run && (run->session || run->childTerminal)) {
       const u32 prospective = ((processIds.slots[reserved].generation.value + 1) << 7) | (reserved + 1);
       const u32 group=run->joinGroup ? run->joinGroup : parent ? parent->group_id : prospective;
@@ -1380,9 +1429,7 @@ namespace task {
     if (reader<0) rc=reader;
     else {
       run.readers[role]=reader+1;
-      int child=pipe_acquire(owner,role ? pair.write : pair.read,role!=0);
-      if (child<0) rc=child;
-      else run.pending_pipe[role]=child+1;
+      rc = run.streams[role].acquire(owner, role ? pair.write : pair.read, role);
       if (!rc && !role && spec.input_bytes) {
         Object* writer=handle_get(owner,pair.write,ObjType::PIPE_WRITE,2);
         int n=pipe_transfer(writer,0,(void*)spec.input,spec.input_bytes);
@@ -1541,8 +1588,7 @@ namespace task {
     for (u32 i = 0; !status && i < 3; ++i) {
       if (spec.control && streams[i]) { status = S_INVALID; }
       else if (streams[i] && !(data->terminalRoles & (1u << i))) {
-        int object = pipe_acquire(current->handles, streams[i], i != 0);
-        if (object < 0) { status = object; } else { data->pending_pipe[i] = object + 1; }
+        status = data->streams[i].acquire(current->handles, streams[i], i);
       }
     }
     void* session = data->session;
@@ -1701,7 +1747,9 @@ namespace task {
       bool& reported = job ? c.jobReported : c.processReported;
       if (any && (c.parent != current->pid || reported)) continue;
       if (job ? c.jobComplete : c.complete) {
-        memcpy((void*)f->ecx, &c.result, bytes);
+        ProcessCompletion result = c.result;
+        if (job && c.inputCanceled) result.detail |= JOB_INPUT_CANCELED;
+        memcpy((void*)f->ecx, &result, bytes);
         if (blocking || poll) reported = true;
         return S_OK;
       }
@@ -2213,6 +2261,14 @@ namespace task {
         ? (int)directory : S_BADHANDLE;
       }
     case SYS_PROCESS_MANAGE:
+      if (b == (u32)ProcessManageOp::CancelJob) {
+        if (!a || c) return S_INVALID;
+        return terminal::cancelJob(current->sessionId, current->pid, a);
+      }
+      if (b == (u32)ProcessManageOp::TakeInterrupt) {
+        if (a || c) return S_INVALID;
+        return terminal::takeInterrupt(current->sessionId, current->pid);
+      }
       if (b == (u32)ProcessManageOp::Continue) {
         if (!a || (c & ~PROCESS_FOREGROUND)) return S_INVALID;
         return terminal::startJob(current->sessionId, current->pid, a, c != 0);

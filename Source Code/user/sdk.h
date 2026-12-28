@@ -117,6 +117,12 @@ static inline int CreateChild(const ProcessCreateSpec* input, u32* pid) {
 static inline int Chdir(const char* path) { return api(SYS_CHDIR, (u32)path, 0, 0); }
 static inline int GetCwd(char* path, u32 capacity) { return api(SYS_GETCWD, (u32)path, capacity, 0); }
 static inline int ManageProcess(u32 pid) { return api(SYS_PROCESS_MANAGE, pid, (u32)ProcessManageOp::Cancel, 0); }
+static inline int CancelJob(u32 group) {
+  return api(SYS_PROCESS_MANAGE, group, (u32)ProcessManageOp::CancelJob, 0);
+}
+static inline int TakeShellInterrupt() {
+  return api(SYS_PROCESS_MANAGE, 0, (u32)ProcessManageOp::TakeInterrupt, 0);
+}
 static inline int ContinueJob(u32 leader, u32 flags) {
   return api(SYS_PROCESS_MANAGE, leader, (u32)ProcessManageOp::Continue, flags);
 }

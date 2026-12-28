@@ -18,7 +18,7 @@ struct ClientIdentity {
 struct Client;
 struct Job {
   u32 group, members, record, mode;
-  bool leaderDone, stopped, started, broken;
+  bool leaderDone, stopped, started, broken, inputCanceled;
 };
 struct Terminal {
   Client* clients;
@@ -156,7 +156,7 @@ void terminal::processStarted(u32 session, u32 group) {
 static void unref(Terminal*);
 static void reset(Terminal*);
 static void set_foreground(Terminal*, u32, u32);
-u32 terminal::processFinished(u32 session, u32 group, const ProcessCompletion& result) {
+u32 terminal::processFinished(u32 session, u32 group, const ProcessCompletion& result, bool& inputCanceled) {
   for (auto* t : sessions) {
     if (!t || t->identity != session || !group) continue;
     Job* job = t->job(group);
@@ -169,6 +169,7 @@ u32 terminal::processFinished(u32 session, u32 group, const ProcessCompletion& r
       continue;
     }
     const u32 record = job->record;
+    inputCanceled = job->inputCanceled;
     if (t->foreground == group) {
       if (!t->closed && t->shell_client.index && process_alive(t->shell)) {
         set_foreground(t, t->shell, t->shell_client.index);
@@ -197,6 +198,41 @@ int terminal::reserveJob(u32 session, u32 shell, u32 join, void*& binding) {
   }
   return S_DENIED;
 }
+// The raw Shell's queued Ctrl+C events are the pending line interrupt.
+// Consume only those events, under the same serialization as foreground reset.
+static int consumeInterrupt(Terminal& t) {
+  u32 kept = 0;
+  for (u32 i=0; i<t.events; ++i) {
+    if (t.event[i].type == TERM_KEY && t.event[i].value == 3) continue;
+    t.event[kept++] = t.event[i];
+  }
+  if (kept == t.events) return S_OK;
+  t.events = kept;
+  wake_console(t);
+  return S_INTERRUPTED;
+}
+int terminal::takeInterrupt(u32 session, u32 shell) {
+  for (auto* t : sessions) {
+    if (!t || !session || t->identity != session || t->shell != shell) continue;
+    if (t->closed || !t->shell_client.index) return S_CLOSED;
+    if (t->foreground != shell) return S_BUSY;
+    return consumeInterrupt(*t);
+  }
+  return S_DENIED;
+}
+int terminal::cancelJob(u32 session, u32 shell, u32 group) {
+  if (group == shell) return S_DENIED;
+  for (auto* t : sessions) {
+    if (!t || !session || t->identity != session || t->shell != shell) continue;
+    Job* job = t->job(group);
+    if (t->closed || !t->shell_client.index || !job || !job->members) return S_CLOSED;
+    job->broken = true;
+    task::jobResumed(job->record); // discard an unconsumed stop before waiting for cleanup
+    task::cancelGroup(session, group, false);
+    return S_OK;
+  }
+  return S_DENIED;
+}
 int terminal::startJob(u32 session, u32 shell, u32 group, bool foreground) {
   for (auto* t : sessions) {
     if (!t || !session || t->identity != session || t->shell != shell) continue;
@@ -205,6 +241,7 @@ int terminal::startJob(u32 session, u32 shell, u32 group, bool foreground) {
     if (job->broken || (!job->started &&
         !task::groupReadyToStart(session,group,job->members))) return S_CLOSED;
     if (t->reservingJob || t->foreground != shell || (!foreground && !job->stopped)) return S_BUSY;
+    if (consumeInterrupt(*t) == S_INTERRUPTED) return S_INTERRUPTED;
     if (foreground) {
       // The original client may have disappeared with the leader.
       u32 object = 0;
@@ -563,7 +600,7 @@ static int feed(Terminal* t, const TerminalRequest* r) {
     if (t->foreground == t->shell) return S_OK;
     if (t->mode & TERM_PROCESSED) {
       auto* job = t->job(t->foreground);
-      if (!job || !t->shell_client.index) return S_CLOSED;
+      if (!job || job->broken || !t->shell_client.index) return S_CLOSED;
       job->mode = t->mode;
       job->stopped = true;
       task::setGroupStopped(t->identity, job->group, true);
@@ -574,7 +611,16 @@ static int feed(Terminal* t, const TerminalRequest* r) {
     event(t, TERM_KEY, 26, 0, 0); wake_events(t); wake_console(*t); return S_OK;
   }
   if (r->value == TERM_CANCEL || (r->value == TERM_KEY && r->extra == 3)) {
-    if (t->mode & TERM_PROCESSED) { return task::cancelGroup(t->identity, t->foreground); }
+    if (t->mode & TERM_PROCESSED) {
+      int rc = task::cancelGroup(t->identity, t->foreground, true);
+      if (rc == S_OK) {
+        if (auto* job = t->job(t->foreground)) {
+          job->broken = true;
+          job->inputCanceled = true;
+        }
+      }
+      return rc;
+    }
     if (t->editing) { t->events = 0; t->input_size = t->line_size = t->eof = 0; }
     event(t, TERM_KEY, 3, 0, 0); wake_events(t); wake_console(*t); return S_OK;
   }

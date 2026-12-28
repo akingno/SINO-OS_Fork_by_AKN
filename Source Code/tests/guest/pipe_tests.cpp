@@ -434,6 +434,9 @@ int main(void) {
   require(start("produce", pair.write, 0, 0) == S_BADHANDLE &&
           start("produce", 0, pair.read, 0) == S_BADHANDLE &&
           start("consume", pair.read, pair.read, 0) == S_BADHANDLE &&
+          start("produce", pair.read, pair.write, pair.read) == S_BADHANDLE &&
+          start("produce", pair.read, pair.write, 0xffffffffu) == S_BADHANDLE &&
+          start("oom-image", pair.read, pair.write, pair.write, "/boot/imageprobe.xqtb") == S_NOMEM &&
           start("produce", 0, pair.write, 0, "/boot/missing.xqtb") == S_NOTFOUND,
           "wrong direction and failed image binding roll back");
   int producer = start("produce", 0, pair.write, 0);
@@ -450,6 +453,15 @@ int main(void) {
   require(Close((int)pair.read) == 0 && Close((int)pair.write) == 0, "remove parent reader reference");
   wait_result(producer, PROCESS_EXITED); wait_result(consumer, PROCESS_EXITED);
   require(Close(producer) == 0 && Close(consumer) == 0, "early close does not deadlock");
+  Pair diagnostic{};
+  require(make(3, &pair) == 0 && make(3, &diagnostic) == 0, "separate output pipes");
+  producer = start("shared-writer", 0, pair.write, diagnostic.write);
+  require(producer > 0 && !Close(pair.write) && !Close(diagnostic.write), "drop parent writers");
+  require(waiting(1,pair.read,output,2)==1 && output[0]=='X' && !waiting(1,pair.read,output,1) &&
+          waiting(1,diagnostic.read,output,2)==1 && output[0]=='Y' && !waiting(1,diagnostic.read,output,1),
+          "independent stdout and stderr through EOF");
+  wait_result(producer, PROCESS_EXITED);
+  require(!Close(producer) && !Close(pair.read) && !Close(diagnostic.read), "release separate outputs");
   require(make(3, &pair) == 0, "shared stdout stderr pipe");
   producer = start("shared-writer", 0, pair.write, pair.write);
   require(producer > 0 && Close((int)pair.write) == 0, "both role bindings transferred");

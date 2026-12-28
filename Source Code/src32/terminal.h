@@ -15,6 +15,8 @@ namespace terminal {
 int reserveJob(u32 session, u32 shell, u32 join, void*& binding);
 void abortJob(void* binding);
 int startJob(u32 session, u32 shell, u32 group, bool foreground);
+int cancelJob(u32 session, u32 shell, u32 group);
+int takeInterrupt(u32 session, u32 shell);
 void commitJob(void* binding, u32 group, u32 record);
 int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, void*& session, u32& id, u32& manager);
 int prepareChild(Handle*, const ProcessCreateSpec&, u32 session, u32 group, void*& binding, u32& roles);
@@ -22,7 +24,7 @@ bool isForeground(void* session, u32 group);
 void processStarted(u32 session, u32 group);
 void jobChanged(u32 session, u32 pid);
 bool protectsShell(u32 session, u32 pid);
-u32 processFinished(u32 session, u32 group, const ProcessCompletion& result);
+u32 processFinished(u32 session, u32 group, const ProcessCompletion& result, bool& inputCanceled);
 void created(void*, u32 pid);
 struct ControlIdentity { u32 index, generation; };
 ControlIdentity controlIdentity(void* session);

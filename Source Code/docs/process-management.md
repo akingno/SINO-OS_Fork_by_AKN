@@ -68,6 +68,8 @@ ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接�
 
 内存从活动VMA及residentPages派生，不把稀疏工作栈预留算为物理驻留。gcmd ps 显示PID、父PID、文字状态、开始时间、CPU和驻留；gsh status 读取上一命令完成记录显示 elapsed_us/user_us/system_us。
 
+`SYS_PROCESS_MANAGE` 保留 ECX=0 的单进程取消及 ECX=1 的继续操作。ECX=2（`CancelJob`）只允许本会话根 Shell 指定当前作业的完整组号（EBX），EDX 必须为零。零组号或未知标志返回 S_INVALID，自身和非根调用者返回 S_DENIED，本会话找不到该作业返回 S_CLOSED。组长可以已经退出。取消包括停放、停止及普通后代，禁止继续或加入，撤销未消费的停止通知。返回成功只代表接受请求，仍须 WaitJob 等待清理。ECX=3（`TakeShellInterrupt`）要求 EBX 和 EDX 为零，由前台根 Shell 消费本行中断，见[作业控制](job-control.md)。
+
 验证入口与分步组合见 tests/TESTING.md；新增 test-process.js management 9项和create 4项，真实控制台用例核对ps/status消费。
 
 旧ProcessInfo v1已从公共api.h删除；ShellBridge的旧ps格式使用task.h内的私有ProcessSnapshot，不是用户ABI。FEATURE_PROCESS_GROUP仍表示组回收机制，旧自身组查询已退役。单个短参数同时镜像到旧Arguments槽，正式结构化参数仍由CliInfo提供；测试必须按启动策略区分控制器和工作进程。
