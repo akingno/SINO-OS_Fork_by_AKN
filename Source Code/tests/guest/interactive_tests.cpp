@@ -138,6 +138,7 @@ static int gsh_smoke(int scenario) {
 #include "ext2_shell_probe.h"
 static const volatile u8 ext2LoaderPayload[70000]={0x52};
 int main(void) {
+  if(streq(Arguments(),"lists")) return ext2_shell(Arguments());
   if(streq(Arguments(),"chain") || streq(Arguments(),"chain-save")) return ext2_shell(Arguments());
   if(streq(Arguments(),"redirect") || streq(Arguments(),"redirect-failure")) return ext2_shell(Arguments());
   if(streq(Arguments(),"ext2-interrupt")||streq(Arguments(),"ext2-recovered")){return ext2_interrupted(streq(Arguments(),"ext2-recovered"));}

@@ -87,11 +87,41 @@ static void prompt(void) {
   clear_next = 0;
 }
 static ProcessCompletion last_completion;
+// status can succeed while retaining a previous failure for $?.
+static struct { i32 condition; bool stop; } execution;
 static void status(i32 code, u32 reason, i32 startup) {
   last_completion = {};
+  execution.condition=code;
   last_code = code;
   last_reason = reason;
   last_start = startup;
+}
+static void cancelLine() {
+  status(130,PROCESS_CANCELED,0);
+  execution.stop=true;
+}
+static bool interrupted() {
+  if (TakeShellInterrupt()!=S_INTERRUPTED) return false;
+  cancelLine();
+  return true;
+}
+static void printStatus() {
+  // One bounded write so a failed display has a condition of its own.
+  char text[192]="status code=";
+  auto append=[&](const char* part) { copy(text+strlen(text),part); };
+  auto signedNumber=[&](i32 value) {
+    if (value<0) append("-");
+    number(value<0?0u-(u32)value:(u32)value,text+strlen(text));
+  };
+  signedNumber(last_code);
+  append(" reason="); signedNumber((i32)last_reason);
+  append(" start="); signedNumber(last_start);
+  append(" elapsed_us="); process_number(last_completion.elapsed_us,text+strlen(text));
+  append(" user_us="); process_number(last_completion.user_us,text+strlen(text));
+  append(" system_us="); process_number(last_completion.system_us,text+strlen(text));
+  append("\n");
+  if (StreamWriteAll(cli.out,text,strlen(text))<0) status(1,PROCESS_EXITED,0);
+  else execution.condition=0;
 }
 static int usage(u32 minimum, u32 maximum) {
   if (words.argc >= minimum && words.argc <= maximum)
@@ -209,6 +239,7 @@ static void help_catalog(void) {
   }
   put("echo text > path / >> path: replace / append to a file.\n");
   put("Connect up to eight workers with |. Try ps | wc.\n");
+  put("Use ; for sequence, && on success, || on failure. $? is the last status.\n");
   put("cmd & runs a worker in background. Ctrl+Z stops the foreground job.\n");
   put("Aliases: DIR/dir/LS=ls TYPE/type/CAT=cat VER=ver cls=clear\n");
   put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
@@ -293,17 +324,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   if (streq(command, "status")) {
     if (usage(1, 1))
       return;
-    put("status code=");
-    integer(last_code);
-    put(" reason=");
-    integer((i32)last_reason);
-    put(" start=");
-    integer(last_start);
-    char time[21];
-    put(" elapsed_us="); process_number(last_completion.elapsed_us, time); put(time);
-    put(" user_us="); process_number(last_completion.user_us, time); put(time);
-    put(" system_us="); process_number(last_completion.system_us, time); put(time);
-    put("\n");
+    printStatus();
     return;
   }
   if (streq(command, "exit")) {
@@ -455,28 +476,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   }
   status(0, PROCESS_EXITED, 0);
 }
-static void executeLine(void) {
-  if (!length)
-    return;
-  if (history_total == 0xffffffffu)
-    history_total = history_count;
-  copy(history[history_total % 16], line);
-  history_total++;
-  if (history_count < 16)
-    history_count++;
-  pollJobs();
-  const bool confirmed=exitWarning;
-  exitWarning=false;
-  if (!shell_plan(line,length,parsed)) {
-    put(parsed.tooMany ? "pipeline limit (8 stages)" : "syntax error");
-    put(" at byte "); integer(parsed.error+1); put("\n");
-    status(2,PROCESS_EXITED,0); return;
-  }
-  if (!parsed.count) return;
-  const auto& plan=parsed.pipes[0];
-  if (plan.next!=ShellOp::End && plan.next!=ShellOp::Background) {
-    put("command lists unavailable\n"); status(2,PROCESS_EXITED,0); return;
-  }
+static void executePipeline(const ShellPipeline& plan,bool confirmed) {
   background=plan.next==ShellOp::Background;
   const i32 previous=last_code;
   auto expand=[&](u32 i) {
@@ -507,6 +507,7 @@ static void executeLine(void) {
       if (!build.valid) return;
     }
     build.checking=false;
+    if (interrupted()) return;
   }
 #ifdef SINO_SHELL_BRIDGE
   SlotProbe pressure;
@@ -533,10 +534,48 @@ static void executeLine(void) {
 #endif
   build.start();
 }
+static void executeLine(void) {
+  if (!length)
+    return;
+  if (history_total == 0xffffffffu)
+    history_total = history_count;
+  copy(history[history_total % 16], line);
+  history_total++;
+  if (history_count < 16)
+    history_count++;
+  pollJobs();
+  const bool confirmed=exitWarning;
+  exitWarning=false;
+  if (!shell_plan(line,length,parsed)) {
+    put(parsed.tooMany ? "pipeline limit (8 stages)" : "syntax error");
+    put(" at byte "); integer(parsed.error+1); put("\n");
+    status(2,PROCESS_EXITED,0); return;
+  }
+  // Only an executed pipeline changes the condition. A skipped pipeline
+  // still contributes its connector to the next left-associative decision.
+  for (u32 i=0;i<parsed.count;++i) {
+    ShellOp link=i?parsed.pipes[i-1].next:ShellOp::Sequence;
+    if ((link==ShellOp::And && execution.condition!=0) ||
+        (link==ShellOp::Or && execution.condition==0)) continue;
+    if (i) pollJobs();
+    if (interrupted()) return;
+    executePipeline(parsed.pipes[i],i==0 && confirmed);
+    if (execution.stop) return;
+    if (clear_next && i+1<parsed.count) {
+      clear_next=0;
+      // An empty clear frame resets the display without drawing a prompt.
+      TerminalEdit frame{};
+      frame.action=2;
+      if (TerminalEditSend(terminal,&frame)<0 || TerminalEditWait(terminal)<0)
+        status(1,PROCESS_EXITED,0);
+    }
+  }
+}
 static void execute() {
-  if (TakeShellInterrupt()==S_INTERRUPTED) { status(130,PROCESS_CANCELED,0); return; }
+  execution={};
+  if (interrupted()) return;
   executeLine();
-  if (TakeShellInterrupt()==S_INTERRUPTED) status(130,PROCESS_CANCELED,0);
+  if (!execution.stop) interrupted();
 }
 static int starts(const char *s, const char *prefix) {
   while (*prefix)

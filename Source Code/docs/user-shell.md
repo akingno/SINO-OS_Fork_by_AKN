@@ -63,12 +63,41 @@ Use ASCII letters or underscore for the first character and allow digits thereaf
 An escaped dollar sign is literal. Missing variables expand to empty strings.
 Values are never split into words or parsed as shell operators.
 ASCII `$?` expands to the previous status, captured once for all stages.
-The parser checks the entire line before expansion or launch. Command lists
-(`;`, `&&`, `||`) and redirects on builtins are recognized
-but rejected with status 2 before any command runs. Tab completion tracks
+The parser checks the entire line before expansion or launch. Redirects on
+builtins remain unavailable. Tab completion tracks
 command positions and redirect targets without evaluating variables.
 For example, `args "" "a b"` passes two arguments after
 the command name, one empty and one containing a space.
+
+## Command lists
+
+Use `;` for unconditional sequencing, `&&` to continue on success and
+`||` to continue on failure. Pipelines bind first. The two conditional
+operators have equal precedence and associate left to right. A single
+trailing semicolon is allowed. Background execution with `&` still requires
+an independent pipeline.
+
+    mkdir work && cd work
+    export MSG=hello; echo "$MSG"
+    cat <in | grep key >matches && cat matches
+    missing_cmd; status && echo $?
+
+Syntax errors anywhere in the line prevent all execution. A skipped pipeline
+does no expansion, program lookup, job reservation or redirection. A selected
+pipeline sees cwd, PATH and variables as updated by earlier commands. Its
+condition uses the last stage after group cleanup and the applicable commit.
+For example, `echo ok || echo skip && echo next` prints ok and next.
+
+`$?` starts at zero and preserves signed exit codes. A successful `status`
+display satisfies `&&` while retaining the result it printed. The final
+example above prints 127 after displaying the lookup error. Blank input
+and background notices leave the retained result unchanged.
+
+Ctrl+C cancels the remaining line even if the pipeline leader already exited.
+Ctrl+Z stops the job and ends the line. Resuming the job does not resume
+the list. Normal exits with code 130 or 148 still participate in conditions.
+An exit confirmation warning also ends the line. A mid-list `clear` waits
+for the frontend to acknowledge a blank clear frame before continuing.
 
 ## Single-command redirection
 

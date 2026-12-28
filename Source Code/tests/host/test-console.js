@@ -21,8 +21,10 @@ const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
 const chainExit=process.argv.includes('--chain-exit');
-const pipeline=chainExit || process.argv.includes('--pipeline');
-const cases = chainExit ? ['console.pipeline.exit-save']
+const lists=process.argv.includes('--lists');
+const pipeline=chainExit || lists || process.argv.includes('--pipeline');
+const cases = lists ? ['status','cancel-stop','clear-exit'].map(n=>'console.lists.'+n)
+    : chainExit ? ['console.pipeline.exit-save']
     : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
     : jobOOM ? ['console.jobs.oom']
     : jobs ? ['control','durable','deferred','limit-exit'].map(n=>'console.jobs.'+n)
@@ -216,10 +218,56 @@ async function main(arg) {
             const prompt=async()=> (await screen()).endsWith('gsh:~ $');
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
             await until(prompt,'pipeline prompt');
+            if(lists) {
+                await check(cases[0],async()=>{
+                    await command('a negative; status && echo $?','\n-7\n');
+                    await command('a cancelcode || echo $?','\n130\n');
+                    await command('a stopcode; echo $?','\n148\n');
+                    await command('a seven|wc && echo last','\n0 0 0\nlast\n');
+                    await command('a seven &','running a seven');
+                    await until(async()=> (await screen()).includes('exit 7 a seven'),'background notice');
+                    await command('echo $?','\n0\n');
+                });
+                await check(cases[1],async()=>{
+                    await type('a linger|echo last; a mark\n');
+                    await until(()=>log().includes('LIST READER GONE'),'last stage closed its input');
+                    await key('ctrl','c');
+                    await until(async()=> (await screen()).endsWith('\ncanceled\ngsh:~ $'),'whole job canceled');
+                    await command('status','status code=130 reason=3');
+                    await type('a; a mark\n');
+                    await until(()=>log().includes('JOB HOLD'),'foreground hold');
+                    await key('ctrl','z');
+                    await until(async()=>await prompt() && (await screen()).includes('[1] stopped a'),'stopped');
+                    await command('status','status code=148 reason=7');
+                    const at=log().length;
+                    await type('fg; a mark\n');
+                    await until(()=>log().slice(at).includes('JOB ALIVE'),'resumed');
+                    await key('ctrl','c');
+                    await until(prompt,'fg canceled');
+                    assert(!log().includes('PIPE MARK RAN'),'no suffix after input cancel or stop');
+                });
+                await check(cases[2],async()=>{
+                    await command('echo oldtext','\noldtext\n');
+                    await type('clear; ls\n');
+                    await until(async()=>{
+                        const s=await screen();
+                        return s.includes('slow.bin') && !s.includes('oldtext') && s.endsWith('gsh:~ $');
+                    },'clear before ls');
+                    assert.equal((await screen()).split('gsh:~ $').length,2,'one prompt');
+                    await command('a &','running a &');
+                    const at=log().length;
+                    await command('exit; exit','repeat exit');
+                    await command('jobs','[1] running');
+                    assert(!log().slice(at).includes('CONSOLE SHELL restarting'));
+                    await command('exit','repeat exit');
+                    await type('exit; a mark\n');
+                    await until(()=>log().slice(at).includes('CONSOLE SHELL restarting'),'confirmed exit');
+                    assert(!log().includes('PIPE MARK RAN'));
+                });
+            } else {
             await check(cases[0],async()=>{
                 await command('echo "A_B=<"','\nA_B=<\n');
                 await command('a mark; echo "bad','syntax error');
-                await command('a mark && echo ok','command lists unavailable');
                 await command('echo "$?"|cat','\n2\n');
                 await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
                 await command('cat nofile|wc','\ncat: file error -4\n0 0 0\n');
@@ -265,6 +313,7 @@ async function main(arg) {
                 await type('a send|cat|a slow\n');
                 await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
             });
+            }
         } else if(jobs || jobOOM) {
             const prompt=async()=> (await screen()).endsWith('gsh:~ $');
             const held=()=> (log().match(/JOB HOLD/g)||[]).length;

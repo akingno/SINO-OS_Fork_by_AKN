@@ -7,6 +7,17 @@ int main() {
   if (info.argc==2 && TerminalCurrent()>0) {
     static u8 bytes[4096];
     const char* mode=argv[1];
+    if (streq(mode,"negative")) return -7;
+    if (streq(mode,"cancelcode")) return 130;
+    if (streq(mode,"stopcode")) return 148;
+    if (streq(mode,"linger")) {
+      // The last stage is the sole reader. Its exit closes the pipe.
+      int rc;
+      do { rc=StreamWriteAll(info.out,bytes,sizeof(bytes)); } while (!rc);
+      if (rc!=S_CLOSED) return 9;
+      Log("LIST READER GONE\n");
+      for (;;) Yield(25);
+    }
     if (streq(mode,"write")) {
       if (StreamWriteAll(info.out,"confirmed\n",10)<0) return 6;
       Log("JOB WRITE CONFIRMED\n");

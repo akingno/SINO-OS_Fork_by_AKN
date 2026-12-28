@@ -81,6 +81,7 @@ static void pollJobs() {
 // Cancel every group first. A leader may already have exited while a
 // descendant still holds writable streams. Only job completion is final.
 static void requestExit(int code,bool confirmed) {
+  execution.stop=true;
   pollJobs();
   if (hasJobs() && !confirmed) {
     put("active jobs; repeat exit or Ctrl+D to end them\n");
@@ -127,11 +128,17 @@ static void waitForeground(ShellJob& j) {
   if (!j.stopped) j.group=0;
   u32 reason = result.reason;
   i32 code = result.code;
+  if (result.detail & JOB_INPUT_CANCELED) {
+    result.detail &= PROCESS_DETAIL_MASK;
+    reason=PROCESS_CANCELED;
+    execution.stop=true;
+  }
   if (reason != PROCESS_EXITED) {
     code = reason == PROCESS_CANCELED  ? 130
            : reason == PROCESS_FAULTED ? 128 + (i32)result.vector
                                        : 137;
-    if (reason == PROCESS_STOPPED) { showJob(j); code=148; }
+    if (reason == PROCESS_STOPPED) { showJob(j); code=148; execution.stop=true; }
+    else if (reason==PROCESS_CANCELED) put("canceled\n");
     else if ((result.detail & PROCESS_DETAIL_MASK) == PROCESS_DETAIL_OOM) { put("ended: not enough memory\n"); }
     else if (reason==PROCESS_FAULTED) {
       const char* why=(result.detail & PROCESS_DETAIL_MASK)==PROCESS_DETAIL_STACK?"stack exhausted":
@@ -147,7 +154,6 @@ static void waitForeground(ShellJob& j) {
       }
       put(" (details: dmesg)\n");
     }
-    else if (reason==PROCESS_CANCELED) put("canceled\n");
     else { put("task ended reason="); integer((i32)reason); put("\n"); }
   }
   if (j.saveError<0) {
@@ -155,7 +161,6 @@ static void waitForeground(ShellJob& j) {
     put("command status "); integer(code); put("\n");
     if (!code) code=1;
   }
-  if (result.detail & JOB_INPUT_CANCELED) { code=130; reason=PROCESS_CANCELED; }
   status(code, reason, 0);
   last_completion=result;
   notices();
@@ -176,7 +181,7 @@ static void resumeJob(bool foreground) {
   // Once foreground changes the Shell can no longer print.
   if (foreground) { put(j.command); put("\n"); }
   int rc=ContinueJob(j.group,foreground ? PROCESS_FOREGROUND : 0);
-  if (rc==S_INTERRUPTED) { status(130,PROCESS_CANCELED,0); return; }
+  if (rc==S_INTERRUPTED) { cancelLine(); return; }
   if (rc<0) {
     put(rc==S_BUSY ? "job already running\n" : "job unavailable\n");
     status(1,PROCESS_EXITED,rc);
@@ -291,7 +296,7 @@ struct PipelineLaunch {
     const int rc=ContinueJob(pids[0],background ? 0 : PROCESS_FOREGROUND);
     if (rc<0) {
       rollback();
-      if (rc==S_INTERRUPTED) status(130,PROCESS_CANCELED,0);
+      if (rc==S_INTERRUPTED) cancelLine();
       else start_error(rc);
       return;
     }

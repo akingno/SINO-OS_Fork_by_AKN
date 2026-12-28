@@ -83,7 +83,14 @@ static int ext2_shell(const char* mode="ext2-shell") {
       if(n>0){require(used+(u32)n<sizeof(shell_output),"ext2 output bound");memcpy(shell_output+used,bytes,(u32)n);used+=(u32)n;shell_output[used]=0;} }while(n>0);
       TerminalEdit edit{};
       int e=TerminalCall(TERM_EDIT_VIEW,control,&edit,sizeof(edit),0,0);
-      if(e==S_OK){require(TerminalCall(TERM_EDIT_ACK,control,0,0,edit.serial,0)==S_OK,"ext2 edit ack");
+      if(e==S_OK){
+        if(edit.action==2 && streq(mode,"lists")) {
+          // The Shell is blocked on this ACK between two commands.
+          require(!edit.bytes && !edit.cursor,"mid-list clear has no prompt");
+          require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"interrupt before next command");
+          Log("LIST INTERRUPT QUEUED\n");
+        }
+        require(TerminalCall(TERM_EDIT_ACK,control,0,0,edit.serial,0)==S_OK,"ext2 edit ack");
         if(edit.action==1&&sent==strlen(text)){submitted=true;}
         if(edit.action==0){
           feedReady=true;
@@ -150,7 +157,36 @@ static int ext2_shell(const char* mode="ext2-shell") {
     Close(control);Close(shell);Close(directory);
     Log("DMESG SHELL PASS\n");return 0;
   }
-  if(streq(mode,"chain")) checkChain(command,directory);
+  if(streq(mode,"lists")) {
+    command("echo $?\n","0\n");
+    command("echo ok || echo skip && echo next\n","ok\nnext\n");
+    command("missing_cmd && echo no || echo $?\n","127\n");
+    command("missing_cmd && echo skip >never; echo $?\n","127\n");
+    require(OpenAtV2(directory,"never",FS_READ)==S_NOTFOUND,"no skipped creation");
+    command("echo ok || missing_cmd <bad >never\n","ok\n");
+    require(streq(shell_output,"ok\n"),"no skipped diagnostics");
+    command("echo before >untouched; echo bad &&\n","syntax error");
+    require(OpenAtV2(directory,"untouched",FS_READ)==S_NOTFOUND,"whole line before effects");
+    command("echo ok || echo 'bad\n","syntax error");
+    require(!includes(shell_output,"ok\n"),"skipped syntax still checked");
+    command("export MSG=hello; echo \"$MSG\"; unset MSG; echo a\"$MSG\"b\n","hello\nab\n");
+    command("mkdir work && cd work && echo abc >in; cat in\n","abc\n");
+    command("pwd; cd ..; cat work/in\n","/home/user/work\nabc\n");
+    command("ps >f && grep PID f\n","PID PPID");
+    command("missing_cmd; status && echo $?\n","status code=127 ");
+    require(includes(shell_output,"\n127\n"),"status success preserves previous code");
+    command("echo abc | grep z; echo $?\n","1\n");
+    command("echo ok; echo \"$?\" '$?' \\$\\?\n","0 $? $?\n");
+    command("missing_cmd; echo $? | grep $? && echo found\n","127\nfound\n");
+    command("cat <missing || echo $?\n","\n1\n");
+    command("export PATH=/missing; hello-fixture || echo $?; export PATH=/boot:/apps\n","127\n");
+    Log("LIST LOGIC PASS\n");
+    command("clear; >blocked; echo unexpected\n",nullptr);
+    require(!*shell_output && OpenAtV2(directory,"blocked",FS_READ)==S_NOTFOUND,"interrupt prevented side effects");
+    command("status\n","status code=130 reason=3");
+    Log("LIST HANDOFF PASS\n");
+  }
+  else if(streq(mode,"chain")) checkChain(command,directory);
   else if(streq(mode,"chain-save")) checkExitCommit(command);
   else if(streq(mode,"redirect")) checkRedirects(command,directory);
   else if(streq(mode,"redirect-failure")) checkRedirectFailure(command,directory);
