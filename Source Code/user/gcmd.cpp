@@ -54,9 +54,16 @@ template<class... Parts> static void diagnostic(Parts... parts) {
 #include "dmesg.h"
 #include "stream_commands.h"
 #include "tee.h"
-static void listError(const char* name,int rc) {
+static void fileError(const char* name,int rc) {
   char code[12]; number(0u-(u32)rc,code);
-  diagnostic("ls: metadata error -",code,": ",name);
+  if (streq(cli.argv[0],"ls")) {
+    diagnostic("ls: metadata error -",code,": ",name);
+    return;
+  }
+  // A rejected operand can itself exceed the normal diagnostic buffer.
+  const char* parts[]={cli.argv[0],": file error -",code,": ",*name?name:"''","\n"};
+  for (const char* part:parts)
+    if (StreamWriteAll(errorStream,part,strlen(part))<0) break;
 }
 static int inputError(const char* path,int rc) {
   const char* prefix=filter_args::stdinOperand(path) ? "" : "/";
@@ -103,12 +110,12 @@ static int run(int argc, char** argv) {
   const auto kind=filter_args::kind(command);
   if (kind==filter_args::Kind::Tee) return tee_command::execute(cli,input,outputInfo);
   const bool filter=kind!=filter_args::Kind::Other;
-  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli,listError);
+  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli,fileError);
   if (!filter && fileStatus==listing::Full) {
     diagnostic("ls: sorting budget exceeded");
     return 1;
   }
-  if (!filter && fileStatus==listing::Partial) return 1;
+  if (!filter && fileStatus==file_commands::Partial) return 1;
   if (filter) {
     if (fileStatus==stream_commands::Usage) {
       diagnostic("usage: ",shell_command(command)->usage);

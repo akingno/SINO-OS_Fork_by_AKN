@@ -105,7 +105,7 @@ int file_io_probe() {
     if(sync){
       int home=OpenAtV2(root,"home/user",FS_COMMIT,OPEN_DIRECTORY);CommitInfoV2 saved{};result=home<0?home:DirectoryCommitV2(home,&saved);if(home>0)Close(home);if(result==0)put("Home data saved\n");
     }
-    if (result==listing::Partial || result==listing::Full) return 1;
+    if (result==file_commands::Partial || result==listing::Full) return 1;
     if(result==file_commands::NotAFileCommand){result=S_INVALID;}
     if(result<0){char text[16];number(0u-(u32)result,text);put("file error -");put(text);put("\n");}return result<0?1:0;
   }

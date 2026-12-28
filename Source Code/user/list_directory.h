@@ -3,8 +3,8 @@
 
 namespace listing {
 using file_commands::Handle;
-using Report=void (*)(const char*,int);
-constexpr int Partial=2, Full=3;
+using file_commands::Report;
+constexpr int Full=3;
 constexpr u32 Budget=1024*1024;
 
 struct Item {
@@ -159,6 +159,6 @@ inline int list(const CommandView& cli,int root,Report report) {
       if (rc<0) return rc;
     }
   }
-  return failed ? Partial : S_OK;
+  return failed ? file_commands::Partial : S_OK;
 }
 }

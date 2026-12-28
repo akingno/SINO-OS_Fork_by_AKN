@@ -45,7 +45,7 @@
 | `infrastructure` | 8 | 日志和 4 个宿主模型 |
 | `rtc-driver` | 1 | RTC 解码、采样和缓存 |
 | `shell-transport` | 6 | 私有宿主控制通道和帧恢复 |
-| `shell-commands` | 2 | 真实 gsh/gcmd、文件与复制集成 |
+| `shell-commands` | 2 | 真实 gsh/gcmd、多路径修改、补全、文件与复制集成 |
 | `runner-rejects-failure` | 1 | 测试器拒绝客户机失败 |
 
 `process` 和 `files` 包含各自的冷启动读取组；`persistence` 包含独立写入与读取组。这些数据依赖由注册表显式标明，业务套件不互相调用。
@@ -74,7 +74,7 @@
 | `test-console.js <普通 BuildOnly 目录> --namespace` | 4 | 单根 Shell 导航、跨卷补全、PATH 与已有数据冷启动 |
 | `test-console.js <普通 BuildOnly 目录> --root` | 4 | 普通版私有 Ring 3 探针检查禁执行、委派根边界、系统只读、跨卷路径和当前目录继承 |
 | `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello-fixture.xqtb，验证 PATH、argv、HOME、PWD、标准流和返回码 |
-| `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；创建、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
+| `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；多路径部分成功、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | SINO.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
 | `test-boot.js --demand <普通 BuildOnly 目录>` | 8 | 大卷按需读取、USB 预载与选盘、故障、同通道取消、单盘升级和小内存 |

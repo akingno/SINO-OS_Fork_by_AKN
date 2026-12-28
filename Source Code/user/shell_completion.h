@@ -3,15 +3,16 @@
 #include "fs_client.h"
 #include "gsh_parse.h"
 namespace sino::shell_completion {
-struct Word { u32 begin=0,end=0; bool command=true; char prefix[FILE_V2_PATH_BYTES]{}; };
+struct Word { u32 begin=0,end=0; bool command=true, mkdirOption=false; char prefix[FILE_V2_PATH_BYTES]{}; };
 // Decode only the prefix before the caret, but replace the complete raw word.
 // Quotes may be unfinished at the caret. Never normalize filesystem components.
 inline int locate(const char* line,u32 length,u32 cursor,Word& out) {
   if(!line || cursor>length || length>=SHELL_LINE) return S_INVALID;
-  bool command=true,target=false;
+  bool command=true,target=false,mkdirOption=false;
   u32 at=0;
   for(;;) {
     out.command=command && !target;
+    out.mkdirOption=mkdirOption && !target;
     if(at==length || shell_space(line[at])) {
       if(at==cursor) { out.begin=out.end=at; out.prefix[0]=0; return S_OK; }
       ++at;
@@ -26,11 +27,20 @@ inline int locate(const char* line,u32 length,u32 cursor,Word& out) {
         u32 pos=t.begin;
         return shell_word(line,at,pos,&prefix,true,cursor) ? S_INVALID : S_OK;
       }
-      if(!target) command=false;
+      if(!target) {
+        // Only the first argument of a literal mkdir or its md alias.
+        auto matches=[&](const char* text) {
+          u32 i=t.begin;
+          while (i<t.end && *text && line[i]==*text) { ++i; ++text; }
+          return i==t.end && !*text;
+        };
+        mkdirOption=command && (matches("mkdir") || matches("md"));
+        command=false;
+      }
       target=false;
     } else {
       if(cursor<at) return S_INVALID;
-      if(t.op>=ShellOp::Pipe) command=true;
+      if(t.op>=ShellOp::Pipe) { command=true; mkdirOption=false; }
       target=t.op<ShellOp::Merge;
     }
   }

@@ -6,6 +6,7 @@
 #include "shell_echo.h"
 #include "filter_args.h"
 #include "ls_options.h"
+#include "path_args.h"
 #include "shell_banner.h"
 #include "line_edit.h"
 #include "fs_client.h"
@@ -18,7 +19,7 @@ static int raw_path(const char* base,const char* input,char* out) {return sino::
 static CliInfo cli;
 static ShellWords words,targets;
 static ShellPlan parsed;
-static const char* args[SHELL_WORDS];
+static const char* args[SHELL_WORDS+2];
 static char* expanded;
 static int path_prefix(const char*, const char*);
 static int terminal, root, writable, homeDirectory;
@@ -391,42 +392,38 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   } else if (entry && entry->kind == 5) {
     if (!writable_session())
       return;
-    int dual = streq(command, "cp") || streq(command, "mv");
-    if (words.argc != (dual ? 3u : 2u)) {
-      put("usage: ");
-      put(entry->usage);
-      put("\n");
-      status(2, PROCESS_EXITED, 0);
+    using path_args::Kind;
+    const Kind op=path_args::kind(command);
+    path_args::Options options{};
+    if (op==Kind::Other ? words.argc!=3 : !path_args::parse(op,words.argc,args,options)) {
+      put("usage: "); put(entry->usage); put("\n");
+      status(2,PROCESS_EXITED,0);
+      return;
+    }
+    if (op!=Kind::Other) {
+      // Pass the grant-relative cwd once. The worker checks each original
+      // operand separately, including malformed paths between valid ones.
+      for (u32 i=words.argc;i>1;--i) args[i+1]=args[i-1];
+      args[1]="--cwd";
+      args[2]=cwd;
+      words.argc+=2;
+      u32 rights=FS_LOOKUP;
+      if (op==Kind::Touch) rights|=FS_WRITE|FS_CREATE;
+      else if (op==Kind::Mkdir) rights|=FS_CREATE;
+      else rights|=FS_REMOVE;
+      build.launch(rights);
       return;
     }
     static char paths[2][SHELL_PATH_BYTES];
-    for (u32 i=0;i<words.argc;++i) {
-      const char* value=argument(i);
-      char* path=paths[i==2];
-      if (i == 1 || (dual && i == 2)) {
-        if (shell_path(value, path)) {
-          put("path outside grant or too long\n");
-          status(1, PROCESS_EXITED, 0);
-          return;
-        }
-        if (!*path)
-          copy(path, ".");
-        value = path;
+    for (u32 i=1;i<3;++i) {
+      if (shell_path(args[i],paths[i-1])) {
+        put("path outside grant or too long\n");
+        status(1,PROCESS_EXITED,0);
+        return;
       }
-      args[i]=value;
+      args[i]=paths[i-1];
     }
-    u32 rights = FS_LOOKUP;
-    if (streq(command, "touch"))
-      rights |= FS_CREATE | FS_WRITE;
-    else if (streq(command, "mkdir"))
-      rights |= FS_CREATE;
-    else if (streq(command, "rm") || streq(command, "rmdir"))
-      rights |= FS_REMOVE;
-    else if (streq(command, "mv"))
-      rights |= FS_REMOVE | FS_CREATE;
-    else
-      rights |= FS_READ | FS_WRITE | FS_CREATE;
-    build.launch(rights);
+    build.launch(FS_LOOKUP | FS_CREATE | (streq(command,"mv") ? FS_REMOVE : FS_READ|FS_WRITE));
     return;
   } else if (entry && entry->kind == 2 && !streq(command,"ls")) {
     filter_args::Inputs inputs{};
@@ -614,6 +611,11 @@ static int starts(const char *s, const char *prefix) {
 static void complete_input(void) {
   static sino::shell_completion::Word word;
   if(sino::shell_completion::locate(line,length,editor.cursor,word)<0){return;}
+  if (word.mkdirOption && (streq(word.prefix,"-") || streq(word.prefix,"-p"))) {
+    if (sino::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,
+                                      word.begin,word.end,"-p",true)==S_OK) render_edit(0);
+    return;
+  }
   bool commandWord=word.command;
   for(const char* p=word.prefix;*p;++p) if (*p=='/') commandWord=false;
   if(commandWord){

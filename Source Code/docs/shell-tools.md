@@ -11,7 +11,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | stat | Report file or directory metadata, one record per successful path. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, staged replacement for a single trailing `>` and ordinary file streams for append and combined redirects. |
-| touch, mkdir, rmdir, rm | Create without truncating, create one directory, remove an empty directory, remove one non-directory entry. No recursive operations. |
+| touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files and rmdir removes empty directories. |
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
 | ps | Show processes in the session. |
@@ -24,6 +24,41 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
 
 Successful mutations commit before returning success. A failed commit reports unconfirmed persistence. Read-only fallback reports its mode and rejects writes. Names, offsets and file data use the [VFS contract](vfs-core.md); the terminal display remains ASCII. See [workspace semantics](workspace-shell.md) and [C evidence](ext2-c-implementation.md).
+
+## Creating and removing paths
+
+```sh
+mkdir -p reports/daily reports/weekly
+touch reports/daily/notes reports/weekly/notes
+rm reports/daily/notes reports/weekly/notes
+rmdir reports/daily reports/weekly reports
+```
+
+Each command accepts one or more paths. Use `--` before a leading dash
+as in `touch -- -draft`. Options end at the first path. A missing operand
+or unknown option returns 2 before any paths are changed.
+
+- `mkdir [-p] [--] path [path ...]` normally requires an existing parent
+  and a new directory name. With `-p`, existing directories are accepted
+  and missing ones are created in traversal order. Type `mkdir -` or
+  `md -` and press Tab to complete `-p`.
+- `touch [--] path [path ...]` creates missing files and preserves existing
+  file contents.
+- `rm [--] path [path ...]` removes files. It never descends into a directory.
+- `rmdir [--] path [path ...]` removes empty directories. List children
+  before their parents.
+
+Every path is resolved under the Shell's grant. The worker uses the current
+directory supplied by gsh even if PWD was changed in the environment.
+For example, `mkdir -p a/../b` creates a before visiting its parent. If a
+is a regular file, traversal fails at a and cannot create b through it.
+
+On an operand error the command reports that path on stderr, continues
+with the next path and returns 1. Successful changes, including intermediate
+directories, remain in place. The Shell attempts to commit them even on
+failure. A separate save error means durability was not confirmed.
+For example, when work/file is a regular file, `mkdir -p work/a work/file/b work/c`
+creates both work/a and work/c and reports only work/file/b.
 
 ## Listing directories
 

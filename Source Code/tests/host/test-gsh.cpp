@@ -4,6 +4,7 @@
 #include "../../user/gsh_parse.h"
 #include "../../user/filter_args.h"
 #include "../../user/ls_options.h"
+#include "../../user/path_args.h"
 #include <string>
 static int lookups;
 static char* lookup(const char* name) {
@@ -17,6 +18,19 @@ int main(int argc,char** argv) {
     ShellPlan p{};
     auto parse=[&](const char* text){return shell_plan(text,strlen(text),p);};
     if (!strcmp(argv[1],"quotes")) {
+      path_args::Options pathOptions{};
+      const char* operands[]={"mkdir","-p","--","-one","two"};
+      auto mkdirKind=path_args::kind(shell_command("md")->name);
+      assert(path_args::parse(mkdirKind,5,operands,pathOptions) && pathOptions.parents && pathOptions.first==3);
+      assert(!path_args::parse(mkdirKind,3,operands,pathOptions));
+      for (auto cmd : {"touch","rm","rmdir"}) {
+        auto k=path_args::kind(cmd);
+        assert(!path_args::parse(k,5,operands,pathOptions));
+        assert(path_args::parse(k,4,operands+1,pathOptions) && !pathOptions.parents && pathOptions.first==2);
+        assert(!path_args::parse(k,1,operands,pathOptions));
+      }
+      operands[1]="-r";
+      assert(!path_args::parse(path_args::kind("rm"),5,operands,pathOptions));
       listing::Options ls;
       const char* options[]={"ls","-al","-hSr","--","-folder","extra"};
       assert(listing::parse(5,options,ls) && ls.path==4 && ls.all && ls.longForm && ls.human && ls.size && ls.reverse);

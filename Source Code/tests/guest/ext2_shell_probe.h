@@ -67,6 +67,63 @@ static void checkShellEnvironment(Command& command,int directory) {
   command("export PATH=/boot:/apps\n",nullptr);
 }
 
+template<class Command>
+static void checkPathCommands(Command& command,int directory) {
+  auto exists=[&](const char* path,bool dir) {
+    int fd=OpenAtV2(directory,path,dir?FS_LOOKUP:FS_READ,dir?OPEN_DIRECTORY:0);
+    require(fd>0,"multi-path entry missing");
+    Close(fd);
+  };
+  auto absent=[&](const char* path) {
+    require(OpenAtV2(directory,path,FS_READ)==S_NOTFOUND,"unexpected multi-path entry");
+  };
+  command("mkdir -p\n","usage: mkdir");
+  command("status\n","status code=2 ");
+  command("mkdir -\tbatch/left/deep batch/right\n",nullptr);
+  command("md -p batch/left/deep batch/right/./ batch/new/../other\n",nullptr);
+  command("status\n","status code=0 ");
+  exists("batch/left/deep",true); exists("batch/new",true); exists("batch/other",true);
+  command("echo keep >batch/file\n",nullptr);
+  command("mkdir -p batch/a batch/file/b batch/c 2>errors\n",nullptr);
+  command("status\n","status code=1 ");
+  expectShellFile(directory,"errors","mkdir: file error -18: batch/file/b\n");
+  exists("batch/a",true); exists("batch/c",true);
+  command("mkdir -p batch/file/../escaped /../escape /boot/blocked ~/batch/end\n","batch/file/../escaped",false,true);
+  require(includes(shell_output,"/../escape\n") && includes(shell_output,"/boot/blocked\n"),"grant and readonly diagnostics");
+  absent("batch/escaped"); exists("batch/end",true);
+  command("mkdir batch/one batch/one batch/two 2>errors\n",nullptr);
+  expectShellFile(directory,"errors","mkdir: file error -10: batch/one\n");
+  exists("batch/one",true); exists("batch/two",true);
+  command("cd batch\n",nullptr);
+  command("touch first file 'space name' left last\n","touch: file error -19: left",false,true);
+  command("status\n","status code=1 ");
+  expectShellFile(directory,"batch/file","keep\n");
+  exists("batch/first",false); exists("batch/space name",false); exists("batch/last",false);
+  command("touch -- -p -r\n",nullptr);
+  command("rm -r left\n","usage: rm");
+  command("rm -- -p -r\n",nullptr);
+  command("rm first left missing last 2>../errors\n",nullptr);
+  command("status\n","status code=1 ");
+  expectShellFile(directory,"errors","rm: file error -19: left\nrm: file error -4: missing\n");
+  absent("batch/first"); absent("batch/last"); exists("batch/left",true);
+  command("rmdir one left two\n","rmdir: file error -20: left",false,true);
+  absent("batch/one"); absent("batch/two"); exists("batch/left/deep",true);
+  command("rmdir left/deep left\n",nullptr);
+  command("rm file spa\t\n",nullptr);
+  absent("batch/space name");
+  static char line[384];
+  copy(line,"touch before ");
+  u32 n=strlen(line);
+  for (u32 i=0;i<256;++i) line[n++]='x';
+  copy(line+n," after\n");
+  command(line,"touch: file error -21: ",false,true);
+  exists("batch/before",false); exists("batch/after",false);
+  command("rm before after\n",nullptr);
+  command("cd ..\n",nullptr);
+  command("rmdir batch/right batch/new batch/other batch/a batch/c batch/end batch\n",nullptr);
+  absent("batch");
+  command("rm errors\n",nullptr);
+}
 static int ext2_shell(const char* mode="ext2-shell") {
   bool performance=streq(mode,"ext2-perf"),cold=streq(mode,"ext2-cold")||streq(mode,"ext2-perf-cold");
   int control=TerminalCreate(120,25);
@@ -274,6 +331,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("cat 'space name'\n","redirected\n");
   command("sta\t 'spa\t\n","/home/user/space name: type=file length=11 ");
   checkShellEnvironment(command,directory);
+  checkPathCommands(command,directory);
   command("mkdir lab\n",nullptr);
   static char first[260],second[260],line[1024];
   copy(first,"lab/");copy(second,"lab/");

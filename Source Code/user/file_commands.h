@@ -1,6 +1,7 @@
 #ifndef SINO_FILE_COMMANDS_H
 #define SINO_FILE_COMMANDS_H
 #include "fs_client.h"
+#include "path_args.h"
 // Strict command worker: all authority arrives through explicit startup handles.
 struct CommandView { u32 argc, out; char** argv; };
 namespace file_commands {
@@ -15,7 +16,8 @@ struct EchoText {
   }
   ~EchoText() { free(data); }
 };
-static constexpr int NotAFileCommand = 1;
+static constexpr int NotAFileCommand=1, Partial=2;
+using Report=void (*)(const char*,int);
 struct Handle {
   int value;
   explicit Handle(int h) : value(h) {}
@@ -71,13 +73,73 @@ inline int replace(int root,const char* path,int source,const char* text,u32 byt
 }
 #include "list_directory.h"
 namespace file_commands {
-inline int execute(const CommandView& cli,listing::Report report=nullptr) {
+// The root handle stays the anchor for every prefix. Opening relative to
+// the previous child instead would reject ".." at each new grant boundary.
+inline int parents(int root,char* path,u32 start) {
+  for (u32 i=start;path[i];) {
+    while (path[i]=='/') ++i;
+    if (!path[i]) break;
+    while (path[i] && path[i]!='/') ++i;
+    const char saved=path[i];
+    path[i]=0;
+    Handle dir(OpenAtV2(root,path,FS_LOOKUP,OPEN_DIRECTORY|OPEN_CREATE));
+    path[i]=saved;
+    if (dir.value<0) return dir.value;
+  }
+  return S_OK;
+}
+
+inline int changePath(int root,path_args::Kind op,bool recursiveParents,const char* cwd,const char* name) {
+  using path_args::Kind;
+  // Keep the operand spelling for errors. Never normalize components
+  // before the VFS has resolved them, even for paths containing file/..
+  const char* base=cwd;
+  if (name[0]=='~' && (!name[1] || name[1]=='/')) {
+    base="";
+    const char* rest=name+1;
+    while (*rest=='/') ++rest;
+    if (!*rest) name="/home/user";
+    else { base="home/user"; name=rest; }
+  }
+  int rc=sino::fs_client::join_path(base,name,target,sizeof(target));
+  if (rc<0) return rc;
+  if (op==Kind::Remove || op==Kind::Rmdir) return RemoveAt(root,target,op==Kind::Rmdir);
+  if (recursiveParents) {
+    u32 start=(*name=='/' || !*base) ? 0 : strlen(base)+1;
+    return parents(root,target,start);
+  }
+  const bool dir=op==Kind::Mkdir;
+  Handle file(OpenAtV2(root,target,dir?FS_LOOKUP:FS_WRITE,
+                      OPEN_CREATE|(dir?OPEN_EXCLUSIVE|OPEN_DIRECTORY:0)));
+  return file.value<0 ? file.value : S_OK;
+}
+
+inline int changePaths(const CommandView& cli,int root,path_args::Kind op,Report report) {
+  // gsh passes its actual cwd separately from user-controlled PWD.
+  const bool withBase=cli.argc>=3 && streq(cli.argv[1],"--cwd");
+  path_args::Options options{};
+  if (!path_args::parse(op,cli.argc,cli.argv,options,withBase?3:1)) return S_INVALID;
+  int firstError=S_OK;
+  for (u32 i=options.first;i<cli.argc;++i) {
+    const char* name=arg(cli,i);
+    int rc=changePath(root,op,options.parents,withBase?cli.argv[2]:"",name);
+    if (rc<0) {
+      if (!firstError) firstError=rc;
+      if (report) report(name,rc);
+    }
+  }
+  return firstError && report ? Partial : firstError;
+}
+
+inline int execute(const CommandView& cli,Report report=nullptr) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
   bool cp=streq(cmd,"cp"),mv=streq(cmd,"mv");
   bool echo=streq(cmd,"echo>");
-  bool recognized=cp||mv||echo||streq(cmd,"ls")||streq(cmd,"touch")||streq(cmd,"mkdir")||streq(cmd,"rm")||streq(cmd,"rmdir");
+  const auto op=path_args::kind(cmd);
+  bool recognized=cp||mv||echo||streq(cmd,"ls")||op!=path_args::Kind::Other;
   if(!recognized){return NotAFileCommand;}
   if(root<=0){return root<0?root:S_BADHANDLE;}
+  if(op!=path_args::Kind::Other) return changePaths(cli,root,op,report);
   if(streq(cmd,"ls")){return listing::list(cli,root,report);}
   if((echo&&cli.argc<2)||(!echo&&cli.argc!=(cp||mv?3u:2u))){return S_INVALID;}
   const char* path=arg(cli,1);
@@ -90,11 +152,6 @@ inline int execute(const CommandView& cli,listing::Report report=nullptr) {
   if(echo) {
     EchoText output{};int bytes=output.render(cli.argv+2,cli.argc-2);char* text=output.data;if(bytes<0){return bytes;}
     return replace(root,path,0,text,(u32)bytes);
-  }
-  if(streq(cmd,"rm")||streq(cmd,"rmdir")){return RemoveAt(root,path,streq(cmd,"rmdir"));}
-  if(streq(cmd,"touch")||streq(cmd,"mkdir")) {
-    bool dir=streq(cmd,"mkdir");Handle file(OpenAtV2(root,path,dir?FS_LOOKUP:FS_WRITE,OPEN_CREATE|(dir?OPEN_EXCLUSIVE|OPEN_DIRECTORY:0)));
-    return file.value<0?file.value:S_OK;
   }
   return S_INVALID;
 }

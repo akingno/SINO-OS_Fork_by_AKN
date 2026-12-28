@@ -42,6 +42,16 @@ static void longnames() {
     STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
     assert(!word.command && std::string(word.prefix)=="in");
   }
+  for (const char* text : {"mkdir -","echo a; md -p","mkdir 2>err -"}) {
+    const auto size=(u32)std::strlen(text);
+    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    assert(word.mkdirOption && !word.command);
+  }
+  for (const char* text : {"mkdir -- -","mkdir a -","mkdir >-","mkdir | rm -","touch -"}) {
+    const auto size=(u32)std::strlen(text);
+    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    assert(!word.mkdirOption);
+  }
   const char* middle="cat 'space wrong' tail";
   STATUS(sino::shell_completion::locate(middle,(u32)std::strlen(middle),11,word),S_OK);
   assert(word.begin==4 && word.end==17 && std::string(word.prefix)=="space ");

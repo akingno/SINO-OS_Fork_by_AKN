@@ -535,12 +535,20 @@ async function main(arg) {
             const snapshot = () => require('../support/ext2-snapshot')(path.join(directory,'data.img'));
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
             await check(cases[0],async()=>{
-                await command('mkdir persist-dir','');
+                await command('mkdir work persist-dir','');
+                await command('echo original > work/file','');
                 await command('echo alpha > persist-dir/file.txt','');
                 await command('touch kept.txt','');
                 assert.equal(snapshot().get('/home/user/persist-dir/file.txt')?.data.toString(),'alpha\n');
                 assert(snapshot().has('/home/user/kept.txt'));
-                await reboot();await command('cat persist-dir/file.txt','\nalpha\n');
+                await command('mkdir -p work/a work/file/b work/c','mkdir: file error -18: work/file/b');
+                await command('status','status code=1 ');
+                await reboot();
+                const tree=snapshot();
+                assert(tree.get('/home/user/work/a')?.dir && tree.get('/home/user/work/c')?.dir);
+                assert.equal(tree.get('/home/user/work/file')?.data.toString(),'original\n');
+                assert(!tree.has('/home/user/work/file/b'));
+                await command('cat persist-dir/file.txt','\nalpha\n');
             });
             await check(cases[1],async()=>{
                 await command('echo beta >> persist-dir/file.txt','');
@@ -550,10 +558,11 @@ async function main(arg) {
                 await reboot();await command('cat persist-dir/moved.txt','\nalpha\nbeta\n');
             });
             await check(cases[2],async()=>{
-                await command('rm persist-dir/moved.txt','');await command('rmdir persist-dir','');
+                await command('rm persist-dir/moved.txt work/file','');
+                await command('rmdir work/a work/c work persist-dir','');
                 assert(![...snapshot().keys()].some(p=>p==='/home/user/persist-dir'||p.startsWith('/home/user/persist-dir/')));
                 await reboot();await command('ls','kept.txt');
-                const saved=snapshot();assert(saved.has('/home/user/kept.txt'));
+                const saved=snapshot();assert(!saved.has('/home/user/work'));assert(saved.has('/home/user/kept.txt'));
                 assert(![...saved.keys()].some(p=>p==='/home/user/persist-dir'||p.startsWith('/home/user/persist-dir/')));
             });
         } else {
