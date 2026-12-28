@@ -6,6 +6,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | --- | --- |
 | cat, grep, wc | Read inputs in order. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts per input. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
 | head, tail | Print the first or last N lines of one file or stdin. N defaults to 10. |
+| tee | Copy stdin to stdout and one file. Use -a to append. |
 | uniq, sort | Group adjacent lines or sort all lines by unsigned byte value. |
 | stat | Report file or directory metadata, one record per successful path. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
@@ -140,9 +141,39 @@ Directory sizes describe the directory itself. The command does not sum
 descendant sizes or infer permissions and timestamps. Use `status` to inspect
 the previous command's exit information.
 
+## Copying a stream to a file
+
+```sh
+grep warn log | tee warnings | wc -l
+tee -a history <today
+cat finite | tee saved | head -n 1
+```
+
+`tee [-a] [--] file` takes one target. Use `./-` for a file named `-`.
+It copies bytes unchanged, including NUL and an unterminated final line.
+The worker rejects a target that shares a file with stdin or stdout. It
+also rejects file-backed stdin and stdout pointing to the same object.
+Shell redirects have already opened their files at this point, so avoid
+`tee out >out` as the redirect can truncate out before tee starts.
+
+By default tee stages a replacement and publishes it only after EOF and
+successful file writes. A concurrent change to the observed destination
+prevents replacement. Cancellation before publication discards the stage.
+With `-a`, each write appends at the current end of the file. A failure or
+cancellation can leave a prefix. The worker commits the published stage or
+the workspace containing the append. A commit error means the visible
+change has no durability confirmation.
+
+If the target fails to open or write, tee continues forwarding to stdout.
+If stdout closes, tee continues saving while the file is usable. Use a
+finite source with head. Each output retries only its own unwritten suffix.
+When both outputs fail, reading stops. Invalid syntax returns 2. Input,
+output, publication and commit failures return 1. A pipeline reports its
+last stage's status, so a successful head or wc cannot confirm a save.
+
 ## File output
 
-gcmd batches file stdout in a separate 64 KiB buffer. A full-size input
+Except for tee, which writes each block directly to both sinks, gcmd batches file stdout in a separate 64 KiB buffer. A full-size input
 chunk can go directly to the writer. Terminal and pipe output bypass the
 buffer. Before reporting a diagnostic or returning, gcmd flushes pending
 bytes and retains the first error. A failed flush makes a successful

@@ -52,6 +52,8 @@ static const ShellCommand shell_commands[] = {
      "List entries in a directory; omitted path means current directory.\n  -a: include names beginning with a dot.\n  -l: print kind (f=file, d=directory) and byte length.\n  -la or -al: combine both options."},
 {"stat", 2, "stat [--] path [path ...]",
      "Show type, length and allocated bytes, mount and object IDs, change and\n  read-only state. Paths only. Use ./- for a file named -."},
+{"tee", 2, "tee [-a] [--] file",
+     "Copy stdin to stdout and one file. -a: append instead of replacing.\n  A closed stdout does not stop the file copy. Use ./- for a file named -."},
 {"uniq", 2, "uniq [-c] [--] [file]",
      "Collapse adjacent equal lines. -c: prefix each group with its count.\n  Use - or omit file for stdin. Maximum 4 MiB per line including LF."},
 {"sort", 2, "sort [-r] [--] [file]",

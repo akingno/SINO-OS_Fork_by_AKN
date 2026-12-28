@@ -252,7 +252,7 @@ using Report=int (*)(const char*,int);
 static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const StreamInfo* info=nullptr,
                    Report report=nullptr) {
   filter_args::Inputs inputs{};
-  if (!filter_args::parse(cli.argc,cli.argv,inputs)) return Usage;
+  if (!filter_args::parse(cli.argc,cli.argv,inputs) || inputs.command==filter_args::Kind::Tee) return Usage;
   StreamInfo queried{};
   if (!info) {
     int rc=QueryStreamInfo(cli.out,&queried);

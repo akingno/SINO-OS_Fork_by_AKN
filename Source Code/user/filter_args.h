@@ -2,7 +2,7 @@
 #include "shell_commands.h"
 
 namespace filter_args {
-enum class Kind { Other, Cat, Grep, Wc, Head, Tail, Stat, Uniq, Sort };
+enum class Kind { Other, Cat, Grep, Wc, Head, Tail, Stat, Uniq, Sort, Tee };
 inline Kind kind(const char* command) {
   if (shell_equal(command,"cat")) return Kind::Cat;
   if (shell_equal(command,"grep")) return Kind::Grep;
@@ -12,6 +12,7 @@ inline Kind kind(const char* command) {
   if (shell_equal(command,"stat")) return Kind::Stat;
   if (shell_equal(command,"uniq")) return Kind::Uniq;
   if (shell_equal(command,"sort")) return Kind::Sort;
+  if (shell_equal(command,"tee")) return Kind::Tee;
   return Kind::Other;
 }
 inline bool stdinOperand(const char* arg) { return shell_equal(arg,"-"); }
@@ -23,11 +24,12 @@ struct Inputs {
   bool hasFiles() const { return files; }
   bool files;
   u32 lines=10;
-  bool number=false, ignoreCase=false, invert=false, count=false, reverse=false;
+  bool number=false, ignoreCase=false, invert=false, count=false, reverse=false, append=false;
   u32 columns=0;
   bool multiple() const { return end-first>1; }
 };
 inline bool option(Inputs& inputs,char c) {
+  if (inputs.command==Kind::Tee && c=='a') { inputs.append=true; return true; }
   if (inputs.command==Kind::Uniq && c=='c') { inputs.count=true; return true; }
   if (inputs.command==Kind::Sort && c=='r') { inputs.reverse=true; return true; }
   if (inputs.command==Kind::Wc) {
@@ -78,10 +80,11 @@ inline bool parse(u32 argc, const char* const* argv, Inputs& inputs) {
     if (inputs.first==argc) return false;
     inputs.pattern=argv[inputs.first++];
   }
+  if (inputs.command==Kind::Tee && argc-inputs.first!=1) return false;
   if (inputs.command==Kind::Stat && inputs.first==argc) return false;
   for (u32 i=inputs.first;i<argc;++i) {
     if (!stdinOperand(argv[i])) inputs.files=true;
-    else if (inputs.command==Kind::Stat) return false;
+    else if (inputs.command==Kind::Stat || inputs.command==Kind::Tee) return false;
   }
   return true;
 }

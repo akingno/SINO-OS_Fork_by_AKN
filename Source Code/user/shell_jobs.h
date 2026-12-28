@@ -230,7 +230,7 @@ struct PipelineLaunch {
     if (deferredError) ShellBindings{}.launchError(deferredError,deferredName);
     finishRedirects();
   }
-  void launch(u32 rights,const char* image=nullptr,bool search=false) {
+  void launch(u32 rights,const char* image=nullptr,bool search=false,bool commitsOwnFile=false) {
     ShellBindings streams;
     if (checking || (redirects && !needsInput && !count)) {
       if (!fitsStartup()) { put("argument limit\n"); status(2,PROCESS_EXITED,0); return; }
@@ -297,7 +297,7 @@ struct PipelineLaunch {
     }
     else Close(handle);
     pids[count++]=pid;
-    save |= writable && (image || (rights & (FS_WRITE | FS_CREATE | FS_REMOVE)));
+    save |= writable && !commitsOwnFile && (image || (rights & (FS_WRITE | FS_CREATE | FS_REMOVE)));
   }
   void start(const ShellPipeline& plan) {
     const int rc=ContinueJob(pids[0],background ? 0 : PROCESS_FOREGROUND);

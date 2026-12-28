@@ -53,6 +53,7 @@ template<class... Parts> static void diagnostic(Parts... parts) {
 #include "calc.h"
 #include "dmesg.h"
 #include "stream_commands.h"
+#include "tee.h"
 static int inputError(const char* path,int rc) {
   const char* prefix=filter_args::stdinOperand(path) ? "" : "/";
   if (rc==order_filters::SortFull) {
@@ -95,7 +96,9 @@ static int run(int argc, char** argv) {
   if (buffered && getenv("SINO_TEST_DIRECT")) buffered=false;
 #endif
   const char *command = cli.argv[0];
-  const bool filter=filter_args::kind(command)!=filter_args::Kind::Other;
+  const auto kind=filter_args::kind(command);
+  if (kind==filter_args::Kind::Tee) return tee_command::execute(cli,input,outputInfo);
+  const bool filter=kind!=filter_args::Kind::Other;
   int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli);
   if (filter) {
     if (fileStatus==stream_commands::Usage) {

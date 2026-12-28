@@ -341,8 +341,12 @@ async function main(arg) {
                     assert(!log().slice(end).includes('JOB ALIVE'));
                 });
                 await check(cases[4],async()=>{
+                    await command('echo first|tee saved|wc -c','\n6\n');
+                    await command('echo last|tee -a saved','\nlast\n');
                     await type('a send|cat|a slow\n');
                     await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
+                    await reboot();
+                    await command('cat saved','\nfirst\nlast\n');
                 });
             }
         } else if(jobs || jobOOM) {

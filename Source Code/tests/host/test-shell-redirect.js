@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'), path=require('node:path'), fs=require('node:fs');
 const {runSpecialty}=require('../support/specialty');
 const {generate}=require('../../tools/ext2-image');
-const names=['bind','filters','stat','grouping','order','lines','feedback','failure'];
+const names=['bind','filters','stat','grouping','tee','order','lines','feedback','failure'];
 runSpecialty({
     name:'shell-redirect',
     cases:names.map(name=>({name,id:'shell.redirect.'+name})),
@@ -17,6 +17,9 @@ runSpecialty({
             {path:'/user/repeated',data:Buffer.from(('r'.repeat(65537)+'\n').repeat(2)+'q\n')},
             {path:'/user/many-lf',data:Buffer.alloc(500000,10)},
             {path:'/user/raw',data:Buffer.from([255,10,97,13,10,97,0,10,97,10,97])},
+            {path:'/user/chunk',data:Buffer.from('T'.repeat(1024)+'U'.repeat(3072))},
+            {path:'/user/short',data:Buffer.alloc(0)},
+            {path:'/user/reserve',data:Buffer.alloc(1024,82)},
             {path:'/user/rows',data:Buffer.from('x\n'.repeat(32))},
             {path:'/user/padding',data:padding},
             {path:'/user/no-lf',data:Buffer.from('a\nb')},

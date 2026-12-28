@@ -127,7 +127,30 @@ static int ext2_shell(const char* mode="ext2-shell") {
         ++writes;
         lastWrite=StreamTicks();
       }
-      if(child&&cancel&&!cancelAt&&StreamTicks()-begin>30){require(TerminalFeed(control,TERM_CANCEL,nullptr,0,0)==0,"copy cancellation delivered");cancelAt=StreamTicks();}
+      // Wait for stdout to prove tee has already opened its conditional Stage.
+      if (child && (streq(text,"tee race >signal\n") || streq(text,"tee race >cancel-signal\n"))) {
+        if (!writes) {
+          require(TerminalFeed(control,TERM_TEXT,"data\n",5,0)==S_OK,"tee input");
+          writes=1;
+        } else if (writes==1) {
+          int signal=OpenAtV2(directory,cancel?"cancel-signal":"signal",FS_READ);
+          FileStatV2 observed{};
+          require(signal>0 && !FileGetStatV2(signal,&observed),"tee signal");
+          Close(signal);
+          if (observed.length==5) {
+            if (cancel) {
+              require(TerminalFeed(control,TERM_CANCEL,nullptr,0,0)==S_OK,"cancel tee");
+              cancelAt=StreamTicks();
+            } else {
+              int other=OpenAtV2(directory,"race",FS_WRITE);
+              require(other>0 && FileWriteAtV2(other,0,"N",1)==1,"change tee target");
+              Close(other);
+              require(TerminalFeed(control,TERM_EOF,nullptr,0,0)==S_OK,"finish tee");
+            }
+            writes=2;
+          }
+        }
+      } else if(child&&cancel&&!cancelAt&&StreamTicks()-begin>30){require(TerminalFeed(control,TERM_CANCEL,nullptr,0,0)==0,"copy cancellation delivered");cancelAt=StreamTicks();}
       Yield(1);
     }
     require(false,"ext2 shell deadline");
@@ -168,6 +191,13 @@ static int ext2_shell(const char* mode="ext2-shell") {
   if(streq(mode,"chain")) checkChain(command,directory);
   else if(streq(mode,"chain-save")) checkExitCommit(command);
   else if(streq(mode,"redirect")) checkRedirects(command,directory);
+  else if(streq(mode,"tee-commit")) {
+    command("export SINO_TEST_TEE_COMMIT=1\n",nullptr);
+    command("echo abc | tee saved\n","tee: commit error");
+    require(includes(shell_output,"abc\n"),"tee forwarded before commit failure");
+    command("status\n","status code=1 ");
+    Log("TEE COMMIT PASS\n");
+  }
   else if(streq(mode,"redirect-failure")) checkRedirectFailure(command,directory);
   else if(streq(mode,"calc")){
     command("calc '2*(3+0.5)'\n","7\n");

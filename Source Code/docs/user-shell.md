@@ -52,6 +52,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `grep [-ivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
 | `wc [-lwc] [--] [file ...]` | Select newline, word and byte counts. Multiple inputs include a total |
 | `head [-n N] [--] [file]`, `tail [-n N] [--] [file]` | Read the first or last N lines, default 10 |
+| `tee [-a] [--] file` | [Copy stdin to stdout and one file](shell-tools.md#copying-a-stream-to-a-file) |
 | `uniq [-c] [--] [file]`, `sort [-r] [--] [file]` | [Group adjacent lines or sort by byte value](shell-tools.md#grouping-and-sorting) |
 | `stat [--] path [path ...]` | Show [file and directory metadata](shell-tools.md#file-and-directory-metadata) |
 
@@ -143,7 +144,8 @@ reading before writing, so `wc <f >>f` is valid. With multiple inputs all
 three filters skip any operand sharing stdout's file identity, report it
 on stderr and return failure. This includes stdin supplied via `-`.
 
-The Shell commits writable opens after job completion or failed setup,
+The tee worker commits its own target. The Shell still commits writable
+redirections and other writable jobs after completion or failed setup,
 including lookup errors. Stopped jobs defer the commit until termination.
 A failed save turns success into status 1 and reports the original command
 status. Background jobs report save errors in their completion notices.

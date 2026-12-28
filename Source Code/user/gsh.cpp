@@ -456,7 +456,12 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       memcpy(paths+used,path,bytes);
       used+=bytes;
     }
-    build.launch(inputs.hasFiles() ? FS_READ | FS_LOOKUP : 0);
+    if (inputs.command==filter_args::Kind::Tee) {
+      // Even a read-only session must be able to forward stdin to stdout.
+      u32 rights=FS_LOOKUP | FS_READ;
+      if (writable) rights |= FS_WRITE | FS_CREATE | FS_COMMIT;
+      build.launch(rights,nullptr,false,true);
+    } else build.launch(inputs.hasFiles() ? FS_READ | FS_LOOKUP : 0);
     return;
   } else if (entry && entry->kind == 2) {
     u32 index = 1;
