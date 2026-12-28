@@ -50,7 +50,13 @@ int main(int argc,char** argv) {
       assert(!filter_args::parse(1,stat,inputs) && !filter_args::parse(2,stat,inputs));
       assert(filter_args::parse(4,stat,inputs) && inputs.first==2 && inputs.multiple() && inputs.hasFiles());
       assert(!filter_args::parse(5,stat,inputs));
-      for (const char* cmd : {"cat","grep","wc","head","tail"}) {
+      const char* grouped[]={"uniq","-c","--","-names","extra"};
+      assert(filter_args::parse(4,grouped,inputs) && inputs.count && inputs.hasFiles());
+      assert(!filter_args::parse(5,grouped,inputs));
+      const char* sorted[]={"sort","-r","-","extra"};
+      assert(filter_args::parse(3,sorted,inputs) && inputs.reverse && !inputs.hasFiles());
+      assert(!filter_args::parse(4,sorted,inputs));
+      for (const char* cmd : {"cat","grep","wc","head","tail","uniq","sort"}) {
         const char* bad[]={cmd,"-nz","a"};
         assert(!filter_args::parse(3,bad,inputs));
       }

@@ -6,6 +6,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | --- | --- |
 | cat, grep, wc | Read inputs in order. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts per input. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
 | head, tail | Print the first or last N lines of one file or stdin. N defaults to 10. |
+| uniq, sort | Group adjacent lines or sort all lines by unsigned byte value. |
 | stat | Report file or directory metadata, one record per successful path. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, staged replacement for a single trailing `>` and ordinary file streams for append and combined redirects. |
@@ -80,6 +81,34 @@ as needed. The 4 MiB budget includes queue links, indices and partially
 occupied blocks. Exceeding the budget fails without printing a partial
 suffix. Prefer `tail -n N file` over `tail -n N <file` for very long lines.
 Neither command follows later appends.
+
+## Grouping and sorting
+
+```sh
+uniq -c names
+sort names | uniq -c >counts
+sort -r <names | head -n 5
+```
+
+Both commands accept one file. Omit it or use `-` for stdin. Only LF ends
+a line. CR, NUL and high bytes participate in comparisons. Pipes and files
+preserve these bytes even when the console cannot display them.
+
+`uniq [-c] [--] [file]` writes the first line of each adjacent group,
+including its original line ending. For input `b, a, b` on separate lines,
+all three groups survive. Sort first to collect both occurrences of b.
+With `-c`, each group starts with its decimal count and one space. The
+current representative and incoming line each have a 4 MiB limit including
+any LF. Earlier groups may already have been written when a later line fails.
+
+`sort [-r] [--] [file]` compares bytes lexicographically, placing a shorter
+prefix first. Reverse order keeps equal lines in input order. Each output
+line ends in one LF even if the last input line had none. The 8 MiB working
+budget includes the input, a possible final LF, two 8-byte index entries
+per line and both I/O buffers. A file with many short lines can exceed this
+budget even when its contents fit. Sorting uses no temporary files. A read
+or budget failure leaves stdout empty. Both commands return 1 for I/O or
+budget failures and 2 for invalid arguments.
 
 ## File and directory metadata
 

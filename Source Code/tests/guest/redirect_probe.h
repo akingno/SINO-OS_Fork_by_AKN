@@ -140,6 +140,41 @@ static void checkRedirects(Command& command,int directory) {
   Log("REDIRECT FILTERS PASS\n");
   checkShellStat(command,directory);
 
+  command("uniq -c groups >mix\n",nullptr);
+  contents("mix","1 b\n1 a\n1 b\n");
+  command("sort groups | uniq -c >mix\n",nullptr);
+  contents("mix","1 a\n2 b\n");
+  command("sort -r <prefix >mix\n",nullptr);
+  contents("mix","ab\nab\na\nA\n\n");
+  command("uniq no-lf >mix\n",nullptr);
+  contents("mix","a\nb");
+  command("sort empty | uniq -c >mix\n",nullptr);
+  contents("mix","");
+  command("uniq -c blanks >mix\n",nullptr);
+  contents("mix","2 \n");
+  auto binary=[&](const char* cmd,const char* expected,u32 size) {
+    command(cmd,nullptr);
+    int fd=OpenAtV2(directory,"mix",FS_READ);
+    char bytes[32];
+    require(fd>0 && FileReadAtV2(fd,0,bytes,sizeof(bytes))==(int)size,"binary length");
+    Close(fd);
+    for (u32 i=0;i<size;++i) require(bytes[i]==expected[i],"binary ordering");
+  };
+  binary("uniq raw >mix\n","\xff\na\r\na\0\na\n",10);
+  binary("sort raw >mix\n","a\na\na\0\na\r\n\xff\n",12);
+  command("uniq -c repeated | wc -c\n","65544\n");
+  command("sort repeated | head -n 1 >mix\n",nullptr);
+  command("status\n","status code=0 ");
+  contents("mix","q\n");
+  command("sort many-lf >mix\n","8 MiB budget");
+  command("status\n","status code=1 ");
+  contents("mix","");
+  command("sort padding >mix\n","8 MiB budget");
+  contents("mix","");
+  command("uniq padding >mix\n","4 MiB");
+  command("status\n","status code=1 ");
+  Log("REDIRECT GROUPING PASS\n");
+
   command("cat <absent >first\n","redirect: absent");
   contents("first","alpha beta\n");
   command("cat >first <absent\n","redirect: absent");

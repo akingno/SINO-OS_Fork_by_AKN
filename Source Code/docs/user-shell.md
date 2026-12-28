@@ -52,6 +52,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `grep [-ivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
 | `wc [-lwc] [--] [file ...]` | Select newline, word and byte counts. Multiple inputs include a total |
 | `head [-n N] [--] [file]`, `tail [-n N] [--] [file]` | Read the first or last N lines, default 10 |
+| `uniq [-c] [--] [file]`, `sort [-r] [--] [file]` | [Group adjacent lines or sort by byte value](shell-tools.md#grouping-and-sorting) |
 | `stat [--] path [path ...]` | Show [file and directory metadata](shell-tools.md#file-and-directory-metadata) |
 
 Input lines contain at most 1023 bytes. Expanded arguments and environment
@@ -136,7 +137,7 @@ An ordinary output open creates or truncates immediately. For example,
 Simple trailing `echo text >path` retains staged replacement. Append,
 numbered and combined echo redirects use ordinary streams. The Shell
 validates echo escapes before opening targets. Direct feedback into a
-nonempty input file is rejected by cat and grep, and by head and tail when
+nonempty input file is rejected by cat, grep, uniq and sort, and by head and tail when
 selecting lines. With one input wc finishes
 reading before writing, so `wc <f >>f` is valid. With multiple inputs all
 three filters skip any operand sharing stdout's file identity, report it

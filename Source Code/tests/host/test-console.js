@@ -308,6 +308,7 @@ async function main(arg) {
                     await command('grep -in RED colors','\n1:red\n');
                     await command('cat -n colors | wc -cl','\n1 6\n');
                     await command('stat colors /boot | wc -l','\n2\n');
+                    await command('cat colors colors | sort | uniq -c','\n2 red\n');
                 });
                 await check(cases[1],async()=>{
                     await type('a send|a seven\n');

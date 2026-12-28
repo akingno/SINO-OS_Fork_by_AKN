@@ -55,7 +55,11 @@ template<class... Parts> static void diagnostic(Parts... parts) {
 #include "stream_commands.h"
 static int inputError(const char* path,int rc) {
   const char* prefix=filter_args::stdinOperand(path) ? "" : "/";
-  if (rc==line_filters::QueueFull) {
+  if (rc==order_filters::SortFull) {
+    diagnostic("sort: 8 MiB budget exceeded (input and line indexes)");
+  } else if (rc==order_filters::LineFull) {
+    diagnostic("uniq: line exceeds 4 MiB");
+  } else if (rc==line_filters::QueueFull) {
     diagnostic("tail: stdin exceeds 4 MiB queue budget");
   } else if (rc==stream_commands::SameFile) {
     diagnostic(cli.argv[0],": input and output are the same file: ",prefix,path);

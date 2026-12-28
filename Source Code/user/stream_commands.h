@@ -1,6 +1,7 @@
 #pragma once
 #include "filter_args.h"
 #include "line_filters.h"
+#include "order_filters.h"
 // gcmd filters share the file worker buffer. Pipe output is binary transparent.
 namespace stream_commands {
 struct Line {
@@ -179,6 +180,8 @@ static int consume(Output& out,u32 input,const StreamInfo& outputInfo,
       return SameFile;
     }
   }
+  if (inputs.command==filter_args::Kind::Uniq || inputs.command==filter_args::Kind::Sort)
+    return order_filters::execute(file.value,input,out,inputs);
   auto emit=[&](u8* data,u32 size) { return out.data(data,size); };
   if (tail) return fromFile ? line_filters::fileTail(file.value,st.length,remaining,emit)
                             : line_filters::streamTail(input,remaining,emit);
