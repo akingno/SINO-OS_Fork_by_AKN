@@ -68,48 +68,17 @@ inline int replace(int root,const char* path,int source,const char* text,u32 byt
   if(s<0){return s;}
   CommitInfoV2 result{};return FilePublishV2(stage.value,&result);
 }
-inline int list(const CommandView& cli,int root) {
-  bool all=false,longForm=false;u32 index=1;
-  if(index<cli.argc&&arg(cli,index)[0]=='-') {
-    const char* opt=arg(cli,index++);
-    if(!streq(opt,"-a")&&!streq(opt,"-l")&&!streq(opt,"-la")&&!streq(opt,"-al")){return S_INVALID;}
-    for(++opt;*opt;++opt){all|=*opt=='a';longForm|=*opt=='l';}
-  }
-  if(cli.argc>index+1){return S_INVALID;}
-  Handle directory(OpenAtV2(root,index<cli.argc?arg(cli,index):".",FS_READ|FS_ENUM|FS_LOOKUP,OPEN_DIRECTORY));
-  if(directory.value<0){return directory.value;}
-  DirPageV2 page{sizeof(page),DIRECTORY_V2_VERSION};page.buffer=(u32)buffer;page.capacity=4096;
-  for(;;) {
-    u64 cursor=page.cursor;int s=DirectoryReadV2(directory.value,&page);if(s<0){return s;}
-    sino::directory_v2::Iterator entries;s=entries.reset(page,buffer,4096,cursor);if(s<0){return s;}
-    sino::directory_v2::EntryView entry{};
-    while(entries.next(entry)) {
-      if(!all&&entry.name[0]=='.'){continue;}
-      char name[1021];s=sino::fs_client::display_name(entry,name,sizeof(name));if(s<0){return s;}
-      bool isDirectory=entry.kind==DirectoryKindV2::Directory;
-      if(longForm || entry.kind==DirectoryKindV2::Unknown) {
-        Handle file(OpenAtV2(directory.value,entry.name,FS_READ,isDirectory?OPEN_DIRECTORY:0));
-        if(file.value==S_ISDIR){file.value=OpenAtV2(directory.value,entry.name,FS_READ,OPEN_DIRECTORY);}
-        FileStatV2 st{};int detail=file.value<0?file.value:FileGetStatV2(file.value,&st);
-        if(detail==S_OK){isDirectory=st.kind==FILE_DIRECTORY;}
-        if(longForm){
-          if(detail<0){char error[12];number(0u-(u32)detail,error);if(put("? error -")<0||put(error)<0||put(" ")<0){return S_IO;}}
-          else {char number[21];process_number(st.length,number);if(put(isDirectory?"d ":"f ")<0||put(number)<0||put(" ")<0){return S_IO;}}
-        }
-      }
-      if(put(name)<0||(isDirectory&&put("/")<0)||put("\n")<0){return S_IO;}
-    }
-    if(entries.status()<0){return entries.status();}if(page.done){return S_OK;}
-  }
 }
-inline int execute(const CommandView& cli) {
+#include "list_directory.h"
+namespace file_commands {
+inline int execute(const CommandView& cli,listing::Report report=nullptr) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
   bool cp=streq(cmd,"cp"),mv=streq(cmd,"mv");
   bool echo=streq(cmd,"echo>");
   bool recognized=cp||mv||echo||streq(cmd,"ls")||streq(cmd,"touch")||streq(cmd,"mkdir")||streq(cmd,"rm")||streq(cmd,"rmdir");
   if(!recognized){return NotAFileCommand;}
   if(root<=0){return root<0?root:S_BADHANDLE;}
-  if(streq(cmd,"ls")){return list(cli,root);}
+  if(streq(cmd,"ls")){return listing::list(cli,root,report);}
   if((echo&&cli.argc<2)||(!echo&&cli.argc!=(cp||mv?3u:2u))){return S_INVALID;}
   const char* path=arg(cli,1);
   if(cp||mv) {

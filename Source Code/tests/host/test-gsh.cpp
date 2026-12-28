@@ -3,6 +3,7 @@
 #include <string.h>
 #include "../../user/gsh_parse.h"
 #include "../../user/filter_args.h"
+#include "../../user/ls_options.h"
 #include <string>
 static int lookups;
 static char* lookup(const char* name) {
@@ -16,6 +17,21 @@ int main(int argc,char** argv) {
     ShellPlan p{};
     auto parse=[&](const char* text){return shell_plan(text,strlen(text),p);};
     if (!strcmp(argv[1],"quotes")) {
+      listing::Options ls;
+      const char* options[]={"ls","-al","-hSr","--","-folder","extra"};
+      assert(listing::parse(5,options,ls) && ls.path==4 && ls.all && ls.longForm && ls.human && ls.size && ls.reverse);
+      assert(!listing::parse(6,options,ls));
+      for (const char* bad : {"-h","-r","-lhr","-Sh","-t","-"}) {
+        options[1]=bad;
+        assert(!listing::parse(2,options,ls));
+      }
+      auto scaled=[](u64 n,u32 whole,u32 tenth,u32 unit) {
+        auto s=listing::scaled(n);
+        assert(s.whole==whole && s.tenth==tenth && s.unit==unit);
+      };
+      scaled(0,0,0,0); scaled(1023,1023,0,0); scaled(1024,1,0,1);
+      scaled(1280,1,3,1); scaled(1048575,1,0,2); scaled(1048576,1,0,2);
+      scaled(1ull<<40,1,0,4); scaled(~0ull,16,0,6);
       filter_args::Inputs inputs{};
       const char* mixed[]={shell_command("CAT")->name,"--","-","-name","./-"};
       assert(filter_args::parse(5,mixed,inputs) && inputs.first==2 && inputs.hasFiles());

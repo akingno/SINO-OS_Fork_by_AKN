@@ -54,6 +54,10 @@ template<class... Parts> static void diagnostic(Parts... parts) {
 #include "dmesg.h"
 #include "stream_commands.h"
 #include "tee.h"
+static void listError(const char* name,int rc) {
+  char code[12]; number(0u-(u32)rc,code);
+  diagnostic("ls: metadata error -",code,": ",name);
+}
 static int inputError(const char* path,int rc) {
   const char* prefix=filter_args::stdinOperand(path) ? "" : "/";
   if (rc==order_filters::SortFull) {
@@ -99,7 +103,12 @@ static int run(int argc, char** argv) {
   const auto kind=filter_args::kind(command);
   if (kind==filter_args::Kind::Tee) return tee_command::execute(cli,input,outputInfo);
   const bool filter=kind!=filter_args::Kind::Other;
-  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli);
+  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli,listError);
+  if (!filter && fileStatus==listing::Full) {
+    diagnostic("ls: sorting budget exceeded");
+    return 1;
+  }
+  if (!filter && fileStatus==listing::Partial) return 1;
   if (filter) {
     if (fileStatus==stream_commands::Usage) {
       diagnostic("usage: ",shell_command(command)->usage);

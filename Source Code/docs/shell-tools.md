@@ -25,6 +25,36 @@ Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del�
 
 Successful mutations commit before returning success. A failed commit reports unconfirmed persistence. Read-only fallback reports its mode and rejects writes. Names, offsets and file data use the [VFS contract](vfs-core.md); the terminal display remains ASCII. See [workspace semantics](workspace-shell.md) and [C evidence](ext2-c-implementation.md).
 
+## Listing directories
+
+```sh
+ls -la
+ls -lhS reports
+ls -Sr reports | head -n 5
+ls -l -- -archive
+```
+
+`ls [-alhSr] [--] [path]` defaults to the current directory. Combine
+flags or pass them separately. Use `-a` to include hidden names and `-l`
+to print kind and logical byte length. Directory names end in a slash.
+Names escape backslashes and bytes outside printable ASCII as `\xNN`.
+
+With `-l`, `-h` displays bytes below 1024 as integers with B, then uses
+KiB through EiB rounded to one decimal place. Rounding up to 1024.0
+promotes the value to the next unit. For example, 1024 and 1025 bytes
+both display as 1.0KiB.
+
+`-S` puts larger entries first using the original length. Equal lengths
+use ascending unsigned name bytes before escaping. Add `-r` to reverse
+both comparisons. Missing metadata always sorts last. The command reports
+the affected names on stderr, lists the remaining entries and returns 1.
+In long format an unavailable size appears as `? error -N`.
+Using `-h` without `-l` or `-r` without `-S` returns usage status 2.
+
+Without `-S`, ls streams entries in directory order. Sorting has a 1 MiB
+budget for entries and copied names. If they do not fit, ls returns 1
+without printing a partial listing. Omit `-S` to list a larger directory.
+
 ## Filter inputs
 
 Use `cat [-n] [--] [file ...]`, `grep [-ivnc] [--] text [file ...]` or

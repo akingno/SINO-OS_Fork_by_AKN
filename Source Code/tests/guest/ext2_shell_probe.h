@@ -223,6 +223,32 @@ static int ext2_shell(const char* mode="ext2-shell") {
     const char* digits=mode+9;char text[64];copy(text,"cat cat-");copy(text+strlen(text),digits);copy(text+strlen(text),"\n");command(text,nullptr);
     u32 wanted=0;for(const char* p=digits;*p;++p)wanted=wanted*10+(*p-'0');require(strlen(shell_output)==wanted,"cat exact output length");for(u32 i=0;i<wanted;++i)require(shell_output[i]=='Z',"cat exact output bytes");
   }else if(streq(mode,"ext2-review")){
+    auto sizes=[&](const char* text,const char* first,const char* row) {
+      command(text,first);
+      const char* p=shell_output;
+      for (const char* q=first;*q;++q) require(*p++==*q,"ls first entries");
+      for (u32 i=0;i<180;++i) {
+        for (const char* prefix=row;*prefix;++prefix) require(*p++==*prefix,"ls size prefix");
+        require(*p++=='0'+(int)(i/100) && *p++=='0'+(int)(i/10%10) &&
+                *p++=='0'+(int)(i%10) && *p++=='\n',"ls cross-page tie order");
+      }
+      require(!*p,"ls each entry once");
+    };
+    sizes("ls -lS sizes\n","f 1025 z\nf 1024 a\nf 1023 tiny\n","f 2 n");
+    sizes("ls -lhS sizes\n","f 1.0KiB z\nf 1.0KiB a\nf 1023B tiny\n","f 2B n");
+    sizes("ls -alhS sizes\n","f 2.0KiB .hidden\nf 1.0KiB z\nf 1.0KiB a\nf 1023B tiny\n","f 2B n");
+    command("ls -S broken 2>issues\n","a\nz\npipe\n");
+    require(streq(shell_output,"a\nz\npipe\n"),"ls missing metadata last");
+    command("status\n","status code=1 ");
+    expectShellFile(directory,"issues","ls: metadata error -15: pipe\n");
+    command("ls -S -r broken 2>issues\n","z\na\npipe\n");
+    require(streq(shell_output,"z\na\npipe\n"),"ls reverse keeps failed entry last");
+    command("export SINO_TEST_LS_SMALL=1\n",nullptr);
+    command("ls -S sizes >listing\n","ls: sorting budget exceeded");
+    command("status\n","status code=1 ");
+    expectShellFile(directory,"listing","");
+    command("ls sizes | wc -l\n","183\n");
+    command("unset SINO_TEST_LS_SMALL\n",nullptr);
     command("ls special\n","sub/");require(includes(shell_output,"line\\x0abreak"),"escaped control name");
     command("ls -l special\n","zz-last");require(includes(shell_output,"? error -15")&&includes(shell_output,"sub/"),"unsupported entry diagnosed and unknown directory resolved");
     command("cat special/link\n","file error -15",false,true);command("cat special/pipe\n","file error -15",false,true);command("cat special/device\n","file error -15",false,true);

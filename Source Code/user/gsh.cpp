@@ -5,6 +5,7 @@
 #include "gsh_parse.h"
 #include "shell_echo.h"
 #include "filter_args.h"
+#include "ls_options.h"
 #include "shell_banner.h"
 #include "line_edit.h"
 #include "fs_client.h"
@@ -464,17 +465,8 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     } else build.launch(inputs.hasFiles() ? FS_READ | FS_LOOKUP : 0);
     return;
   } else if (entry && entry->kind == 2) {
-    u32 index = 1;
-    if (index < words.argc && words.bytes[words.offsets[index]] == '-') {
-      const char *option = words.bytes + words.offsets[index++];
-      if (!streq(option, "-a") && !streq(option, "-l") &&
-          !streq(option, "-la") && !streq(option, "-al")) {
-        put("usage: ls [-a|-l|-la|-al] [path]\n");
-        status(2, PROCESS_EXITED, 0);
-        return;
-      }
-    }
-    if (words.argc > index+1) {
+    listing::Options options;
+    if (!listing::parse(words.argc,args,options) || options.path>=SHELL_WORDS) {
       put("usage: ");
       put(entry->usage);
       put("\n");
@@ -482,6 +474,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       return;
     }
     static char path[SHELL_PATH_BYTES];
+    const u32 index=options.path;
     const char *target = index == words.argc ? "." : argument(index);
     if (shell_path(target, path)) {
       put("path outside grant or too long\n");
@@ -492,6 +485,12 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       copy(path, ".");
     /* Replace the path with a raw grant-relative argument, preserving
      * command/options. No ambient cwd or global path enters the worker. */
+    if (*path=='-') {
+      const u32 n=strlen(path)+1;
+      if (n+2>sizeof(path)) { put("path too long\n"); status(1,PROCESS_EXITED,0); return; }
+      for (u32 i=n;i;--i) path[i+1]=path[i-1];
+      path[0]='.'; path[1]='/';
+    }
     args[index]=path;
     words.argc=index+1;
     build.launch(FS_READ | FS_LOOKUP | FS_ENUM);

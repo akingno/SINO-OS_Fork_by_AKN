@@ -260,7 +260,7 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 
 10.2 B 收尾选测：`tests/host/ext2-system/matrix.js <本轮构建>` 8 项；只读策略构建 `SINO_EXT2_READONLY=1` 用 `matrix.js readonly <构建>` 2 项，`lifecycle.js cold <本轮构建>` 2 项，`lifecycle.js performance <本轮构建>` 3 项；均先把构建目录替换为 --list。performance 为显式 1280 MiB 复制基线，最长 90 分钟，保存复制 tick、镜像、完整 SHA256、冷启动及 Debian fsck 证据。非全量回归。
 
-10.2 B 复查命令：`ext2-system/review.js <本轮 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。普通控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
+10.2 B 复查命令：`ext2-system/review.js <本轮 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。ls 选 review 6（含跨页排序、单位、属性失败与预算）、test-gsh.js 2、shell-commands 2、普通 test-console.js --pipeline 5、test-vfs.js client 3 和 dirabi 3，共 21 项。普通控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
 
 宿主 ext2 检查变更选 `tests/host/ext2-system/host-check.js` 11 项，先 --list；Shell 提交错误提示选同目录 `commit-failure.js <本轮构建>` 1 项。数据盘检查只在明确恢复入口运行，普通正常磁盘验收禁止自动修复。
 

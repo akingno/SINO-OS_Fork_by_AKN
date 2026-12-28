@@ -47,7 +47,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `fg [id]`, `bg [id]` | Bring a job to the foreground or resume it in the background |
 | `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
-| `ls [-a\|-l\|-la\|-al] [path]` | List cwd or another granted directory |
+| `ls [-alhSr] [--] [path]` | [List a directory, optionally sorted by size](shell-tools.md#listing-directories) |
 | `cat [-n] [--] [file ...]` | Copy inputs in order, optionally numbering lines continuously |
 | `grep [-ivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
 | `wc [-lwc] [--] [file ...]` | Select newline, word and byte counts. Multiple inputs include a total |

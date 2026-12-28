@@ -303,6 +303,11 @@ async function main(arg) {
                     await command('echo x|wc >','syntax error');
                     await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
                     await command('echo red > colors','');
+                    await command('mkdir sized','');
+                    await command('echo red > sized/a','');
+                    await command('echo blue > sized/z','');
+                    await command('ls -lhS sized','\nf 5B z\nf 4B a\n');
+                    await command('ls -Sr sized | head -n 1','\na\n');
                     await command('grep red colors|cat','\nred\n');
                     await command('wc colors','\n1 1 4\n');
                     await command('grep -in RED colors','\n1:red\n');
