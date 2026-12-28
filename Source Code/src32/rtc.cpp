@@ -1,6 +1,7 @@
 /* Bounded RTC sampling. The cache is shared by the desktop, Shell and SYS_TIME.
  */
 #include "rtc.h"
+#include "calendar_day.h"
 #include "work.h"
 #ifdef SINO_RTC_HOST_TEST
 extern volatile u32 ticks;
@@ -48,12 +49,7 @@ static int decode(const RawTime *raw, RtcDateTime *out) {
     hour = hour % 12 + ((raw->hour & 128) ? 12 : 0);
   }
   u32 full_year = (u32)(century * 100 + year);
-  static const u8 days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  int max_day = days[month - 1];
-  if (month == 2 && full_year % 4 == 0 &&
-      (full_year % 100 != 0 || full_year % 400 == 0))
-    max_day++;
-  if (day < 1 || day > max_day)
+  if (!calendar_day_valid(full_year,month,day))
     return 0;
   *out = (RtcDateTime){full_year, (u32)month,  (u32)day,
                        (u32)hour, (u32)minute, (u32)second};

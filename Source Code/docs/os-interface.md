@@ -70,6 +70,15 @@ Current values after the first three fields: 100, 64, 64, 24, 512, 0, 1073741824
 1048576, 0. stack_bytes describes the main stack reservation. Limits describe current hard maxima, not available capacity or a promise
 that allocation will succeed. ticks_hz is the current PIT frequency.
 
+The kernel counts delivered IRQ0 interrupts from the start of PIT service.
+The nominal frequency is 100 Hz. `SYS_TICKS` still returns the low 32 bits,
+and relative waits retain their existing wraparound arithmetic. The kernel
+increments a high word on low-word rollover before processing the scheduler
+tick. `kernel_ticks64()` reads both words with interrupts temporarily masked
+on the single CPU. This internal count is independent of RTC calendar time.
+The network self-test expires its own socket deadlines without advancing
+the clock. No high word is added to SystemInfo or SYS_TICKS.
+
 StartInfo (24 bytes): size, version, policy, caps, features, reserved. This is a
 query of immutable launch policy and current granted capability bits, not an
 input request. It does not change the launch page or expose kernel pointers.

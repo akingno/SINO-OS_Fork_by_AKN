@@ -330,6 +330,22 @@ static int ext2_shell(const char* mode="ext2-shell") {
   command("echo redirected>space\\ na\t\n",nullptr);
   command("cat 'space name'\n","redirected\n");
   command("sta\t 'spa\t\n","/home/user/space name: type=file length=11 ");
+  command("help date\n","YYYY-MM-DD HH:MM:SS");
+  command("dat\t>stamp\n",nullptr);
+  command("status\n","status code=0 ");
+  command("cat stamp\n",nullptr);
+  const char* layout="YYYY-MM-DD HH:MM:SS\n";
+  require(strlen(shell_output)==20,"date length with one LF");
+  for (u32 i=0;i<20;++i) {
+    char c=shell_output[i];
+    require(layout[i]>='A' ? c>='0' && c<='9' : c==layout[i],"date fixed fields");
+  }
+  command("date | wc\n","1 2 20\n");
+  command("date extra >stamp 2>date-error\n",nullptr);
+  command("status\n","status code=2 ");
+  expectShellFile(directory,"stamp","");
+  expectShellFile(directory,"date-error","usage: date\n");
+  command("rm stamp date-error\n",nullptr);
   checkShellEnvironment(command,directory);
   checkPathCommands(command,directory);
   command("mkdir lab\n",nullptr);

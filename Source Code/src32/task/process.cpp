@@ -12,6 +12,7 @@
 #include "../vfs/reclaim.h"
 #include "../net.h"
 #include "../rtc.h"
+#include "../pit.h"
 #include "../filesys.h"
 #include "../pipe.h"
 #include "../terminal.h"
@@ -2450,7 +2451,7 @@ namespace task {
         if (c || b < sizeof(SystemInfo)) {
           return S_INVALID;
         }
-        SystemInfo info = {sizeof(SystemInfo), 1, SYSTEM_FEATURES, 100,
+        SystemInfo info = {sizeof(SystemInfo), 1, SYSTEM_FEATURES, pit::Hz,
           MaxProcesses, MaxThreads, HANDLES, OBJECTS, 0, USER_ARGUMENTS - USER_BASE, USER_MAIN_STACK_BYTES, 0};
         info.max_file=0; // No global file-size ceiling; v2 I/O remains bounded.
         return copy_to_user(user_pd, a, &info, sizeof(info));

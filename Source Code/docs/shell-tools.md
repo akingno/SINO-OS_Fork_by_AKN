@@ -14,6 +14,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files and rmdir removes empty directories. |
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
+| date | Print the RTC calendar as `YYYY-MM-DD HH:MM:SS`. |
 | ps | Show processes in the session. |
 | dmesg | Show the last 20 log lines or specify a positive count. See [crash reports](crash-reports.md). |
 | calc | Evaluate a quoted expression with 15 significant digits. See [floating-point SDK and examples](floating-point.md). |
@@ -24,6 +25,26 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
 
 Successful mutations commit before returning success. A failed commit reports unconfirmed persistence. Read-only fallback reports its mode and rejects writes. Names, offsets and file data use the [VFS contract](vfs-core.md); the terminal display remains ASCII. See [workspace semantics](workspace-shell.md) and [C evidence](ext2-c-implementation.md).
+
+## Reading the calendar
+
+```sh
+date
+date >stamp
+date | wc -c
+```
+
+`date` takes no arguments. It reads one complete calendar sample, uses a
+24-hour clock and writes exactly 20 bytes including the final LF. It does
+not set the clock, convert time zones or label the time as UTC. An
+unavailable, stale or invalid sample produces a diagnostic on stderr and
+status 1 with no timestamp. Extra arguments produce usage status 2.
+
+The SDK's `Calendar` calls `SYS_CALENDAR` once. On success the 32-byte
+version 1 record contains eight u32 fields in order, size, version, year,
+month, day, hour, minute and second. The RTC driver validates the calendar
+before caching it. It returns S_AGAIN if no valid sample exists or the
+last good sample is more than 200 ticks old.
 
 ## Creating and removing paths
 

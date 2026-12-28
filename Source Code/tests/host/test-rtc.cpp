@@ -1,6 +1,9 @@
 /* Compile the actual driver with a register backend; no duplicate decoder. */
 #define SINO_RTC_HOST_TEST 1
 #include "../../src32/rtc.cpp"
+#include "../../src32/pit.h"
+#include "../../user/clock_text.h"
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 volatile u32 ticks;
@@ -10,7 +13,45 @@ static int checks;
 static void check(int ok,const char *name){if(!ok){fprintf(stderr,"FAIL RTC: %s\n",name);exit(1);}checks++;}
 static RawTime raw(u8 h,u8 m,u8 s,u8 mode){RawTime value={s,m,h,3,11,26,20,mode};if(!(mode&4)){value.month=0x11;value.year=0x26;value.century=0x20;}return value;}
 static void load(void){for(int i=0;i<128;i++)registers[i]=0;registers[11]=6;registers[4]=12;registers[2]=34;registers[0]=56;registers[7]=3;registers[8]=11;registers[9]=26;registers[0x32]=20;busy=unstable=mode_change=reads=0;}
+static void clock_checks() {
+  CalendarTime sample{sizeof(CalendarTime),1,2000,2,29,3,4,5};
+  char line[21]{};
+  int calls=0;
+  auto read=[&](CalendarTime* out) { ++calls; *out=sample; return S_OK; };
+  check(clock_text::dateLine(read,line)==S_OK && calls==1 &&
+        !strcmp(line,"2000-02-29 03:04:05\n"),"single leap-day calendar sample");
+  sample={sizeof(CalendarTime),1,2027,1,1,0,0,0};
+  check(clock_text::dateLine(read,line)==S_OK && !strcmp(line,"2027-01-01 00:00:00\n"),"midnight padding");
+  sample.year=1900; sample.month=2; sample.day=29;
+  check(clock_text::dateLine(read,line)==S_CORRUPT,"reject non-leap century");
+  sample.year=2024; sample.second=60;
+  check(clock_text::dateLine(read,line)==S_CORRUPT,"reject invalid time");
+  sample.second=0; sample.version=2;
+  check(clock_text::dateLine(read,line)==S_CORRUPT,"reject unknown calendar layout");
+  check(clock_text::dateLine([](CalendarTime*){return S_AGAIN;},line)==S_AGAIN &&
+        !strcmp(line,"2027-01-01 00:00:00\n"),"failed samples leave output untouched");
+
+  auto verify=[](u64 count,u32 hz) {
+    clock_text::Elapsed t{};
+    check(clock_text::elapsed(count,hz,t) && t.hours<24 && t.minutes<60 && t.seconds<60 &&
+          t.days*86400+t.hours*3600+t.minutes*60+t.seconds==count/hz,"elapsed seconds");
+  };
+  verify(0,pit::Hz);
+  verify(86400ull*pit::Hz-1,pit::Hz);
+  verify(86400ull*pit::Hz,pit::Hz);
+  volatile u32 low=0xfffffffeu,high=0;
+  for (u64 count=0xfffffffeull;count<=0x100000005ull;++count) {
+    check(pit::combine(low,high)==count,"IRQ0 carry");
+    verify(pit::combine(low,high),pit::Hz);
+    pit::advance(low,high);
+  }
+  verify(~0ull,1);
+  verify(~0ull,~0u);
+  clock_text::Elapsed unchanged{7,1,2,3};
+  check(!clock_text::elapsed(1,0,unchanged) && unchanged.days==7,"reject zero frequency");
+}
 int main(void){
+ clock_checks();
  RtcDateTime t;RawTime value=raw(23,59,59,6);check(decode(&value,&t)&&t.hour==23&&t.second==59,"binary 24h");
  value=raw(0x23,0x59,0x59,2);value.day=3;value.month=0x11;value.year=0x26;value.century=0x20;check(decode(&value,&t)&&t.year==2026&&t.month==11&&t.hour==23,"BCD 24h");
  value=raw(12,0,0,4);check(decode(&value,&t)&&t.hour==0,"12 AM");value.hour=12|128;check(decode(&value,&t)&&t.hour==12,"12 PM");value.hour=1|128;check(decode(&value,&t)&&t.hour==13,"1 PM");
@@ -27,5 +68,8 @@ int main(void){
  load();mode_change=1;rtc_init();check(!valid,"mode changes rejected");
  load();ticks=0xfffffff0u;rtc_init();ticks=84;rtc_poll();check(rtc_read(&t)==0,"poll across ticks wrap");ticks=285;check(rtc_read(&t)==S_AGAIN,"TTL across ticks wrap");
  load();registers[0]=60;rtc_init();check(!valid,"invalid hardware sample never cached");
+ char line[21]{};
+ check(clock_text::dateLine([](CalendarTime*) {RtcDateTime d{};return rtc_read(&d);},line)==S_AGAIN &&
+       !line[0],"invalid hardware produces no date");
  printf("RTC DRIVER PASS: %d assertions, actual sampler/decoder/cache\n",checks);return 0;
 }

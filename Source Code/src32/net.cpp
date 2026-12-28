@@ -655,7 +655,8 @@ void net_tests(void) {
   kpage_free(packets[tail]);
   tail = (tail + 1) & 7;
   net_loop.stats.dropped++;
-  ticks += 50;
+  // Expire only this test socket. The PIT owns global time.
+  sockets[a]->deadline = ticks;
   net_poll();
   net_poll();
   net_poll();
@@ -670,7 +671,7 @@ void net_tests(void) {
   if (net_send(a, payload, NET_MSS) != (int)NET_MSS)
     panic("TCP payload", 0, 0);
   net_poll();
-  ticks += 50;
+  sockets[a]->deadline = ticks;
   net_poll();
   net_poll();
   if (sockets[b]->rx_size != NET_MSS || sockets[a]->pending)

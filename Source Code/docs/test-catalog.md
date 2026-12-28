@@ -43,9 +43,9 @@
 | `terminal-waits` | 11 | 字节读取、事件或字节就绪、输出背压及等待撤销 |
 | `shell-waits` | 4 | Shell/SDK 等待、前台交接、零时长与分段 sleep |
 | `infrastructure` | 8 | 日志和 4 个宿主模型 |
-| `rtc-driver` | 1 | RTC 解码、采样和缓存 |
+| `rtc-driver` | 1 | RTC 解码、采样和缓存，date 格式、PIT 进位与整数换算 |
 | `shell-transport` | 6 | 私有宿主控制通道和帧恢复 |
-| `shell-commands` | 2 | 真实 gsh/gcmd、多路径修改、补全、文件与复制集成 |
+| `shell-commands` | 2 | 真实 gsh/gcmd、date 输出、多路径修改、补全、文件与复制集成 |
 | `runner-rejects-failure` | 1 | 测试器拒绝客户机失败 |
 
 `process` 和 `files` 包含各自的冷启动读取组；`persistence` 包含独立写入与读取组。这些数据依赖由注册表显式标明，业务套件不互相调用。
@@ -135,7 +135,7 @@
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
 | `test-src32-refactor.js --group diagnostics` | 4 | 编译并验证 klog；纳入 infrastructure |
 | infrastructure 中的 C++ 模型 | 4 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
-| rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样与缓存 |
+| rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样、缓存、日期输出与本地计时边界 |
 
 前六个入口支持 `--list`（VFS 先指定组名），报告分别为 `Build Output/dev/runs/user-heap-*`、`mm-boundaries-*`、`identifiers-*`、`vfs-<group>-*`、`task-queues-*`、`vm-config-*` 下的 JSON。这些独立宿主项不计入统一注册表。C++ 文件由对应驱动编译，不另算一次测试；内部断言也不另计数。
 

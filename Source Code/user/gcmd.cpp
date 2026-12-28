@@ -1,6 +1,7 @@
 #include "process_info.h"
 // Shell commands keep diagnostics separate from pipeline data.
 #include "stream.h"
+#include "clock_text.h"
 #include "gsh_parse.h"
 #include "shell_echo.h"
 static int put(const char*);
@@ -107,6 +108,15 @@ static int run(int argc, char** argv) {
   if (buffered && getenv("SINO_TEST_DIRECT")) buffered=false;
 #endif
   const char *command = cli.argv[0];
+  if (streq(command,"date")) {
+    if (cli.argc!=1) { diagnostic("usage: date"); return 2; }
+    char line[21];
+    if (clock_text::dateLine(Calendar,line)!=S_OK) {
+      diagnostic("date: RTC calendar unavailable or invalid");
+      return 1;
+    }
+    return put(line)<0 ? 1 : 0;
+  }
   const auto kind=filter_args::kind(command);
   if (kind==filter_args::Kind::Tee) return tee_command::execute(cli,input,outputInfo);
   const bool filter=kind!=filter_args::Kind::Other;

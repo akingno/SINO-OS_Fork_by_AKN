@@ -1,6 +1,7 @@
 #include "klog.h"
 #include "rtc.h"
 #include "kernel.h"
+#include "pit.h"
 #include "mm/page_cache.h"
 #include "mm/page.h"
 #include "mm/paging.h"
@@ -27,6 +28,11 @@
 #include "terminal.h"
 
 volatile u32 ticks, keyboard_irqs;
+static volatile u32 tickHigh;
+u64 kernel_ticks64(void) {
+  sync::IrqGuard guard;
+  return pit::combine(ticks,tickHigh);
+}
 u32 fault_resume, fault_expected, fault_count;
 static volatile u8 keys[128];
 static volatile u32 key_head, key_tail;
@@ -70,7 +76,7 @@ static int keyboard_command(u8 cmd) {
   u32 irq = f->vector - 32;
   if (irq == 14 || irq == 15) { disk_irq(irq); }
   if (irq == 0) {
-    ticks++;
+    pit::advance(ticks,tickHigh);
     process_tick(f);
   }
 #ifdef SINO_SHELL_BRIDGE
@@ -164,8 +170,8 @@ void arch_init(void) {
   outb(0x21, 0xff);
   outb(0xa1, 0xff);
   outb(0x43, 0x36);
-  outb(0x40, (u8)(1193182 / 100));
-  outb(0x40, (u8)((1193182 / 100) >> 8));
+  outb(0x40, (u8)(1193182 / pit::Hz));
+  outb(0x40, (u8)((1193182 / pit::Hz) >> 8));
   controller(0xad);
   controller(0xa7);
   for (u32 i = 0; i < 64 && (inb(0x64) & 1); i++)

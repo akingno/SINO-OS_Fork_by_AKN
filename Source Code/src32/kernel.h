@@ -9,6 +9,7 @@ typedef struct {
   u32 edi, esi, ebp, esp, ebx, edx, ecx, eax, vector, error, eip, cs, eflags;
 } Frame;
 extern volatile u32 ticks, keyboard_irqs;
+u64 kernel_ticks64(void);
 extern u32 fault_resume, fault_expected, fault_count;
 void arch_init(void);
 void arch_double_fault_gate(u16 selector);
