@@ -55,6 +55,24 @@ void queueMode() {
   if (mode==Mode::Early) mode=Mode::Queued;
 }
 
+#if SINO_HP
+// Single CPU, interrupts disabled, no subsequent producers. Reuse the
+// bounded polling writer without emitting a panic marker on normal exit.
+void finish() {
+  if (mode!=Mode::Queued) return;
+  budget=4u*1024*1024;
+  mode=Mode::Early;
+  while (size && mode!=Mode::Off) {
+    direct(buffer+head,1);
+    head=(head+1)%capacity;
+    --size;
+  }
+  for (u32 i=0;i<65536 && mode!=Mode::Off;i++)
+    if (uart::status()&0x40) break;
+  mode=Mode::Off;
+}
+#endif
+
 void emergency() {
   if (mode==Mode::Off || mode==Mode::Panic) return;
   mode=Mode::Panic;

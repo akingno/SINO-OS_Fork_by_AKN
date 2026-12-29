@@ -223,6 +223,12 @@ namespace task {
     notify(record, WaitReason::COMPLETION, true);
     notifyParent(c.parent);
   }
+#if SINO_HP
+  bool usersGone() {
+    for (const auto& p : processes) if (p.pid) return false;
+    return true;
+  }
+#endif
   static WaitQueue processCleanupWait{};
   void waitForProcessCleanup(u32 pid) {
     while (findProcess(pid)) {
@@ -2093,6 +2099,9 @@ namespace task {
         if (!current->workspace_frontend) {
           return S_DENIED;
         }
+#if SINO_HP
+        if (a == (u32)ConsoleOp::StopOnExit) return (b || c) ? S_INVALID : 1;
+#endif
         if (a == (u32)ConsoleOp::WorkspaceCandidates) {
           if (b || c) return S_INVALID;
           return (int)fs::ext2::workspace_candidates();

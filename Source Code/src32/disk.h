@@ -14,6 +14,14 @@ typedef struct {
 } Disk;
 extern Disk disks[4];
 void disk_init(void);
+#if SINO_HP
+void disk_hp_init();
+bool disk_hp_ready();
+bool disk_hp_safe();
+#endif
+#if SINO_PROBE
+void disk_probe(void);
+#endif
 void disk_irq(u32 irq);
 #ifdef SINO_SHELL_BRIDGE
 struct DiskReadStats { u32 commands, sectors, ready, sleeps, volumes, content, lengths[4]; };

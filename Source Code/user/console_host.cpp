@@ -148,6 +148,7 @@ int main(void) {
       if (waited < 0) { cleanup(); return 1; }
     }
     cleanup();
+    if (api(SYS_CONSOLE,(u32)ConsoleOp::StopOnExit,0,0)==1) return 0;
     Log("CONSOLE SHELL restarting\n");
     Yield(2);
   }

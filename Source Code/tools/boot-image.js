@@ -47,14 +47,19 @@ function publish(target,boot,loader,kernel,system) {
     } finally { fs.rmSync(temp,{force:true}); }
     return image;
 }
-function policy(flag='false') {
+function filename(mode) { return mode==='HpWorkspace'?'SINO-hp.img':mode==='ProbeReadOnly'?'SINO-probe.img':mode==='RamOnly'?'SINO-ram.img':'SINO.img'; }
+function policy(flag='false',probe='false',hp='false') {
+    if(/^true$/i.test(hp) && /^false$/i.test(flag) && /^false$/i.test(probe)) return 'HpWorkspace';
+    if(!/^false$/i.test(hp)) throw Error('Invalid HP flag');
+    if(/^true$/i.test(probe) && /^false$/i.test(flag)) return 'ProbeReadOnly';
+    if(!/^false$/i.test(probe)) throw Error('Invalid probe flag');
     if(!/^(true|false)$/i.test(flag)) throw Error('Invalid storage policy flag');
     return flag.toLowerCase()==='true'?'RamOnly':'Auto';
 }
 function verify(image,manifest,expected) {
-    const ram=expected==='RamOnly';
+    const ram=expected==='RamOnly'||expected==='ProbeReadOnly'||expected==='HpWorkspace';
     if((!ram && expected!=='Auto') || manifest.storagePolicy!==expected ||
-       manifest.filename!==(ram?'SINO-ram.img':'SINO.img') ||
+       manifest.filename!==filename(expected) ||
        image.length!==manifest.imageBytes || image.length<=start*512 || image.length%512 ||
        image.readUInt16LE(510)!==0xaa55 || image.toString('ascii',params-8,params)!=='SINOHD01' ||
        image.readUInt32LE(params)!==1+layout.BOOT_LOADER_BYTES/512 ||
@@ -69,4 +74,4 @@ function verify(image,manifest,expected) {
        !image.subarray(512+layout.BOOT_LOADER_BYTES,start*512).includes('SINO storage='+expected+'\n'))
         throw Error('Boot layout or storage policy mismatch');
 }
-module.exports={capacity,putSystem,publish,policy,verify};
+module.exports={capacity,putSystem,publish,policy,verify,filename};

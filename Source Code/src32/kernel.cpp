@@ -77,7 +77,7 @@ static bool keyboard_command(u8 cmd) {
 }
 [[gnu::noinline]] static void dispatch_device_irq(Frame* f) {
   u32 irq = f->vector - 32;
-#if !SINO_RAM_ONLY
+#if !SINO_RAM_ONLY || SINO_PROBE || SINO_HP
   if (irq == 14 || irq == 15) { disk_irq(irq); }
 #endif
   if (irq == 0) {
@@ -249,7 +249,13 @@ static void init_thread() {
   { sync::Lock lock(test); if (!lock || !test.owned()) panic("Mutex selftest", 0, 0); }
   { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }
   pr_debug("TASK kernel init and mutex self-check passed\n");
-#if SINO_RAM_ONLY
+#if SINO_HP
+  pr_debug("SINO storage=HpWorkspace\n");
+  disk_hp_init();
+#elif SINO_PROBE
+  pr_debug("SINO storage=ProbeReadOnly\n");
+  disk_probe();
+#elif SINO_RAM_ONLY
   pr_debug("SINO storage=RamOnly\n");
 #else
   pr_debug("SINO storage=Auto\n");
@@ -273,6 +279,20 @@ static void init_thread() {
     const u32 started = ticks;
     const int pid = process_launch_console();
     if (pid > 0) { task::waitForProcessCleanup((u32)pid); }
+#if SINO_HP
+    if (pid>0) {
+      const u32 deadline=ticks+12000;
+      while ((!task::usersGone() || vfs::reclaim_work()) && (i32)(ticks-deadline)<0)
+        pause.wait(pause.epoch(),ticks+1);
+      const bool safe=task::usersGone() && !vfs::reclaim_work() && fs::ext2::finish_hp();
+      const char* result=safe?"HP SAFE TO POWER OFF\n":"HP STOP FAILED - CHECK STORAGE\n";
+      cli();
+      con_clear(); con_write(result);
+      serial_log::finish();
+      con_flush();
+      for (;;) halt();
+    }
+#endif
     if (pid<0) KLOG_ERROR("console","launch-failed","status",pid);
     else KLOG_WARNING("console","host-restarting","pid",pid);
     if (pid < 0 || ticks - started < 100) {

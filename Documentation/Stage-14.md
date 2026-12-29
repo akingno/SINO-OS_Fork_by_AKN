@@ -2,7 +2,7 @@
 
 本地详细计划从 `akn_learning/plan_stage14/scope.md` 进入。每个子阶段单独成文，包含代码入口、分步改动、失败处理、验收和记录表。该目录由 Git 忽略，干净克隆中以本总纲为准。
 
-14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.3 已生成并验证独立 USB 内存根镜像。14.4 已在 HP 上从 USB 冷启动至 gsh，14.5 已完成两轮真机交互验收，14.5.5 尚未开始。
+14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.3 已生成并验证独立 USB 内存根镜像。14.4 已在 HP 上从 USB 冷启动至 gsh，14.5 已完成两轮真机交互验收。14.5.5 已通过 IDE 下的 SSD 写入、两轮冷读和离线检查。14.6 尚未开始。
 
 **第一个里程碑是保持 AHCI，从独立 U 盘进入可操作的 gsh，Windows 留下从 Loader 到提示符的日志。** 最终目标是从内置 SSD 独立冷启动，保存文件后断电重启能读回，在 Windows 上执行受控的真机命令和故障定位。
 
@@ -136,6 +136,40 @@ Windows COM3 以 115200 8N1 采集。相对 LDR ENTER 的主机批次到达时�
 
 **验收**　在 /home/user 保存、追加、改名并提交，等回收和最终刷新成功后再通知机主断电。两轮 U 盘冷启动读回一致，P1 未变，才进入 14.6。
 
+### 14.5.5 实施与交接
+
+基于 `7978ca4`。HP 选择 BIOS IDE 兼容模式，未启用 14.5.5A。实测资源、扇区摘要和首次改盘记录见 [硬件基线](HP-Compaq-6730b.md#1455-sata-实测差异)。所有专用镜像都必须显式使用 `dev.ps1 -BuildOnly -SerialLog` 加下表的一种开关，构建在 `Build Output/dev/runs/`。根卷从 BIOS 复制进内存，内核拒绝来自 ATA 的根卷交接。
+
+| 选项 | 镜像 | 设备访问 |
+| --- | --- | --- |
+| `-RamOnly` | SINO-ram.img | 救援用，完全禁用 ATA 探测 |
+| `-ProbeReadOnly` | SINO-probe.img | 读取 PCI 配置，兼容模式下 IDENTIFY 和读取；卷与驱动均拒绝写入和刷新 |
+| `-HpWorkspace` | SINO-hp.img | 专用写盘构建，退出根 Shell 触发停机；不得当作通用只读盘 |
+
+工作区镜像核对控制器、主通道主设备、型号、序列号字段指纹、容量、LBA48 和刷新能力。指纹只用来防误选，不能抵御伪造。私盘另限定 PIIX3 和测试序列号。严格检查两项 MBR 布局，ATA 写请求在发第一条命令前核对完整区间，并逐扇区限制在 P2。文件系统路径要求 SINO 卷标、指定 UUID、clean 状态及 ext2 挂载检查。身份、布局、格式或刷新异常时不开放可写工作区，不自动格式化。
+
+首次准备由机主授权，在独立 Debian 安装盘的 BusyBox 中完成。Windows 通过直连串口临时使用安装环境的 Shell，临时脚本先校验 SHA-256，再复核 by-id、控制器、容量、分区、未挂载和无 swap。此通道只在安装环境临时启用，与 14.6 无关。P1 保留，P2 清空后放置一次性测试标记。**已准备过的 SSD 不得重复清空或放标记。**
+
+裸写构建 `hp-20261229-182732-087f1a8d`，采集在 `Build Output/hardware/20261229-183530-659127ec/`。P2 内相对 LBA 17、23、40 分别写 1、10、128 扇区。完整样本与空白哨兵已通过关机冷读，遇到部分样本拒绝续写。两次只读工作区警告符合未格式化状态。首版停机文字能在 LCD 看到，COM1 队列尚未排空；后续版本停机时先有界发送队列再停 CPU。
+
+Linux 冷读 P2 前 169 个扇区，SHA-256 为 `586bdab0e339e7f1d985e7afc79e2703eba3507c374c689e0164420430ecf9eb`，与 Windows 根据写入模式独立生成的期望一致。P1 全区未变。随后清除 P2 测试标记，使用安装盘内 e2fsprogs 1.47.0 创建 262144 个 4096 字节块、65536 个 inode 的 ext2，特性 filetype、sparse_super、large_file。卷标 `SINO`，UUID `36801d74-b845-4b93-a92f-39c96308216a`。首次 e2fsck -fn 通过，状态 clean。此后禁止重新执行裸写准备和格式化。
+
+可写镜像 `hp-20261229-184026-e4d55b40/SINO-hp.img`，SHA-256 `a751059bd3957bdb163b3143b50b8eda7eb43849fb38079765403afd44bee130`。采集在 `Build Output/hardware/20261229-184546-743aad9f/`。只用 F9 选实验 U 盘，独立 Debian 安装盘收好。日志应同时出现 `HP P3-512 P2 [2097152,4194304) flush confirmed`、`EXT2 BIOS memory root`、`data status=0x00000000` 和 `CONSOLE SHELL ready`。物理屏幕显示 read-write。
+
+**停机**　保存文件、结束作业、在根 gsh 输入 `exit`。本构建让 conhost 关闭会话后退出，内核等待进程清理和回收，按卷锁提交 /home，检查未发布 inode、未链接引用、回收、修复记录、设备故障和 clean 状态。仅在看到 `HP SAFE TO POWER OFF` 后按电源键。出现 `HP STOP FAILED` 或没有提示时保留现场检查。其他构建继续由 conhost 重启 Shell。
+
+| 自动验证 | 本地构建与结果 |
+| --- | --- |
+| 只读探测和范围 | probe-20261229-181035-afe93747 的 disk-boot-T7o309 3/3，vfs-block-0PFQGx 6/6 |
+| 普通启动、ATA 故障与等待 | dev-20261229-181603-32612cbf 1/1，regression-20261229-181659-3e53574d 的 ata-read 6/6 和 disk-waits 4/4 |
+| 卷选择、私盘 HP | vfs-selection-3VPSIU 4/4，最终 HP 构建的 disk-boot-5v6sje 11/11，包含停机屏幕和串口双重检查 |
+| 通用持久化 | dev-20261229-184201-67878c4d 控制台 3/3，regression-20261229-184332-9632a6ee 4/4 |
+| 最终共用构建入口 | probe-20261229-185650-0a6f1b6b 的 disk-boot-RkJiRg 3/3，ram-20261229-185751-aaaa809f 的 disk-boot-52M9I2 8/8 |
+
+**2026-12-29 真机验收通过。** 首次可写启动创建 `/home/user/hp1455`，用 edit 写入 a，追加 one 后改名为 b。断电冷读只有 b，内容为 sino、one 两行，共 9 字节。追加 two1455 后再次断电冷读，三行均以 LF 结束，共 17 字节。三个会话均有挂载成功、Shell ready 和安全停机记录，无故障日志。命令及显示由机主确认，COM3 仅接收内核记录。
+
+独立 Debian 安装盘只读复核见同次采集的 `offline-check.txt`。MBR 与 P1 摘要不变，P2 状态 clean，e2fsck -fn 五阶段通过。debugfs 读取 `/user/hp1455/b`，SHA-256 为 `c04735bae4981b202c6d6a2b7924cbe85d8fcd01845d36b6fe1246af7c6dc21a`。旧名 a 对应的空槽 inode 为 0，按路径查询返回 File not found。保留 b 作后续对照。
+
 ## 14.6　双向串口、远程命令与文件传输
 
 复用 `tools/shell-test.js` 的请求和结果语义，分离 QEMU TCP 与 Windows 实体串口传输。保留 QEMU 现有协议。真机开发版显式启用，保留本地 conhost，远程命令使用独立会话。先验证只读查询，再测试管道和失败命令。
@@ -187,4 +221,4 @@ OPEN 和 READY 协商方向、路径与长度。DATA 每帧最多 1016 字节数
 
 独立脚本位于 `Source Code/tests/host/`。执行前说明命令、原因和数量，按入口预览。每个开发步骤自动用例合计不超过 50，每专项不超过 20。成功只查本轮摘要。新增临时验证在 `tests/development/INDEX.md` 登记，稳定入口同步更新指南。仅修改本文不运行系统回归。
 
-交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。14.5 结束时 HP 仍用 RamOnly，COM3 采集已停止，BIOS 保持 AHCI，未进行 SSD 适配。
+交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。14.5.5 结束时 BIOS 保持 IDE，从 SINO 实验 U 盘启动，SSD P2 已投入使用。P1 尚未安装系统。COM3 采集和临时安装环境串口 Shell 已关闭。

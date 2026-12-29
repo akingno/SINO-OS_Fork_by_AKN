@@ -9,7 +9,7 @@ const json=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 function prepare(source,dir) {
     const build=json(path.join(source,'build.json'));
     assert(build.serialLog && build.buildId,'Expected a -SerialLog build');
-    const image=path.join(source,build.storagePolicy==='RamOnly'?'SINO-ram.img':'SINO.img');
+    const image=path.join(source,require('../boot-image').filename(build.storagePolicy));
     if(build.storagePolicy)require('../boot-image').verify(fs.readFileSync(image),json(path.join(source,'boot-manifest.json')),build.storagePolicy);
     assert.equal(hash(image),build.bootImageSha256,'Wrong boot image');
     fs.mkdirSync(path.dirname(dir),{recursive:true});

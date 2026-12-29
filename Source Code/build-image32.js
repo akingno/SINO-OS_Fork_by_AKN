@@ -1,8 +1,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const root=__dirname,build=path.join(root,'build32'),variant=process.argv[2]||'normal';
 const destination=path.resolve(process.argv[4]||build);
-const storagePolicy=require('./tools/boot-image').policy(process.argv[7]);
-const filename=storagePolicy==='RamOnly'?'SINO-ram.img':variant==='test'?'SINO-test.img':'SINO.img';
+const storagePolicy=require('./tools/boot-image').policy(process.argv[7],process.argv[8],process.argv[9]);
+const filename=variant==='test'?'SINO-test.img':require('./tools/boot-image').filename(storagePolicy);
 const targetImage=path.join(destination,filename);
 const boot=fs.readFileSync(path.join(build,'boot.bin')),loader=fs.readFileSync(path.join(build,'loader.bin')),kernel=fs.readFileSync(path.join(build,`kernel-${variant}.bin`));
 const map=fs.readFileSync(path.join(build,`kernel-${variant}.map`),'utf8');

@@ -166,7 +166,7 @@ enum class AnonPurgeableOp : u32 { Clear = 0, Mark = 1, Query = 2 };
 #define CONSOLE_COLUMNS 80u
 #define CONSOLE_ROWS 25u
 typedef struct { u32 cursor; u16 cells[CONSOLE_COLUMNS * CONSOLE_ROWS]; } ConsoleFrame;
-enum class ConsoleOp : u32 { ReadKey = 0, Present = 1, Wait = 2, WorkspaceStatus = 3, WorkspaceCandidates = 4 };
+enum class ConsoleOp : u32 { ReadKey = 0, Present = 1, Wait = 2, WorkspaceStatus = 3, WorkspaceCandidates = 4, StopOnExit = 5 };
 enum ConsoleInterest : u32 {
   CONSOLE_KEY = 1u << 0, CONSOLE_INPUT_RETRY = 1u << 1, CONSOLE_OUTPUT = 1u << 2,
   // Former request and command completion bits (3 and 5) remain invalid.

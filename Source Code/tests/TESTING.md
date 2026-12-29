@@ -1,5 +1,9 @@
 # 按模块选择测试
 
+HP 工作区使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog`。仅对指定 HP 和 QEMU 私盘生效，**符合条件时会写 P2**。测试入口 `node "Source Code/tests/host/test-boot.js" --hp <本轮目录>`，先以 `--list` 替换目录。11 项，覆盖缺盘、序列号、布局、UUID、脏卷、卷标、部分样本、裸写冷读、工作区冷读、写失败、刷新失败；均核对 exit 后 VGA 和 COM1 停机状态。支持 `--case=workspace` 等单选，报告为 boot-hp-report.json。实物步骤见 Documentation/Stage-14.md，严禁将真实设备作为 QEMU 夹具。
+
+HP 只读 PCI/IDE 探测使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -ProbeReadOnly -SerialLog -DebugLog`，再用 `node "Source Code/tests/host/test-boot.js" --probe <本轮目录>`，先以 `--list` 替换目录。共 3 项，覆盖无盘、非目标容量、同容量 qcow2 的 LBA28/48 分界与末尾，QMP 核对无写入和刷新。报告为 boot-probe-report.json。私盘用 qemu-img 和 qemu-io 创建，不连接真实设备。块层变更另选 block 6。
+
 文件缓存选测按实际影响组合。仅改替换或晋升时选基础 6、系统卷 5、分池压力 6、可写卷 7、ext2 read 16、普通 boot 1，共 41 项。改到 ext2 的 read_cb 时纳入 ext2 read 16。改后台匿名准入时纳入 anonymous 7，建线程准入纳入 thread-waits 8，调度主循环按影响纳入 process 8 和 shell-waits 4。按独立改动拆步选测，先去重，每步最多 50 项。
 
 可写卷读取、修改和失效用 `node 'Source Code/tests/host/mm/page-cache/writable.js' '<ShellBridge 构建目录>'` 7 项，先用 `--list`。组合 VFS range 6、concurrency 12、cleanup 3、files 2、persistence 4、disk-waits 4、普通 boot 1，共 39 项。详见[文件缓存专项](host/mm/page-cache/README.md)。

@@ -1,10 +1,16 @@
-param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog,[switch]$RamOnly)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog,[switch]$RamOnly,[switch]$ProbeReadOnly,[switch]$HpWorkspace)
 $ErrorActionPreference = 'Stop'
 if ($BuildId -and $BuildId -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'BuildId must contain 1-64 ASCII letters, digits, dots, underscores or hyphens.' }
 if ($SerialLog -and $ShellBridge) { throw 'COM1 is reserved by ShellBridge.' }
 if ($RamOnly -and ($TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'ram-*')) { throw 'RamOnly requires a dedicated ram-* development build.' }
+if ($ProbeReadOnly -and ($RamOnly -or !$SerialLog -or $TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'probe-*')) { throw 'Invalid probe build' }
+if ($HpWorkspace -and ($RamOnly -or $ProbeReadOnly -or !$SerialLog -or $TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'hp-*')) { throw 'Invalid HP workspace build' }
 $taskRoot = $PSScriptRoot
 $ext2Uuid = ($env:SINO_EXT2_UUID -replace '-', '').ToLowerInvariant()
+if ($HpWorkspace) {
+    if ($env:SINO_EXT2_READONLY -eq '1' -or $ext2Uuid) { throw 'HP requires its dedicated data UUID and writable configuration.' }
+    $ext2Uuid='36801d74b8454b93a92f39c96308216a'
+}
 if ($ext2Uuid -and ($ext2Uuid -notmatch '^[0-9a-f]{32}$' -or $ext2Uuid -eq ('0' * 32))) { throw 'SINO_EXT2_UUID must be a nonzero UUID.' }
 $nasmPath = Join-Path $taskRoot 'tools\nasm-3.02\nasm.exe'
 $toolRoot = $env:SINO_TOOLCHAIN
@@ -21,7 +27,7 @@ $env:SINO_TOOLCHAIN = $toolRoot
 $buildPath = Join-Path $taskRoot 'build32'
 if (!$OutputDirectory) { $OutputDirectory = $buildPath }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-$filename = if ($RamOnly) { 'SINO-ram.img' } else { 'SINO.img' }
+$filename = if ($HpWorkspace) { 'SINO-hp.img' } elseif ($ProbeReadOnly) { 'SINO-probe.img' } elseif ($RamOnly) { 'SINO-ram.img' } else { 'SINO.img' }
 $target = Join-Path $OutputDirectory $filename
 if (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target }
 New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
@@ -30,7 +36,7 @@ if ($BuildId) {
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
-$debugDefine = @(('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DSINO_RAM_ONLY=' + [int]$RamOnly.IsPresent))
+$debugDefine = @(('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DSINO_RAM_ONLY=' + [int]($RamOnly -or $ProbeReadOnly -or $HpWorkspace)), ('-DSINO_HP=' + [int]$HpWorkspace.IsPresent), ('-DSINO_PROBE=' + [int]$ProbeReadOnly.IsPresent))
 $bootDefines += $debugDefine
 $bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
@@ -79,6 +85,6 @@ foreach ($variant in $variants) {
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
     & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")
     if ($LASTEXITCODE -ne 0) { throw 'Flat kernel extraction failed' }
-    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent $RamOnly.IsPresent
+    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent $RamOnly.IsPresent $ProbeReadOnly.IsPresent $HpWorkspace.IsPresent
     if ($LASTEXITCODE -ne 0) { throw '32-bit hard disk image creation failed' }
 }

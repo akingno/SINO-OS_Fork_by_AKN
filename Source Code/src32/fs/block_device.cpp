@@ -80,7 +80,7 @@ Status Volume::flush() const {
   if (!device_.ops.flush) { return Status::NotSupported; }
   return device_.ops.flush(device_.context);
 }
-#if SINO_RAM_ONLY
+#if SINO_RAM_ONLY && !SINO_PROBE && !SINO_HP
 Status ata_device(u32, Device&) { return Status::NotSupported; }
 #else
 namespace {
@@ -103,7 +103,15 @@ Status ata_device(u32 slot, Device& out) {
   if (disk.unsupported_sector) return Status::UnsupportedSector;
   if (!disk.present || !disk.sectors) { return Status::NotFound; }
   u64 sectors = disk.sectors;
-  out = {slot + 1ull, sectors, ata::SectorBytes, false, &disks[slot], {ata_read, ata_write, ata_flush}};
+  out = {slot + 1ull, sectors, ata::SectorBytes,
+#if SINO_HP
+         slot!=0 || !disk_hp_ready(),
+#elif SINO_PROBE
+         true,
+#else
+         false,
+#endif
+         &disks[slot], {ata_read, ata_write, ata_flush}};
   return Status::Ok;
 }
 #endif

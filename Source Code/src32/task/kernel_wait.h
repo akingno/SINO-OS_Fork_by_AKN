@@ -26,6 +26,9 @@ void* threadIdentity();
 void heldLock(int delta);
 int startKernel(void (*entry)());
 void waitForProcessCleanup(u32 pid);
+#if SINO_HP
+bool usersGone();
+#endif
 bool deviceExitPending();
 void noteDeviceRetirement();
 }

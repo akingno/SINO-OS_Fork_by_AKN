@@ -1,7 +1,7 @@
 /* One outstanding PIO command per channel. IRQ only acknowledges and wakes. */
 #include "disk.h"
-#if !SINO_RAM_ONLY
-#ifdef SINO_SHELL_BRIDGE
+#if !SINO_RAM_ONLY || SINO_PROBE || SINO_HP
+#if defined(SINO_SHELL_BRIDGE) || SINO_PROBE || SINO_HP
 #include "fs/block_device.h"
 #include "mm/kmalloc.h"
 #endif
@@ -122,7 +122,7 @@ u32 issue(int d, u8 command) {
   ch.active = true; outb(port(d) + 7, command); delay(d); return epoch;
 }
 // Called with the channel locked. An idle ABRT leaves ordinary PIO usable.
-bool setMultiple(int d, u8 group) {
+[[maybe_unused]] bool setMultiple(int d, u8 group) {
   disks[d].readGroup = 0;
   const u32 deadline = ticks + CommandTicks;
   select(d, 0);
@@ -212,7 +212,16 @@ bool disk_sample(u32 offset, u32 bytes, u32 mode, u32* report) {
   return true;
 }
 #endif
+#if SINO_PROBE || SINO_HP
+#include "disk_probe.inc"
+#endif
+#if SINO_HP
+#include "disk_hp.inc"
+#endif
 void disk_init(void) {
+#if SINO_PROBE || SINO_HP
+  if (!legacy_controller()) return;
+#endif
   outb(0x21, inb(0x21) & (u8)~4u);
   outb(0xa1, inb(0xa1) & (u8)~0xc0u);
   outb(0x3f6, 0); outb(0x376, 0);
@@ -226,7 +235,14 @@ void disk_init(void) {
     if (!inb(control(d)) || inb(control(d)) == 255) continue;
     outb(p + 2, 0); outb(p + 3, 0); outb(p + 4, 0); outb(p + 5, 0);
     const u32 deadline = ticks + IdentifyTicks, epoch = issue(d, 0xec);
-    if (!waitIrq(d, epoch, true, deadline)) { quarantine(d); continue; }
+    if (!waitIrq(d, epoch, true, deadline)) {
+#if SINO_PROBE
+      field("IDENTIFY failed slot=",d);
+      field(" signature=",inb(p+4) | (inb(p+5)<<8));
+      field(" status=",inb(control(d))); pr_debug("\n");
+#endif
+      quarantine(d); continue;
+    }
     u16 words[256]; u16* to = words; u32 count = 256;
     __asm__ volatile("rep insw" : "+D"(to), "+c"(count) : "d"(p) : "memory");
     delay(d); ch.active = false;
@@ -234,8 +250,15 @@ void disk_init(void) {
     u64 sectors = ata::identify(words, disks[d].extended, disks[d].unsupported_sector);
     if (!sectors) continue;
     disks[d].present = 1; disks[d].sectors = sectors;
+#if SINO_HP
+    if (!d) hpIdentity(words);
+#elif SINO_PROBE
+    field("IDENTIFY slot=",d); field(" flush=", (words[83]>>12)&3);
+    field(" serial-fnv=",digest(reinterpret_cast<const u8*>(words+10),20)); pr_debug("\n");
+#else
     const u8 group = ata::read_group(words);
     if (group) setMultiple(d, group);
+#endif
     for (int i = 0; i < 20; ++i) {
       disks[d].model[i * 2] = (char)(words[27 + i] >> 8);
       disks[d].model[i * 2 + 1] = (char)words[27 + i];
@@ -245,14 +268,27 @@ void disk_init(void) {
   }
 }
 static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sectors) {
+#if SINO_PROBE
+  if (write) return 0;
+#elif SINO_HP
+  if (write && (!hpAllowed || d || lba<HpStart || lba>=HpEnd)) return 0;
+#endif
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];
   sync::Lock lock(ch.mutex, false);
   if (!lock || ch.failed || !disks[d].present || lba >= disks[d].sectors) return 0;
+#if SINO_HP
+  if (!d && hpFault) return 0;
+#endif
   ++disk_wait_stats[0];
   const u32 deadline = ticks + CommandTicks;
   select(d, ext ? 0 : (u32)lba);
-  if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
+  if (!shortWait(d, false, deadline, false)) {
+#if SINO_HP
+    if (!d) hpFault=true;
+#endif
+    quarantine(d); ++disk_wait_stats[3]; return 0;
+  }
   const u16 p = port(d);
   if (ext) {
     // Write high bytes before the low register bank.
@@ -306,7 +342,11 @@ static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sector
 #ifdef SINO_SHELL_BRIDGE
   ch.reading = nullptr;
 #endif
-  if (done != sectors) { quarantine(d); ++disk_wait_stats[3]; }
+  if (done != sectors) {
+#if SINO_HP
+    if (!d) hpFault=true;
+#endif
+    quarantine(d); ++disk_wait_stats[3]; }
   else ++disk_wait_stats[2];
   return done;
 }
@@ -315,6 +355,9 @@ static u32 request(int d, u64 first, u32 count, u8* data, bool write) {
   auto mode = ata::address(disks[d].sectors, disks[d].extended, first, count);
   if (mode == ata::Address::Invalid) return 0;
   const bool ext = mode == ata::Address::Extended;
+#if SINO_HP
+  if (write && (d || !hpAllowed || first<HpStart || first>=HpEnd || count>HpEnd-first)) return 0;
+#endif
   if (!write) return transfer(d, first, data, false, ext, count);
   u32 done = 0;
   while (done < count && transfer(d, first + done, data + done * ata::SectorBytes,
@@ -324,11 +367,21 @@ static u32 request(int d, u64 first, u32 count, u8* data, bool write) {
 u32 disk_read(int d, u64 first, u32 count, u8* to) { return request(d, first, count, to, false); }
 u32 disk_write(int d, u64 first, u32 count, const u8* from) { return request(d, first, count, (u8*)from, true); }
 int disk_flush(int d) {
+#if SINO_HP
+  if (d || !hpAllowed) return 0;
+#endif
+#if SINO_PROBE
+  (void)d; return 0;
+#else
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];
   sync::Lock lock(ch.mutex, false);
   if (!lock || ch.failed || !disks[d].present) return 0;
   ++disk_wait_stats[0];
+#if SINO_HP
+  if (hpFault) return 0;
+  hpFault=true; // Cleared only by a confirmed completion under the channel lock.
+#endif
   const u32 deadline = ticks + FlushTicks;
   select(d, 0);
   if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
@@ -342,6 +395,10 @@ int disk_flush(int d) {
   ch.reading = nullptr;
 #endif
   if (!ok) { quarantine(d); ++disk_wait_stats[3]; } else { ++disk_wait_stats[2]; }
+#if SINO_HP
+  if (ok) hpFault=false;
+#endif
   return ok;
+#endif
 }
 #endif

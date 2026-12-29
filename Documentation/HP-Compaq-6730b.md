@@ -131,7 +131,25 @@ Linux 报告列出 25 条 BIOS E820 记录。下表只摘录 usable 范围，两
 | --- | --- |
 | 引导 | 传统 BIOS、USB legacy 和 USB Hard Drive 选项与 [MBR 镜像](../Source%20Code/docs/boot-image.md) 匹配。14.4 已实测 BIOS 读取、内存搬移及 VGA 文本显示。 |
 | 系统卷 | [Loader](../Source%20Code/src32/loader.asm) 在 Auto 下比对传统 ATA 设备的 MBR。无匹配或多重匹配时使用 BIOS 将 ext2 系统卷复制到内存。唯一相同的 IDE 克隆盘可能被选中。可通过 [启动代码](../Source%20Code/src32/fs/ext2/startup.cpp) 的 `EXT2 BIOS memory root` 或 `EXT2 ATA demand root slot=` 区分。 |
-| 持久化 | BIOS 从 USB 读入系统卷不代表内核可读写 U 盘。14.4 实机所用 RamOnly 已禁用 ATA 探测和数据卷选择。现有 [ATA 驱动](../Source%20Code/src32/disk.cpp) 使用 0x1F0/0x170。AHCI 下不能据此访问 SSD。切换 IDE 后的端口和 IRQ 尚未测量。 |
+| 持久化 | BIOS 从 USB 读入系统卷不代表内核可读写 U 盘。RamOnly 已禁用 ATA 探测和数据卷选择。[ATA 驱动](../Source%20Code/src32/disk.cpp) 在本机 IDE 模式下已完成只读验证。AHCI 下不能据此访问 SSD。 |
 | 串口 | [内核日志](../Source%20Code/src32/klog.cpp) 向 0xE9 输出。14.4 已通过 COM1 → COM3 收到 Loader 到 Shell 的启动记录。[ShellBridge](../Source%20Code/src32/shell_bridge.cpp) 在测试构建使用 COM1。若共用 UART，需区分日志和协议数据，避免破坏命令响应。 |
 | 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。14.5 已实测 SINO 传统 PIC/PIT 路径，IRQ0 以 100 Hz 推进，长时间空闲后 IRQ1 键盘输入可唤醒 Shell。 |
 | 控制台 | i8042 使用 0x60/0x64，键盘 IRQ1，辅助设备 IRQ12。14.5 已验证内置键盘、80×25 文字、颜色、光标、滚屏、编辑器暂停和恢复。LCD 字形偏宽但可读，未测原生图形模式或触摸板。 |
+
+## 14.5.5 SATA 实测差异
+
+2026-12-29 在 System Configuration → Device Configurations 将 SATA Device Mode 从出厂采集时的 AHCI 改为 IDE。保留 IDE 运行传统 PIO 驱动。切回 AHCI 后，当前 HP 开发镜像会跳过 PIO。其他 BIOS 设置未要求改变。
+
+| 00:1f.2 配置 | AHCI | IDE |
+| --- | --- | --- |
+| PCI ID | 8086:2929 | 8086:2928 |
+| Class / Subclass / ProgIF / Revision | 01/06/01/03 | 01/01/8A/03 |
+| Command / Status | 0007 / 02B0 | 0007 / 02B0 |
+| BAR0–5 原值（十六进制） | 60E9 60FD 60E1 60F9 6001 D8904000 | 6119 6135 6111 6131 60F1 60E1 |
+| Interrupt line / pin | 0A / 01 | 0A / 01 |
+
+IDE 的两个通道处于兼容模式。主通道 1F0/3F6、IRQ14 的主设备为 P3-512，1,000,215,216 个 512 字节扇区，LBA48，支持 FLUSH CACHE。次通道 170/376 的主设备返回 ATAPI 签名 EB14，未注册为硬盘。PCI 中断行字段不能替代兼容模式的 IRQ 路由。
+
+探针 `probe-20261229-181035-afe93747` 的证据在 `Build Output/hardware/20261229-181239-82305156/`。一次 BIOS 切换启动和两次关机后启动均通过。改分区前 FNV-1a 32 位摘要分别为 LBA 0–1 `9AC2CE2A`、2048 `4D7705C5`、0FFFFFFF–10000000（十六进制）`2226476E`、末 128 扇区 `D96C3801`。Debian 安装盘 BusyBox 在 SSD 未挂载、swap 未启用时独立计算，四组全部一致。
+
+**分区已变更，勿重复初装。** 经机主确认，P3-512 已替换 MBR，原 Debian 分区和 swap 记录已移除。P1 为活动 0x83，LBA [2048,2097152)，未部署引导和系统。P2 为 0x83，LBA [2097152,4194304)，只供 SINO 工作区使用。其余未分配。P1 改表前后全区 SHA-256 均为 `54f3ba8c19bed98c89d38a46c2496839c1785ff6fe615f1b9fb3871496c7dffd`。MBR SHA-256 为 `a64860eccdf6cce0b114fb956b59aa28f9f4e1419434b908cad0cc6e0d1b1ee8`。两只 U 盘均显示 Kingston DataTraveler 3.0，必须重新核对序列号，不能仅看型号、容量或盘符。

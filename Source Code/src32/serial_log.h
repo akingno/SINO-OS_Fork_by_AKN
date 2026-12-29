@@ -9,6 +9,9 @@ namespace serial_log {
 #if SINO_SERIAL_LOG
 void init();
 void queueMode();
+#if SINO_HP
+void finish();
+#endif
 void write(const u8*,u32);
 void poll();
 void emergency();

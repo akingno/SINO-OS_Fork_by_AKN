@@ -18,22 +18,22 @@ async function until(fn,what) {
     const stop=Date.now()+8000;
     while(!await fn()){assert(Date.now()<stop,what);await sleep(70);}
 }
-module.exports=async function(args,boot,demand=false,ram=false) {
-    const group=ram?"ram":demand?"demand":"disk";
-    const extra=ram?require("./boot-ram"):require("./boot-demand");
+module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=false) {
+    const group=hp?"hp":probe?"probe":ram?"ram":demand?"demand":"disk";
+    const extra=hp?require("./boot-hp"):probe?require("./boot-probe"):ram?require("./boot-ram"):require("./boot-demand");
     const selected=(ram||demand?extra.names:names).filter(n=>args.length===1 || args[1]==='--case='+n);
     assert(selected.length && args.length<=2);
     if(args[0]==='--list'){console.log(selected.map(n=>'boot.'+group+'.'+n).join('\n')+'\n'+selected.length+' cases');return;}
     const dir=path.resolve(args[0]),read=name=>fs.readFileSync(path.join(dir,name));
-    const build=JSON.parse(read('build.json')),filename=ram?'SINO-ram.img':'SINO.img',image=read(filename),system=read('system.ext2');
+    const build=JSON.parse(read('build.json')),mode=hp?'HpWorkspace':probe?'ProbeReadOnly':ram?'RamOnly':'Auto',filename=builder.filename(mode),image=read(filename),system=read('system.ext2');
     assert.equal(build.sourceSha256,sources().sha256);
-    builder.verify(image,JSON.parse(read('boot-manifest.json')),ram?'RamOnly':'Auto');
-    assert.equal(build.storagePolicy,ram?'RamOnly':'Auto');
+    builder.verify(image,JSON.parse(read('boot-manifest.json')),mode);
+    assert.equal(build.storagePolicy,mode);
     assert.equal(hash(path.join(dir,filename)),build.bootImageSha256);
     const stage=read('boot.bin'),loader=read('loader.bin'),kernel=read('kernel-normal.bin');
     const root=fs.mkdtempSync(path.join(dir,'disk-boot-'));
     const report={result:'FAIL',buildId:build.buildId,cases:[]};
-    const file=path.join(root,ram?'boot-ram-report.json':'boot-disk-report.json');
+    const file=path.join(root,hp?'boot-hp-report.json':probe?'boot-probe-report.json':ram?'boot-ram-report.json':'boot-disk-report.json');
     async function run(label,kind='ide',extras=[],expect='',command=null,disk=image,options={}) {
         const folder=path.join(root,label);
         fs.mkdirSync(folder);
@@ -41,7 +41,7 @@ module.exports=async function(args,boot,demand=false,ram=false) {
         if(options.source) fs.linkSync(options.source,target);
         else fs.writeFileSync(target,disk);
         if(options.prepare) options.prepare(folder);
-        const drives=[];
+        const drives=options.drives||[];
         for(const [index,bytes] of extras){
             const name='slot'+index+'.img';
             fs.writeFileSync(path.join(folder,name),bytes);

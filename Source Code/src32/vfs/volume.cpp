@@ -138,6 +138,7 @@ Status select(const Inventory& inventory, const Probe& probe, const Policy& poli
     }
     for (u32 index = 0; index < layout.count; ++index) {
       const auto& partition = layout.partitions[index]; Volume view;
+      if (policy.required_partition && partition.index!=policy.required_partition) continue;
       status = Volume::create(device, partition.start, partition.sectors, policy.readonly, VolumePurpose::Filesystem, view);
       if (status != Status::Ok) { return status; }
       status = claims.check(view);

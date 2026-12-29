@@ -73,7 +73,7 @@ function record(directory) {
     const now = sources();
     if (now.sha256 !== prepared.source.sha256) throw Error('Source inputs changed during the build. Rebuild before booting.');
     const storagePolicy=prepared.storagePolicy;
-    const bootDisk = fs.readFileSync(path.join(directory,storagePolicy==='RamOnly'?'SINO-ram.img':'SINO.img'));
+    const bootDisk = fs.readFileSync(path.join(directory,require('./boot-image').filename(storagePolicy)));
     const manifest = readJSON(path.join(sourceRoot,'build32','manifest-normal.json'));
     require('./boot-image').verify(bootDisk,manifest,storagePolicy);
     if (manifest.sha256 !== sha(bootDisk)) throw Error('Boot-image manifest mismatch.');
@@ -89,9 +89,9 @@ function record(directory) {
         storagePolicy,imageBytes:bootDisk.length,systemUuid:manifest.systemUuid,bootDisk:path.join(directory,manifest.filename),bootImageSha256:sha(bootDisk),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
-        ext2Uuid:(process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
+        ext2Uuid:storagePolicy==='HpWorkspace'?'36801d74b8454b93a92f39c96308216a':(process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
         ext2System:true,
-        ext2Readonly:storagePolicy==='RamOnly'||process.env.SINO_EXT2_READONLY==='1',
+        ext2Readonly:['RamOnly','ProbeReadOnly'].includes(storagePolicy)||process.env.SINO_EXT2_READONLY==='1',
         createdAt:new Date().toISOString()
     };
     for (const name of ['boot.bin','loader.bin','kernel-normal.bin'])
@@ -230,7 +230,7 @@ if (require.main === module) (async()=>{
         fs.mkdirSync(directory,{recursive:true});
         let commit='unknown';
         try {commit=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',windowsHide:true}).trim();} catch {}
-        writeJSON(path.join(directory,'prepare.json'),{buildId,storagePolicy:require('./boot-image').policy(process.argv[7]),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',sourceCommit:commit,source:sources()});
+        writeJSON(path.join(directory,'prepare.json'),{buildId,storagePolicy:require('./boot-image').policy(process.argv[7],process.argv[8],process.argv[9]),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',sourceCommit:commit,source:sources()});
         console.log('Build directory: '+directory);
     } else if (command==='record') {
         console.log(JSON.stringify(record(directory),null,2));

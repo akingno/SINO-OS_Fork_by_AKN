@@ -1,4 +1,8 @@
 #include "startup.h"
+#if SINO_HP
+#include "../../disk.h"
+#include "write_internal.h"
+#endif
 #ifndef SINO_VFS_HOST
 #include "../memory_device.h"
 #include "../../vfs/cached_read.h"
@@ -74,7 +78,9 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
     s = check_path(program,length,NodeKind::Regular);
   }
   if (s != Status::Ok) { Status rollback = release_startup(claims,state); return rollback == Status::Ok ? s : rollback; }
-#if SINO_RAM_ONLY
+#if SINO_HP
+  if (!disk_hp_ready()) { state.data_status=Status::NotFound; return Status::Ok; }
+#elif SINO_RAM_ONLY
   // The immutable root already supplied /home/user. Never enumerate data media.
   state.data_status = Status::ReadOnly;
   return Status::Ok;
@@ -149,7 +155,14 @@ void initialize_startup() {
   policy.mode = volume::SelectionMode::MatchUuid;
 #endif
 #if SINO_RAM_ONLY
+#if SINO_HP
+  auto inventory=volume::ata_inventory();
+  inventory.count=1;
+  policy.allow_raw=false;
+  policy.required_partition=2;
+#else
   const volume::Inventory inventory{};
+#endif
   pr_debug("EXT2 handoff slot="); pr_debug_hex(boot_info.slot);
   pr_debug(" base="); pr_debug_hex(boot_info.address);
   pr_debug(" bytes="); pr_debug_hex(boot_info.bytes); pr_debug("\n");
@@ -185,7 +198,7 @@ void initialize_startup() {
     if (s != Status::Ok && s != Status::NotFound) { panic("EXT2 program identity",(u32)s,0); }
   }
   ext2_boot_status = (i32)running.data_status;
-#if SINO_RAM_ONLY
+#if SINO_RAM_ONLY && !SINO_HP
   pr_debug("EXT2 data discovery disabled; read-only workspace\n");
 #else
   if (running.data_status != Status::Ok)
@@ -193,6 +206,23 @@ void initialize_startup() {
 #endif
   pr_debug("EXT2 system root ready; data status=");pr_debug_hex((u32)running.data_status);pr_debug("\n");
 }
+#if SINO_HP
+bool finish_hp() {
+  if (!disk_hp_safe()) return false;
+  if (!running.data.mount.valid()) return !disk_hp_ready();
+  auto& f=running.data.filesystem;
+  if (!f.writer || running.data_status!=Status::Ok) return false;
+  PathRef path;
+  u64 sequence=0;
+  Status s=resolve(ResolveMode::KernelAbsolute,nullptr,{"/home",5},path);
+  if (s==Status::Ok) s=commit(path.node,sequence);
+  release(path);
+  const auto& w=f.writer->session;
+  return s==Status::Ok && sequence && w.state==write::State::Clean &&
+         !w.private_inodes && !w.unlinked_pins && !w.reclaim_tasks && !w.repair_records &&
+         (f.state&3)==1 && disk_hp_safe();
+}
+#endif
 u32 workspace_candidates() { return candidates; }
 int workspace_status(){return (int)running.data_status;}
 // The executable source pins the node and obtained this snapshot at open.
