@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_REQUEST_H
-#define SINO_VFS_REQUEST_H
+#ifndef PAVONIS_VFS_REQUEST_H
+#define PAVONIS_VFS_REQUEST_H
 #include "authority.h"
 
 namespace vfs {

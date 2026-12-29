@@ -1,5 +1,5 @@
-#ifndef SINO_FILE_COMMANDS_H
-#define SINO_FILE_COMMANDS_H
+#ifndef PAVONIS_FILE_COMMANDS_H
+#define PAVONIS_FILE_COMMANDS_H
 #include "fs_client.h"
 #include "replacement.h"
 #include "path_args.h"
@@ -28,7 +28,7 @@ static u8 buffer[65536];
 static char target[FILE_V2_PATH_BYTES];
 inline const char* arg(const CommandView& cli,u32 i) { return cli.argv[i]; }
 inline bool unchanged(const FileStatV2& a,const FileStatV2& b) {
-  return sino::file_v2::same_file(a,b)&&a.change==b.change&&a.length==b.length;
+  return pavonis::file_v2::same_file(a,b)&&a.change==b.change&&a.length==b.length;
 }
 inline int transfer(int from,int to,const FileStatV2& version) {
   u64 offset=0;
@@ -51,20 +51,20 @@ inline int transfer(int from,int to,const FileStatV2& version) {
   return s<0?s:unchanged(version,now)?S_OK:S_CHANGED;
 }
 inline int destination(int root,const char* source,const char* dest) {
-  u32 bytes=0;int s=sino::fs_client::path_length(dest,bytes);if(s<0){return s;}
+  u32 bytes=0;int s=pavonis::fs_client::path_length(dest,bytes);if(s<0){return s;}
   Handle directory(OpenAtV2(root,dest,FS_LOOKUP,OPEN_DIRECTORY));
-  if(directory.value>0){return sino::fs_client::copy_destination(source,dest,target,sizeof(target));}
+  if(directory.value>0){return pavonis::fs_client::copy_destination(source,dest,target,sizeof(target));}
   if(directory.value!=S_NOTFOUND&&directory.value!=S_NOTDIR){return directory.value;}
   memcpy(target,dest,bytes+1);return S_OK;
 }
 inline int replace(int root,const char* path,int source) {
   // Both observations remain pinned through stage creation and publication.
   Handle old(0); FileStatV2 previous{},version{};
-  int s=sino::replacement::observe(root,path,old.value,previous);
+  int s=pavonis::replacement::observe(root,path,old.value,previous);
   if (s<0) { return s; }
   s=FileGetStatV2(source,&version);if(s<0){return s;}
-    if(old.value>0&&sino::file_v2::same_file(version,previous)){return S_INVALID;}
-  Handle stage(sino::replacement::stage(root,path,old.value,previous));
+    if(old.value>0&&pavonis::file_v2::same_file(version,previous)){return S_INVALID;}
+  Handle stage(pavonis::replacement::stage(root,path,old.value,previous));
   if(stage.value<0){return stage.value;}
   s=transfer(source,stage.value,version);
   if(s<0){return s;}
@@ -101,7 +101,7 @@ inline int changePath(int root,path_args::Kind op,bool recursiveParents,const ch
     if (!*rest) name="/home/user";
     else { base="home/user"; name=rest; }
   }
-  int rc=sino::fs_client::join_path(base,name,target,sizeof(target));
+  int rc=pavonis::fs_client::join_path(base,name,target,sizeof(target));
   if (rc<0) return rc;
   if (op==Kind::Remove || op==Kind::Rmdir) return RemoveAt(root,target,op==Kind::Rmdir);
   if (recursiveParents) {
@@ -115,7 +115,7 @@ inline int changePath(int root,path_args::Kind op,bool recursiveParents,const ch
 }
 
 inline int changePaths(const CommandView& cli,int root,path_args::Kind op,Report report) {
-  // gsh passes its actual cwd separately from user-controlled PWD.
+  // pvsh passes its actual cwd separately from user-controlled PWD.
   const bool withBase=cli.argc>=3 && streq(cli.argv[1],"--cwd");
   path_args::Options options{};
   if (!path_args::parse(op,cli.argc,cli.argv,options,withBase?3:1)) return S_INVALID;

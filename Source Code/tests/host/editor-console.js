@@ -10,7 +10,7 @@ function entries(){
 async function run({check,key,type,screen,until,command,report,guestMemory,snapshot,reboot}){
     const ctrl=k=>key('ctrl',k),alt=k=>key('alt',k);
     const wait=(str)=>until(async()=> (await screen()).includes(str),str,60000);
-    const prompt=()=>until(async()=> (await screen()).endsWith('gsh:~ $'),'prompt');
+    const prompt=()=>until(async()=> (await screen()).endsWith('pvsh:~ $'),'prompt');
     const open=async name=>{await type('edit '+name+'\n'); await wait('^G Help');};
     const leave=async()=>{await ctrl('x');await prompt();};
     await prompt();
@@ -139,7 +139,7 @@ async function run({check,key,type,screen,until,command,report,guestMemory,snaps
         await as('final');await wait('Overwrite?');await ctrl('c');await wait('Canceled');
         assert.equal(read('final').toString(),'yes\n');
         await as('final');await wait('Overwrite?');await key('y');await wait('Wrote ');await leave();
-        assert(read('final').toString().startsWith('xSINO'));
+        assert(read('final').toString().startsWith('xPAVONIS'));
     });
     require('fs').writeFileSync(require('path').join(require('path').dirname(require.resolve('./editor-console')), '../../../Build Output/dev/runs',report.buildId,'editor-measurements.json'),JSON.stringify(report.measurements));
 }

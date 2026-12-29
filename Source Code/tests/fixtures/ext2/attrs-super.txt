@@ -1,6 +1,6 @@
 dumpe2fs 1.47.2 (1-Jan-2025)
 Filesystem volume name:   <none>
-Last mounted on:          /root/sino-ext2-SdKodL/mnt
+Last mounted on:          /root/pavonis-ext2-SdKodL/mnt
 Filesystem UUID:          abcdef01-1234-5678-9abc-123456789abc
 Filesystem magic number:  0xEF53
 Filesystem revision #:    1 (dynamic)

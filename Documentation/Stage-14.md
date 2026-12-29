@@ -2,9 +2,9 @@
 
 本地详细计划从 `akn_learning/plan_stage14/scope.md` 进入。每个子阶段单独成文，包含代码入口、分步改动、失败处理、验收和记录表。该目录由 Git 忽略，干净克隆中以本总纲为准。
 
-14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.3 已生成并验证独立 USB 内存根镜像。14.4 已在 HP 上从 USB 冷启动至 gsh，14.5 已完成两轮真机交互验收。14.5.5 已通过 IDE 下的 SSD 写入、两轮冷读和离线检查。14.6 已通过 QEMU 和 HP 双向串口、文件传输、断线及冷启动验收。
+14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.3 已生成并验证独立 USB 内存根镜像。14.4 已在 HP 上从 USB 冷启动至 gsh（现名 pvsh），14.5 已完成两轮真机交互验收。14.5.5 已通过 IDE 下的 SSD 写入、两轮冷读和离线检查。14.6 已通过 QEMU 和 HP 双向串口、文件传输、断线及冷启动验收。14.7 已完成 QEMU 安装演练。14.7.5 起系统更名为 Pavonis OS，旧实测记录中的 gsh 对应现在的 pvsh。
 
-**第一个里程碑是保持 AHCI，从独立 U 盘进入可操作的 gsh，Windows 留下从 Loader 到提示符的日志。** 最终目标是从内置 SSD 独立冷启动，保存文件后断电重启能读回，在 Windows 上执行受控的真机命令和故障定位。
+**第一个里程碑是保持 AHCI，从独立 U 盘进入可操作的 pvsh，Windows 留下从 Loader 到提示符的日志。** 最终目标是从内置 SSD 独立冷启动，保存文件后断电重启能读回，在 Windows 上执行受控的真机命令和故障定位。
 
 先读 [硬件与 BIOS 快照](HP-Compaq-6730b.md)、[镜像布局](../Source%20Code/docs/boot-image.md) 和 [模块选测指南](../Source%20Code/tests/TESTING.md)。下文源码路径相对 `Source Code/`。开发和自动回归继续使用 QEMU，真机记录单独归档。
 
@@ -16,10 +16,11 @@
 | 14.2 | COM1 输出与 Windows 采集 | QEMU 收到早期日志，串口缺失也能启动 |
 | 14.3 | USB 内存根实验镜像 | QEMU 从 USB 启动，全程跳过物理数据盘 |
 | 14.4 | HP 首次启动与故障定位 | 真机串口记录与最后成功的初始化点 |
-| 14.5 | 真机时钟、键盘、显示和 Shell | 可交互的 gsh，连续两次冷启动成功 |
+| 14.5 | 真机时钟、键盘、显示和 Shell | 可交互的 pvsh，连续两次冷启动成功 |
 | 14.5.5 | SSD 驱动与可写工作区 | 从 U 盘启动，SSD 上的 /home 可写且冷启动后内容一致 |
 | 14.6 | 双向开发通道 | Windows 执行命令、传输文件、收取结果和识别重启 |
 | 14.7 | 保留数据的安装演练 | QEMU 部署和恢复均保留 P2 |
+| 14.7.5 | Pavonis OS 更名 | 普通与 HP 镜像、PavoShell 和宿主工具统一命名 |
 | 14.8 | 安装介质与持久化 | SSD 独立启动，文件跨冷启动保存 |
 | 14.9 | 真机验收与交接 | 普通版和开发版分别验收，恢复路径可用 |
 
@@ -39,7 +40,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirec
 
 ## 14.1　故障日志
 
-只定义 WARNING（降级后仍能运行）、ERROR（操作或进程失败）和 PANIC（内核停止）。不提供 MESSAGE。默认保留故障，开发构建的 -DebugLog 通过 SINO_DEBUG_LOG 增加故障发生时的启动阶段。正常推进阶段本身不产生消息。原始自检、测试标记、SYS_LOG 和回溯格式保留。详见 [日志契约](<../Source Code/docs/runtime-infrastructure.md>)。
+只定义 WARNING（降级后仍能运行）、ERROR（操作或进程失败）和 PANIC（内核停止）。不提供 MESSAGE。默认保留故障，开发构建的 -DebugLog 通过 PAVONIS_DEBUG_LOG 增加故障发生时的启动阶段。正常推进阶段本身不产生消息。原始自检、测试标记、SYS_LOG 和回溯格式保留。详见 [日志契约](<../Source Code/docs/runtime-infrastructure.md>)。
 
 14.2 增加串口采集和离线解析。早期启动标记是独立的启动证据，不应将正常进度冒充故障。完全卡死可能没有最后一条故障记录。分析时保留原文、版本、已确认的影响及待验证原因。
 
@@ -60,7 +61,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirec
 
 在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`，输出 `ram-*\SINO-ram.img`。普通构建默认 Auto，保留 IDE 按需读取。Loader 跳过 `match_ata`，强制以 BIOS EDD 读取启动介质，将只读 ext2 系统卷放入 E820 可用区，沿用 slot 0xffffffff、大小和 UUID 校验。记录 handoff 和实际加载范围。
 
-内核同步跳过 `disk_init()`、ATA inventory 和数据卷自动挂载，保留只读工作区及明确原因。验证没有数据卷时仍能启动 conhost/gsh。不要仅将数据卷标成只读后继续探盘。运行时无 USB 驱动，首次启动不承诺 U 盘写入。
+内核同步跳过 `disk_init()`、ATA inventory 和数据卷自动挂载，保留只读工作区及明确原因。验证没有数据卷时仍能启动 conhost/pvsh。不要仅将数据卷标成只读后继续探盘。运行时无 USB 驱动，首次启动不承诺 U 盘写入。
 
 **验收**　QEMU 的 --ram 专项 8/8。仅接 USB 和另附完全相同的 IDE 克隆盘及有效数据盘时均从 BIOS 加载。RamOnly 不链接 ATA 读写、刷新或 IRQ 入口。真机记录见 14.4。见[镜像契约与写盘核对](../Source%20Code/docs/boot-image.md#hp-experimental-usb-image)。
 
@@ -77,15 +78,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirec
 | 跳转后无内核入口 | A20、GDT、入口地址、临时栈与串口接管 |
 | 开分页后停住 | 页表映射、保留区、根卷是否被分配器覆盖 |
 | 中断开启后停住 | IDT、PIC 掩码、首个 PIT 中断、异常现场 |
-| 根卷就绪但无提示符 | 可信启动文件、Ring 3 故障、conhost、gsh、显示帧 |
+| 根卷就绪但无提示符 | 可信启动文件、Ring 3 故障、conhost、pvsh、显示帧 |
 
 **验收**　保存至少一次可复现的真机记录。若故障，记录最后成功点、第一处缺失标记与屏幕现象，回到对应模块处理。仅取得故障日志不算首次启动成功。
 
 **14.4 首次冷启动通过。** HP 6730b 从 Kingston DataTraveler 3.0 启动，内核报告 `ram-20261229-163041-226971d6`，与 14.3 已通过 QEMU 的镜像一致。机主用 balenaEtcher 写入，重插后核对前 1,835,008 字节的 SHA-256 与镜像相符。独立 Debian 安装盘由机主确认曾多次成功使用且此后未改动，本轮未重新启动恢复盘。未要求调整 BIOS。
 
-Windows COM3 以 115200 8N1 采集。相对 LDR ENTER 的主机批次到达时间依次为 LOAD +126 ms、KERNEL ENTER +201 ms、IRQ0 +498 ms、BIOS 内存根 +576 ms、CLI ready +721 ms、CONSOLE SHELL ready +897 ms。未记录按下 Enter 的精确时间。开头 72 字节含终端控制序列，解析器单列为未知段。仅一次 LDR ENTER 和匹配 Build ID，没有第二次 SINO 启动的证据。
+Windows COM3 以 115200 8N1 采集。相对 LDR ENTER 的主机批次到达时间依次为 LOAD +126 ms、KERNEL ENTER +201 ms、IRQ0 +498 ms、BIOS 内存根 +576 ms、CLI ready +721 ms、CONSOLE SHELL ready +897 ms。未记录按下 Enter 的精确时间。开头 72 字节含终端控制序列，解析器单列为未知段。仅一次 LDR ENTER 和匹配 Build ID，没有第二次 PAVONIS 启动的证据。
 
-内存根 slot 0xFFFFFFFF，基址 0x3F340000，长度 0xC0000，UUID 与构建相符。工作区只读符合 RamOnly 预期。实拍可见 SI-SHELL、80 × 25、彩色提示符和光标，字形偏宽，未见截断。尚未测量显示缩放、持续计时、键盘唤醒或第二次冷启动。
+内存根 slot 0xFFFFFFFF，基址 0x3F340000，长度 0xC0000，UUID 与构建相符。工作区只读符合 RamOnly 预期。实拍可见 PavoShell、80 × 25、彩色提示符和光标，字形偏宽，未见截断。尚未测量显示缩放、持续计时、键盘唤醒或第二次冷启动。
 
 本地记录在 `Build Output/hardware/20261229-164621-a6308cea/`，包含 serial.bin、serial.txt、first-boot.json、first-screen.jpg、manifest.json 和符号。首启快照为前 2432 字节，时间线与摘要见 first-boot.json。验盘证据见同级 stage14.4-20261229-163833-preflight/。本轮无代码改动，未重跑 QEMU。
 
@@ -95,7 +96,7 @@ Windows COM3 以 115200 8N1 采集。相对 LDR ENTER 的主机批次到达时�
 
 机主确认 LCD 上 80×25 文字、颜色、光标、滚屏、方向键、退格及 Ctrl+C。运行 `uptime`、`date`、`free`、`ps`、`dmesg` 和 `ps | head -n 2`。检查只读提示及编辑器打开已有文本、退出后恢复提示符。用主机计时比对一分钟内的 uptime 增量并记录偏差。
 
-**验收**　连续两次冷启动到 gsh，串口与屏幕结果一致，空闲后键盘可唤醒，时钟持续推进，无异常重启。至此达成第一个里程碑。
+**验收**　连续两次冷启动到 pvsh，串口与屏幕结果一致，空闲后键盘可唤醒，时钟持续推进，无异常重启。至此达成第一个里程碑。
 
 ### 14.5 真机记录（2026-12-29）
 
@@ -114,7 +115,7 @@ Windows COM3 以 115200 8N1 采集。相对 LDR ENTER 的主机批次到达时�
 
 | 第二轮采样窗口 | 起止 tick（100 Hz） | Windows 单调时间差 | 相对偏差 |
 | --- | --- | --- | --- |
-| gsh 到第一条外部命令 | 9 → 50,685 | 506.319 秒 | +0.087% |
+| pvsh 到第一条外部命令 | 9 → 50,685 | 506.319 秒 | +0.087% |
 | 长时间等待至第一轮管道 | 50,685 → 319,522 | 2,688.173 秒 | +0.007% |
 | 连续 26 轮管道，首尾均取组长 | 319,522 → 325,601 | 60.781 秒 | +0.015% |
 
@@ -156,7 +157,7 @@ Linux 冷读 P2 前 169 个扇区，SHA-256 为 `586bdab0e339e7f1d985e7afc79e270
 
 可写镜像 `hp-20261229-184026-e4d55b40/SINO-hp.img`，SHA-256 `a751059bd3957bdb163b3143b50b8eda7eb43849fb38079765403afd44bee130`。采集在 `Build Output/hardware/20261229-184546-743aad9f/`。只用 F9 选实验 U 盘，独立 Debian 安装盘收好。日志应同时出现 `HP P3-512 P2 [2097152,4194304) flush confirmed`、`EXT2 BIOS memory root`、`data status=0x00000000` 和 `CONSOLE SHELL ready`。物理屏幕显示 read-write。
 
-**停机**　保存文件、结束作业、在根 gsh 输入 `exit`。本构建让 conhost 关闭会话后退出，内核等待进程清理和回收，按卷锁提交 /home，检查未发布 inode、未链接引用、回收、修复记录、设备故障和 clean 状态。仅在看到 `HP SAFE TO POWER OFF` 后按电源键。出现 `HP STOP FAILED` 或没有提示时保留现场检查。其他构建继续由 conhost 重启 Shell。
+**停机**　保存文件、结束作业、在根 pvsh 输入 `exit`。本构建让 conhost 关闭会话后退出，内核等待进程清理和回收，按卷锁提交 /home，检查未发布 inode、未链接引用、回收、修复记录、设备故障和 clean 状态。仅在看到 `HP SAFE TO POWER OFF` 后按电源键。出现 `HP STOP FAILED` 或没有提示时保留现场检查。其他构建继续由 conhost 重启 Shell。
 
 | 自动验证 | 本地构建与结果 |
 | --- | --- |
@@ -191,7 +192,7 @@ OPEN 和 READY 协商方向、路径与长度。DATA 每帧最多 1016 字节数
 
 ### 14.6 实测与交接
 
-基于 `2223547`。实机镜像 `hp-20261229-191346-863f3e8b`，SHA-256 `46603130d64a0058de164715d2ad519ac81b92c1e854d1b5a7daea2e5d90c4d3`，Kingston 回读一致。仅 `-HpWorkspace -SerialLog -Remote` 启用，禁止走裸写准备路径。IRQ4 负责 FIFO 收发，可信 conhost 的工作线程收帧，在独立终端启动短时 gsh。普通镜像与旧 ShellBridge 保持原有入口。串口采集只记录日志和远程请求结果，不会录制本地输入与屏幕。
+基于 `2223547`。实机镜像 `hp-20261229-191346-863f3e8b`，SHA-256 `46603130d64a0058de164715d2ad519ac81b92c1e854d1b5a7daea2e5d90c4d3`，Kingston 回读一致。仅 `-HpWorkspace -SerialLog -Remote` 启用，禁止走裸写准备路径。IRQ4 负责 FIFO 收发，可信 conhost 的工作线程收帧，在独立终端启动短时 pvsh。普通镜像与旧 ShellBridge 保持原有入口。串口采集只记录日志和远程请求结果，不会录制本地输入与屏幕。
 
 | 验证 | 结果及本地证据（相对 Build Output） |
 | --- | --- |
@@ -207,7 +208,13 @@ OPEN 和 READY 协商方向、路径与长度。DATA 每帧最多 1016 字节数
 
 [安装演练与 14.8 写前清单](Install-Rehearsal.md)列出镜像构建命令、写入边界和判定方法。本阶段只用相同布局的 QEMU 私盘演练部署、写入中断和恢复。保留分区表与 P2，核对部署前后离线 P2 摘要、启动后的 Build ID 和 14.6 文件内容。错误布局必须在写入前拒绝。交付允许写入的区间和恢复步骤。
 
-14.7 已完成。[本轮证据](Install-Rehearsal.md#本轮证据)记录 18 项演练与 9 项相关验证。正常部署和中断恢复后均从独立 IDE 私盘进入 gsh，离线 P2 全卷摘要与串口回读的样本均一致。HP 实盘仍未部署系统，14.8 尚未开始。
+14.7 已完成。[本轮证据](Install-Rehearsal.md#本轮证据)记录 18 项演练与 9 项相关验证。正常部署和中断恢复后均从独立 IDE 私盘进入 pvsh，离线 P2 全卷摘要与串口回读的样本均一致。HP 实盘仍未部署系统，14.8 尚未开始。
+
+## 14.7.5　Pavonis OS 与 PavoShell
+
+新构建使用 `PAVONIS.img`、`PAVONIS-hp.img` 等文件名，串口日志以 `PAVONIS BUILD ID` 标识构建。PavoShell 的程序名为 `pvsh.xqtb`，默认提示符为 `pvsh:~ $`。上文的旧版镜像名和日志用于追溯实测记录。
+
+引导参数标识改为 `PAVOHD01`，新系统卷与数据卷分别使用 `PAVO-SYSTEM` 和 `PAVO`。引导程序和系统卷须一起更新。14.5.5 创建的 HP 数据卷仍是 `SINO`，内核与宿主工具兼容此旧卷标，不自动重写。SDK 使用 `pavonis::`，启动入口为 `pavonis_startup` 和 `pavonis_thread_start`，旧源码需同步修改并重新编译。构建变量使用 `PAVONIS_` 前缀。未设置新值时仍读取 `SINO_EXT2_READONLY` 和 `SINO_EXT2_UUID`，保留原工作区限制。旧开发盘连接请参考[串口操作说明](Serial-Remote.md)。
 
 ## 14.8　安装到 SSD 并验证持久化
 
@@ -237,4 +244,4 @@ OPEN 和 READY 协商方向、路径与长度。DATA 每帧最多 1016 字节数
 
 独立脚本位于 `Source Code/tests/host/`。执行前说明命令、原因和数量，按入口预览。每个开发步骤自动用例合计不超过 50，每专项不超过 20。成功只查本轮摘要。新增临时验证在 `tests/development/INDEX.md` 登记，稳定入口同步更新指南。仅修改本文不运行系统回归。
 
-交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。14.5.5 结束时 BIOS 保持 IDE，从 SINO 实验 U 盘启动，SSD P2 已投入使用。P1 尚未安装系统。COM3 采集和临时安装环境串口 Shell 已关闭。
+交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。14.5.5 结束时 BIOS 保持 IDE，从 PAVONIS 实验 U 盘启动，SSD P2 已投入使用。P1 尚未安装系统。COM3 采集和临时安装环境串口 Shell 已关闭。

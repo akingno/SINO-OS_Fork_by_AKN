@@ -1,7 +1,7 @@
 #include "file_fixture.h"
 #include "process_create.h"
-#ifndef SINO_RANGE_PROBE_H
-#define SINO_RANGE_PROBE_H
+#ifndef PAVONIS_RANGE_PROBE_H
+#define PAVONIS_RANGE_PROBE_H
 namespace rangeprobe {
 constexpr u32 Pages = 2048;
 const char* Feed = "/home/user/.range-feed";
@@ -16,7 +16,7 @@ int child(const char* mode) {
   auto* data = reserve(Pages);
   for (u32 i = 0; i < Pages; ++i) { data[i * PageBytes] = (u8)(i ^ 0x61); }
   if (streq(mode, "range-metadata")) {
-    for (u32 i = 1; i < 16; i += 2) { require(sino::mprotect((void*)(data + i * PageBytes), PageBytes, MemoryProtection::Read) == S_OK, "prepare fragmented metadata exit"); }
+    for (u32 i = 1; i < 16; i += 2) { require(pavonis::mprotect((void*)(data + i * PageBytes), PageBytes, MemoryProtection::Read) == S_OK, "prepare fragmented metadata exit"); }
   }
   const bool gate = streq(mode, "range-gate") || streq(mode, "range-timeout");
   int worker = 0, second = 0, terminal = 0;
@@ -25,27 +25,27 @@ int child(const char* mode) {
     require(TerminalMode(terminal, 0) == S_OK, "range raw terminal");
     output = reserve(1); output[0] = 0x7c; logNumber("RANGE OUTPUT ", (u32)output);
     timeout = streq(mode, "range-timeout") ? 100 : 0;
-    worker = sino::thread::create(reader); require(worker > 0, "range gate waiter");
+    worker = pavonis::thread::create(reader); require(worker > 0, "range gate waiter");
     while (!entered) { Yield(0); }
-    if(timeout) { second=sino::thread::create(otherReader); require(second>0,"second range reader"); while(!otherEntered) { Yield(0); } }
+    if(timeout) { second=pavonis::thread::create(otherReader); require(second>0,"second range reader"); while(!otherEntered) { Yield(0); } }
   }
   Log("RANGE READY\n"); Yield(20);
   if (streq(mode, "range-unmap")) { require(AnonUnmap((void*)data) == S_OK, "large unmap commit"); }
   else if (streq(mode, "range-rollback")) {
-    require(sino::mprotect((void*)(data + PageBytes), (Pages - 2) * PageBytes, MemoryProtection::Read) == S_LIMIT,
+    require(pavonis::mprotect((void*)(data + PageBytes), (Pages - 2) * PageBytes, MemoryProtection::Read) == S_LIMIT,
             "prepare allocation failure rolls back");
     for (u32 i = 0; i < Pages; ++i) { require(data[i * PageBytes] == (u8)(i ^ 0x61), "rollback retains original data"); data[i * PageBytes] ^= 1; }
     Log("RANGE ROLLBACK PASS\n"); return 0;
   } else {
-    require(sino::mprotect((void*)data, Pages * PageBytes, MemoryProtection::Read) == S_OK &&
+    require(pavonis::mprotect((void*)data, Pages * PageBytes, MemoryProtection::Read) == S_OK &&
             QueryStartInfo((StartInfo*)data) == S_INVALID, "protection publishes only after complete");
     for (u32 i = 0; i < Pages; ++i) { require(data[i * PageBytes] == (u8)(i ^ 0x61), "range operation preserves contents"); }
   }
   if (gate) {
     ThreadResult result;
-    require(sino::thread::join(worker, &result, 1000) == S_OK, "gated read joins after commit");
+    require(pavonis::thread::join(worker, &result, 1000) == S_OK, "gated read joins after commit");
     if (timeout) {
-      ThreadResult other; require(sino::thread::join(second,&other,1000)==S_OK && other.code==1 && otherByte=='Q',"remaining reader consumes notified byte");
+      ThreadResult other; require(pavonis::thread::join(second,&other,1000)==S_OK && other.code==1 && otherByte=='Q',"remaining reader consumes notified byte");
       require(result.code == S_TIMEOUT && output[0] == 0x7c,
               "original deadline expires while the range gate is closed");
     } else { require(result.code == 1 && output[0] == 'Q', "notification transfers after range commit"); }

@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_AUTHORITY_H
-#define SINO_VFS_AUTHORITY_H
+#ifndef PAVONIS_VFS_AUTHORITY_H
+#define PAVONIS_VFS_AUTHORITY_H
 #include "vfs.h"
 
 namespace vfs {

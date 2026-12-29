@@ -9,7 +9,7 @@ exports.names=['large','usb','mixed','failure','retry','channel','upgrade','smal
 function linux(root,script) {
     const input=`set -euo pipefail
 export LC_ALL=C
-host=$(mktemp -d /root/sino-upgrade-XXXXXX)
+host=$(mktemp -d /root/pavonis-upgrade-XXXXXX)
 trap 'cd /root; if mountpoint -q "$host"; then umount "$host"; fi; rmdir "$host"' EXIT
 mount -t drvfs '${root.replaceAll("'","'\"'\"'")}' "$host"
 cd "$host"
@@ -70,7 +70,7 @@ exports.tests=({run,read,image,dir,root,report})=>{
         async retry(){
             const disk=fixture(1),sector=disk.indexOf('tail-marker-9387')/512;
             assert(Number.isInteger(sector)&&sector>2048);
-            const transport=require('../../tools/vm-volumes').bootArgs('blkdebug:fault.conf:SINO.img');
+            const transport=require('../../tools/vm-volumes').bootArgs('blkdebug:fault.conf:PAVONIS.img');
             await run('retry','ide',[],'',['cat /boot/hbtail','file error'],disk,{transport,
                 prepare:folder=>fs.writeFileSync(path.join(folder,'fault.conf'),
                     '[inject-error]\nevent = "read_aio"\nerrno = "5"\nsector = "'+sector+'"\nonce = "on"\nimmediately = "off"\n'),
@@ -78,7 +78,7 @@ exports.tests=({run,read,image,dir,root,report})=>{
         },
         async channel(){
             const disk=fixture(4,2);
-            await run('channel','ide',[[3,data(),true]],'read-write',['cp /boot/hbtail copy','gsh:~ $ cp'],disk,{
+            await run('channel','ide',[[3,data(),true]],'read-write',['cp /boot/hbtail copy','pvsh:~ $ cp'],disk,{
                 async observe({q,log,until,execute,type,screen,memory}){
                     await execute('cat copy','tail-marker-9387');
                     const symbols=execFileSync(require('../../tools/host-tools').tool('nm'),['-n',path.join(dir,'kernel-normal.exe')],{encoding:'utf8',windowsHide:true});
@@ -89,10 +89,10 @@ exports.tests=({run,read,image,dir,root,report})=>{
                     const offset=log().length,pins=await value('ext2_inode_pins');
                     await type('cp /boot/hapad canceled');
                     await until(()=>log().slice(offset).includes('PROCESS start gcmd.xqtb'),'copy launched');
-                    await until(async()=> (await q.call('query-blockstats')).some(b=>b.device!=='sino-volume-2'&&b.stats.wr_bytes>65536),'copy issued data writes');
+                    await until(async()=> (await q.call('query-blockstats')).some(b=>b.device!=='pavonis-volume-2'&&b.stats.wr_bytes>65536),'copy issued data writes');
                     const start=Date.now();
                     await q.call('send-key',{keys:['ctrl','c'].map(data=>({type:'qcode',data})),'hold-time':15});
-                    await until(async()=> (await screen()).trimEnd().endsWith('gsh:~ $'),'copy canceled');
+                    await until(async()=> (await screen()).trimEnd().endsWith('pvsh:~ $'),'copy canceled');
                     assert(Date.now()-start<2000);
                     await until(async()=>await value('ext2_inode_pins')===pins && await value('ext2_temporary_buffers')===0,'copy resources released');
                     await execute('cat /boot/hbtail','tail-marker-9387');
@@ -106,10 +106,10 @@ exports.tests=({run,read,image,dir,root,report})=>{
             linux(root,`truncate -s 1040M combined.img
 dd if=install.img of=combined.img bs=1M conv=notrunc
 printf '2048,2095104,83,*\\n2097152,,83\\n' | sfdisk --wipe never --wipe-partitions never combined.img
-mke2fs -F -t ext2 -L SINO -b 4096 -E offset=1073741824 combined.img 4096`);
+mke2fs -F -t ext2 -L PAVO -b 4096 -E offset=1073741824 combined.img 4096`);
             assert.equal(slice(source,458,4).readUInt32LE(),2095104);
             const system=slice(source,0,image.length);
-            await run('install','ide',[],'read-write',['cp /boot/about.txt saved','gsh:~ $ cp'],image,{source});
+            await run('install','ide',[],'read-write',['cp /boot/about.txt saved','pvsh:~ $ cp'],image,{source});
             assert(slice(source,0,image.length).equals(system));
             const mbr=slice(source,440,72),home=slice(source,boundary,16*MiB);
             linux(root,`dd if=upgrade.img of=combined.img bs=440 count=1 conv=notrunc

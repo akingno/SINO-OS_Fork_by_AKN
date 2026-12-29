@@ -1,5 +1,5 @@
-#ifndef SINO_BOOT_LAYOUT_H
-#define SINO_BOOT_LAYOUT_H
+#ifndef PAVONIS_BOOT_LAYOUT_H
+#define PAVONIS_BOOT_LAYOUT_H
 // Shared by NASM, the image builder and the kernel. All disk LBAs use 512 bytes.
 #define BOOT_PARAMS 384
 #define BOOT_HANDOFF 20256

@@ -17,7 +17,7 @@ async function main(arg) {
     assert(arg, 'Pass an ordinary BuildOnly directory');
     const buildDir = path.resolve(arg), build = JSON.parse(fs.readFileSync(path.join(buildDir,'build.json')));
     if(!baseline) assert.equal(sources().sha256, build.sourceSha256, 'current source identity');
-    let bootDisk = fs.readFileSync(path.join(buildDir,'SINO.img'));
+    let bootDisk = fs.readFileSync(path.join(buildDir,'PAVONIS.img'));
     assert.equal(createHash('sha256').update(bootDisk).digest('hex'), build.bootImageSha256);
     const directory = fs.mkdtempSync(path.join(buildDir,'scheduler-console-'));
     const fixtureDir = process.argv[3] && !process.argv[3].startsWith('--') ? path.resolve(process.argv[3]) : buildDir;
@@ -26,7 +26,7 @@ async function main(arg) {
     const fixture=fs.readFileSync(path.join(fixtureDir,'schedload.xqtb'));
     assert.equal(createHash('sha256').update(fixture).digest('hex'),fixtureBuild.schedulerFixtureSha256,'fixture identity');
     bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GCMD.XQTB':fixture});
-    fs.writeFileSync(path.join(directory,'SINO.img'), bootDisk);
+    fs.writeFileSync(path.join(directory,'PAVONIS.img'), bootDisk);
     fs.copyFileSync(path.join(buildDir,'empty-data.ext2'),path.join(directory,'data.img'));
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const port = server.address().port;await new Promise(resolve=>server.close(resolve));
@@ -38,7 +38,7 @@ async function main(arg) {
     const stderr = fs.openSync(path.join(directory,'qemu-stderr.log'),'a');
     child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(),'-vga','std',
         '-nic','none','-display','none','-serial','none','-monitor','none','-no-reboot',
-        ...require('../../tools/vm-volumes').bootArgs('SINO.img'),
+        ...require('../../tools/vm-volumes').bootArgs('PAVONIS.img'),
         '-drive','file=data.img,format=raw,if=ide,index=0',
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
         '-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`],{cwd:directory,windowsHide:true,stdio:['ignore','ignore',stderr]});
@@ -66,13 +66,13 @@ async function main(arg) {
         return bytes;
     }
     async function screen(){const b=await guestMemory(0xb8000,4000,'vga.bin');
-        // This fixture uses the default gsh palette and an unstyled load worker.
-        for(let i=1;i<b.length;i+=2) assert([7,10,11,12,14].includes(b[i]),'unexpected VGA attribute');
+        // Default pvsh palette, start-up lettering (2, 9, 10) and an unstyled load worker.
+        for(let i=1;i<b.length;i+=2) assert([2,7,9,10,11,12,14].includes(b[i]),'unexpected VGA attribute');
         return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
     async function type(text){const codes={' ':'spc','\n':'ret','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash'};
         for(const c of text){if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}
-    async function command(text,expected){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith('gsh:~ $');},text);}
+    async function command(text,expected){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith('pvsh:~ $');},text);}
     async function check(id,fn){const item={id,result:'FAIL'};report.cases.push(item);await fn();item.result='PASS';console.log('PASS '+id);}
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
@@ -81,7 +81,7 @@ async function main(arg) {
         report.privateImageSha256=createHash('sha256').update(bootDisk).digest('hex');
         await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
         await check(cases[0],async()=> {
-          await until(async()=>(await screen()).endsWith('gsh:~ $'),'prompt');
+          await until(async()=>(await screen()).endsWith('pvsh:~ $'),'prompt');
           await type('echo load\n'); await until(async()=>(await screen()).includes('LOAD READY'),'63 compute threads ready');
           const latencies=[];
           for(let i=0;i<5;++i) {
@@ -92,12 +92,12 @@ async function main(arg) {
           report.latencyMs=latencies;
           if(!baseline) assert.match(log(),/PROCESS trusted scheduling class=0x00000001/, 'trusted system class');
           if(!baseline) assert(Math.max(...latencies)<=500,'system-class echo within 500 ms host/QMP bound');
-          await key('ctrl','c'); await until(async()=>(await screen()).endsWith('gsh:~ $'),'whole job canceled');
+          await key('ctrl','c'); await until(async()=>(await screen()).endsWith('pvsh:~ $'),'whole job canceled');
         });
         if(!baseline) assert.equal(sources().sha256,build.sourceSha256,'source unchanged during tests');report.result='PASS';
     } catch(e){report.error=e.stack;throw e;}
     finally{await stop();
-        assert(fs.readFileSync(path.join(directory,"SINO.img")).equals(bootDisk),"boot disk changed");
+        assert(fs.readFileSync(path.join(directory,"PAVONIS.img")).equals(bootDisk),"boot disk changed");
         fs.writeFileSync(path.join(directory,'scheduler-console-report.json'),JSON.stringify(report,null,2));console.log('Report: '+directory);}
 }
 main(process.argv[2]).catch(e=>{console.error(e);process.exitCode=1;});

@@ -13,7 +13,7 @@ async function main(){
  const root=fs.mkdtempSync(path.join(buildDir,'release-')),report={result:'FAIL',buildId:build.buildId,cases:[]};
  try{for(const [index,id] of cases.entries()){
   const folder=path.join(root,index?'中文发行包':'fresh'),data=path.join(folder,'Data');fs.mkdirSync(data,{recursive:true});
-  for(const name of ['SINO.img','launch.ps1','check-data.ps1','new-data.ps1'])fs.copyFileSync(path.join(buildDir,name),path.join(folder,name));
+  for(const name of ['PAVONIS.img','launch.ps1','check-data.ps1','new-data.ps1'])fs.copyFileSync(path.join(buildDir,name),path.join(folder,name));
   const old=path.join(data,'data.img');fs.writeFileSync(old,Buffer.from('old disk must remain untouched'));const oldHash=hash(old);
   if(index){const image=fs.readFileSync(path.join(buildDir,'empty-data.ext2'));image.writeUInt16LE(0,1082);fs.writeFileSync(path.join(data,'data-ext2.img'),image);}
   const server=net.createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));
@@ -33,11 +33,11 @@ async function main(){
    }
    assert(screen.includes('~ = /home/user (read-write)'), 'writable workspace banner');
    report.profile=await vm.verify(q);const blocks=await q.call('query-block');fs.writeFileSync(path.join(folder,'query-block.json'),JSON.stringify(blocks,null,2));
-   assert.equal(hash(path.join(folder,'SINO.img')),build.bootImageSha256);
-   const boot=blocks.find(b=>b.device==='sino-volume-2');
+   assert.equal(hash(path.join(folder,'PAVONIS.img')),build.bootImageSha256);
+   const boot=blocks.find(b=>b.device==='pavonis-volume-2');
    assert(boot?.inserted && !boot.inserted.ro);
-   assert.equal(path.resolve(data,boot.inserted.file).toLowerCase(),path.join(folder,'SINO.img').toLowerCase());
-   const block=blocks.find(b=>b.device==='sino-volume-0');assert(block&&block.inserted);
+   assert.equal(path.resolve(data,boot.inserted.file).toLowerCase(),path.join(folder,'PAVONIS.img').toLowerCase());
+   const block=blocks.find(b=>b.device==='pavonis-volume-0');assert(block&&block.inserted);
    assert.equal(path.resolve(data,block.inserted.file).toLowerCase(),path.join(data,'data-ext2.img').toLowerCase());
    assert.equal(hash(old),oldHash);const check=JSON.parse(fs.readFileSync(path.join(data,'disk-check','disk-check.json'),'utf8').replace(/^\uFEFF/,''));
    assert.equal(check.result,'PASS');assert.equal(!!check.attempted,!!index);

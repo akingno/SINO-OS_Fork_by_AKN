@@ -94,7 +94,7 @@ static int read_worker(void*) {
   return S_OK;
 }
 static void start_worker(int (*entry)(void*), void* argument) {
-  check(sino::thread::create(entry, argument, ThreadCreateFlags::Detached) > 0,
+  check(pavonis::thread::create(entry, argument, ThreadCreateFlags::Detached) > 0,
         "start terminal waiter");
   u32 start = StreamTicks();
   while (!wait_entered && StreamTicks() - start < 30) Yield(1);
@@ -405,10 +405,10 @@ int main(void){
     TerminalInfo info{};
     check(!TerminalGetInfo(t,&info) && TerminalCall(TERM_FOREGROUND_MODE,t,nullptr,0,TERM_CAPTURE,info.input_epoch)==S_INVALID,"reject standalone capture");
     while (!(StreamReady(t)&STREAM_EOF)) { Yield(1); }
-    sino::terminal::Screen s;
+    pavonis::terminal::Screen s;
     check(!s.enter(cli.in,cli.out,true),"capture prefeed");
     for (u32 i=0;i<3;i++) {
-      sino::terminal::Event e{};
+      pavonis::terminal::Event e{};
       check(!s.next(e) && e.value==(i<2?'a'+i:4u),"prefeed order");
     }
     check(call(TERM_WRITE,t,"!",1,0,0)==1,"prefeed ready");
@@ -424,7 +424,7 @@ int main(void){
   check(call(6,t,0,0,TERM_PROCESSED,0)==0,"raw bytes with processed control keys");
   check(call(1,0,0,0,80,25)==S_DENIED&&call(6,t,0,0,8,0)==S_INVALID,"client cannot acquire control or invalid mode");
   if(streq(mode,"b:foreground") || streq(mode,"w:foreground") || streq(mode,"background")) {
-    check(sino::thread::create(submit_replacement,nullptr,ThreadCreateFlags::Detached)>0,"replacement submitter");
+    check(pavonis::thread::create(submit_replacement,nullptr,ThreadCreateFlags::Detached)>0,"replacement submitter");
   }
   if(mode[0]=='b' && mode[1]==':'){blocking_child(t,mode+2);finish_replacement();return 0;}
   if(mode[0]=='w' && mode[1]==':'){writing_child(t,mode+2);finish_replacement();return 0;}

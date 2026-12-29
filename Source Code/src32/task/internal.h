@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_INTERNAL_H
-#define SINO_TASK_INTERNAL_H
+#ifndef PAVONIS_TASK_INTERNAL_H
+#define PAVONIS_TASK_INTERNAL_H
 #include "task.h"
 #include "../mm/paging.h"
 #include "kernel_stack.h"
@@ -100,7 +100,7 @@ struct Thread {
   int waitResult;
   SleepClass sleepClass;
   u32 sleepEpoch;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   bool overflowProbe, irqProbe;
 #endif
   MemoryRequest memory;
@@ -151,7 +151,7 @@ struct CleanupCursor {
   u32 releasedLow, releasedHigh;
 };
 struct Process {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   bool stopProbe, stopOnPublish;
   const char* testReadyMarker;
 #endif
@@ -194,7 +194,7 @@ struct Process {
   i16 reclaimScore;
   SchedulingClass schedulingClass;
   bool reclaimPeer;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   bool poolProbeProtected, stackProbe, reclaimHarness;
   u8 cacheAdmissionProbe;
 #endif
@@ -293,7 +293,7 @@ void init();
 int launchConsole();
 void completionRelease(int a0);
 void pipeWake(const Object* a0);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 int launch(const char * a0, u32 a1);
 int launchArgs(const char * a0, u32 a1, const char * a2);
 int launchStrict(const char * a0, const char * a1);

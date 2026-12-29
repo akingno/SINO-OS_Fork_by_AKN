@@ -1,5 +1,5 @@
-#ifndef SINO_MM_KMAP_H
-#define SINO_MM_KMAP_H
+#ifndef PAVONIS_MM_KMAP_H
+#define PAVONIS_MM_KMAP_H
 #include "addr.h"
 #ifdef __cplusplus
 extern "C" {
@@ -12,7 +12,7 @@ void kmap_init(u32* table);
 void* kmap(phys_t page);
 void kunmap(void* pointer);
 void kmap_selftest(void);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 u32 kmap_active_slots(void);
 #endif
 

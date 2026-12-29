@@ -2,7 +2,7 @@
 #include "output.h"
 #include "status_text.h"
 
-namespace sino::terminal {
+namespace pavonis::terminal {
 struct Native {
   static int current() { return TerminalCurrent(); }
   static int stream(int h,StreamInfo& info) { return QueryStreamInfo(h,&info); }

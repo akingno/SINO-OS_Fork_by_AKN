@@ -1,6 +1,6 @@
 #include "thread_stack_probe.h"
 
-namespace thread = sino::thread;
+namespace thread = pavonis::thread;
 namespace stacks = threadprobe::stacktest;
 
 static constexpr u32 WideImageSampleOffset = 192 * 1024;

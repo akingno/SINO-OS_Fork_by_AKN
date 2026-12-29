@@ -19,9 +19,9 @@ function Get-SystemId {
     $offset=0L
     if ([IO.Path]::GetExtension($file) -ine '.ext2') {
         $mbr=Read-At 0 512 $file
-        if ([Text.Encoding]::ASCII.GetString($mbr,384,8) -cne 'SINOHD01' -or
+        if ([Text.Encoding]::ASCII.GetString($mbr,384,8) -cne 'PAVOHD01' -or
             [BitConverter]::ToUInt16($mbr,510) -ne 0xaa55 -or $mbr[446] -ne 128 -or $mbr[450] -ne 131 -or
-            [BitConverter]::ToUInt32($mbr,454) -ne [BitConverter]::ToUInt32($mbr,400)) { throw 'Invalid SINO boot partition' }
+            [BitConverter]::ToUInt32($mbr,454) -ne [BitConverter]::ToUInt32($mbr,400)) { throw 'Invalid PAVONIS boot partition' }
         $offset=512L*[BitConverter]::ToUInt32($mbr,454)
         $length=[BitConverter]::ToUInt32($mbr,404)
         if ($offset -ne 1MB -or $length -lt 4096 -or $length % 4096 -or
@@ -32,8 +32,8 @@ function Get-SystemId {
     $sb=Read-At ($offset+1024) 1024 $file
     $id=Get-VolumeId $sb
     if ([BitConverter]::ToUInt16($sb,56) -ne 0xef53 -or [BitConverter]::ToUInt32($sb,76) -ne 1 -or
-        (Get-VolumeLabel $sb) -cne 'SINO-SYSTEM' -or $id -eq [BitConverter]::ToString((New-Object byte[] 16))) {
-        throw 'Missing or invalid SINO-SYSTEM identity'
+        (Get-VolumeLabel $sb) -cne 'PAVO-SYSTEM' -or $id -eq [BitConverter]::ToString((New-Object byte[] 16))) {
+        throw 'Missing or invalid PAVO-SYSTEM identity'
     }
     if ($mbr -and ([BitConverter]::ToUInt32($sb,24) -ne 2 -or 4096L*[BitConverter]::ToUInt32($sb,4) -ne $length)) { throw "System ext2 size mismatch" }
     if ($mbr -and $id -ne [BitConverter]::ToString($mbr,408,16)) { throw "Boot UUID mismatch" }
@@ -68,11 +68,11 @@ try {
         if([BitConverter]::ToUInt16($sb,56)-ne 0xef53){continue}
         $entry=@{offset=$region.offset;bytes=$region.bytes;beforeState=[BitConverter]::ToUInt16($sb,58);result='ignored';exitCode=$null;uuid=(Get-VolumeId $sb);label=(Get-VolumeLabel $sb)}
         $report.volumes+=,$entry
-        if($entry.uuid -eq $report.systemUuid -or $entry.label -ceq 'SINO-SYSTEM'){$entry.result='protected';continue}
-        if($entry.label -cne 'SINO'){continue}
+        if($entry.uuid -eq $report.systemUuid -or $entry.label -ceq 'PAVO-SYSTEM'){$entry.result='protected';continue}
+        if($entry.label -cnotin @('PAVO','SINO')){continue}
         $candidates+=$entry
     }
-    if($candidates.Count -gt 1){throw 'Multiple SINO volumes. No repair attempted.'}
+    if($candidates.Count -gt 1){throw 'Multiple PAVONIS volumes. No repair attempted.'}
     foreach($entry in $candidates){
         $region=$entry
         $entry.result='clean'
@@ -84,7 +84,7 @@ try {
 set -eu
 export LC_ALL=C
 command -v /usr/sbin/e2fsck >/dev/null
-host=$(mktemp -d /root/sino-check-XXXXXX)
+host=$(mktemp -d /root/pavonis-check-XXXXXX)
 loop=''
 cleanup(){
  if [ -n "$loop" ]; then losetup -d "$loop" || return; fi
@@ -135,7 +135,7 @@ exit "$code"
         if($code-ne 0 -and $code-ne 1){$entry.result='blocked';throw "e2fsck -p returned $code. Stop the VM, copy the image first, then inspect it manually. If code 4: explicitly run e2fsck -y on the selected partition, recover files from lost+found, unmount and verify with e2fsck -fn. No automatic -y was run. See $stem.log"}
         $after=Read-At ($region.offset+1024) 1024
         $entry.afterState=[BitConverter]::ToUInt16($after,58)
-        if([BitConverter]::ToUInt16($after,56)-ne 0xef53 -or $entry.afterState-ne 1 -or (Get-VolumeId $after) -ne $entry.uuid -or (Get-VolumeLabel $after) -cne 'SINO'){throw 'Checker returned a changed identity or unclean volume; writable startup blocked'}
+        if([BitConverter]::ToUInt16($after,56)-ne 0xef53 -or $entry.afterState-ne 1 -or (Get-VolumeId $after) -ne $entry.uuid -or (Get-VolumeLabel $after) -cne $entry.label){throw 'Checker returned a changed identity or unclean volume; writable startup blocked'}
         $entry.result='repaired'
     }
     $report.result='PASS'

@@ -8,13 +8,13 @@ static TerminalEditView view;
 static TerminalEdit edit;
 static ConsoleFrame frame;
 static int control, directory, shell;
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
 #include "remote.h"
 #endif
 static int startShell() {
   const char arguments[] = "shell-write-color"; const u32 offset = 0; u32 pid = 0;
   ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
-  spec.image_directory = directory; spec.path = (u32)"boot/gsh.xqtb"; spec.control = control;
+  spec.image_directory = directory; spec.path = (u32)"boot/pvsh.xqtb"; spec.control = control;
   spec.directory = directory; spec.directory_rights = FS_RIGHTS;
   spec.argc = 1; spec.argv_bytes = sizeof(arguments); spec.argv = (u32)arguments; spec.offsets = (u32)&offset;
   return CreateProcess(&spec, &pid);
@@ -41,8 +41,8 @@ static int start(void) {
     const char* note="Data disk discovery disabled. Read-only workspace.\n";
     terminal_model_write(&model,(const u8*)note,strlen(note));
   } else if(diskStatus<0){
-    const char* why=diskStatus==S_BADLABEL?"No SINO data label. Offline: e2label <ext2-device> SINO":
-                    diskStatus==S_EXISTS?"Multiple SINO data volumes":diskStatus==S_UNSUPPORTED_SECTOR?"Data disk requires 512-byte logical sectors":diskStatus==S_NOTFOUND?"Data disk missing":diskStatus==S_CORRUPT?"Data disk damaged or unclean":diskStatus==S_NOTSUPPORTED?"Data disk format unsupported":diskStatus==S_IO?"Data disk I/O failed":"Data disk unavailable";
+    const char* why=diskStatus==S_BADLABEL?"No PAVO data label. Offline: e2label <ext2-device> PAVO":
+                    diskStatus==S_EXISTS?"Multiple PAVONIS data volumes":diskStatus==S_UNSUPPORTED_SECTOR?"Data disk requires 512-byte logical sectors":diskStatus==S_NOTFOUND?"Data disk missing":diskStatus==S_CORRUPT?"Data disk damaged or unclean":diskStatus==S_NOTSUPPORTED?"Data disk format unsupported":diskStatus==S_IO?"Data disk I/O failed":"Data disk unavailable";
     terminal_model_write(&model,(const u8*)why,strlen(why));
     if (diskStatus == S_EXISTS) {
       int mask = api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceCandidates,0,0);
@@ -81,8 +81,8 @@ int main(void) {
   int announced = 0;
   for (;;) {
     if (start()) { cleanup(); Log("CONSOLE SHELL start failed\n"); return 1; }
-    #if SINO_REMOTE
-    if(sino::thread::create(remote::worker)<0) { cleanup(); return 1; }
+    #if PAVONIS_REMOTE
+    if(pavonis::thread::create(remote::worker)<0) { cleanup(); return 1; }
     #endif
     int pending = 0, dirty = 0;
     u32 pendingEpoch = 0;

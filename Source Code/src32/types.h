@@ -1,5 +1,5 @@
-#ifndef SINO_TYPES_H
-#define SINO_TYPES_H
+#ifndef PAVONIS_TYPES_H
+#define PAVONIS_TYPES_H
 #ifdef __cplusplus
 extern "C" {
 #endif

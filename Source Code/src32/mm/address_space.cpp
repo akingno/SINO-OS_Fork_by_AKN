@@ -94,7 +94,7 @@ PageResolution AddressSpace::inspect(u32 page, bool write, u32* visits) const {
 UserPageAllocation AddressSpace::allocate(u32 va, bool write, bool anonymous, PageReservation* reservation) {
     if (closed() || !page_aligned(va) || va < layout.begin || va >= layout.end) { return {PHYS_NULL, UserPageStatus::Invalid}; }
     const bool reserved = reservation != nullptr;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (mmtest::fail(pd, mmtest::Stage::Image)) {
       return {PHYS_NULL, UserPageStatus::DataNoMemory};
     }
@@ -146,7 +146,7 @@ UserPageStatus AddressSpace::prepare(u32 page, bool write, bool populate, PageRe
   if ((anonymous || (stack && !mainStack)) && pages_used + stackPages >= policy.residentPages) {
     return UserPageStatus::QuotaLimit;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   const auto stage = anonymous ? mmtest::Stage::Anonymous : stack ? mmtest::Stage::Stack : mmtest::Stage::Bss;
   if (!mainStack && mmtest::fail(pd, stage)) { return UserPageStatus::DataNoMemory; }
 #endif

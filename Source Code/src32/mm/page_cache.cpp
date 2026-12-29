@@ -6,7 +6,7 @@
 #include "../lib/kstring.h"
 #include "../panic.h"
 #include "../klog.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "../task/schedule.h"
 #endif
 
@@ -15,7 +15,7 @@ void* operator new(decltype(sizeof(0)), void* p, CacheStorage) noexcept { return
 
 namespace mm::cache {
 ReclaimStats reclaimed;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 Failure failure;
 u32 bypasses;
 #endif
@@ -383,7 +383,7 @@ public:
     return target.resident < target.limit ? tryCacheFrame(upper) : PHYS_NULL;
   }
   phys_t obtain(bool& upper) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (failure == Failure::Frame) { ++bypasses; return PHYS_NULL; }
 #endif
     upper = true;
@@ -417,7 +417,7 @@ public:
     // Eviction may have removed the last page and its file record.
     Record* r = lookup(f);
     Entry* p = nullptr;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (failure == Failure::Metadata) { ++bypasses; }
     else
 #endif
@@ -556,7 +556,7 @@ u8* try_scratch() {
 }
 void release_scratch(u8* page) { returnFrame(virt_to_phys(page)); }
 
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "page_cache_test.inc"
 #endif
 }

@@ -43,7 +43,7 @@ struct Mappings {
     }
   }
 
-  sino::heap::MappingBackend backend() { return {this, map, unmap, setPurgeable, fatalUnmap}; }
+  pavonis::heap::MappingBackend backend() { return {this, map, unmap, setPurgeable, fatalUnmap}; }
 
   Region* find(const void* base) {
     if (!base) { return nullptr; }
@@ -69,7 +69,7 @@ struct Mappings {
     region->discarded = true;
   }
 
-  static sino::heap::MapResult map(void* context, u32 bytes) {
+  static pavonis::heap::MapResult map(void* context, u32 bytes) {
     auto& state = *static_cast<Mappings*>(context);
     ++state.mapCalls;
     state.lastRequest = bytes;
@@ -139,7 +139,7 @@ struct Mappings {
   }
 };
 
-u8* allocate(sino::heap::Heap& heap, u32 bytes) {
+u8* allocate(pavonis::heap::Heap& heap, u32 bytes) {
   auto* pointer = static_cast<u8*>(heap.allocate(bytes));
   assert(pointer && reinterpret_cast<__UINTPTR_TYPE__>(pointer) % 16 == 0);
   return pointer;
@@ -155,7 +155,7 @@ void checkBytes(const u8* pointer, u32 bytes, u8 expected) {
 
 void denseSmallAllocations() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   u8* objects[100];
   for (u32 i = 0; i < 100; ++i) {
     objects[i] = allocate(heap, 32);
@@ -173,7 +173,7 @@ void denseSmallAllocations() {
 
 void fullSlabReuse() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   // Two full 4080-byte slabs, so freeing from the first removes a non-head list node.
   void* objects[32];
   for (void*& object : objects) { object = allocate(heap, 4080); }
@@ -188,7 +188,7 @@ void fullSlabReuse() {
 
 void mixedClasses() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   constexpr u32 Sizes[] = {16, 32, 64, 128, 256, 496, 1008, 2032, 4080};
   u8* first[9];
   u8* second[9];
@@ -212,7 +212,7 @@ void mixedClasses() {
 
 void lifoAndReleaseValidation() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* keeper = allocate(heap, 32);
   auto* first = allocate(heap, 32);
   auto* second = allocate(heap, 32);
@@ -229,7 +229,7 @@ void lifoAndReleaseValidation() {
 
 void directMappings() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* small = allocate(heap, 4080);
   assert(mappings.lastRequest == SlabBytes);
   auto* large = allocate(heap, 4081);
@@ -254,7 +254,7 @@ void directMappings() {
 
 void zeroedAllocationAndBounds() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   assert(heap.release(nullptr) && !heap.allocate(0) && !heap.allocate(~0u));
   assert(!heap.allocate(ANON_MAX_BYTES - 15) && mappings.mapCalls == 0);
   assert(!heap.allocateZeroed(0, 32) && !heap.allocateZeroed(32, 0));
@@ -280,7 +280,7 @@ void zeroedAllocationAndBounds() {
 
 void reallocNull() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   assert(!heap.reallocate(nullptr, 0));
   void* pointer = heap.reallocate(nullptr, 49);
   assert(pointer && heap.usableSize(pointer) == 64 && mappings.mapCalls == 1);
@@ -289,7 +289,7 @@ void reallocNull() {
 
 void reallocZero() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   void* small = allocate(heap, 16);
   void* large = allocate(heap, 8192);
   assert(!heap.reallocate(small, 0) && !heap.usableSize(small));
@@ -299,7 +299,7 @@ void reallocZero() {
 
 void reallocInPlace() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* pointer = allocate(heap, 20);
   std::memset(pointer, 0x53, 20);
   assert(heap.reallocate(pointer, 9) == pointer);
@@ -310,7 +310,7 @@ void reallocInPlace() {
 
 void reallocGrowth() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* small = allocate(heap, 20);
   std::memset(small, 0x31, 20);
   auto* larger = static_cast<u8*>(heap.reallocate(small, 8193));
@@ -325,7 +325,7 @@ void reallocGrowth() {
 
 void reallocFailure() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* original = allocate(heap, 20);
   mappings.regionLimit = 1;
   std::memset(original, 0x31, 20);
@@ -339,18 +339,18 @@ void reallocFailure() {
 constexpr u32 SlotsPerLargeSlab = 16;
 using SlabBatch = u8*[SlotsPerLargeSlab];
 
-void* fillLargeSlab(Mappings& mappings, sino::heap::Heap& heap, SlabBatch& batch) {
+void* fillLargeSlab(Mappings& mappings, pavonis::heap::Heap& heap, SlabBatch& batch) {
   for (auto& pointer : batch) { pointer = allocate(heap, 4080); }
   return mappings.baseOf(batch[0]);
 }
 
-void releaseBatch(sino::heap::Heap& heap, const SlabBatch& batch) {
+void releaseBatch(pavonis::heap::Heap& heap, const SlabBatch& batch) {
   for (auto* pointer : batch) { assert(heap.release(pointer)); }
 }
 
 void activeThenHot() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   SlabBatch first, second;
   fillLargeSlab(mappings, heap, first);
   fillLargeSlab(mappings, heap, second);
@@ -364,7 +364,7 @@ void activeThenHot() {
 void cacheLimits() {
   {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     SlabBatch first, second;
     auto* firstBase = fillLargeSlab(mappings, heap, first);
     auto* secondBase = fillLargeSlab(mappings, heap, second);
@@ -379,7 +379,7 @@ void cacheLimits() {
   }
   {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     constexpr u32 Count = 16;
     SlabBatch batches[Count];
     void* bases[Count];
@@ -395,7 +395,7 @@ void cacheLimits() {
 void cacheRetryOne() {
   for (u32 bytes : {64u, 8192u}) {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     mappings.regionLimit = 1;
     auto* cached = allocate(heap, 32);
     void* base = mappings.baseOf(cached);
@@ -405,7 +405,7 @@ void cacheRetryOne() {
   }
   {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     auto* cached = allocate(heap, 32);
     void* cachedBase = mappings.baseOf(cached);
     assert(heap.release(cached));
@@ -419,7 +419,7 @@ void cacheRetryOne() {
 
 void usableSizes() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* first = allocate(heap, 23);
   auto* second = allocate(heap, 31);
   auto* large = allocate(heap, 4099);
@@ -433,7 +433,7 @@ void usableSizes() {
 void coldRebuild() {
   for (bool discardFirst : {false, true}) {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     SlabBatch first, second;
     void* base = fillLargeSlab(mappings, heap, first);
     fillLargeSlab(mappings, heap, second);
@@ -464,7 +464,7 @@ void coldRebuild() {
 void cacheRetryDrain() {
   for (bool succeeds : {true, false}) {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     SlabBatch batches[3];
     void* bases[3];
     for (u32 i = 0; i < 3; ++i) { bases[i] = fillLargeSlab(mappings, heap, batches[i]); }
@@ -483,7 +483,7 @@ void cacheRetryDrain() {
   }
 }
 
-void checkFatalUnmap(Mappings& mappings, sino::heap::Heap& heap, void* expectedBase) {
+void checkFatalUnmap(Mappings& mappings, pavonis::heap::Heap& heap, void* expectedBase) {
   mappings.expectFatal = true;
   mappings.failUnmap = true;
   if (!setjmp(mappings.fatalTarget)) {
@@ -497,7 +497,7 @@ void checkFatalUnmap(Mappings& mappings, sino::heap::Heap& heap, void* expectedB
 void cacheFailurePaths() {
   for (bool failMark : {true, false}) {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     SlabBatch first, second;
     void* firstBase = fillLargeSlab(mappings, heap, first);
     void* secondBase = fillLargeSlab(mappings, heap, second);
@@ -514,7 +514,7 @@ void cacheFailurePaths() {
   }
   {
     Mappings mappings;
-    sino::heap::Heap heap(mappings.backend());
+    pavonis::heap::Heap heap(mappings.backend());
     auto* pointer = allocate(heap, 32);
     void* base = mappings.baseOf(pointer);
     assert(heap.release(pointer));
@@ -529,7 +529,7 @@ void cacheFailurePaths() {
 
 void releaseScrub() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* keeper = allocate(heap, 32);
   auto* slot = allocate(heap, 32);
   assert(heap.release(slot));
@@ -540,7 +540,7 @@ void releaseScrub() {
 
 void allocationScrub() {
   Mappings mappings;
-  sino::heap::Heap heap(mappings.backend());
+  pavonis::heap::Heap heap(mappings.backend());
   auto* first = allocate(heap, 32);
   auto* slot = allocate(heap, 32);
   checkBytes(slot, 32, 0xDC);

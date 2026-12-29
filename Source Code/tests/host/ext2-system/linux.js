@@ -13,7 +13,7 @@ try {
   const quote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
   const script=`set -eu
 export LC_ALL=C
-work=$(mktemp -d /root/sino-candidate-XXXXXX)
+work=$(mktemp -d /root/pavonis-candidate-XXXXXX)
 cleanup() { if mountpoint -q "$work"; then umount "$work"; fi; rmdir "$work"; }
 trap cleanup EXIT
 mount -t drvfs ${quote(folder)} "$work"

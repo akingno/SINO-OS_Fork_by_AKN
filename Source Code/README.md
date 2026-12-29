@@ -1,6 +1,6 @@
-# SINO OS 源码 — AKN Fork
+# Pavonis OS 源码 — AKN Fork
 
-本目录是 SINO OS AKN fork 的唯一开发源码目录。基于上游 [SINO OS 0.10 / SysBASIC 0.3.0](https://github.com/SkysoftStudio-Felix/SINO-OS)（`bf0cad1`），主要改动集中在内核内存管理、进程隔离和用户态 Shell。
+本目录是 Pavonis OS AKN fork 的唯一开发源码目录。基于上游 [Pavonis OS 0.10 / SysBASIC 0.3.0](https://github.com/SkysoftStudio-Felix/SINO-OS)（`bf0cad1`），主要改动集中在内核内存管理、进程隔离和用户态 Shell。
 
 ## 目录结构
 
@@ -19,7 +19,7 @@ src32/                内核（C++17 + x86 汇编）
   boot-layout.h       MBR 硬盘启动布局（NASM/C/JS 共用）
 user/                 Ring 3 用户态程序
   console_host.cpp    VGA 文字控制台前端（conhost.xqtb）
-  gsh.cpp             SI-SHELL 主程序
+  pvsh.cpp             PavoShell 主程序
   gcmd.cpp            Shell 外部命令工具
   sdk.h               用户态 SDK（与 api.h 同步）
   runtime.cpp         用户态运行库与匿名映射堆
@@ -49,19 +49,19 @@ docs/                 技术契约文档
 
 ## 构建
 
-日常开发使用仓库根目录的 `启动开发版.cmd`，它调用 `dev.ps1` 完成编译、生成 SINO.img 并启动 QEMU。
+日常开发使用仓库根目录的 `启动开发版.cmd`，它调用 `dev.ps1` 完成编译、生成 PAVONIS.img 并启动 QEMU。
 
 只编译不启动：
 
     powershell -NoProfile -ExecutionPolicy Bypass -File ..\dev.ps1 -BuildOnly
 
-用户程序使用 WSL Debian 的 Clang/LLD、NASM 和 Binutils，另需 tar、bash 和宿主 C++ 开发库，详见[应用开发指南](docs/app-dev-guide.md)。内核构建和系统运行需要 Node.js、能生成 i386 目标的 G++ / GNU Binutils、QEMU、源码中包含的 NASM 3.02。工具链不在 PATH 时设置 `SINO_TOOLCHAIN` 环境变量；QEMU 不在 PATH 时设置 `SINO_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
+用户程序使用 WSL Debian 的 Clang/LLD、NASM 和 Binutils，另需 tar、bash 和宿主 C++ 开发库，详见[应用开发指南](docs/app-dev-guide.md)。内核构建和系统运行需要 Node.js、能生成 i386 目标的 G++ / GNU Binutils、QEMU、源码中包含的 NASM 3.02。工具链不在 PATH 时设置 `PAVONIS_TOOLCHAIN` 环境变量；QEMU 不在 PATH 时设置 `PAVONIS_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
 
 构建产物输出到 `Build Output/dev/runs/<构建编号>/`。
 
 ## 当前运行方式与内存管理
 
-普通镜像自动进入 VGA 80×25 彩色文字控制台，由 Ring 3 的 conhost 和 gsh 提供交互。Shift+PageUp / Shift+PageDown 浏览历史，浏览期间保留视口和底行输入。输入 `help` 查看命令，`help edit` 和 `help colors` 分别说明[文件编辑](docs/editor.md)与[用户配色](docs/config-files.md)。
+普通镜像自动进入 VGA 80×25 彩色文字控制台，由 Ring 3 的 conhost 和 pvsh 提供交互。Shift+PageUp / Shift+PageDown 浏览历史，浏览期间保留视口和底行输入。输入 `help` 查看命令，`help edit` 和 `help colors` 分别说明[文件编辑](docs/editor.md)与[用户配色](docs/config-files.md)。
 
 内存子系统通过 E820 解析、动态页状态元数据、分阶段页发布和 kmap 管理 4 GiB 地址范围内的可用物理页。内核直接映射上限为 1 GiB，用户页优先从高页分配；每进程独立页表、栈保护页和用户复制校验提供隔离。匿名区按需分配零页，SDK malloc/free 使用匿名映射；XQTB 使用参数页下方的 1 GiB 映像窗口。
 

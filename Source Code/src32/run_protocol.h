@@ -1,5 +1,5 @@
-#ifndef SINO_RUN_PROTOCOL_H
-#define SINO_RUN_PROTOCOL_H
+#ifndef PAVONIS_RUN_PROTOCOL_H
+#define PAVONIS_RUN_PROTOCOL_H
 #include "api.h"
 // Private SCS2 run protocol. Version 2 drains live stdout/stderr pipes.
 typedef struct {

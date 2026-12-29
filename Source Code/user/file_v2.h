@@ -1,8 +1,8 @@
-#ifndef SINO_USER_FILE_V2_H
-#define SINO_USER_FILE_V2_H
+#ifndef PAVONIS_USER_FILE_V2_H
+#define PAVONIS_USER_FILE_V2_H
 #include "directory_v2.h"
 
-namespace sino::file_v2 {
+namespace pavonis::file_v2 {
 inline bool valid_stat(const FileStatV2& stat) {
   return stat.size == sizeof(stat) && stat.version == FILE_V2_VERSION && stat.readonly <= 1 &&
       stat.kind >= FILE_REGULAR && stat.kind <= FILE_STAGING && stat.mount_id && stat.object_key && stat.change;

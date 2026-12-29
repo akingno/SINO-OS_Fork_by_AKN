@@ -4,12 +4,12 @@
 
 ## 实现与逐符号核销
 
-- 删除 `SINO_EXT2_CANDIDATE` 编译开关；普通和 ShellBridge 均从内存 ext2 系统卷启动，数据卷发现并挂载 /home。系统失败停机，数据失败保留原因并回退只读工作区。
+- 删除 `PAVONIS_EXT2_CANDIDATE` 编译开关；普通和 ShellBridge 均从内存 ext2 系统卷启动，数据卷发现并挂载 /home。系统失败停机，数据失败保留原因并回退只读工作区。
 - 删除 `storage.*`、`vfs/legacy.*`、`legacy_lock.h`、`boot_fat12.*`、`test_fixture.*`；删除全局 RAM 节点/页数组、SINODSK1 bank、legacy_snapshot、固定旧槽位准入和私有保护头。引用、目录授权、RequestAdapter、OpenFile、ReleaseFence 与回收工作线程保留。
 - filesys 的对象内容统一为 OpenFile，删除 LegacyFileTag/旧 FileObject 分流、RAM staging 和旧执行器。旧 v1 结构只在拒绝测试的快照头中存在；生产按固定历史长度拒绝，不能执行旧请求。
 - SYS_READ/WRITE/MKDIR/REMOVE/LIST/SYNC/MOVE 和既有 SYS_OPEN_PATH 保留编号并返回 S_INVALID；删除 homepath、旧 SDK 包装、Executable。SystemInfo.max_file 退役为零；参数页原 executable 区显式清零。SYS_WORKSPACE/DIR_GRANT/START_DIRECTORY 仍由 VFS 目录授权实现。
-- 普通产品只打包 conhost/gsh/gcmd；删除 tview/writer。gcmd 只保留文件命令、echo、ps；gsh 继续负责编辑/补全/路径/自动提交。IX_READTOOLS/WRITETOOLS/BOOTTOOLS/BOOTCOPY 的 5–8 号退役，全部命令统一 IX_COMMAND，boot 读取经独立只读启动句柄。
-- ShellBridge 删除 execute/command 中旧文件解释器、脚本/管道/重定向和 native ring-0 演示；仅保留传输、测试控制、进程启动/观察。真实产品命令覆盖由 gsh/gcmd 会话承担。
+- 普通产品只打包 conhost/pvsh/gcmd；删除 tview/writer。gcmd 只保留文件命令、echo、ps；pvsh 继续负责编辑/补全/路径/自动提交。IX_READTOOLS/WRITETOOLS/BOOTTOOLS/BOOTCOPY 的 5–8 号退役，全部命令统一 IX_COMMAND，boot 读取经独立只读启动句柄。
+- ShellBridge 删除 execute/command 中旧文件解释器、脚本/管道/重定向和 native ring-0 演示；仅保留传输、测试控制、进程启动/观察。真实产品命令覆盖由 pvsh/gcmd 会话承担。
 - SCS2 op8/rootRights、根目录工作线程/缓存删除；正常捕获启动工作线程交付统一命名空间与只读 boot 授权，不向用户程序恢复环境文件权限。旧 op8 返回 S_INVALID。
 - ext2qa 独立程序及开发启动器删除；客体输出 OOM、设备错误前缀、取消/退出寿命并入 fstest/file_io_probe。可信来源仍比较不可变系统 inode，非可信同名副本不获得注入。线程拓扑检查使用只读 task_thread_inspection 元数据。
 - 制镜器删除 FAT 表、目录与簇分配；BIOS 只保留加载所需固定扇区/几何字段，系统区直接写生成的 ext2。数据模板含 user 与预留 12 KiB lost+found。

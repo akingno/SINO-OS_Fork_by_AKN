@@ -1,7 +1,7 @@
 #include <cassert>
 #include <string>
-#define SINO_KERNEL_H
-#define SINO_SERIAL_LOG 1
+#define PAVONIS_KERNEL_H
+#define PAVONIS_SERIAL_LOG 1
 #include "../../src32/sync/irq.h"
 
 static std::string sent;
@@ -55,7 +55,7 @@ int main() {
   write((const u8*)"pending",7);
   emergency();
   write((const u8*)"panic",5);
-  assert(sent=="later\n\n!SINO EMERGENCY\npanic");
+  assert(sent=="later\n\n!PAVONIS EMERGENCY\npanic");
   lsr=0; reads=0;
   for(unsigned n=0;n<100;++n) write((const u8*)"!",1);
   assert(reads<=65536);

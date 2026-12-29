@@ -1,6 +1,6 @@
-SINO 0.10 / AKN Fork
+PAVONIS 0.10 / AKN Fork
 
-SINO is a 32-bit x86 BIOS operating system. It boots to an 80x25 VGA text
+PAVONIS is a 32-bit x86 BIOS operating system. It boots to an 80x25 VGA text
 console and starts the user-mode Shell automatically. Type help for commands.
 
 The Shell workspace is /home/user. Successful file changes save before the

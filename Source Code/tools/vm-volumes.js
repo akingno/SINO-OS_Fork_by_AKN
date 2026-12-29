@@ -16,7 +16,7 @@ function plan(bootDisk, data, {profile = 'standard', fixtures = []} = {}) {
             assert(stat.size % 512n === 0n && stat.size <= BigInt(maxBytes), 'Image exceeds sector/safe integer bounds');
 
         }
-        return {file, ideIndex, readonly, purpose, bytes:Number(stat.size), id:`sino-volume-${ideIndex}`};
+        return {file, ideIndex, readonly, purpose, bytes:Number(stat.size), id:`pavonis-volume-${ideIndex}`};
     }
     const result = [record(bootDisk, 2, false, 'boot')];
     if(data)result.push(record(data,0,false,'data'));
@@ -41,8 +41,8 @@ function transport(volume, directory) {
     return volume.faultConfig ? `blkdebug:${relative(volume.faultConfig)}:${relative(volume.file)}` : relative(volume.file);
 }
 function bootArgs(file) {
-    return ['-drive', 'file='+file.replaceAll(',', ',,')+',format=raw,if=none,id=sino-volume-2',
-            '-device','ide-hd,drive=sino-volume-2,bus=ide.1,unit=0,bootindex=1'];
+    return ['-drive', 'file='+file.replaceAll(',', ',,')+',format=raw,if=none,id=pavonis-volume-2',
+            '-device','ide-hd,drive=pavonis-volume-2,bus=ide.1,unit=0,bootindex=1'];
 }
 function args(volumes, directory) {
     return volumes.flatMap(volume => {

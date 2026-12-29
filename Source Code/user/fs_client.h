@@ -1,10 +1,10 @@
-#ifndef SINO_USER_FS_CLIENT_H
-#define SINO_USER_FS_CLIENT_H
+#ifndef PAVONIS_USER_FS_CLIENT_H
+#define PAVONIS_USER_FS_CLIENT_H
 #include "file_v2.h"
 
 // Workspace-relative byte paths. Display text is never an SDK path. No legacy
 // node indices, ambient grants, command dispatch or implicit syscall in RAII.
-namespace sino::fs_client {
+namespace pavonis::fs_client {
 inline void copy(char* to, const char* from, u32 bytes) {
   for (u32 i = 0; i < bytes; ++i) { to[i] = from[i]; }
 }

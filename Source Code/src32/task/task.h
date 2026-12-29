@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_H
-#define SINO_TASK_H
+#ifndef PAVONIS_TASK_H
+#define PAVONIS_TASK_H
 #include "../api.h"
 #include "../run_protocol.h"
 #include "../kernel.h"
@@ -15,7 +15,7 @@ void process_init(void);
 int process_launch_console(void);
 void process_completion_release(int);
 void process_pipe_wake(const Object*);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 int process_launch(const char *, u32);
 int process_launch_args(const char *, u32, const char *);
 int process_launch_strict(const char *, const char *);
@@ -43,7 +43,7 @@ void jobStopped(u32 record, u32 detail);
 bool groupReadyToStart(u32 session, u32 group, u32 members);
 void setGroupStopped(u32 session, u32 group, bool stopped);
 int cancelGroup(u32 session, u32 group, bool input);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 bool testContinueReady();
 bool testStopGroup(u32 pid, bool stop);
 bool testProtectReclaimHarness(u32 pid);

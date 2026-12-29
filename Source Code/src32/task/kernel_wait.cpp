@@ -41,7 +41,7 @@ bool WaitQueue::wait(u32 observed, u32 deadline, bool device) {
   if (tail_) tail_->waitNext = &t; else head_ = &t;
   tail_ = &t; t.state = ThreadState::SLEEPING;
   if (deadline) { armTimer(t.timer, deadline, TimerKind::Sleep, &t); }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   ++sleeps_;
 #endif
   const auto result = suspendCurrent(device ? SleepClass::Uninterruptible : SleepClass::Interruptible);

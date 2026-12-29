@@ -1,5 +1,5 @@
-#ifndef SINO_EXT2_WRITE_INTERNAL_H
-#define SINO_EXT2_WRITE_INTERNAL_H
+#ifndef PAVONIS_EXT2_WRITE_INTERNAL_H
+#define PAVONIS_EXT2_WRITE_INTERNAL_H
 #include "write.h"
 #include "../../mm/kmalloc.h"
 namespace fs::ext2::write {

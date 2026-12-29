@@ -41,7 +41,7 @@ static void versions() {
   h.base.backend.ops.iterate = Harness::iterate; u32 stats = h.script().stats, loads = h.script().loads;
   STATUS(h.client.directory(1, page, data, sizeof(data)), S_OK);
   assert(page.done && page.count == 1 && page.used == 32 && h.script().stats == stats && h.script().loads == loads);
-  sino::directory_v2::EntryView entry{}; STATUS(sino::directory_v2::entry(data, page.used, entry), S_OK);
+  pavonis::directory_v2::EntryView entry{}; STATUS(pavonis::directory_v2::entry(data, page.used, entry), S_OK);
   assert(entry.name_bytes == 4 && std::memcmp(entry.name, "file", 4) == 0);
   for (int status : {S_READONLY, S_NOSPC, S_CORRUPT, S_FILETOOLARGE, S_IO}) {
     struct FailedTransport { int status; u32 address(const void*, u32) { return 1; } int call(u32,u32,u32,u32) { return status; } } transport{status};

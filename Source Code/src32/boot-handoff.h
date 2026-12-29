@@ -1,5 +1,5 @@
-#ifndef SINO_BOOT_HANDOFF_H
-#define SINO_BOOT_HANDOFF_H
+#ifndef PAVONIS_BOOT_HANDOFF_H
+#define PAVONIS_BOOT_HANDOFF_H
 #include "boot-layout.h"
 #include "mm/layout.h"
 struct BootHandoff {

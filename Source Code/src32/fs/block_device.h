@@ -1,5 +1,5 @@
-#ifndef SINO_FS_BLOCK_DEVICE_H
-#define SINO_FS_BLOCK_DEVICE_H
+#ifndef PAVONIS_FS_BLOCK_DEVICE_H
+#define PAVONIS_FS_BLOCK_DEVICE_H
 #include "../disk_limits.h"
 #include "../vfs/vfs.h"
 

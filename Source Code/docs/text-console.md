@@ -1,16 +1,16 @@
 # 开机文字 Shell
 
-普通 conhost 以 `shell-write-color` 启动 gsh。配置仅由 gsh 读取，详见[用户配置](config-files.md)。[TerminalEditV3](shell-editing.md) 按原文字节区间绘制，编辑层单独保存空白区背景，前台交接恢复默认属性。暂停程序已有的屏幕内容仍可随输出滚入历史。
+普通 conhost 以 `shell-write-color` 启动 pvsh。配置仅由 pvsh 读取，详见[用户配置](config-files.md)。[TerminalEditV3](shell-editing.md) 按原文字节区间绘制，编辑层单独保存空白区背景，前台交接恢复默认属性。暂停程序已有的屏幕内容仍可随输出滚入历史。
 
 普通镜像使用 BIOS VGA mode 3（80×25），内核启动唯一受信任的 `conhost.xqtb`。
-conhost 创建文本会话、取得 `/` 根目录授权并启动 PROCESS_STRICT、caps=0 的 `gsh.xqtb`。
-gsh 在 `/home/user` 启动，直接创建 gcmd 或显式路径、PATH 搜索选出的程序。整组成员清理完成后内核恢复 Shell 前台。
+conhost 创建文本会话、取得 `/` 根目录授权并启动 PROCESS_STRICT、caps=0 的 `pvsh.xqtb`。
+pvsh 在 `/home/user` 启动，直接创建 gcmd 或显式路径、PATH 搜索选出的程序。整组成员清理完成后内核恢复 Shell 前台。
 有运行或暂停作业时，exit 和 Ctrl+D 首次只提醒，再次请求才退出。其他命令会重置确认。Shell 退出时，conhost 关闭旧会话、清理观察句柄，再启动新会话。
 内核init线程等待conhost完整清理后重新启动；存活不足100 tick或启动失败时，先阻塞100 tick。正常存活期间不轮询、不周期唤醒。
 
 SYS_CONSOLE 只允许内核专门启动的 conhost 使用。程序路径相同、从可写文件复制或严格启动均不能获得屏幕/键盘权限。
 conhost 可读取解码按键、提交固定尺寸文字帧，并阻塞等候终端工作。用户页校验与进程隔离继续有效。
-ShellBridge 测试镜像不自动启动 conhost/gsh，保持原有进程槽、句柄和终端资源基线。
+ShellBridge 测试镜像不自动启动 conhost/pvsh，保持原有进程槽、句柄和终端资源基线。
 
 ## 逻辑屏幕和设备帧
 
@@ -43,7 +43,7 @@ conhost 增量解析应用输出的 ESC（0x1B）和 `[` 前缀（CSI），保�
 
 每个 CSI 含前缀及终止字节最多 32 字节、8 个参数，每项 0–9999。空参数按 0 处理。SGR 以分号组合，遇到不支持的值整条不生效。未知或超限 CSI 丢弃至首个 0x40–0x7E 终止字节，新的 ESC 重新开始，控制字节和非 ASCII 切回文本解码。ESC 后跟非 `[` 可打印字符显示问号和原字符。编辑帧使用独立文本路径，不补全或执行 CSI。
 
-gsh 和 gcmd 在终端输出端把除 LF、TAB 外的 C0 字节及 DEL 替换为问号。提示符路径清理所有 C0 和 DEL。文件与管道保留原字节，tee 只清理终端副本。直接使用标准流的应用可主动发送控制序列，展示不可信文本时也须清理。当前不解析 OSC、RGB 或 256 色。
+pvsh 和 gcmd 在终端输出端把除 LF、TAB 外的 C0 字节及 DEL 替换为问号。提示符路径清理所有 C0 和 DEL。文件与管道保留原字节，tee 只清理终端副本。直接使用标准流的应用可主动发送控制序列，展示不可信文本时也须清理。当前不解析 OSC、RGB 或 256 色。
 
 ## 键盘和会话
 
@@ -63,7 +63,7 @@ gsh 和 gcmd 在终端输出端把除 LF、TAB 外的 C0 字节及 DEL 替换为
 会话关闭和已有等待者分别返回 `S_INVALID`、`S_BADHANDLE`、`S_DENIED`、
 `S_CLOSED`、`S_BUSY`。每个会话允许一个控制端等待，PS/2 键盘由一个控制端订阅。
 内核在同一关中断边界检查条件和入队，重试使用入队时的请求快照。
-`gsh` 发布编辑帧后阻塞等候 ACK，`conhost` 按输出、编辑帧、显示确认的顺序处理。
+`pvsh` 发布编辑帧后阻塞等候 ACK，`conhost` 按输出、编辑帧、显示确认的顺序处理。
 
 可写 Shell 的修改命令在成功返回提示符前，通过 DirectoryCommitV2 提交所在 ext2 卷的数据、元数据并刷新设备。发布成功但提交失败时报告未确认持久化，不回滚已发布内容，不提供手动 sync。取消后的私有对象通过有界回收释放；中断或设备失败的未完成操作不承诺成功保存，非清洁盘交由宿主离线检查。
 
@@ -92,7 +92,7 @@ Shift+PageUp / Shift+PageDown 每次移动 23 行（历史区域为 24 行，保
 长输入的其他折行保留在历史中。普通输入或编辑键先返回当前输入位置，再交给 Shell；Ctrl+C / Ctrl+D 的原有行为不变。
 Shell 的 clear、Ctrl+L 和会话重启清空显示历史与滚动位置。conhost 管理历史和输入视图，内核提交字符及颜色。早期启动和 panic 保持单色。
 
-conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消整组或交付原始按键。gsh 持有组长观察句柄并用 WaitJob 等待整组清理，conhost 只观察根 Shell 完成。见[job-control.md](job-control.md)。
+conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消整组或交付原始按键。pvsh 持有组长观察句柄并用 WaitJob 等待整组清理，conhost 只观察根 Shell 完成。见[job-control.md](job-control.md)。
 
 审计补充入口：`test-console.js <普通目录> --audit`共5项，使用hash登记的私有conaudit/outaudit替换；仅私有conhost将Ctrl+R映射为退出。`--oom`和`--oom-large-shell`各1项，1012 MiB私有VM，后一项Shell先驻留750 MiB；验证OOM提示、原会话与后续命令。预览使用`--list`加相同选项，原始启动镜像和正式数据盘不改写。
 

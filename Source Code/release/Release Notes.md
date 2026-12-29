@@ -1,7 +1,7 @@
-# SINO 0.10 / AKN Fork Development Preview
+# PAVONIS 0.10 / AKN Fork Development Preview
 
-SINO boots from the SINO.img BIOS hard disk image into an 80×25 VGA text Shell. On Windows,
-`Start SINO.cmd` uses QEMU and keeps personal files in `Data/data-ext2.img`.
+PAVONIS boots from the PAVONIS.img BIOS hard disk image into an 80×25 VGA text Shell. On Windows,
+`Start PAVONIS.cmd` uses QEMU and keeps personal files in `Data/data-ext2.img`.
 The default profile is 4096 MiB RAM and one virtual CPU.
 
 ## Capabilities

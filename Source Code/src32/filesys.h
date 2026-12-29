@@ -1,5 +1,5 @@
-#ifndef SINO_FILESYS_H
-#define SINO_FILESYS_H
+#ifndef PAVONIS_FILESYS_H
+#define PAVONIS_FILESYS_H
 #include "object.h"
 #include "vfs/vfs.h"
 #ifdef __cplusplus

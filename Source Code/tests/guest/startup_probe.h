@@ -53,7 +53,7 @@ static void checkEnvironment() {
   require(done(CreateProcessVector(&v,&pid,1,single,custom)).code==48,"replacement last wins");
   require(done(CreateProcessVector(&v,&pid,0,nullptr,custom+2)).code==42,"explicit empty");
   require(!unsetenv("LONG") && !unsetenv("A"),"clear exported environment");
-  int tid=sino::thread::create([](void*) {
+  int tid=pavonis::thread::create([](void*) {
     for (int i=0;i<32;++i) {
       if (setenv("R",i%2?"one":"two",1)) return 1;
       Yield(0);
@@ -68,7 +68,7 @@ static void checkEnvironment() {
     free(env);
   }
   ThreadResult joined{};
-  require(tid>0 && !sino::thread::join(tid,&joined,1000) && !joined.code && !unsetenv("R"),"concurrent update");
+  require(tid>0 && !pavonis::thread::join(tid,&joined,1000) && !joined.code && !unsetenv("R"),"concurrent update");
 }
 
 static void checkLegacyArguments() {

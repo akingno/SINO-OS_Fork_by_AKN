@@ -276,7 +276,7 @@ void handles_close(Handle* t) {
     { if (t[i].generation)
       { handle_close(t, (t[i].cookie << 8) | (i + 1)); } }
 }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 static void identifierBoundaryTests() {
   // 启动、无用户对象时暂存元数据；从不回退已经发布给用户的编号。
   static Object saved[OBJECTS];
@@ -356,7 +356,7 @@ void object_tests(void) {
   if (retry != pending) { panic("Cancelled handle cookie", retry, pending); }
   handle_cancel(t, retry);
   pr_debug("OBJECT handles rights/stale/release PASS\n");
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   identifierBoundaryTests();
 #endif
 }

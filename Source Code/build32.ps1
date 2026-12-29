@@ -7,37 +7,40 @@ if ($RamOnly -and ($TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildI
 if ($ProbeReadOnly -and ($RamOnly -or !$SerialLog -or $TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'probe-*')) { throw 'Invalid probe build' }
 if ($HpWorkspace -and ($RamOnly -or $ProbeReadOnly -or !$SerialLog -or $TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'hp-*')) { throw 'Invalid HP workspace build' }
 $taskRoot = $PSScriptRoot
-$ext2Uuid = ($env:SINO_EXT2_UUID -replace '-', '').ToLowerInvariant()
+# Keep an existing workspace selection and read-only setting across the rename.
+$ext2Readonly = if ($env:PAVONIS_EXT2_READONLY) { $env:PAVONIS_EXT2_READONLY } else { $env:SINO_EXT2_READONLY }
+$ext2Id = if ($env:PAVONIS_EXT2_UUID) { $env:PAVONIS_EXT2_UUID } else { $env:SINO_EXT2_UUID }
+$ext2Uuid = ($ext2Id -replace '-', '').ToLowerInvariant()
 if ($HpWorkspace) {
-    if ($env:SINO_EXT2_READONLY -eq '1' -or $ext2Uuid) { throw 'HP requires its dedicated data UUID and writable configuration.' }
+    if ($ext2Readonly -eq '1' -or $ext2Uuid) { throw 'HP requires its dedicated data UUID and writable configuration.' }
     $ext2Uuid='36801d74b8454b93a92f39c96308216a'
 }
-if ($ext2Uuid -and ($ext2Uuid -notmatch '^[0-9a-f]{32}$' -or $ext2Uuid -eq ('0' * 32))) { throw 'SINO_EXT2_UUID must be a nonzero UUID.' }
+if ($ext2Uuid -and ($ext2Uuid -notmatch '^[0-9a-f]{32}$' -or $ext2Uuid -eq ('0' * 32))) { throw 'PAVONIS_EXT2_UUID must be a nonzero UUID.' }
 $nasmPath = Join-Path $taskRoot 'tools\nasm-3.02\nasm.exe'
-$toolRoot = $env:SINO_TOOLCHAIN
+$toolRoot = $env:PAVONIS_TOOLCHAIN
 if (-not $toolRoot) {
     $gccCommand = Get-Command gcc -ErrorAction SilentlyContinue
     if ($gccCommand) { $toolRoot = Split-Path -Parent $gccCommand.Source }
     elseif (Test-Path -LiteralPath 'Z:\LunaMakerDebug\w64devkit\bin\gcc.exe') { $toolRoot = 'Z:\LunaMakerDebug\w64devkit\bin' }
-    else { throw 'Set SINO_TOOLCHAIN to the bin folder of w64devkit / MinGW GCC with 32-bit code generation.' }
+    else { throw 'Set PAVONIS_TOOLCHAIN to the bin folder of w64devkit / MinGW GCC with 32-bit code generation.' }
 }
 $gcc = Join-Path $toolRoot 'g++.exe'
 $ld = Join-Path $toolRoot 'ld.exe'
 $objcopy = Join-Path $toolRoot 'objcopy.exe'
-$env:SINO_TOOLCHAIN = $toolRoot
+$env:PAVONIS_TOOLCHAIN = $toolRoot
 $buildPath = Join-Path $taskRoot 'build32'
 if (!$OutputDirectory) { $OutputDirectory = $buildPath }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-$filename = if ($HpWorkspace) { 'SINO-hp.img' } elseif ($ProbeReadOnly) { 'SINO-probe.img' } elseif ($RamOnly) { 'SINO-ram.img' } else { 'SINO.img' }
+$filename = if ($HpWorkspace) { 'PAVONIS-hp.img' } elseif ($ProbeReadOnly) { 'PAVONIS-probe.img' } elseif ($RamOnly) { 'PAVONIS-ram.img' } else { 'PAVONIS.img' }
 $target = Join-Path $OutputDirectory $filename
 if (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target }
 New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
 if ($BuildId) {
-    Set-Content -LiteralPath (Join-Path $buildPath 'build-id.h') -Encoding ASCII -Value ('#define SINO_BUILD_ID "' + $BuildId + '"')
+    Set-Content -LiteralPath (Join-Path $buildPath 'build-id.h') -Encoding ASCII -Value ('#define PAVONIS_BUILD_ID "' + $BuildId + '"')
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
-$debugDefine = @(('-DSINO_REMOTE=' + [int]$Remote.IsPresent),('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DSINO_RAM_ONLY=' + [int]($RamOnly -or $ProbeReadOnly -or $HpWorkspace)), ('-DSINO_HP=' + [int]$HpWorkspace.IsPresent), ('-DSINO_PROBE=' + [int]$ProbeReadOnly.IsPresent))
+$debugDefine = @(('-DPAVONIS_REMOTE=' + [int]$Remote.IsPresent),('-DPAVONIS_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DPAVONIS_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DPAVONIS_RAM_ONLY=' + [int]($RamOnly -or $ProbeReadOnly -or $HpWorkspace)), ('-DPAVONIS_HP=' + [int]$HpWorkspace.IsPresent), ('-DPAVONIS_PROBE=' + [int]$ProbeReadOnly.IsPresent))
 $bootDefines += $debugDefine
 $bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
@@ -61,13 +64,13 @@ foreach ($variant in $variants) {
     if ($SerialLog) { $cflags += @('-g1','-fno-omit-frame-pointer','-fno-optimize-sibling-calls') }
     if ($ext2Uuid) {
         $uuidHeader = Join-Path $buildPath 'ext2-config.h'
-        Set-Content -LiteralPath $uuidHeader -Encoding ASCII -Value ('#define SINO_EXT2_UUID "' + $ext2Uuid + '"')
+        Set-Content -LiteralPath $uuidHeader -Encoding ASCII -Value ('#define PAVONIS_EXT2_UUID "' + $ext2Uuid + '"')
         $cflags += @('-include', $uuidHeader)
     }
     if ($variant -eq 'test') { $cflags += '-DSELFTEST=1' }
-    if ($ShellBridge) { $cflags += '-DSINO_SHELL_BRIDGE=1' }
-    if ($env:SINO_EXT2_READONLY -eq '1') { $cflags += '-DSINO_EXT2_READONLY=1' }
-    if ($variant -eq 'test' -and $ShellBridge) { $cflags += '-DSINO_KMAP_FORCE_SLOT=1' }
+    if ($ShellBridge) { $cflags += '-DPAVONIS_SHELL_BRIDGE=1' }
+    if ($ext2Readonly -eq '1') { $cflags += '-DPAVONIS_EXT2_READONLY=1' }
+    if ($variant -eq 'test' -and $ShellBridge) { $cflags += '-DPAVONIS_KMAP_FORCE_SLOT=1' }
     if ($BuildId) { $cflags += @('-include',(Join-Path $buildPath 'build-id.h')) }
     $kernelObjects = @()
     $kernelGraphs = @()

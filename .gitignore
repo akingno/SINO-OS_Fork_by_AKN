@@ -1,7 +1,9 @@
 /Compiled Runtime/
 /Build Output/
+/PAVONIS.img
 /SINO.img
 /Source Code/build32/
+/Source Code/pavonis32-test.img
 /Source Code/sino32-test.img
 *.log
 
@@ -10,9 +12,13 @@
 
 
 # Downloaded/extracted upstream distributions; not development sources.
+/PAVONIS-*-SysBASIC-*-Chinese/
 /SINO-*-SysBASIC-*-Chinese/
+/PAVONIS-*-SysBASIC-*-English/
 /SINO-*-SysBASIC-*-English/
+/PAVONIS-*.zip
 /SINO-*.zip
+/PAVONIS-*.7z
 /SINO-*.7z
 
 /.idea/

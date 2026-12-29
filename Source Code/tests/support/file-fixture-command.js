@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),{RunSession}=require('../../tools/run-channel');
-// Explicit test-fixture transport. Production gsh is verified through sessions.
+// Explicit test-fixture transport. Production pvsh is verified through sessions.
 module.exports=async function fileFixtureCommand(channel,text){
  const tokens=[];let word='',quote='',active=false;
  for(let i=0;i<text.length;i++){let c=text[i];if(c==='\\'&&quote!=="'"){assert(i+1<text.length);word+=text[++i];active=true;}

@@ -20,7 +20,7 @@ function discover(dir) {
     for (const [name,source] of builtins) apps.set(name,[source,...(extra[name]||[])]);
     // Keep the old /boot/hello test fixture distinct from the new example app.
     apps.set('hello-fixture',['tests/guest/hello.cpp']);
-    apps.set('gsh-bridge',['user/gsh.cpp']);
+    apps.set('pvsh-bridge',['user/pvsh.cpp']);
     for (const file of fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))) {
         if (file.isFile() && !/\.cpp$/i.test(file.name)) continue;
         const name = file.isDirectory() ? file.name : path.basename(file.name,'.cpp');

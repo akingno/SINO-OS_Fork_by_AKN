@@ -1,6 +1,6 @@
-# SINO 用户配置文件约定（.conf v1）
+# PAVONIS 用户配置文件约定（.conf v1）
 
-目前的正式调用者是 gsh。新增用户配置请复用 [config.h](../user/config.h) 的逐行解析器，单独定义业务字段、默认值、错误和刷新动作。用户配置存放在可写数据卷的 `/home/user/config/`。从任意工作目录访问同一文件。系统根卷只读，此约定不引入 /etc 或系统范围的配置服务。
+目前的正式调用者是 pvsh。新增用户配置请复用 [config.h](../user/config.h) 的逐行解析器，单独定义业务字段、默认值、错误和刷新动作。用户配置存放在可写数据卷的 `/home/user/config/`。从任意工作目录访问同一文件。系统根卷只读，此约定不引入 /etc 或系统范围的配置服务。
 
 ## 文件语法
 
@@ -38,7 +38,7 @@ text=white
 | --- | --- | --- |
 | text | lightgray | 正文、未知命令 |
 | background | black | Shell 背景 |
-| prompt | lightgreen | gsh 和提示符 |
+| prompt | lightgreen | pvsh 和提示符 |
 | path | lightcyan | 提示符内的目录 |
 | command | lightgreen | 命令表中的命令和别名 |
 | argument | lightgray | 参数与重定向目标 |
@@ -50,10 +50,12 @@ text=white
 | warning | yellow | 暂停通知 |
 | success | lightgreen | 创建成功、作业完成 |
 
+启动时的 PAVOSHELL 字符画使用固定颜色，字母外圈 green，内圈 lightblue，字母 O 的外圈 lightgreen，只有背景跟随配置。背景为 green 时，外圈全部改用 lightgreen。
+
 ## 实现边界
 
 [shell_colors.h](../user/shell_colors.h) 维护名称、索引和默认值，[shell_color_io.h](../user/shell_color_io.h) 负责读写。纯展示的 `colors` 可以重定向或作为前台管道首段，带参数的管理命令仅在前台单独运行。终端样例用独立色块展示 16 色，名称随正文色，文件和管道只输出文字。
 
-普通 conhost 用 `shell-write-color` 请求彩色 Shell，保留原来的纯文本会话。gsh 仅对终端输出发送自身生成的 SGR，用户文本仍经 shell_write 过滤。文件、管道、合流后的文件、独立程序、edit 及硬件调色板不接收这份配置。
+普通 conhost 用 `shell-write-color` 请求彩色 Shell，保留原来的纯文本会话。pvsh 仅对终端输出发送自身生成的 SGR，用户文本仍经 shell_write 过滤。文件、管道、合流后的文件、独立程序、edit 及硬件调色板不接收这份配置。
 
 [shell_highlight.h](../user/shell_highlight.h) 在原始字节上复用 shell_lex 的编辑模式，不查询环境或搜索 PATH。样式仅存在于 [编辑帧](shell-editing.md)，不得插入历史、补全、argv 或重定向数据。conhost 不读配置，也不猜测语法。更改规则时按 [选测指南](../tests/TESTING.md) 验证宿主解析、VGA 属性、错误回滚及冷启动。

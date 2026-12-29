@@ -1,6 +1,6 @@
-# SINO code and third-party sources
+# PAVONIS code and third-party sources
 
-SINO is an independently maintained fork of [SkysoftStudio-Felix/SINO-OS](https://github.com/SkysoftStudio-Felix/SINO-OS) at commit `bf0cad19002adf8f8f6d8be3efce1c044b05e252`. The bootloader, kernel, drivers and user programs use the project [MIT license](LICENSE). The boot image includes it at `/boot/license.txt`.
+PAVONIS is an independently maintained fork of [SkysoftStudio-Felix/SINO-OS](https://github.com/SkysoftStudio-Felix/SINO-OS) at commit `bf0cad19002adf8f8f6d8be3efce1c044b05e252`. The bootloader, kernel, drivers and user programs use the project [MIT license](LICENSE). The boot image includes it at `/boot/license.txt`.
 
 | Area | Source |
 | --- | --- |
@@ -8,7 +8,7 @@ SINO is an independently maintained fork of [SkysoftStudio-Felix/SINO-OS](https:
 | Kernel and memory management | `src32/kernel.cpp`, `src32/mm/`, `src32/task/` |
 | Files and ext2 storage | `src32/fs/ext2/`, `src32/filesys.cpp`, `src32/vfs/` |
 | Backend-independent VFS core | `src32/vfs/vfs.h`, `backend.h`, `authority.h`, `mount.cpp`, `node.cpp`, `path.cpp`, `observation.cpp`, `io.cpp`, `authority.cpp` |
-| Text console and Shell | `src32/console.cpp`, `user/console_host.cpp`, `user/gsh.cpp` |
+| Text console and Shell | `src32/console.cpp`, `user/console_host.cpp`, `user/pvsh.cpp` |
 | Loopback networking | `src32/net.cpp`, `user/netlib.cpp` |
 
 ## Third-party components

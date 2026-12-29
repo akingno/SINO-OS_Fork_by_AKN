@@ -115,7 +115,7 @@ namespace task {
     context[4] = reinterpret_cast<u32>(t.kernelEntry ? &kernelEntry : &task_thread_entry);
     t.context = reinterpret_cast<u32>(context);
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   [[gnu::noinline]] void overflowStackProbe(u32 depth) {
     volatile u8 frame[512];
     frame[0] = (u8)depth;
@@ -195,7 +195,7 @@ namespace task {
       t.cancel(); task_switch(&t.context, schedulerContext);
       panic("Terminated first entry resumed", current->pid, t.index);
     }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (t.overflowProbe) {
       pr_debug("TASK kernel stack overflow probe armed\n");
       overflowStackProbe(KernelStack::UsableBytes / 512 + 1);

@@ -16,7 +16,7 @@ function checkLayout(mbr,sb){
     assert(mbr.subarray(478,510).every(x=>!x),'unexpected partition');
     assert(sb.length===1024 && sb.readUInt16LE(56)===0xef53 && sb.readUInt16LE(58)===1 &&
         sb.readUInt32LE(24)===2 && sb.readUInt32LE(4)*4096===end-p2,'P2 geometry or state');
-    assert(sb.toString('hex',104,120)===uuid && sb.subarray(120,136).equals(Buffer.from('SINO'.padEnd(16,'\0'))),'P2 identity');
+    assert(sb.toString('hex',104,120)===uuid && ['PAVO','SINO'].some(label=>sb.subarray(120,136).equals(Buffer.from(label.padEnd(16,'\0')))),'P2 identity');
 }
 function plan({image,manifest,build,mbr,sb,bytes,logical,identity,expected,backup,p2Hash}){
     assert(bytes===capacity && logical===sector && expected && identity===expected,'target identity');
@@ -30,7 +30,7 @@ function plan({image,manifest,build,mbr,sb,bytes,logical,identity,expected,backu
     const root=image.subarray(p1+1024,p1+2048);
     assert(root.readUInt16LE(56)===0xef53 && root.readUInt32LE(24)===2 &&
         root.readUInt32LE(4)*4096===image.length-p1 && root.toString('hex',104,120)!==uuid &&
-        root.subarray(120,131).equals(Buffer.from('SINO-SYSTEM')),'system identity');
+        root.subarray(120,131).equals(Buffer.from('PAVO-SYSTEM')),'system identity');
     const kernel=sector+BOOT_LOADER_BYTES,stop=kernel+Math.ceil(manifest.kernelBytes/sector)*sector;
     assert(stop<=p1 && image.length>p1,'boot overlap');
     // Write the entry point last. Never copy the installer partition table.

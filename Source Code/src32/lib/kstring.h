@@ -1,5 +1,5 @@
-#ifndef SINO_KSTRING_H
-#define SINO_KSTRING_H
+#ifndef PAVONIS_KSTRING_H
+#define PAVONIS_KSTRING_H
 #include "../types.h"
 #ifdef __cplusplus
 extern "C" {

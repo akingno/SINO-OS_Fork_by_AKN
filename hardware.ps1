@@ -11,7 +11,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $channel=(Get-Content -LiteralPath (Join-Path $RunDirectory 'manifest.json') -Raw | ConvertFrom-Json).channel
-if ($channel -notmatch '^SINO-[a-f0-9-]{36}$') { throw 'Expected a live remote capture' }
+if ($channel -notmatch '^(?:PAVONIS|SINO)-[a-f0-9-]{36}$') { throw 'Expected a live remote capture' }
 $request=@{op='command';arg=$Command;replace=$Replace.IsPresent}
 if ($Upload) { $request.op='put'; $request.arg=$To; $request.local=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Upload) }
 if ($Download) { $request.op='get'; $request.arg=$Download; $request.local=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($To) }

@@ -13,7 +13,7 @@ function putSystem(image,system) {
     if (!system.length || system.length%4096 || system.length>maxSystem ||
         system.length+start*512!==image.length || system.readUInt16LE(1080)!==0xef53 ||
         system.readUInt32LE(1048)!==2 || system.readUInt32LE(1028)*4096!==system.length ||
-        system.toString('ascii',1144,1155)!=='SINO-SYSTEM') throw Error('Invalid system volume');
+        system.toString('ascii',1144,1155)!=='PAVO-SYSTEM') throw Error('Invalid system volume');
     image.writeUInt32LE(start,params+8);
     image.writeUInt32LE(system.length,params+12);
     system.copy(image,params+16,1128,1144);
@@ -29,7 +29,7 @@ function putSystem(image,system) {
 function publish(target,boot,loader,kernel,system) {
     fs.rmSync(target,{force:true});
     if(boot.length!==512 || boot.readUInt16LE(510)!==0xaa55 ||
-       boot.toString('ascii',params-8,params)!=='SINOHD01' || loader.length!==layout.BOOT_LOADER_BYTES)
+       boot.toString('ascii',params-8,params)!=='PAVOHD01' || loader.length!==layout.BOOT_LOADER_BYTES)
         throw Error('Invalid boot stage');
     if(!kernel.length || kernel.length>layout.BOOT_KERNEL_LIMIT ||
        0x11000+Math.ceil(kernel.length/512)*512>0x70000) throw Error('Kernel exceeds 380 KiB');
@@ -47,7 +47,7 @@ function publish(target,boot,loader,kernel,system) {
     } finally { fs.rmSync(temp,{force:true}); }
     return image;
 }
-function filename(mode) { return mode==='HpWorkspace'?'SINO-hp.img':mode==='ProbeReadOnly'?'SINO-probe.img':mode==='RamOnly'?'SINO-ram.img':'SINO.img'; }
+function filename(mode) { return mode==='HpWorkspace'?'PAVONIS-hp.img':mode==='ProbeReadOnly'?'PAVONIS-probe.img':mode==='RamOnly'?'PAVONIS-ram.img':'PAVONIS.img'; }
 function policy(flag='false',probe='false',hp='false') {
     if(/^true$/i.test(hp) && /^false$/i.test(flag) && /^false$/i.test(probe)) return 'HpWorkspace';
     if(!/^false$/i.test(hp)) throw Error('Invalid HP flag');
@@ -56,12 +56,13 @@ function policy(flag='false',probe='false',hp='false') {
     if(!/^(true|false)$/i.test(flag)) throw Error('Invalid storage policy flag');
     return flag.toLowerCase()==='true'?'RamOnly':'Auto';
 }
-function verify(image,manifest,expected) {
+function verify(image,manifest,expected,legacy=false) {
+    const brand=legacy?'SINO':'PAVONIS';
     const ram=expected==='RamOnly'||expected==='ProbeReadOnly'||expected==='HpWorkspace';
     if((!ram && expected!=='Auto') || manifest.storagePolicy!==expected ||
-       manifest.filename!==filename(expected) ||
+       manifest.filename!==filename(expected).replace(/^PAVONIS/,brand) ||
        image.length!==manifest.imageBytes || image.length<=start*512 || image.length%512 ||
-       image.readUInt16LE(510)!==0xaa55 || image.toString('ascii',params-8,params)!=='SINOHD01' ||
+       image.readUInt16LE(510)!==0xaa55 || image.toString('ascii',params-8,params)!==(legacy?'SINOHD01':'PAVOHD01') ||
        image.readUInt32LE(params)!==1+layout.BOOT_LOADER_BYTES/512 ||
        image.readUInt32LE(params+4)!==manifest.kernelBytes || !manifest.kernelBytes ||
        manifest.kernelBytes>layout.BOOT_KERNEL_LIMIT ||
@@ -71,7 +72,7 @@ function verify(image,manifest,expected) {
        image.toString('hex',params+16,params+32)!==manifest.systemUuid ||
        image.toString('hex',start*512+1128,start*512+1144)!==manifest.systemUuid ||
        image.toString('ascii',512+layout.BOOT_LOADER_BYTES-4,512+layout.BOOT_LOADER_BYTES)!==(ram?'RAM1':'AUT1') ||
-       !image.subarray(512+layout.BOOT_LOADER_BYTES,start*512).includes('SINO storage='+expected+'\n'))
+       !image.subarray(512+layout.BOOT_LOADER_BYTES,start*512).includes(brand+' storage='+expected+'\n'))
         throw Error('Boot layout or storage policy mismatch');
 }
 module.exports={capacity,putSystem,publish,policy,verify,filename};

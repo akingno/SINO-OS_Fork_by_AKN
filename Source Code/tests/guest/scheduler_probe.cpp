@@ -40,16 +40,16 @@ void waitFor(bool starting, u32 count) {
 volatile bool loadStop, signalRequested;
 volatile u32 signaledAt;
 int loadEvent;
-int compute(void* arg) { while (!loadStop) { if(arg && signalRequested) { signalRequested=false; signaledAt=now(); sino::event::set(loadEvent,true); } __asm__ volatile("" ::: "memory"); } return 0; }
+int compute(void* arg) { while (!loadStop) { if(arg && signalRequested) { signalRequested=false; signaledAt=now(); pavonis::event::set(loadEvent,true); } __asm__ volatile("" ::: "memory"); } return 0; }
 void number(u32 value) { char b[12]; u32 n=0; do { b[n++]=char('0'+value%10); value/=10; } while(value); while(n) { char c[2]={b[--n],0}; Log(c); } }
 void measure() {
   const u32 counts[]={1,8,63}; for (u32 count : counts) {
-    loadStop=false; signalRequested=false; loadEvent=sino::event::create(); require(loadEvent>0,"load event"); int tids[63];
-    for(u32 i=0;i<count;++i) { tids[i]=sino::thread::create(compute,(void*)(i==0 ? 1u : 0u)); require(tids[i]>0,"load create"); }
+    loadStop=false; signalRequested=false; loadEvent=pavonis::event::create(); require(loadEvent>0,"load event"); int tids[63];
+    for(u32 i=0;i<count;++i) { tids[i]=pavonis::thread::create(compute,(void*)(i==0 ? 1u : 0u)); require(tids[i]>0,"load create"); }
     u32 worst=0;
     for(u32 sample=0;sample<4;++sample) {
-      sino::event::set(loadEvent,false); signalRequested=true;
-      require(sino::event::wait(loadEvent,1000)==S_OK,"load wake");
+      pavonis::event::set(loadEvent,false); signalRequested=true;
+      require(pavonis::event::wait(loadEvent,1000)==S_OK,"load wake");
       const u32 delay=now()-signaledAt; if(delay>worst) worst=delay;
     }
     if(count==63) {
@@ -58,8 +58,8 @@ void measure() {
       constexpr u32 Samples=16;
       for(u32 sample=0;sample<Samples;++sample) {
         Yield(17+sample%7); // Spread samples across scheduling and boost phases.
-        sino::event::set(loadEvent,false); signalRequested=true;
-        require(sino::event::wait(loadEvent,1000)==S_OK,"settled wake");
+        pavonis::event::set(loadEvent,false); signalRequested=true;
+        require(pavonis::event::wait(loadEvent,1000)==S_OK,"settled wake");
         const u32 delay=now()-signaledAt; total+=delay; if(delay>worst) worst=delay;
       }
       Log("SCHED EVENT samples="); number(Samples); Log(" total="); number(total); Log(" max="); number(worst); Log("\n");
@@ -73,7 +73,7 @@ void measure() {
       require(timerTotal<=Samples*5 && timerWorst<=130,"sampled timer latency distribution");
     }
     loadStop=true;
-    for(u32 i=0;i<count;++i) { ThreadResult code; require(sino::thread::join(tids[i],&code,1000)==S_OK,"load join"); }
+    for(u32 i=0;i<count;++i) { ThreadResult code; require(pavonis::thread::join(tids[i],&code,1000)==S_OK,"load join"); }
     Close(loadEvent); Log("SCHED LATENCY workers="); number(count); Log(" ticks="); number(worst); Log("\n");
   }
 }
@@ -84,8 +84,8 @@ int irq() {
 }
 int run() {
   require(PipeCreate(2, &pipe) == S_OK, "pipe create");
-  require(sino::thread::create(firstReader, nullptr, ThreadCreateFlags::Detached) > 0 &&
-          sino::thread::create(secondReader, nullptr, ThreadCreateFlags::Detached) > 0,
+  require(pavonis::thread::create(firstReader, nullptr, ThreadCreateFlags::Detached) > 0 &&
+          pavonis::thread::create(secondReader, nullptr, ThreadCreateFlags::Detached) > 0,
           "reader threads");
   waitFor(true, 2);
   // 故意让当前线程抢走通知后的数据，覆盖重试 S_AGAIN 和原期限保留。

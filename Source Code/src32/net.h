@@ -1,5 +1,5 @@
-#ifndef SINO_NET_H
-#define SINO_NET_H
+#ifndef PAVONIS_NET_H
+#define PAVONIS_NET_H
 #include "api.h"
 #ifdef __cplusplus
 extern "C" {

@@ -4,7 +4,7 @@ const quote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
 module.exports=dir=>{
   fs.copyFileSync(path.join(__dirname,'order-check.pl'),path.join(dir,'order-check.pl'));
   const script=`set -eu
-work=$(mktemp -d /root/sino-write-order-XXXXXX)
+work=$(mktemp -d /root/pavonis-write-order-XXXXXX)
 mkdir "$work/windows" "$work/mount"
 cleanup() {
   if mountpoint -q "$work/mount"; then umount "$work/mount" || return; fi

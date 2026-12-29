@@ -11,7 +11,7 @@
 #include "../../support/retired-file-wire.h"
 using namespace vfs;
 using namespace vfs::detail;
-namespace sdk = sino::directory_v2;
+namespace sdk = pavonis::directory_v2;
 static u32 allocations, allocation_calls;
 static bool forbid_allocation;
 extern "C" void* kzalloc(u32 bytes) {

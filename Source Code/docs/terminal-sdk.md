@@ -8,7 +8,7 @@ streams and must explicitly leave on every normal path after successful entry.
 #include "terminal_sdk.h"
 
 int main() {
-  using namespace sino::terminal;
+  using namespace pavonis::terminal;
   const auto* args = StartupVector();
   if (!args) { return 2; }
   Screen screen;
@@ -80,7 +80,7 @@ destructor or crash cleanup in this library.
 
 ## Buffered command output
 
-Include `output.h` and call `sino::Output out; out.open(handle, storage, sizeof storage);`
+Include `output.h` and call `pavonis::Output out; out.open(handle, storage, sizeof storage);`
 with a caller-owned byte array. Check open, write, read and final flush results.
 Only files are automatically buffered. Use `out.read(input, data, size)`
 to flush before a blocking wait. `bind` enables explicit batching for

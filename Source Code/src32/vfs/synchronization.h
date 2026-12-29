@@ -1,7 +1,7 @@
-#ifndef SINO_VFS_SYNCHRONIZATION_H
-#define SINO_VFS_SYNCHRONIZATION_H
+#ifndef PAVONIS_VFS_SYNCHRONIZATION_H
+#define PAVONIS_VFS_SYNCHRONIZATION_H
 #include "../types.h"
-#ifdef SINO_VFS_HOST
+#ifdef PAVONIS_VFS_HOST
 namespace vfs::detail {
 // Cooperative host adapter: scheduling only at explicit backend/wait points,
 // matching the non-preemptible single-CPU kernel contract.
@@ -34,7 +34,7 @@ inline bool cancelled() { return task::terminating(); }
 }
 #endif
 namespace vfs::detail {
-#ifdef SINO_VFS_HOST
+#ifdef PAVONIS_VFS_HOST
 class Lock {
   Mutex* mutex_;
 public:

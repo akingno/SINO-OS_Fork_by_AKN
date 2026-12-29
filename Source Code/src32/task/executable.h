@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_EXECUTABLE_H
-#define SINO_TASK_EXECUTABLE_H
+#ifndef PAVONIS_TASK_EXECUTABLE_H
+#define PAVONIS_TASK_EXECUTABLE_H
 #include "../vfs/vfs.h"
 #include "../fs/ext2/startup.h"
 #include "../mm/kmalloc.h"
@@ -22,7 +22,7 @@ public:
     }
     // Only a direct kernel launch in the private test build may run a data
     // image. A user-created child always supplies a captured file.
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (captured && captured->valid())
 #endif
     {

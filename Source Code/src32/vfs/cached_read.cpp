@@ -2,7 +2,7 @@
 #include "../mm/page_cache.h"
 #include "../mm/kmap.h"
 #include "../lib/kstring.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "../kernel.h"
 #include "../disk.h"
 #include "../mm/kmalloc.h"
@@ -42,13 +42,13 @@ void invalidate_file(FileIdentity file) {
 // reference pins this identity, including unlinked files and replaced stages.
 IoResult read_cached(const BackendOps& ops, void* context, FileIdentity file, u64 size,
                         u64 offset, void* buffer, u32 bytes) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (file == benchmarkBypass) { return ops.read_at(context, file.object_key, offset, buffer, bytes); }
 #endif
   FilePages cache{{file.mount_id, file.object_key}};
   return detail::read_pages(cache, ops, context, file, size, offset, buffer, bytes);
 }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "cached_read_test.inc"
 #include "writable_read_test.inc"
 #include "read_benchmark.inc"

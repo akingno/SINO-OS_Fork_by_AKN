@@ -25,12 +25,12 @@ function image(name,capacityBytes,entries) {
 try {
   const artifacts=require('../../../../tools/ext2-artifacts');
   const saved=artifacts.read(build,report.sourceSha256);report.buildId=saved.build.buildId;report.buildDirectory=build;
-  const manifest=JSON.parse(fs.readFileSync(path.join(build,'boot-manifest.json'))),bootDisk=fs.readFileSync(path.join(build,'SINO.img'));
+  const manifest=JSON.parse(fs.readFileSync(path.join(build,'boot-manifest.json'))),bootDisk=fs.readFileSync(path.join(build,'PAVONIS.img'));
   assert.equal(hash(bootDisk),saved.build.bootImageSha256,'boot image identity');
   const boot=bootDisk;
   assert.equal(hash(boot),manifest.sha256,'stale build manifest');
   const xqtb=manifest.files.filter(f=>f.path.startsWith("/boot/")).map(f=>f.name).filter(name=>name.endsWith('.XQTB'));
-  if(!xqtb.includes('PROBE.XQTB'))assert.deepEqual(xqtb,['CONHOST.XQTB','GSH.XQTB','GCMD.XQTB','EDIT.XQTB']);
+  if(!xqtb.includes('PROBE.XQTB'))assert.deepEqual(xqtb,['CONHOST.XQTB','PVSH.XQTB','GCMD.XQTB','EDIT.XQTB']);
   else assert(xqtb.includes('HELLO-FIXTURE.XQTB'));
   const entries=[{path:'/apps',directory:true},{path:'/home/user',directory:true},...manifest.files.map(f=>{
     const data=Buffer.from(f.payload,'base64');
@@ -38,7 +38,7 @@ try {
     return {path:f.path,mode:f.name.endsWith('.XQTB')?0o755:0o644,data};
   })];
   if(manifest.ext2System)assert.equal(hash(boot.subarray(layout.BOOT_SYSTEM_START_SECTOR*512)),hash(saved.images['system.ext2']));
-  assert.equal(saved.images['system.ext2'].toString('hex',1144,1160),Buffer.from('SINO-SYSTEM\0\0\0\0\0').toString('hex'));
+  assert.equal(saved.images['system.ext2'].toString('hex',1144,1160),Buffer.from('PAVO-SYSTEM\0\0\0\0\0').toString('hex'));
   image('system',saved.images['system.ext2'].length,entries);image('data',16*1024**2,[{path:'/user',directory:true},{path:'/lost+found',directory:true,mode:0o700,reserveBytes:12288}]);
   assert.equal(hash(fs.readFileSync(path.join(dir,'system.img'))),hash(saved.images['system.ext2']));
   assert.equal(hash(fs.readFileSync(path.join(dir,'data.img'))),hash(saved.images['empty-data.ext2']));
@@ -51,14 +51,14 @@ try {
   const failed=path.join(dir,'overflow.img');assert.throws(()=>generate({output:failed,capacityBytes:64*1024,entries:[{path:'/big',data:Buffer.alloc(64*1024)}]}),/capacity/);assert(!fs.existsSync(failed));
   assert.throws(()=>generate({output:failed,capacityBytes:8194*1024}),/metadata/);assert(!fs.existsSync(failed));pass('overflow');
   const {programs}=require('../../../../tools/user-programs');
-  for(const name of ['gsh','probe','runtime','../bad','a'.repeat(27),'con'])
+  for(const name of ['pvsh','probe','runtime','../bad','a'.repeat(27),'con'])
     assert.throws(()=>programs(true,[[name]]),/XQTB name/);
   assert.throws(()=>programs(true,[['extra'],['extra']]),/XQTB name/);
   for(const bad of [[{path:'/../bad',data:Buffer.alloc(0)}],[{path:'/a',data:Buffer.alloc(0)},{path:'/a',directory:true}],[{path:'/file',data:Buffer.alloc(0)},{path:'/file/child',directory:true}],[{path:'/a',directory:true,data:Buffer.alloc(0)}]])assert.throws(()=>generate({output:failed,capacityBytes:64*1024,entries:bad}));
   fs.writeFileSync(failed,'keep');assert.throws(()=>generate({output:failed,capacityBytes:64*1024}));assert.equal(fs.readFileSync(failed,'utf8'),'keep');fs.unlinkSync(failed);checks.inputs(dir,saved,report.sourceSha256);pass('invalid');
   const sources=['fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/block_device','fs/memory_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)].map(n=>path.join(root,'Source Code/src32',n+'.cpp'));
   const options={encoding:'utf8',windowsHide:true,timeout:120000},exe=path.join(dir,'reader.exe');
-  fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),['-DSINO_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'reader.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...sources,'-o',exe],options));
+  fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),['-DPAVONIS_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'reader.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...sources,'-o',exe],options));
   const output=execFileSync(exe,[dir],options);fs.writeFileSync(path.join(dir,'reader.log'),output);
   assert.deepEqual(output.trim().split(/\r?\n/),names.slice(0,4).map(n=>'PASS '+n));for(const n of ['memory','system','data','large'])pass(n);
   for(const name of ['system','data','large'])checks.metadata(fs.readFileSync(path.join(dir,name+'.img')));
@@ -66,7 +66,7 @@ try {
   const quote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
   const script=`set -eu
 export LC_ALL=C
-work=$(mktemp -d /root/sino-image-check-XXXXXX)
+work=$(mktemp -d /root/pavonis-image-check-XXXXXX)
 cleanup() { if mountpoint -q "$work"; then umount "$work" || return; fi; rmdir "$work"; }
 trap cleanup EXIT
 mount -t drvfs ${quote(dir)} "$work"

@@ -1,5 +1,5 @@
-#ifndef SINO_RTC_H
-#define SINO_RTC_H
+#ifndef PAVONIS_RTC_H
+#define PAVONIS_RTC_H
 #include "api.h"
 #ifdef __cplusplus
 extern "C" {

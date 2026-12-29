@@ -53,7 +53,7 @@ void pr_debug_hex(u32 v) {
   klog_write_bytes(text,sizeof(text));
 }
 
-#if SINO_DEBUG_LOG
+#if PAVONIS_DEBUG_LOG
 static const char* volatile phase = "entry";
 void klog_set_phase(const char* literal) { phase=literal; }
 #endif
@@ -65,7 +65,7 @@ void klog_incident(const char* prefix,u32 value) {
   while (*prefix && n<sizeof(line)-11) line[n++]=*prefix++;
   hex(line+n,value);
   n+=10;
-#if SINO_DEBUG_LOG
+#if PAVONIS_DEBUG_LOG
   const char* p=phase;
   const char suffix[]=" phase=";
   if (n+sizeof(suffix)<sizeof(line)) {

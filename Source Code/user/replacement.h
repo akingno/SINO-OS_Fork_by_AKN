@@ -1,7 +1,7 @@
 #pragma once
 #include "sdk.h"
 
-namespace sino::replacement {
+namespace pavonis::replacement {
 // A change token is meaningful only while the observed object is pinned.
 // On success the caller owns the handle. Zero means the name was absent.
 inline int observe(int root,const char* path,int& handle,FileStatV2& version) {

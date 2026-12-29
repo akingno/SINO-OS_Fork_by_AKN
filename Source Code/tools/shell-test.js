@@ -87,7 +87,7 @@ class ShellChannel {
 
 function scenarios(job) {
     if (!job.selfTest) return [{command:job.command, status:job.expectedExitCode}];
-    if (job.suite === 'commands') throw Error('Use the shell-commands suite for real gsh/gcmd commands.');
+    if (job.suite === 'commands') throw Error('Use the shell-commands suite for real pvsh/gcmd commands.');
     return require('../tests/support/shell-transport-cases');
 }
 
@@ -105,7 +105,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
     try {
         vm.args(memoryMiB);
         if (sources().sha256 !== build.sourceSha256 || hash(build.bootDisk) !== build.bootImageSha256 ||
-            path.resolve(build.bootDisk) !== path.join(directory, 'SINO.img')) throw Error('Build inputs or boot image identity changed.');
+            path.resolve(build.bootDisk) !== path.join(directory, 'PAVONIS.img')) throw Error('Build inputs or boot image identity changed.');
         if (seedDisk) {
             if (!fs.statSync(seedDisk).isFile() || fs.statSync(seedDisk).size % 512 !== 0 || fs.statSync(seedDisk).size > volumes.maxBytes)
                 throw Error('Unexpected private seed disk.');
@@ -146,7 +146,7 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         const exe = qemuPath();
         let firmware = path.join(path.dirname(exe), 'share');
         if (fs.existsSync(path.join(firmware, 'qemu', 'bios-256k.bin'))) firmware = path.join(firmware, 'qemu');
-        const args = ['-L', firmware, '-name', 'SINO Shell '+build.buildId,
+        const args = ['-L', firmware, '-name', 'PAVONIS Shell '+build.buildId,
             '-machine','pc','-accel','tcg',...vm.args(memoryMiB),'-vga','std','-nic','none',
             '-display','none','-monitor','none','-rtc','base=localtime',
             ...volumes.args(volumeMap, directory),
@@ -164,15 +164,15 @@ async function run(directory, {execute, seedDisk, memoryMiB = vm.memoryMiB, volu
         child.on('error', error => {childError = error;});
         report.qemu = {executable:exe, pid:child.pid};
         const deadline = Date.now() + 30000;
-        while (!guestLog().includes('SINO CLI ready')) {
+        while (!guestLog().includes('PAVONIS CLI ready')) {
             if (childError) throw childError;
             if (child.exitCode !== null) throw Error('QEMU exited before boot. See qemu-stderr.log.');
             if (guestLog().includes('KERNEL PANIC')) throw Error('Kernel panic during boot.');
             if (Date.now() > deadline) throw Error('Boot timed out.');
             await sleep(50);
         }
-        if (!guestLog().includes('SINO BUILD ID: '+build.buildId+'\n') ||
-            !guestLog().includes('SINO SHELL BRIDGE v1 ready')) throw Error('Wrong guest build or Shell bridge disabled.');
+        if (!guestLog().includes('PAVONIS BUILD ID: '+build.buildId+'\n') ||
+            !guestLog().includes('PAVONIS SHELL BRIDGE v1 ready')) throw Error('Wrong guest build or Shell bridge disabled.');
         await bounded(connected, 2000, 'COM1 connection timed out.');
         qmp = new QMP(qmpPort);
         await bounded(qmp.connect(), 3000, 'QMP connection timed out.');

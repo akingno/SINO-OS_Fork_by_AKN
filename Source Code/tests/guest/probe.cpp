@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
         "canonical traversal");
   event_handle = api(SYS_EVENT_CREATE, 0, 0, 0);
   check(event_handle > 0, "event create");
-  check(sino::thread::create(worker, nullptr, ThreadCreateFlags::Detached) > 0,
+  check(pavonis::thread::create(worker, nullptr, ThreadCreateFlags::Detached) > 0,
         "thread creation");
   while (!worker_done)
     Yield(1);

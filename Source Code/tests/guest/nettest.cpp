@@ -43,8 +43,8 @@ static int http_server(void*) {
   check(n >= 16 && request[0] == 'G' && request[1] == 'E' && request[2] == 'T',
         "HTTP request");
   const char *body =
-      "HTTP/1.0 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\nHello "
-      "from SINO!";
+      "HTTP/1.0 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\nHello "
+      "from PAVONIS!";
   check(send(peer, body, strlen(body)) == (int)strlen(body), "HTTP response");
   select_one(peer, 2, 100);
   Close(peer);
@@ -116,7 +116,7 @@ int main(void) {
   Close(b);
   Close(server);
   Log("NETWORK TCP HANDSHAKE/ECHO/FIN PASS\n");
-  check(sino::thread::create(dns_server, nullptr, ThreadCreateFlags::Detached) > 0,
+  check(pavonis::thread::create(dns_server, nullptr, ThreadCreateFlags::Detached) > 0,
         "DNS thread");
   Yield(2);
   u32 ip = 0;
@@ -125,7 +125,7 @@ int main(void) {
   while (!dns_done)
     Yield(1);
   Log("NETWORK DNS LOCAL QUERY PASS\n");
-  check(sino::thread::create(http_server, nullptr, ThreadCreateFlags::Detached) > 0,
+  check(pavonis::thread::create(http_server, nullptr, ThreadCreateFlags::Detached) > 0,
         "HTTP thread");
   Yield(2);
   r = HttpGet(8080, "/", response, sizeof(response));

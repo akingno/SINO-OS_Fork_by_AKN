@@ -5,8 +5,8 @@
 static_assert(SYS_THREAD_CREATE == 0x152 && SYS_THREAD_EXIT_CODE == 0x155, "new thread ABI");
 namespace threadprobe {
 namespace {
-namespace thread = sino::thread;
-namespace event = sino::event;
+namespace thread = pavonis::thread;
+namespace event = pavonis::event;
 void require(bool ok, const char* label) {
   if (!ok) { Log("USER PROBE FAIL: thread "); Log(label); Log("\n"); Exit(1); }
 }
@@ -287,7 +287,7 @@ void globalChild() {
 }
 void wireAndQuota() {
   require(api(SYS_THREAD_EXIT_CODE, 99, 1, 0) == S_INVALID, "exit reserved argument");
-  ThreadCreateSpec spec{sizeof(spec), 2, (u32)worker, (u32)&configs[0], (u32)sino_thread_start, 0, StackBytes};
+  ThreadCreateSpec spec{sizeof(spec), 2, (u32)worker, (u32)&configs[0], (u32)pavonis_thread_start, 0, StackBytes};
   require(api(SYS_THREAD_CREATE, 0xfffffff8u, sizeof(spec), 0) == S_INVALID &&
           api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec) - 1, 0) == S_INVALID &&
           api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 1) == S_INVALID, "create wire bounds");
@@ -299,7 +299,7 @@ void wireAndQuota() {
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "writable worker rejected");
   spec.entry = (u32)worker; spec.trampoline = 0x100000;
   require(api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0) == S_INVALID, "kernel trampoline rejected");
-  spec.trampoline = (u32)sino_thread_start;
+  spec.trampoline = (u32)pavonis_thread_start;
   const u32 invalidSizes[] = {1u, 4095u, 4097u, 1024u * 1024 + 4096u};
   for (u32 bytes : invalidSizes) {
     spec.stackBytes = bytes;

@@ -87,14 +87,14 @@ async function run(api) {
                 await command('kill ' + next); await gone(next);
             } else {
                 if (item.name === 'shell-file') {
-                    const shell = await measured('gsh-session-and-external-echo', async () => {
+                    const shell = await measured('pvsh-session-and-external-echo', async () => {
                         const offset = guestLog().length;
                         const pid = await launch('brokerqa', 'shell-smoke');
-                        await until(() => guestLog().slice(offset).includes('SHELL PASS'), 'gsh echo');
+                        await until(() => guestLog().slice(offset).includes('SHELL PASS'), 'pvsh echo');
                         await gone(pid);
                         await until(async () => (await processes()).length === 0, 'Shell session cleanup');
                     });
-                    assert.equal(shell.processes, 3, 'broker, real gsh and strict echo worker');
+                    assert.equal(shell.processes, 3, 'broker, real pvsh and strict echo worker');
                 }
                 const delta = await measured(item.name, () => probe(item.name));
                 const expected = {

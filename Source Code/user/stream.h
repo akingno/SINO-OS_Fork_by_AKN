@@ -1,5 +1,5 @@
-#ifndef SINO_STREAM_H
-#define SINO_STREAM_H
+#ifndef PAVONIS_STREAM_H
+#define PAVONIS_STREAM_H
 /* Bounded waits suspend on S_AGAIN. A zero timeout makes one attempt. */
 #include "sdk.h"
 #ifdef __cplusplus

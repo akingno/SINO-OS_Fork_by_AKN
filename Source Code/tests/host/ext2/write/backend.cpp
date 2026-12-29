@@ -49,7 +49,7 @@ static std::string get(NodeRef& file,u64 offset,u32 n) { std::string s(n,'?'); a
 static void backend_pass(const char* id) { assert(!allocations && !ext2_inode_pins && !ext2_temporary_buffers); std::printf("PASS ext2.write.%s\n",id); std::fflush(stdout); }
 static void formats(const std::string& dir) {
   for(const char* name:{"ext2-1024","ext2-2048","ext2-4096","rev0","plain","stride512"}) {
-    Writable f(dir,name); NodeRef file; make(f,f.root,"sino-data",file);
+    Writable f(dir,name); NodeRef file; make(f,f.root,"pavonis-data",file);
     std::string expected; for(u32 i=0;i<7;++i) { std::string part(64000,(char)('A'+i)); put(file,expected.size(),part); expected+=part; }
     for(u32 off=0;off<expected.size();off+=64000) assert(get(file,off,64000)==expected.substr(off,64000));
     NodeStat st{}; OK(stat(file,st)); assert(st.size==expected.size() && st.links==1 && st.mode==0644);
@@ -58,7 +58,7 @@ static void formats(const std::string& dir) {
 }
 static void sparse(const std::string& dir) {
   for(const char* name:{"ext2-1024","ext2-2048","ext2-4096","rev0"}) {
-    Writable f(dir,name); NodeRef file; make(f,f.root,"sino-sparse",file); u64 n=f.fs.block_size/4;
+    Writable f(dir,name); NodeRef file; make(f,f.root,"pavonis-sparse",file); u64 n=f.fs.block_size/4;
     std::vector<u64> offsets={0,11ull*f.fs.block_size+17,12ull*f.fs.block_size+23,(12+n)*f.fs.block_size+29,(12+n+n*n)*f.fs.block_size+31,0x100000000ull+41};
     for(auto off:offsets) put(file,off,"wide");
     for(auto off:offsets) assert(get(file,off,4)=="wide");
@@ -86,22 +86,22 @@ static void sparse(const std::string& dir) {
 
 }
 static void directories(const std::string& dir) {
-  Writable f(dir); NodeRef a,b,file,child; make(f,f.root,"sino-a",a,NodeKind::Directory); make(f,f.root,"sino-b",b,NodeKind::Directory);
+  Writable f(dir); NodeRef a,b,file,child; make(f,f.root,"pavonis-a",a,NodeKind::Directory); make(f,f.root,"pavonis-b",b,NodeKind::Directory);
   make(f,a,"item",file); put(file,0,"rename data"); make(f,a,"child",child,NodeKind::Directory);
   { Parent from(f,a,"child"),to(f,b,"moved"); OK(rename(from.path,to.path)); }
   { Parent from(f,a,"item"),to(f,b,"renamed"); OK(rename(from.path,to.path)); }
   NodeRef opened; OK(lookup(b,named("renamed"),opened)); assert(get(opened,0,100)=="rename data"); release(opened);
-  { Parent nonempty(f,f.root,"sino-b"); EQ(remove(nonempty.path,NodeKind::Directory),Status::NotEmpty); }
+  { Parent nonempty(f,f.root,"pavonis-b"); EQ(remove(nonempty.path,NodeKind::Directory),Status::NotEmpty); }
   release(child); release(file); erase(f,b,"renamed"); erase(f,b,"moved",NodeKind::Directory); release(a); release(b);
-  erase(f,f.root,"sino-a",NodeKind::Directory); erase(f,f.root,"sino-b",NodeKind::Directory); f.save(dir,"directories");
+  erase(f,f.root,"pavonis-a",NodeKind::Directory); erase(f,f.root,"pavonis-b",NodeKind::Directory); f.save(dir,"directories");
 }
 static void replacement(const std::string& dir) {
-  Writable f(dir); NodeRef old; make(f,f.root,"sino-target",old); put(old,0,"old payload");
-  Parent p(f,f.root,"sino-target"); NodeStat st{}; OK(stat(old,st)); Stage s;
+  Writable f(dir); NodeRef old; make(f,f.root,"pavonis-target",old); put(old,0,"old payload");
+  Parent p(f,f.root,"pavonis-target"); NodeStat st{}; OK(stat(old,st)); Stage s;
   OK(stage(p.path,Expectation::Present,&old,st.change,s)); auto w=write_at(s,0,"new payload",11); OK(w.status); assert(w.bytes==11);
   OK(publish(s)); OK(commit(s)); assert(get(old,0,20)=="old payload"); assert(!(f.media.bytes[1082]&1));
   f.dump(dir,"crash-published");
-  NodeRef fresh; OK(lookup(f.root,named("sino-target"),fresh)); assert(get(fresh,0,20)=="new payload");
+  NodeRef fresh; OK(lookup(f.root,named("pavonis-target"),fresh)); assert(get(fresh,0,20)=="new payload");
   release(fresh); release(s); release(old);
   NodeRef original,alias; OK(lookup(f.root,named("hello"),original)); OK(lookup(f.root,named("alias"),alias));
   NodeStat original_stat{},alias_stat{}; OK(stat(original,original_stat)); OK(stat(alias,alias_stat)); assert(original_stat.identity==alias_stat.identity);
@@ -115,9 +115,9 @@ static void replacement(const std::string& dir) {
 }
 static void cancellation(const std::string& dir) {
   Writable f(dir); u32 blocks=wr::r32(f.media.bytes.data()+1036),inodes=wr::r32(f.media.bytes.data()+1040);
-  { Parent p(f,f.root,"sino-cancel"); Stage s; OK(stage(p.path,Expectation::Absent,nullptr,0,s)); auto r=write_at(s,900000,"cancel",6); OK(r.status); f.dump(dir,"crash-stage"); release(s); }
+  { Parent p(f,f.root,"pavonis-cancel"); Stage s; OK(stage(p.path,Expectation::Absent,nullptr,0,s)); auto r=write_at(s,900000,"cancel",6); OK(r.status); f.dump(dir,"crash-stage"); release(s); }
   f.drain(); assert(f.media.bytes[1082]&1); assert(blocks==wr::r32(f.media.bytes.data()+1036) && inodes==wr::r32(f.media.bytes.data()+1040));
-  NodeRef file; make(f,f.root,"sino-unlink",file); put(file,0,"still open"); erase(f,f.root,"sino-unlink"); assert(get(file,0,30)=="still open");
+  NodeRef file; make(f,f.root,"pavonis-unlink",file); put(file,0,"still open"); erase(f,f.root,"pavonis-unlink"); assert(get(file,0,30)=="still open");
   put(file,900000,"unlinked write"); assert(get(file,900000,14)=="unlinked write"); OK(truncate(file,7));
   f.commit(); assert(!(f.media.bytes[1082]&1)); release(file); f.drain(); assert(f.media.bytes[1082]&1); f.save(dir,"cancel");
 }
@@ -151,12 +151,12 @@ static void attributes(const std::string& dir) {
 }
 static void indexed(const std::string& dir) {
   Writable f(dir); NodeRef folder; OK(lookup(f.root,named("indexed"),folder));
-  NodeRef file; make(f,folder,"sino-indexed",file); put(file,0,"indexed insert"); release(file);
+  NodeRef file; make(f,folder,"pavonis-indexed",file); put(file,0,"indexed insert"); release(file);
   NodeStat st{}; OK(stat(folder,st)); auto* live=wr::find(f.fs,st.identity.object_key); assert(live && !(wr::r32(live->raw+32)&0x1000));
   release(folder); f.save(dir,"indexed");
 }
 static void flags_test(const std::string& dir) {
-  Writable f(dir); NodeRef file; make(f,f.root,"sino-flags",file); NodeStat st{}; OK(stat(file,st)); auto* live=wr::find(f.fs,st.identity.object_key);
+  Writable f(dir); NodeRef file; make(f,f.root,"pavonis-flags",file); NodeStat st{}; OK(stat(file,st)); auto* live=wr::find(f.fs,st.identity.object_key);
   wr::w32(live->raw+32,0x10); wr::w32(f.media.bytes.data()+wr::inode_offset(f.fs,live->key)+32,0x10); auto before=f.media.bytes;
   // Mutators must inspect the same authoritative pinned inode as readers.
   auto r=write_at(file,0,"x",1); EQ(r.status,Status::Denied); assert(f.media.bytes==before);
@@ -175,7 +175,7 @@ static void space_test(const std::string& dir) {
       make(f,f.root,"full-directory",file,NodeKind::Directory);
       for(u32 i=0;i<3;++i) { NodeRef n; std::string name(255,(char)('a'+i)); make(f,file,name.c_str(),n); release(n); }
     } else if(kind==3) { OK(lookup(f.root,named("hello"),file)); }
-    else { make(f,f.root,"sino-space",file); }
+    else { make(f,f.root,"pavonis-space",file); }
     f.commit();
     for(u32 g=0;g<f.fs.group_count;++g) {
       const u32 bitmap=kind==1?f.fs.groups[g].inode_bitmap:f.fs.groups[g].bitmap;
@@ -198,8 +198,8 @@ static void memory_test(const std::string& dir) {
   for(u32 op=0;op<6;++op) {
     bool completed=false;
     for(int limit=0;limit<180 && !completed;++limit) {
-      Writable f(dir); NodeRef file; make(f,f.root,"sino-memory",file); put(file,500000,"old");
-      Parent from(f,f.root,"sino-memory"),to(f,f.root,"memory-target"); Stage staged;
+      Writable f(dir); NodeRef file; make(f,f.root,"pavonis-memory",file); put(file,500000,"old");
+      Parent from(f,f.root,"pavonis-memory"),to(f,f.root,"memory-target"); Stage staged;
       if(op==3) { OK(stage(to.path,Expectation::Absent,nullptr,0,staged)); OK(write_at(staged,0,"new",3).status); }
       f.commit(); auto before=f.media.bytes; NodeRef out; NodeReservation reserve;
       fail_alloc=limit; Status result;
@@ -222,7 +222,7 @@ static void memory_test(const std::string& dir) {
 static void faults(const std::string& dir) {
   bool partial=false;
   for(u32 fail=1;fail<=30;++fail) {
-    Writable f(dir); NodeRef file; make(f,f.root,"sino-prefix",file); put(file,0,std::string(900,'a')); f.commit();
+    Writable f(dir); NodeRef file; make(f,f.root,"pavonis-prefix",file); put(file,0,std::string(900,'a')); f.commit();
     f.media.fail_command=f.media.commands+fail; auto r=write_at(file,0,std::string(900,'b').data(),900);
     if(r.status==Status::Ok) { release(file); break; }
     EQ(r.status,Status::Io); if(r.bytes && r.bytes<900) partial=true;
@@ -234,10 +234,10 @@ static void faults(const std::string& dir) {
   }
   assert(partial);
   u32 boundaries=0;
-  { Writable f(dir); NodeRef file; make(f,f.root,"sino-fault",file); f.commit(); u32 start=f.media.commands; put(file,900000,"fault"); boundaries=f.media.commands-start; release(file); }
+  { Writable f(dir); NodeRef file; make(f,f.root,"pavonis-fault",file); f.commit(); u32 start=f.media.commands; put(file,900000,"fault"); boundaries=f.media.commands-start; release(file); }
   assert(boundaries>10);
   for(u32 fail=1;fail<=boundaries;++fail) {
-    Writable f(dir); NodeRef file; make(f,f.root,"sino-fault",file); f.commit(); f.media.fail_command=f.media.commands+fail;
+    Writable f(dir); NodeRef file; make(f,f.root,"pavonis-fault",file); f.commit(); f.media.fail_command=f.media.commands+fail;
     auto r=write_at(file,900000,"fault",5); EQ(r.status,Status::Io); assert(wr::guard(f.fs)==Status::Io);
     u32 writes=f.media.writes,flushes=f.media.flushes; NodeStat st{}; EQ(stat(file,st),Status::Io); u64 seq=0; EQ(vfs::commit(f.root,seq),Status::Io);
     assert(writes==f.media.writes && flushes==f.media.flushes); release(file);
@@ -246,8 +246,8 @@ static void faults(const std::string& dir) {
 static void publish_faults(const std::string& dir) {
   u32 boundaries=0, binding=0;
   for(u32 fail=0;;++fail) {
-    Writable f(dir); NodeRef old; make(f,f.root,"sino-pfault",old); put(old,0,"old"); NodeStat st{}; OK(stat(old,st));
-    Parent p(f,f.root,"sino-pfault"); Stage s; OK(stage(p.path,Expectation::Present,&old,st.change,s)); auto w=write_at(s,0,"new",3); OK(w.status);
+    Writable f(dir); NodeRef old; make(f,f.root,"pavonis-pfault",old); put(old,0,"old"); NodeStat st{}; OK(stat(old,st));
+    Parent p(f,f.root,"pavonis-pfault"); Stage s; OK(stage(p.path,Expectation::Present,&old,st.change,s)); auto w=write_at(s,0,"new",3); OK(w.status);
     const u32 block=wr::r32(wr::find(f.fs,2)->raw+40);
     f.media.watch_begin=block*(f.fs.block_size/512); f.media.watch_end=f.media.watch_begin+f.fs.block_size/512;
     u32 start=f.media.commands; if(fail) f.media.fail_command=start+fail;

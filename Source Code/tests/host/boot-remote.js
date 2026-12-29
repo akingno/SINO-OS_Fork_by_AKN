@@ -39,7 +39,7 @@ exports.tests=context=>{
     async function round(link,n){
         const bytes=Buffer.alloc(n);
         for(let i=0;i<n;i++)bytes[i]=i;
-        if(n>512)bytes.write('\nLDR ENTER\n!SINO EMERGENCY\n',400);
+        if(n>512)bytes.write('\nLDR ENTER\n!PAVONIS EMERGENCY\n',400);
         const file='/home/user/file'+n;
         const put=await link.request('put',file,bytes);
         const get=await link.request('get',file);
@@ -61,13 +61,13 @@ exports.tests=context=>{
             await assert.rejects(l.request('put','/home/user/a',Buffer.alloc(0)),/read-only/);
         }),
         commands:()=>target('cmd',true,async l=>{
-            for(const [arg,expected] of [['ps',/gsh\.xqtb/],['free',/KiB/],['echo alpha | grep alpha',/^alpha\n$/],['cat',/^$/]]){
+            for(const [arg,expected] of [['ps',/pvsh\.xqtb/],['free',/KiB/],['echo alpha | grep alpha',/^alpha\n$/],['cat',/^$/]]){
                 const x=await l.request('command',arg);
                 assert.equal(x.r.exit,0);assert.match(x.stdout.toString(),expected);assert.equal(x.stderr.length,0);
             }
             const fail=await l.request('command','cat missing-hp-file');
             assert(fail.stderr.length&&!fail.stdout.length&&fail.r.exit);
-            assert((await l.request('command','cat /boot/gsh.xqtb')).r.truncated);
+            assert((await l.request('command','cat /boot/pvsh.xqtb')).r.truncated);
             assert((await l.request('command','echo no &')).r.exit);
         }),
         files:()=>target('files',true,async l=>{

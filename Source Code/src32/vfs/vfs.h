@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_VFS_H
-#define SINO_VFS_VFS_H
+#ifndef PAVONIS_VFS_VFS_H
+#define PAVONIS_VFS_VFS_H
 #include "../types.h"
 #include "synchronization.h"
 

@@ -5,9 +5,9 @@ $cpuCount = 1
 $ErrorActionPreference = 'Stop'
 try {
     $packageRoot = $PSScriptRoot
-    # The public bundle contains SINO binaries, not a redistributed QEMU build.
+    # The public bundle contains PAVONIS binaries, not a redistributed QEMU build.
     $candidates=@()
-    if($env:SINO_QEMU_DIR){$candidates+=$env:SINO_QEMU_DIR}
+    if($env:PAVONIS_QEMU_DIR){$candidates+=$env:PAVONIS_QEMU_DIR}
     $candidates+=Join-Path $packageRoot 'QEMU'
     $candidates+=Join-Path $env:ProgramFiles 'qemu'
     # Reuse the user's existing development installation when kept beside this release.
@@ -24,23 +24,23 @@ try {
         }
         if($qemuExe){break}
     }
-    if(-not $qemuExe){throw 'Please install QEMU for Windows: https://www.qemu.org/download/#windows . Or set SINO_QEMU_DIR to its directory. See the Documentation folder.'}
+    if(-not $qemuExe){throw 'Please install QEMU for Windows: https://www.qemu.org/download/#windows . Or set PAVONIS_QEMU_DIR to its directory. See the Documentation folder.'}
     $qemuRoot=Split-Path -Parent $qemuExe
     $oldQemuExe=Join-Path $qemuRoot 'qemu-system-i386.exe'
     $qemuShare=Join-Path $qemuRoot 'share'
     if(Test-Path -LiteralPath (Join-Path $qemuShare 'qemu\bios-256k.bin')){$qemuShare=Join-Path $qemuShare 'qemu'}
-    $bootDisk = Join-Path $packageRoot 'SINO.img'
+    $bootDisk = Join-Path $packageRoot 'PAVONIS.img'
     $baseData = Join-Path $packageRoot 'Data'
     $port=$QmpPort
-    $vmName='SINO Console'
+    $vmName='PAVONIS Console'
     $dataRoot=$baseData
     if (-not (Test-Path -LiteralPath $qemuExe)) { throw 'QEMU is missing. Keep the QEMU folder beside this launcher.' }
-    if (-not (Test-Path -LiteralPath $bootDisk)) { throw 'SINO.img is missing. Keep the boot image beside this launcher.' }
+    if (-not (Test-Path -LiteralPath $bootDisk)) { throw 'PAVONIS.img is missing. Keep the boot image beside this launcher.' }
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-public static class SinoWindow {
+public static class PavonisWindow {
     public delegate bool EnumProc(IntPtr window, IntPtr value);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr value);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
@@ -59,7 +59,7 @@ public static class SinoWindow {
             string kind=name.ToString();
             if(kind!="SDL_app"&&kind!="gdkWindowToplevel") return true;
             var title=new StringBuilder(512); GetWindowText(window,title,title.Capacity);
-            if(title.ToString().Contains("-0)")||(kind=="gdkWindowToplevel"&&title.ToString().Contains("SINO"))) primary=window;
+            if(title.ToString().Contains("-0)")||(kind=="gdkWindowToplevel"&&title.ToString().Contains("PAVONIS"))) primary=window;
             if(IsWindowVisible(window)) visible=window;
             if(fallback==IntPtr.Zero) fallback=window;
             return true;
@@ -75,22 +75,22 @@ public static class SinoWindow {
     }
 }
 '@
-    function Show-SinoDisplay($process) {
+    function Show-PavonisDisplay($process) {
         $deadline = [DateTime]::UtcNow.AddSeconds(20)
         do {
             $process.Refresh()
             if ($process.HasExited) { throw 'QEMU exited before its display opened. See Data\startup.log.' }
-            $window = [SinoWindow]::FindDisplay([uint32]$process.Id)
+            $window = [PavonisWindow]::FindDisplay([uint32]$process.Id)
             $bootLog = Join-Path $dataRoot 'kernel.log'
             $ready = (Test-Path -LiteralPath $bootLog) -and (Select-String -LiteralPath $bootLog -Pattern 'CONSOLE SHELL ready' -Quiet)
-            if ($ready -and $window -ne [IntPtr]::Zero -and [SinoWindow]::Reveal($window)) {
+            if ($ready -and $window -ne [IntPtr]::Zero -and [PavonisWindow]::Reveal($window)) {
                 # Recheck after the display has settled at the desktop's mode.
                 Start-Sleep -Milliseconds 250
-                $window = [SinoWindow]::FindDisplay([uint32]$process.Id)
-                if (-not [SinoWindow]::Reveal($window)) { continue }
+                $window = [PavonisWindow]::FindDisplay([uint32]$process.Id)
+                if (-not [PavonisWindow]::Reveal($window)) { continue }
                 $line = '{0:u} PID={1} HWND={2} visible=True minimized=False' -f [DateTime]::UtcNow,$process.Id,$window.ToInt64()
                 Add-Content -LiteralPath (Join-Path $dataRoot 'launcher.log') -Value $line
-                Write-Output 'The SINO Console window is open.'
+                Write-Output 'The PAVONIS Console window is open.'
                 return
             }
             Start-Sleep -Milliseconds 100
@@ -107,7 +107,7 @@ public static class SinoWindow {
         $existing = Get-Process -Id $active.ProcessId
         # MainWindowHandle excludes hidden windows. Enumerate owned GUI windows.
         if($HeadlessTest){throw "QMP port already belongs to a running VM"}
-        Show-SinoDisplay $existing
+        Show-PavonisDisplay $existing
         exit 0
     }
     New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
@@ -117,12 +117,12 @@ public static class SinoWindow {
     }
     $dataBytes = (Get-Item -LiteralPath $dataDisk).Length
     if ($dataBytes -le 0 -or $dataBytes % 512 -ne 0 -or $dataBytes -gt 9007199254740991) { throw 'Data image exceeds sector/safe integer bounds.' }
-    & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -SystemImage $bootDisk -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:SINO_WSL_DISTRO){$env:SINO_WSL_DISTRO}else{'Debian'})
+    & (Join-Path $PSScriptRoot 'check-data.ps1') -Image $dataDisk -SystemImage $bootDisk -ReportDirectory (Join-Path $dataRoot 'disk-check') -Distro $(if($env:PAVONIS_WSL_DISTRO){$env:PAVONIS_WSL_DISTRO}else{'Debian'})
     # Standalone release has no Node dependency. Record the same explicit mapping
     # as the development/shared VM helper; this is attachment evidence, not UUID.
     $volumeMap = @(
-        @{file=[IO.Path]::GetFullPath($dataDisk);ideIndex=0;readonly=$false;purpose='data';bytes=$dataBytes;id='sino-volume-0'},
-        @{file=[IO.Path]::GetFullPath($bootDisk);ideIndex=2;readonly=$false;purpose='boot';bytes=(Get-Item -LiteralPath $bootDisk).Length;id='sino-volume-2'}
+        @{file=[IO.Path]::GetFullPath($dataDisk);ideIndex=0;readonly=$false;purpose='data';bytes=$dataBytes;id='pavonis-volume-0'},
+        @{file=[IO.Path]::GetFullPath($bootDisk);ideIndex=2;readonly=$false;purpose='boot';bytes=(Get-Item -LiteralPath $bootDisk).Length;id='pavonis-volume-2'}
     )
     $volumeMap | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dataRoot 'volume-map.json') -Encoding UTF8
     # QEMU receives ASCII relative paths, so spaces in the release path remain safe.
@@ -131,18 +131,18 @@ public static class SinoWindow {
     $sharePath=if($dataUri.Scheme-eq $shareUri.Scheme-and $dataUri.Host-eq $shareUri.Host-and $dataUri.Segments[1]-eq $shareUri.Segments[1]){[Uri]::UnescapeDataString($dataUri.MakeRelativeUri($shareUri).ToString())}else{$qemuShare}
     $arguments = @('-L',('"'+$sharePath+'"'),'-name',('"'+$vmName+'"'),
         '-machine','pc','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga','std','-nic','none',
-        '-drive','file=data-ext2.img,format=raw,if=ide,index=0,id=sino-volume-0',
-        '-drive','file=../SINO.img,format=raw,if=none,id=sino-volume-2','-device','ide-hd,drive=sino-volume-2,bus=ide.1,unit=0,bootindex=1')
+        '-drive','file=data-ext2.img,format=raw,if=ide,index=0,id=pavonis-volume-0',
+        '-drive','file=../PAVONIS.img,format=raw,if=none,id=pavonis-volume-2','-device','ide-hd,drive=pavonis-volume-2,bus=ide.1,unit=0,bootindex=1')
     $arguments+=@('-rtc','base=localtime','-display',$(if($HeadlessTest){'none'}else{'gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off'}),
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
         '-qmp',('tcp:127.0.0.1:'+$port+',server=on,wait=off'))
     # The official GUI executable needs no console. Hidden also hides its display.
     $process = Start-Process -FilePath $qemuExe -ArgumentList $arguments -WorkingDirectory $dataRoot `
         -WindowStyle $(if($HeadlessTest){'Hidden'}else{'Normal'}) -RedirectStandardError (Join-Path $dataRoot 'startup.log') -PassThru
-    if($HeadlessTest){$process.Id | Set-Content -LiteralPath (Join-Path $dataRoot 'test-process.pid')}else{Show-SinoDisplay $process}
+    if($HeadlessTest){$process.Id | Set-Content -LiteralPath (Join-Path $dataRoot 'test-process.pid')}else{Show-PavonisDisplay $process}
 } catch {
     if($HeadlessTest){[Console]::Error.WriteLine($_.Exception.Message);exit 1}
     Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'SINO - Startup failed') | Out-Null
+    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'PAVONIS - Startup failed') | Out-Null
     exit 1
 }

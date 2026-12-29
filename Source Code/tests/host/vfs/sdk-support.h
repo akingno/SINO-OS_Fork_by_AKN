@@ -1,11 +1,11 @@
-#ifndef SINO_TEST_VFS_SDK_SUPPORT_H
-#define SINO_TEST_VFS_SDK_SUPPORT_H
+#ifndef PAVONIS_TEST_VFS_SDK_SUPPORT_H
+#define PAVONIS_TEST_VFS_SDK_SUPPORT_H
 #include "range-support.h"
 #include "request-reclaim-support.h"
 #include "../../../src32/vfs/abi.h"
 #include "../../../src32/vfs/open_file.h"
 #include "../../../user/file_v2.h"
-namespace sdk = sino::file_v2;
+namespace sdk = pavonis::file_v2;
 #define STATUS(expr, wanted) expect((Status)(expr), (Status)(wanted), __LINE__)
 struct Harness {
   struct Region { u32 address, bytes; const void* pointer; };

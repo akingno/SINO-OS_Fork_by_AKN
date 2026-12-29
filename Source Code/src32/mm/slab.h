@@ -1,5 +1,5 @@
-#ifndef SINO_MM_SLAB_H
-#define SINO_MM_SLAB_H
+#ifndef PAVONIS_MM_SLAB_H
+#define PAVONIS_MM_SLAB_H
 
 #include "../types.h"
 

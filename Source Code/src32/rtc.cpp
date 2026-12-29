@@ -3,7 +3,7 @@
 #include "rtc.h"
 #include "calendar_day.h"
 #include "work.h"
-#ifdef SINO_RTC_HOST_TEST
+#ifdef PAVONIS_RTC_HOST_TEST
 extern volatile u32 ticks;
 extern u8 rtc_test_read(u8);
 #define read_register rtc_test_read
@@ -104,7 +104,7 @@ void rtc_poll(void) {
     sampled = now;
     valid = 1;
   }
-#ifndef SINO_RTC_HOST_TEST
+#ifndef PAVONIS_RTC_HOST_TEST
   outb(0x70, 0); /* Leave a known selector and NMI enabled, also on failure. */
 #endif
 }

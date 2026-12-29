@@ -1,5 +1,5 @@
-#ifndef SINO_LINE_EDIT_H
-#define SINO_LINE_EDIT_H
+#ifndef PAVONIS_LINE_EDIT_H
+#define PAVONIS_LINE_EDIT_H
 #include "../src32/types.h"
 #ifdef __cplusplus
 extern "C" {

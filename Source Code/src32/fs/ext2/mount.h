@@ -1,5 +1,5 @@
-#ifndef SINO_FS_EXT2_MOUNT_H
-#define SINO_FS_EXT2_MOUNT_H
+#ifndef PAVONIS_FS_EXT2_MOUNT_H
+#define PAVONIS_FS_EXT2_MOUNT_H
 #include "ext2.h"
 namespace fs::ext2 {
 struct Mounted {

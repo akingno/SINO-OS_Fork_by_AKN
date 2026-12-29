@@ -207,9 +207,9 @@ static void checkRedirects(Command& command,int directory) {
   command("tee copy <repeated | head -n 1 | wc -c\n","65538\n");
   command("status\n","status code=0 ");
   command("wc -c copy\n","131078\n");
-  command("export SINO_TEST_TEE_SHORT=1\n",nullptr);
+  command("export PAVONIS_TEST_TEE_SHORT=1\n",nullptr);
   command("tee -a mix <chunk | wc -c\n","4096\n");
-  command("unset SINO_TEST_TEE_SHORT\n",nullptr);
+  command("unset PAVONIS_TEST_TEE_SHORT\n",nullptr);
   int resumed=OpenAtV2(directory,"mix",FS_READ);
   static char suffix[4097];
   require(resumed>0 && FileReadAtV2(resumed,6,suffix,sizeof(suffix))==4096,"tee resumed length");
@@ -270,13 +270,13 @@ static void checkRedirects(Command& command,int directory) {
   command("head -n 3 padding | wc\n","3 2 65537\n");
   command("tail -n 1 keep >>keep\n","same file");
   contents("keep","old\n");
-  command("export SINO_TEST_LINES=1\n",nullptr);
+  command("export PAVONIS_TEST_LINES=1\n",nullptr);
   command("tail -n 1 padding >mix\n",nullptr);
   contents("mix","z\n");
   command("tail -n 1 <padding >mix\n","4 MiB queue budget");
   command("status\n","status code=1 ");
   contents("mix","");
-  command("unset SINO_TEST_LINES\n",nullptr);
+  command("unset PAVONIS_TEST_LINES\n",nullptr);
   Log("REDIRECT LINES PASS\n");
 
   command("cat <keep >>keep\n","same file");
@@ -291,9 +291,9 @@ static void checkRedirects(Command& command,int directory) {
   command("cat <keep >keep\n",nullptr);
   contents("keep","");
 
-  command("export SINO_TEST_COUNT=1\n",nullptr);
+  command("export PAVONIS_TEST_COUNT=1\n",nullptr);
   for (int pass=0;pass<2;++pass) {
-    command(pass?"unset SINO_TEST_DIRECT\n":"export SINO_TEST_DIRECT=1\n",nullptr);
+    command(pass?"unset PAVONIS_TEST_DIRECT\n":"export PAVONIS_TEST_DIRECT=1\n",nullptr);
     const char* runs[]={"ps >bench\n","wc rows >bench\n","grep x rows >bench\n","cat rows >bench\n"};
     for (u32 i=0;i<4;++i) {
       command(runs[i],nullptr);
@@ -334,7 +334,7 @@ static void checkRedirectFailure(Command& command,int directory) {
   command("status\n","status code=1 ");
   expectShellFile(directory,"race","b\na\nb\n");
   require(RemoveAt(directory,"reserve",false)==S_OK,"free exactly one direct block");
-  command("export SINO_TEST_TEE_SHORT=1\n",nullptr);
+  command("export PAVONIS_TEST_TEE_SHORT=1\n",nullptr);
   command("tee -a short <chunk | wc -c\n","4096\n");
   require(includes(shell_output,"tee: write error -14"),"tee append runs out of space");
   command("status\n","status code=0 ");

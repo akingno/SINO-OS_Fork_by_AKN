@@ -1,7 +1,7 @@
 /* Development-only v2 protocol; owns only tasks created by this session. */
 #include "run_bridge.h"
 #include "work.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "task/task.h"
 #include "task/kernel_wait.h"
 #include "klog.h"

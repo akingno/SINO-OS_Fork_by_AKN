@@ -1,5 +1,5 @@
-#ifndef SINO_DISK_H
-#define SINO_DISK_H
+#ifndef PAVONIS_DISK_H
+#define PAVONIS_DISK_H
 #include "kernel.h"
 #include "disk_limits.h"
 #ifdef __cplusplus
@@ -14,16 +14,16 @@ typedef struct {
 } Disk;
 extern Disk disks[4];
 void disk_init(void);
-#if SINO_HP
+#if PAVONIS_HP
 void disk_hp_init();
 bool disk_hp_ready();
 bool disk_hp_safe();
 #endif
-#if SINO_PROBE
+#if PAVONIS_PROBE
 void disk_probe(void);
 #endif
 void disk_irq(u32 irq);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 struct DiskReadStats { u32 commands, sectors, ready, sleeps, volumes, content, lengths[4]; };
 extern DiskReadStats disk_reads[4];
 bool disk_sample(u32 offset, u32 bytes, u32 mode, u32* report);

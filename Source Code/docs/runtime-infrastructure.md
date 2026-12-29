@@ -46,7 +46,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirectory
 
 LDR ENTER starts a new boot. MAP, LOAD, JUMP and KERNEL ENTER precede the build identifier. An unknown build, a missing trace or a symbol hash mismatch prevents automatic decoding. The first exception PC is used directly. Return addresses, including the first software panic address, are adjusted back one byte only for source lookup. The original addresses remain in the trace. EBP walking stops at invalid frames or 16 PCs. Software panic preserves two arguments and a caller trace. CPU exceptions also carry register state and the fault address for a page fault. A missing frame, overwritten stack or immediate reset can limit diagnosis.
 
-The MBR retains screen diagnostics. Loader and kernel startup use bounded polling. Kernel startup has 8 Mi status reads, emergency output has 4 Mi, each byte allows at most 65536. A timeout or 0xFF disables that output. Runtime drains at most 64 bytes per poll from a separate 4096-byte FIFO. Overflow can truncate a line. The producer skips through a newline and reports lost bytes after recovery. Panic bypasses pending data and starts with !SINO EMERGENCY. The local ring and port 0xE9 remain independent.
+The MBR retains screen diagnostics. Loader and kernel startup use bounded polling. Kernel startup has 8 Mi status reads, emergency output has 4 Mi, each byte allows at most 65536. A timeout or 0xFF disables that output. Runtime drains at most 64 bytes per poll from a separate 4096-byte FIFO. Overflow can truncate a line. The producer skips through a newline and reports lost bytes after recovery. Panic bypasses pending data and starts with !PAVONIS EMERGENCY. The local ring and port 0xE9 remain independent.
 
 ## Legacy byte stream
 

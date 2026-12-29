@@ -71,7 +71,7 @@ function fixture(root){
     sparse(seed,end-p2);
     fs.mkdirSync(path.join(root,'seed','user'),{recursive:true});
     linux(root,['/usr/sbin/mke2fs','-q','-t','ext2','-b','4096','-N','65536',
-        '-O','none,filetype,sparse_super,large_file','-E','lazy_itable_init=0','-L','SINO',
+        '-O','none,filetype,sparse_super,large_file','-E','lazy_itable_init=0','-L','PAVO',
         '-U','36801d74-b845-4b93-a92f-39c96308216a','-d','seed','seed.ext2']);
     const mbr=Buffer.alloc(512);
     crypto.randomBytes(4).copy(mbr,440);

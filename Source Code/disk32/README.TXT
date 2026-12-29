@@ -1,4 +1,4 @@
-SINO CLI 0.10
+PAVONIS CLI 0.10
 
 Boot starts the text console and isolated user Shell automatically.
 Type help for commands. Input uses the US keyboard layout.
@@ -12,7 +12,7 @@ Exiting the Shell starts a fresh Shell session.
 Start in /home/user (~). / is the root. /boot and /apps are read-only.
 Successful Shell file changes save automatically
 before the next prompt. A save failure means persistence is unconfirmed.
-BIOS loads the system volume from SINO.img.
+BIOS loads the system volume from PAVONIS.img.
 The host launcher stores personal data in Data/data-ext2.img.
 The VGA text display supports ASCII; UTF-8 file data remains supported.
 

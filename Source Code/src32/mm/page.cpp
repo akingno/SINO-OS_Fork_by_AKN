@@ -51,7 +51,7 @@ struct Watermarks {
 
 Watermarks watermarks, low_watermarks, high_watermarks;
 bool watermarks_ready;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 Watermarks test_watermarks, test_low_watermarks, test_high_watermarks;
 bool test_watermarks_active, test_pool_watermarks_active;
 const u32* test_watermarks_owner;
@@ -70,7 +70,7 @@ static void publish_pages(mm::BuddyZone& zone, u32 first);
 void page_init(void) {
   read_boot_memory_map();
   const auto& boot = boot_handoff();
-#if SINO_RAM_ONLY
+#if PAVONIS_RAM_ONLY
   if (boot.slot != 0xffffffffu) panic("RAM boot requires memory handoff",boot.slot,boot.address);
 #endif
   if (boot.slot == 0xffffffffu) {
@@ -116,7 +116,7 @@ static void read_boot_memory_map() {
   if (!count || count > E820Max) {
     panic("Invalid E820 memory map", count, 0);
   }
-#if SINO_RAM_ONLY && SINO_SERIAL_LOG
+#if PAVONIS_RAM_ONLY && PAVONIS_SERIAL_LOG
   // Loader rejects an unfinished map. Count raw records before non-PAE clipping.
   pr_debug("PAGE E820 entries=");
   pr_debug_hex(count);
@@ -553,7 +553,7 @@ static PageWatermark pool_watermark(const BuddyZone& zone,
 }
 
 static const Watermarks& high_limits() {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (test_pool_watermarks_active) {
     return test_high_watermarks;
   }
@@ -562,7 +562,7 @@ static const Watermarks& high_limits() {
 }
 
 PageWatermark page_watermark() {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (test_watermarks_active) {
     return test_watermarks.classify(free_pages);
   }
@@ -572,7 +572,7 @@ PageWatermark page_watermark() {
 }
 
 PageWatermark page_watermark_low() {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (test_pool_watermarks_active) {
     return pool_watermark(low, test_low_watermarks);
   }
@@ -597,7 +597,7 @@ phys_t tryCacheFrame(bool highPool) {
   if (!watermarks_ready || !zone.freeCount) { return PHYS_NULL; }
   const Watermarks* pool = highPool ? &high_limits() : &low_watermarks;
   const Watermarks* global = &watermarks;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (!highPool && test_pool_watermarks_active) { pool = &test_low_watermarks; }
   if (test_watermarks_active) { global = &test_watermarks; }
 #endif
@@ -1056,7 +1056,7 @@ void page_allocator_test(void) {
   pr_debug("PAGE allocator self-check passed\n");
 }
 
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 static bool valid_test_watermarks(u32 criticalBelow, u32 normalAbove) {
   return normalAbove <= PHYS_LIMIT_PAGES && criticalBelow <= normalAbove;
 }

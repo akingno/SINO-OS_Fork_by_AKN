@@ -1,7 +1,7 @@
 #pragma once
 #include "../src32/types.h"
 
-namespace sino::math {
+namespace pavonis::math {
 constexpr double pi=3.14159265358979323846;
 inline double sqrt(double x) { asm("fsqrt" : "+t"(x)); return x; }
 inline double sin(double x) {
@@ -74,5 +74,5 @@ inline double pow(double base,double exponent) {
   }
   return result;
 }
-} // namespace sino::math
+} // namespace pavonis::math
 

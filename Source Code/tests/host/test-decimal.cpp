@@ -1,7 +1,7 @@
 #include "../../user/decimal.h"
 #include <cstdio>
 #include <cstring>
-using namespace sino::decimal;
+using namespace pavonis::decimal;
 
 int main() {
   char buffer[32];

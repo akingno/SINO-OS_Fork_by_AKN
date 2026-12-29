@@ -3,7 +3,7 @@
 
 namespace {
 
-sino::heap::MapResult mapHeapRegion(void*, u32 bytes) {
+pavonis::heap::MapResult mapHeapRegion(void*, u32 bytes) {
   const u32 result = AnonMap(bytes);
   const int status = AnonMapStatus(result);
   if (status != S_OK) { return {nullptr, status}; }
@@ -21,7 +21,7 @@ void fatalHeapUnmap(void*, void*, int status) {
   Exit(status);
 }
 
-sino::heap::Heap processHeap({nullptr, mapHeapRegion, unmapHeapRegion,
+pavonis::heap::Heap processHeap({nullptr, mapHeapRegion, unmapHeapRegion,
                              setHeapRegionPurgeable, fatalHeapUnmap});
 
 struct HeapLock {
@@ -38,8 +38,8 @@ HeapLock heapLock;
 
 } // namespace
 
-extern "C" __attribute__((cdecl,noreturn)) void sino_thread_start(int (*entry)(void*), void* argument) {
-  sino::thread::exit(entry(argument));
+extern "C" __attribute__((cdecl,noreturn)) void pavonis_thread_start(int (*entry)(void*), void* argument) {
+  pavonis::thread::exit(entry(argument));
 }
 void *malloc(u32 bytes) {
   heapLock.lock();
@@ -220,7 +220,7 @@ int changeEnv(const char* name,const char* value,int overwrite) {
   return status;
 }
 }
-extern "C" const StartupInfo* sino_startup() {
+extern "C" const StartupInfo* pavonis_startup() {
   const auto* d=StartupVector();
   if (d && d->envc) {
     int status=copyEnv((char**)d->envp,&exported);

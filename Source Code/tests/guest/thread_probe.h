@@ -1,5 +1,5 @@
-#ifndef SINO_THREAD_PROBE_H
-#define SINO_THREAD_PROBE_H
+#ifndef PAVONIS_THREAD_PROBE_H
+#define PAVONIS_THREAD_PROBE_H
 #include "sdk.h"
 
 namespace threadprobe {
@@ -21,13 +21,13 @@ __attribute__((naked, noinline)) inline void thread_probe_capture() {
                    "movl 4(%esp),%eax; movl %eax,8(%edx); movl %edx,12(%edx);"
                    "movl %esp,(%edx); jmp "
 #ifdef __ELF__
-                   "sino_thread_start");
+                   "pavonis_thread_start");
 #else
-                   "_sino_thread_start");
+                   "_pavonis_thread_start");
 #endif
 }
 
-inline int createCaptured(sino::thread::Entry entry, StackSample& sample,
+inline int createCaptured(pavonis::thread::Entry entry, StackSample& sample,
                           ThreadCreateFlags flags = ThreadCreateFlags::Joinable) {
   sample.esp = 0;
   const ThreadCreateSpec spec{sizeof(spec), 2, (u32)entry, (u32)&sample,

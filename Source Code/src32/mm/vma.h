@@ -1,5 +1,5 @@
-#ifndef SINO_MM_VMA_H
-#define SINO_MM_VMA_H
+#ifndef PAVONIS_MM_VMA_H
+#define PAVONIS_MM_VMA_H
 
 #include "../types.h"
 

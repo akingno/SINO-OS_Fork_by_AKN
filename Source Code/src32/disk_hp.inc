@@ -1,6 +1,7 @@
 // Fixed 6730b development target. The private PIIX fixture has its own serial.
 // Neither route can write outside the second partition, even via disk_write.
 #include "lib/kstring.h"
+#include "fs/ext2/volume_label.h"
 #include "vfs/volume.h"
 namespace {
 constexpr u32 HpStart=2097152, HpEnd=4194304;
@@ -63,7 +64,7 @@ void hpCheck(u8* bytes) {
     pr_debug("HP rejected identity or layout\n"); return;
   }
   if (bytes[1080]!=0x53 || bytes[1081]!=0xef) {
-    if (SINO_REMOTE || !hpRaw(bytes)) {
+    if (PAVONIS_REMOTE || !hpRaw(bytes)) {
       if (hpAllowed) hpFault=true;
       pr_debug("HP RAW not prepared or incomplete\n");
     }
@@ -74,10 +75,9 @@ void hpCheck(u8* bytes) {
   const char* hex="0123456789abcdef";
   for (unsigned i=0;i<16;i++) {
     const u8 x=bytes[1128+i];
-    if (hex[x>>4]!=SINO_EXT2_UUID[2*i] || hex[x&15]!=SINO_EXT2_UUID[2*i+1] ||
-        bytes[1144+i]!=(i<4?"SINO"[i]:0)) return;
+    if (hex[x>>4]!=PAVONIS_EXT2_UUID[2*i] || hex[x&15]!=PAVONIS_EXT2_UUID[2*i+1]) return;
   }
-  if (bytes[1082]!=1 || bytes[1083]) return;
+  if (!pavonis_data_label(bytes+1144) || bytes[1082]!=1 || bytes[1083]) return;
   hpAllowed=true;
   if (!disk_flush(0)) { hpAllowed=false; return; }
   hpMountedCandidate=true;

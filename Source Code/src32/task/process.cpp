@@ -29,7 +29,7 @@
 #include "xqtb.h"
 
 namespace task {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   // A single private-VM rendezvous; only exact immutable probe/mode pairs arm it.
   static bool readyMarker(const char* expected, const char* actual, u32 length) {
     if (!expected || length != strlen(expected)) { return false; }
@@ -224,7 +224,7 @@ namespace task {
     notify(record, WaitReason::COMPLETION, true);
     notifyParent(c.parent);
   }
-#if SINO_HP
+#if PAVONIS_HP
   bool usersGone() {
     for (const auto& p : processes) if (p.pid) return false;
     return true;
@@ -237,7 +237,7 @@ namespace task {
       if (!processCleanupWait.wait(observed)) { return; }
     }
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   static Process* completionProcess(const Object& object) {
     Process* process = findProcess(completions[object.value].result.pid);
     const u32 index = (u32)(&object - objects) + 1;
@@ -274,7 +274,7 @@ namespace task {
     gdt[i * 2 + 1] = (base & 0xff000000) | ((base >> 16) & 255) | (access << 8) |
     (limit & 0xf0000) | (flags << 20);
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   static void testStreamRollback() {
     Handle owner[HANDLES]{}, child[HANDLES]{};
     // Leave just one free slot so stderr fails after stdout was transferred.
@@ -322,7 +322,7 @@ namespace task {
       : "eax", "memory");
     arch_double_fault_gate(0x30);
     object_tests();
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     testStreamRollback();
 #endif
     pr_debug("USER GDT/TSS ready, CPL3 selectors 1B/23, I/O denied\n");
@@ -587,7 +587,7 @@ namespace task {
     Process* p = selected ? selected : takeReap();
     if (selected && p->reapLink.owner) { p->reapLink.owner->erase(*p); }
     if (!p) { return; }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (p->space.pd) {
       if (p->cacheAdmissionProbe) { mmtest::restoreWatermarks(p->space.pd); }
       mmtest::clear(p->space.pd);
@@ -684,7 +684,7 @@ namespace task {
     return p.reclaimScore >= (i16)ReclaimClass::Background &&
            mm::page_watermark() != mm::PageWatermark::Normal;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   // Arm inside the validated syscall, before the scheduler can drain the
   // test deficit. Only the packaged strict reclaim probe can select this.
   static void admissionProbe(Process& p) {
@@ -725,7 +725,7 @@ namespace task {
     auto& space = p->space;
     const u32 pages = bytes / PAGE_SIZE;
     u32 basePage;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (pages == 17) { admissionProbe(*p); }
 #endif
     for (;;) {
@@ -736,7 +736,7 @@ namespace task {
       if (!space.findAnonymous(pages, basePage)) { noteMemoryFailure(0, false, UserPageStatus::AddressLimit); return S_LIMIT; }
       if (!backgroundPressure(*p)) { break; }
       const int result = reclaimForAdmission(*p);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       if (p->cacheAdmissionProbe) { mmtest::restoreWatermarks(p->space.pd); }
 #endif
       if (result != S_OK) {
@@ -770,7 +770,7 @@ namespace task {
       if (current->rangeAdmissionYield && suspendCurrent() == SleepResult::Terminated) { return S_CLOSED; }
     } while (accessClosed(*current));
     mm::begin_range(current->space, {kind, base, whole ? base : base + bytes, write, true, kind == mm::TransactionKind::UnmapRange}, currentThread);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (current->space.traceRange) { pr_debug("MEM range prepare pid="); pr_debug_hex(current->pid); pr_debug("\n"); }
 #endif
     while (current->life == ProcessLife::Live) {
@@ -867,7 +867,7 @@ namespace task {
     return status == UserPageStatus::DataNoMemory || status == UserPageStatus::TableNoMemory ? S_NOMEM : S_INVALID;
   }
   static int register_mapping(Process* p, u32 base, u32 bytes, VmaType type, bool writable, bool code = false) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (mmtest::fail(p->space.pd, mmtest::Stage::Vma)) { return S_NOMEM; }
 #endif
     auto* node = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode)));
@@ -943,7 +943,7 @@ namespace task {
     }
     return S_OK;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   static void check_launch_mappings(Process* p) {
     u32 count = 0;
     for (auto* node = mm::vma_first(p->space.vma_root); node; node = mm::vma_next(node)) {
@@ -1018,7 +1018,7 @@ namespace task {
   }
   static int launch_policy(const char*, u32, const char*, u32, int, bool console = false,
                            bool* adopted = nullptr);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   int launch(const char* path, u32 caps) {
     return launchArgs(path, caps, "");
   }
@@ -1096,7 +1096,7 @@ namespace task {
       else if (score < minScore) { score = minScore; }
       p->reclaimScore = (i16)score;
     }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     // 仅按只读 /boot 节点身份和精确模式启用；可写副本、普通镜像无此能力。
     const char* probe_mode = arguments;
     if (run) {
@@ -1166,7 +1166,7 @@ namespace task {
     memset(params + 256, 0, 128); // reserved parameter area
     kunmap(params);
     status = alloc_user_stack(p, USER_MAIN_STACK_TOP, USER_MAIN_STACK_BYTES);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (!status && run && run->startup.info.bytes > PAGE_SIZE && LOADED_BOOT("/boot/probe.xqtb") &&
         streq(probe_mode, "/oom-startup")) mmtest::arm(p->space.pd, mmtest::Stage::Image, 1);
 #endif
@@ -1176,7 +1176,7 @@ namespace task {
       abortBuild(*p);
       return status;
     }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     // Stable file-output preparation tests: exact immutable system inode and strict policy.
     if (policy == PROCESS_STRICT && LOADED_PACKAGED &&
         LOADED_BOOT("/boot/fstest.xqtb")) {
@@ -1277,7 +1277,7 @@ namespace task {
       else if (streq(probe_mode, "oom-stack-publish")) { mmtest::arm(p->space.pd, mmtest::Stage::ThreadPublish, 1); }
     }
 #endif
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     // Direct packaged probes receive one root. Only home-capable harnesses
     // may delegate writes. A program launched from data gets no such grant.
     if (!console && !run && LOADED_PACKAGED) {
@@ -1316,7 +1316,7 @@ namespace task {
       const u32 prospective = ((processIds.slots[reserved].generation.value + 1) << 7) | (reserved + 1);
       const u32 group=run->joinGroup ? run->joinGroup : parent ? parent->group_id : prospective;
       int bound = terminal_bind_interactive(run->session ? run->session : run->childTerminal, p->handles, prospective,
-        group, &run->cli, run->session != nullptr, run->session && !(SINO_REMOTE && run->cli.in) ? 7u : run->terminalRoles, run->directJob);
+        group, &run->cli, run->session != nullptr, run->session && !(PAVONIS_REMOTE && run->cli.in) ? 7u : run->terminalRoles, run->directJob);
       if (bound < 0) { abortBuild(*p); return bound; }
       if (run->session) { p->consoleCompletion = terminal::controlIdentity(run->session); }
       if (run->session || terminal::isForeground(run->childTerminal, group)) {
@@ -1339,7 +1339,7 @@ namespace task {
     p->sessionId = run ? run->sessionId : 0;
     p->sessionManager = run ? run->manager : 0;
     // Recheck after loading, which can sleep while the group is stopped.
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (parent && parent->stopOnPublish) {
       current->stopOnPublish = false;
       setGroupStopped(parent->sessionId, parent->group_id, true);
@@ -1378,7 +1378,7 @@ namespace task {
     p->codeEnd = image.code.address + image.code.fileBytes;
     p->mainThread->stackBytes = USER_MAIN_STACK_BYTES;
     p->mainThread->initialize(image.entry, USER_MAIN_STACK_TOP);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     p->mainThread->overflowProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.xqtb") &&
       streq(arguments, "/kernel-stack-overflow");
     p->mainThread->irqProbe = !run && LOADED_PACKAGED && LOADED_BOOT("/boot/probe.xqtb") && streq(arguments, "/schedule-irq");
@@ -1399,7 +1399,7 @@ namespace task {
       pr_debug_hex(p->pid);
       pr_debug(" id=");
       pr_debug_hex(p->group_id);
-#if SINO_RAM_ONLY && SINO_SERIAL_LOG
+#if PAVONIS_RAM_ONLY && PAVONIS_SERIAL_LOG
       // Sample in thread context. No logging from the timer or keyboard IRQ.
       pr_debug(" ticks=");
       pr_debug_hex(ticks);
@@ -1439,7 +1439,7 @@ namespace task {
     handle_publish(owner, (u32)handle);
     return handle;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   void runLimits(RunLimits* out) {
     *out = (RunLimits){
       sizeof(RunLimits), 2, HANDLES < PIPE_COUNT/3 ? HANDLES : PIPE_COUNT/3,
@@ -1612,7 +1612,7 @@ namespace task {
     }
     const u32 streams[] = {spec.in, spec.out, spec.err};
     for (u32 i = 0; !status && i < 3; ++i) {
-      #if SINO_REMOTE
+      #if PAVONIS_REMOTE
       if (spec.control && streams[i] && !(current->workspace_frontend && spec.in && spec.out && spec.err)) { status = S_INVALID; }
 #else
       if (spec.control && streams[i]) { status = S_INVALID; }
@@ -1635,7 +1635,7 @@ namespace task {
     if (session && status >= 0) { terminal::created(session, pid); }
     return status;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   static int run_result(const Object* object, RunResult* out) {
     int slot = object->value;
     RunData* run = completions[slot].run;
@@ -1706,7 +1706,7 @@ namespace task {
     }
     }
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   int kill(u32 pid) {
     Process* p = findProcess(pid);
     if (!p) { return S_NOTFOUND; }
@@ -1808,7 +1808,7 @@ namespace task {
     if (bytes != sizeof(ThreadCreateSpec) || reserved) { return S_INVALID; }
     ThreadCreateSpec spec;
     u32 stackBytes;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     admissionProbe(*current);
 #endif
     for (;;) {
@@ -1819,7 +1819,7 @@ namespace task {
       if (stackBytes < PAGE_SIZE || stackBytes > 1024u * 1024 || (stackBytes & (PAGE_SIZE - 1))) { return S_INVALID; }
       if (!backgroundPressure(*current)) { break; }
       const int admission = reclaimForAdmission(*current);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       if (current->cacheAdmissionProbe) { mmtest::restoreWatermarks(current->space.pd); }
 #endif
       if (admission != S_OK) { return admission; }
@@ -1835,7 +1835,7 @@ namespace task {
     if (result != S_OK) { releaseThread(*t); return result; }
     const u32 initial[] = {0, spec.entry, spec.argument};
     result = copy_to_user(current->space.pd, top - sizeof(initial), initial, sizeof(initial));
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     // Last prepublication failure: no identity or join Object is consumed.
     if (result == S_OK && mmtest::fail(current->space.pd, mmtest::Stage::ThreadPublish)) { result = S_LIMIT; }
 #endif
@@ -1926,11 +1926,11 @@ namespace task {
     }
   }
 
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   extern "C" { u32 pipe_read_blocks, pipe_write_blocks; }
 #endif
   static int blockWait(Frame* frame, u32 object, WaitReason reason, u32 timeout, int result, u32 handle = 0) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (result==S_AGAIN && reason==WaitReason::PIPE_READ) ++pipe_read_blocks;
     if (result==S_AGAIN && reason==WaitReason::PIPE_WRITE) ++pipe_write_blocks;
 #endif
@@ -2104,16 +2104,16 @@ namespace task {
         if (!current->workspace_frontend) {
           return S_DENIED;
         }
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
         if (a==100 || a==101) {
           if (!c || c>2102) return S_INVALID;
           UACCESS_TRY(uaccess_prepare(user_pd,b,c,a==100?UserAccess::WRITE:UserAccess::READ));
           return a==100 ? serial_log::receive((u8*)b,c) : serial_log::transmit((const u8*)b,c);
         }
-        if (a==102 && c==sizeof(SINO_BUILD_ID)) return copy_to_user(user_pd,b,SINO_BUILD_ID,c);
-        if (a==103) return sizeof(SINO_BUILD_ID);
+        if (a==102 && c==sizeof(PAVONIS_BUILD_ID)) return copy_to_user(user_pd,b,PAVONIS_BUILD_ID,c);
+        if (a==103) return sizeof(PAVONIS_BUILD_ID);
 #endif
-#if SINO_HP
+#if PAVONIS_HP
         if (a == (u32)ConsoleOp::StopOnExit) return (b || c) ? S_INVALID : 1;
 #endif
         if (a == (u32)ConsoleOp::WorkspaceCandidates) {
@@ -2635,7 +2635,7 @@ namespace task {
       suspendCurrent();
       return 0;
     case SYS_TICKS:
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       if (current->stopProbe && a == 0x919) { current->stopOnPublish = true; return S_OK; }
       if (current->stackProbe) {
         if (a == 0x915) { return (int)mm::page_watermark(); }
@@ -2656,7 +2656,7 @@ namespace task {
         return S_INVALID;
       }
       UACCESS_TRY(uaccess_prepare(user_pd, a, c, UserAccess::READ));
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       if(readyMarker(current->testReadyMarker,(const char*)a,c)) {
         if(testReadyOwner) { return S_BUSY; }
         testReadyOwner=current;testReadyReleased=false;
@@ -2746,7 +2746,7 @@ namespace task {
     __builtin_unreachable();
   }
 
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   int list(ProcessSnapshot* out, u32 cap) {
     u32 count = 0;
     for (int i = 0; i < MaxProcesses && count < cap; i++) {
@@ -2809,7 +2809,7 @@ namespace task {
   static bool reclaimEligible(const Process& process) {
     if (process.life != ProcessLife::Live || accessClosed(process) || !process.space.pd || process.reclaimScore < 0) { return false; }
     if (process.deviceWaiters || terminal::protectsShell(process.sessionId, process.pid)) { return false; }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (process.reclaimHarness) { return false; }
 #endif
     return true;
@@ -2831,7 +2831,7 @@ namespace task {
     pr_debug("MEM transaction prepare pid="); pr_debug_hex(p->pid); pr_debug("\n");
     return ReclaimProgress::ScanPending;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   static u32 holdKind, holdPhase, holdPid, holdDeadline;
   bool testTransactionHold(u32 kind, u32 phase) {
     if (kind>2 || phase>3 || (kind && !phase)) { return false; }
@@ -2851,7 +2851,7 @@ namespace task {
 #endif
   static void completeTransaction(Process& p) {
     auto& tx = p.space.transaction;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (p.space.traceRange && tx.kind != mm::TransactionKind::Purge) {
       pr_debug("MEM range done pid="); pr_debug_hex(p.pid);
       pr_debug(" kind="); pr_debug_hex((u32)tx.kind); pr_debug(" code="); pr_debug_hex((u32)tx.result); pr_debug("\n");
@@ -2872,7 +2872,7 @@ namespace task {
     const bool preparing = tx.phase == TransactionPhase::Prepare;
     const bool metadata = tx.stage == mm::RangeStage::Detach || tx.stage == mm::RangeStage::Insert;
     const bool done = mm::range_step(p.space, budget, hooks);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (preparing && tx.phase == TransactionPhase::Commit && p.space.traceRange) {
       pr_debug("MEM range commit pid="); pr_debug_hex(p.pid); pr_debug("\n");
     }
@@ -2963,7 +2963,7 @@ namespace task {
     struct VictimScan { u32 pid, pages; i16 priority; } scan{};
     for (auto& p : processes) {
       bool eligible = reclaimEligible(p);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       if (low && p.poolProbeProtected) { eligible = false; }
 #endif
       if (!eligible) { continue; }
@@ -2994,7 +2994,7 @@ namespace task {
 
 }
 
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 // GCC/i386 inspection offsets only, not a C++ object serialization ABI.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"

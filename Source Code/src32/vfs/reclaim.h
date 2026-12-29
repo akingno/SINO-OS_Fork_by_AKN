@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_RECLAIM_H
-#define SINO_VFS_RECLAIM_H
+#ifndef PAVONIS_VFS_RECLAIM_H
+#define PAVONIS_VFS_RECLAIM_H
 #include "vfs.h"
 #include "../mm/maintenance.h"
 struct ObjectCleanup;
@@ -63,10 +63,10 @@ Status prepare_reclaim(const MountRef&, const ReclaimOps&, void* context, u64 ke
 void cancel_reclaim(ReclaimJob&); // Only a prepared, never submitted task.
 ReclaimJob* take_reclaim(); // Removes one runnable task; device waits aren't work.
 bool reclaim_work();
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
 // Boot starts one sleeping worker before any writable mount can submit work.
 Status start_reclaim_worker();
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 void reclaim_selftest();
 Status reclaim_test_hold(ObjectCleanup*); // nullptr releases the bounded test wait.
 #endif

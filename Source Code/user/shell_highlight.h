@@ -1,14 +1,15 @@
 #pragma once
 #include "../src32/api.h"
-#include "gsh_parse.h"
+#include "pvsh_parse.h"
 #include "shell_commands.h"
 #include "shell_colors.h"
 
-namespace sino::colors {
-// The frame already contains "gsh:" + path + " $ " and the original input.
+namespace pavonis::colors {
+// The frame already contains "pvsh:" + path + " $ " and the original input.
 inline void highlight(TerminalEdit& frame,u32 prefix,const Palette& colors) {
   frame.runs=0;
-  if (prefix<8 || prefix>frame.bytes || frame.bytes-prefix>=SHELL_LINE) { return; }
+  constexpr u32 label=sizeof("pvsh:")-1;
+  if (prefix<label+4 || prefix>frame.bytes || frame.bytes-prefix>=SHELL_LINE) { return; }
   auto span=[&](u32 end,Role role) {
     const u8 fg=colors.index[role];
     if (frame.runs && frame.styles[frame.runs-1].foreground==fg) {
@@ -18,7 +19,7 @@ inline void highlight(TerminalEdit& frame,u32 prefix,const Palette& colors) {
     } else { return false; }
     return true;
   };
-  span(4,Prompt);
+  span(label,Prompt);
   span(prefix-3,Path);
   span(prefix,Prompt);
   const u32 size=frame.bytes-prefix;

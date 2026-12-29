@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_WAIT_H
-#define SINO_TASK_WAIT_H
+#ifndef PAVONIS_TASK_WAIT_H
+#define PAVONIS_TASK_WAIT_H
 #include "../types.h"
 namespace task {
 enum class WaitReason : u32 {

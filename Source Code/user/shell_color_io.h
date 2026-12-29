@@ -1,7 +1,7 @@
 #pragma once
 #include "replacement.h"
 
-namespace sino::colors {
+namespace pavonis::colors {
 constexpr const char* file="home/user/config/colors.conf";
 static char buffer[config::limit+1];
 
@@ -16,7 +16,7 @@ static int create() {
   auto append=[&](const char* s) {
     while (*s && used<sizeof(buffer)) { buffer[used++]=*s++; }
   };
-  append("# SINO Shell colors\n# Foreground: all 16 colors. Background: first 8 only.");
+  append("# PavoShell colors\n# Foreground: all 16 colors. Background: first 8 only.");
   for (u32 i=0;i<16;++i) {
     if (i==0) { append("\n# 0-7:"); }
     if (i==8) { append("\n# 8-15:"); }

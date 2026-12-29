@@ -1,5 +1,5 @@
-#ifndef SINO_KERNEL_H
-#define SINO_KERNEL_H
+#ifndef PAVONIS_KERNEL_H
+#define PAVONIS_KERNEL_H
 #include "types.h"
 #include "x86.h"
 #ifdef __cplusplus

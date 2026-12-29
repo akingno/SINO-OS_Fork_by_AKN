@@ -1,16 +1,16 @@
 # Shell 如何创建前台作业
 
-conhost 持有设备权限和终端控制句柄。它用 `CreateProcess` 启动根 gsh，传入 control 和单一根目录。内核在发布首线程前安装终端主客户端、三个标准流和目录句柄。gsh 退出时，conhost 关闭会话并启动新会话。
+conhost 持有设备权限和终端控制句柄。它用 `CreateProcess` 启动根 pvsh，传入 control 和单一根目录。内核在发布首线程前安装终端主客户端、三个标准流和目录句柄。pvsh 退出时，conhost 关闭会话并启动新会话。
 
 ## 从输入到下一次提示符
 
 ```mermaid
 sequenceDiagram
     participant H as conhost
-    participant S as gsh
+    participant S as pvsh
     participant K as 内核
     participant J as 命令及后代
-    H->>K: 创建会话和根 gsh
+    H->>K: 创建会话和根 pvsh
     K->>S: 运行 Shell，前台模式 0
     H->>K: 投递按键
     K->>S: 唤醒输入等待
@@ -38,12 +38,12 @@ sequenceDiagram
 
 ## 作业组长的进程结构与生命周期
 
-下图以 gsh 执行 `/boot/hello-fixture.xqtb one two` 为例。绿色表示父进程，黄色表示新建的进程和线程。内核用 XQTB 建立新的地址空间，父进程只传递创建规格中指定的资源。
+下图以 pvsh 执行 `/boot/hello-fixture.xqtb one two` 为例。绿色表示父进程，黄色表示新建的进程和线程。内核用 XQTB 建立新的地址空间，父进程只传递创建规格中指定的资源。
 
 ```mermaid
 flowchart TB
     subgraph user["用户态"]
-        S["gsh · 父进程"]
+        S["pvsh · 父进程"]
         P["CreateProcess<br/>映像路径、参数、标准流"]
         R["取得 WAIT 句柄和完整 PID"]
         F["ContinueJob · 前台放行"]
@@ -106,4 +106,4 @@ flowchart TB
 
 终端操作 12–16 永久返回 `S_INVALID`，SDK 已删除相关结构与封装。创建结构保留原位置的 request_id，所有调用必须填零。功能检测沿用 `FEATURE_FOREGROUND_JOB`，旧代理没有独立功能位。ConsoleWait 保留 24 字节布局，详见[文字控制台](text-console.md)。
 
-conhost 启动并监督 gsh，gsh 直接创建前台命令，内核在整组结束后归还终端。
+conhost 启动并监督 pvsh，pvsh 直接创建前台命令，内核在整组结束后归还终端。

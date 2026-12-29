@@ -1,10 +1,10 @@
-# SINO 真机参考机 · HP Compaq 6730b
+# PAVONIS 真机参考机 · HP Compaq 6730b
 
 **操作真机请先看[Windows 双机操作指南](Serial-Remote.md)。** 下文 BIOS 表记录最初拍照时的设置。14.5.5 已将 SATA 改为 IDE，内置盘已重新分区，详见[当前磁盘布局和 SATA 实测](#1455-sata-实测差异)。
 
-这台笔记本专用于 SINO。内置 SSD 上的 Debian 12 可以被替换。**保留可独立启动的 Linux 安装 U 盘作为恢复介质**，制作 SINO 启动盘时使用另一只 U 盘。写盘前按型号、容量和连接方式重新识别目标，盘符和设备编号可能变化。
+这台笔记本专用于 PAVONIS。内置 SSD 上的 Debian 12 可以被替换。**保留可独立启动的 Linux 安装 U 盘作为恢复介质**，制作 PAVONIS 启动盘时使用另一只 U 盘。写盘前按型号、容量和连接方式重新识别目标，盘符和设备编号可能变化。
 
-资料来自机主提供的 System Information、五张 F.13 设置照片、此前读取的 Debian 12 `sino-hardware.txt` 以及两次串口收发实测。原始报告在外置盘，整理时未重新挂载。下文记录采集时的状态，未记录的选项不推测默认值。代码对照基于 `22baf3f`。[14.4 实测](Stage-14.md) 已确认 SINO 从 USB 冷启动到 gsh。
+资料来自机主提供的 System Information、五张 F.13 设置照片、此前读取的 Debian 12 `sino-hardware.txt` 以及两次串口收发实测。原始报告在外置盘，整理时未重新挂载。下文记录采集时的状态，未记录的选项不推测默认值。代码对照基于 `22baf3f`。[14.4 实测](Stage-14.md) 已确认 PAVONIS 从 USB 冷启动到 pvsh。
 
 ## 整机配置
 
@@ -104,7 +104,7 @@ Windows 主机 COM3（当时为 VCP0）经 USB 转 RS-232 DB9 母头线接 HP CO
 | HP → Windows | `Hello from HP 6730b!` |
 | Windows → HP | `Hello from SINO Development Host!` |
 
-两次短文本验证了接线与收发方向。持续传输、SINO 自行初始化 UART、IRQ4、崩溃输出和远程命令仍待实测。串口监听程序和测试工具应协调串口占用。
+两次短文本验证了接线与收发方向。持续传输、PAVONIS 自行初始化 UART、IRQ4、崩溃输出和远程命令仍待实测。串口监听程序和测试工具应协调串口占用。
 
 ## 磁盘与内存实测
 
@@ -112,7 +112,7 @@ Linux 以传统 BIOS 方式启动。内置盘当时为 `sda`，MBR，含 ext4 �
 
 Linux 报告列出 25 条 BIOS E820 记录。下表只摘录 usable 范围，两端均包含。其余区域含固件、ACPI、MMIO 等保留空间。每次启动以当次 E820 为准。
 
-14.5 第二次 USB 冷启动时，SINO Loader 交给内核 28 条记录（上限 32），两轮可管理页数均为 758,294，合 3,033,176 KiB，与下表按页裁剪并扣除固定占用后的结果相符。串口只记录了条目数与页统计，无法据此定位具体差异。不要将 25 或 28 写成启动条件。详见 [14.5 实测](Stage-14.md#145-打通本地交互)。
+14.5 第二次 USB 冷启动时，PAVONIS Loader 交给内核 28 条记录（上限 32），两轮可管理页数均为 758,294，合 3,033,176 KiB，与下表按页裁剪并扣除固定占用后的结果相符。串口只记录了条目数与页统计，无法据此定位具体差异。不要将 25 或 28 写成启动条件。详见 [14.5 实测](Stage-14.md#145-打通本地交互)。
 
 | 起始物理地址 | 结束物理地址 |
 | --- | --- |
@@ -125,9 +125,9 @@ Linux 报告列出 25 条 BIOS E820 记录。下表只摘录 usable 范围，两
 | 0xB9FFF000 | 0xB9FFFFFF |
 | 0x100000000 | 0x13FFFFFFF |
 
-4 GiB 以下合计约 2972.27 MiB，另有 1024 MiB 位于 4 GiB 以上。Debian 的 MemTotal 为 3,907,040 kB。SINO 的非 PAE 分页只能使用前一部分，还需扣除启动保留区、内核及管理开销。不要将 4096 MiB 当作 `free` 应显示的容量。
+4 GiB 以下合计约 2972.27 MiB，另有 1024 MiB 位于 4 GiB 以上。Debian 的 MemTotal 为 3,907,040 kB。PAVONIS 的非 PAE 分页只能使用前一部分，还需扣除启动保留区、内核及管理开销。不要将 4096 MiB 当作 `free` 应显示的容量。
 
-## 对照 SINO 时需要区分的条件
+## 对照 PAVONIS 时需要区分的条件
 
 | 领域 | 已知条件和验证边界 |
 | --- | --- |
@@ -135,7 +135,7 @@ Linux 报告列出 25 条 BIOS E820 记录。下表只摘录 usable 范围，两
 | 系统卷 | [Loader](../Source%20Code/src32/loader.asm) 在 Auto 下比对传统 ATA 设备的 MBR。无匹配或多重匹配时使用 BIOS 将 ext2 系统卷复制到内存。唯一相同的 IDE 克隆盘可能被选中。可通过 [启动代码](../Source%20Code/src32/fs/ext2/startup.cpp) 的 `EXT2 BIOS memory root` 或 `EXT2 ATA demand root slot=` 区分。 |
 | 持久化 | BIOS 从 USB 读入系统卷不代表内核可读写 U 盘。RamOnly 已禁用 ATA 探测和数据卷选择。[ATA 驱动](../Source%20Code/src32/disk.cpp) 在本机 IDE 模式下已完成只读验证。AHCI 下不能据此访问 SSD。 |
 | 串口 | [内核日志](../Source%20Code/src32/klog.cpp) 向 0xE9 输出。14.4 已通过 COM1 → COM3 收到 Loader 到 Shell 的启动记录。[ShellBridge](../Source%20Code/src32/shell_bridge.cpp) 在测试构建使用 COM1。若共用 UART，需区分日志和协议数据，避免破坏命令响应。 |
-| 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。14.5 已实测 SINO 传统 PIC/PIT 路径，IRQ0 以 100 Hz 推进，长时间空闲后 IRQ1 键盘输入可唤醒 Shell。 |
+| 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。14.5 已实测 PAVONIS 传统 PIC/PIT 路径，IRQ0 以 100 Hz 推进，长时间空闲后 IRQ1 键盘输入可唤醒 Shell。 |
 | 控制台 | i8042 使用 0x60/0x64，键盘 IRQ1，辅助设备 IRQ12。14.5 已验证内置键盘、80×25 文字、颜色、光标、滚屏、编辑器暂停和恢复。LCD 字形偏宽但可读，未测原生图形模式或触摸板。 |
 
 ## 14.5.5 SATA 实测差异
@@ -154,4 +154,4 @@ IDE 的两个通道处于兼容模式。主通道 1F0/3F6、IRQ14 的主设备�
 
 探针 `probe-20261229-181035-afe93747` 的证据在 `Build Output/hardware/20261229-181239-82305156/`。一次 BIOS 切换启动和两次关机后启动均通过。改分区前 FNV-1a 32 位摘要分别为 LBA 0–1 `9AC2CE2A`、2048 `4D7705C5`、0FFFFFFF–10000000（十六进制）`2226476E`、末 128 扇区 `D96C3801`。Debian 安装盘 BusyBox 在 SSD 未挂载、swap 未启用时独立计算，四组全部一致。
 
-**分区已变更，勿重复初装。** 经机主确认，P3-512 已替换 MBR，原 Debian 分区和 swap 记录已移除。P1 为活动 0x83，LBA [2048,2097152)，未部署引导和系统。P2 为 0x83，LBA [2097152,4194304)，只供 SINO 工作区使用。其余未分配。P1 改表前后全区 SHA-256 均为 `54f3ba8c19bed98c89d38a46c2496839c1785ff6fe615f1b9fb3871496c7dffd`。MBR SHA-256 为 `a64860eccdf6cce0b114fb956b59aa28f9f4e1419434b908cad0cc6e0d1b1ee8`。两只 U 盘均显示 Kingston DataTraveler 3.0，必须重新核对序列号，不能仅看型号、容量或盘符。
+**分区已变更，勿重复初装。** 经机主确认，P3-512 已替换 MBR，原 Debian 分区和 swap 记录已移除。P1 为活动 0x83，LBA [2048,2097152)，未部署引导和系统。P2 为 0x83，LBA [2097152,4194304)，只供 PAVONIS 工作区使用。其余未分配。P1 改表前后全区 SHA-256 均为 `54f3ba8c19bed98c89d38a46c2496839c1785ff6fe615f1b9fb3871496c7dffd`。MBR SHA-256 为 `a64860eccdf6cce0b114fb956b59aa28f9f4e1419434b908cad0cc6e0d1b1ee8`。两只 U 盘均显示 Kingston DataTraveler 3.0，必须重新核对序列号，不能仅看型号、容量或盘符。

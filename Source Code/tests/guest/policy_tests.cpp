@@ -80,7 +80,7 @@ static int paging_tests() {
           api(SYS_TIME, USER_MAIN_STACK_TOP - 4, 12, 0) == S_INVALID &&
           api(SYS_TIME, USER_MAIN_STACK_BASE - 4, 12, 0) == S_INVALID,
           "read-only argument page and stack gap rejected");
-  require(sino::thread::create(reinterpret_cast<sino::thread::Entry>((u32)&paging_cookie), nullptr,
+  require(pavonis::thread::create(reinterpret_cast<pavonis::thread::Entry>((u32)&paging_cookie), nullptr,
                                ThreadCreateFlags::Detached) == S_INVALID,
           "writable page rejected as a thread entry");
   for (int i = 0; i < 2; i++) {
@@ -274,7 +274,7 @@ int main(void) {
   require(duplicate>0 && api(SYS_EVENT_SET,duplicate,1,0)==S_BADHANDLE &&
           api(SYS_EVENT_SET,event,1,0)==0 && Close(event)==0 &&
           api(SYS_EVENT_WAIT,duplicate,0,0)==0 && Close(duplicate)==0,"local handle rights");
-  require(sino::thread::create(worker, nullptr, ThreadCreateFlags::Detached) > 0,
+  require(pavonis::thread::create(worker, nullptr, ThreadCreateFlags::Detached) > 0,
           "local thread allowed");
   u32 start=(u32)api(SYS_TICKS,0,0,0);
   while(!done && (u32)api(SYS_TICKS,0,0,0)-start<100) Yield(1);

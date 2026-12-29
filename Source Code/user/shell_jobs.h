@@ -1,4 +1,4 @@
-// gsh is the sole owner of each leader WAIT handle. Keep the slot until
+// pvsh is the sole owner of each leader WAIT handle. Keep the slot until
 // its notice can be printed, even if another job owns the terminal.
 struct ShellJob {
   u32 group;
@@ -46,7 +46,7 @@ static void notices() {
 }
 static bool pendingSave, exitSaveFailed;
 static int saveWorkspace() {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (streq(shellMode,"shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
 #endif
   CommitInfoV2 saved;
@@ -100,7 +100,7 @@ static void requestExit(int code,bool confirmed) {
   }
   const u32 begin=StreamTicks();
   u32 budget=5000;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (streq(shellMode,"shell-chain-test") && getenv("EXIT_TIMEOUT")) budget=0;
 #endif
   int failure=0;

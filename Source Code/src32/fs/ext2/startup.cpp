@@ -1,9 +1,9 @@
 #include "startup.h"
-#if SINO_HP
+#if PAVONIS_HP
 #include "../../disk.h"
 #include "write_internal.h"
 #endif
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
 #include "../memory_device.h"
 #include "../../vfs/cached_read.h"
 #include "../../boot-handoff.h"
@@ -59,7 +59,7 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   }
   if (s == Status::Ok) {
     CachedRead reader = nullptr;
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
     reader = vfs::read_cached;
 #endif
     s = register_backend(operations(), &state.system, true, state.system_mount, true, reader);
@@ -71,16 +71,16 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   if (s != Status::Ok) { close(state.system); return s; }
   s = check_path("/boot",5,NodeKind::Directory);
   if (s == Status::Ok) { s = check_path("/home/user",10,NodeKind::Directory); }
-  const char* programs[] = {"/boot/conhost.xqtb","/boot/gsh.xqtb","/boot/gcmd.xqtb"};
+  const char* programs[] = {"/boot/conhost.xqtb","/boot/pvsh.xqtb","/boot/gcmd.xqtb"};
   for (const char* program : programs) {
     if (s != Status::Ok) { break; }
     u32 length = 0; while (program[length]) { ++length; }
     s = check_path(program,length,NodeKind::Regular);
   }
   if (s != Status::Ok) { Status rollback = release_startup(claims,state); return rollback == Status::Ok ? s : rollback; }
-#if SINO_HP
+#if PAVONIS_HP
   if (!disk_hp_ready()) { state.data_status=Status::NotFound; return Status::Ok; }
-#elif SINO_RAM_ONLY
+#elif PAVONIS_RAM_ONLY
   // The immutable root already supplied /home/user. Never enumerate data media.
   state.data_status = Status::ReadOnly;
   return Status::Ok;
@@ -94,7 +94,7 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   if (s != Status::Ok) { Status rollback = release_data(claims,state.data); if (rollback != Status::Ok) { return rollback; } }
   return Status::Ok;
 }
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
 namespace {
 Startup running;
 block::MemoryDevice boot_memory;
@@ -102,7 +102,7 @@ u32 candidates;
 SystemSource trusted;
 struct TrustedProgram { const char* path; NodeRef node; FileIdentity identity{}; };
 TrustedProgram programs[] = {{"/boot/conhost.xqtb",{}},{"/boot/probe.xqtb",{}},{"/boot/imageprobe.xqtb",{}},{"/boot/fstest.xqtb",{}},{"/boot/reclaim.xqtb",{}},{"/boot/poltest.xqtb",{}}
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   ,{"/boot/elf-data.xqtb",{}},{"/boot/pipetest.xqtb",{}}
 #endif
 };
@@ -118,7 +118,7 @@ static Status boot_volume(block::Volume& system) {
                                       boot.bytes,0x53595354454dull,device);
     return s == Status::Ok ? block::boot_system_volume(device,system) : s;
   }
-#if SINO_RAM_ONLY
+#if PAVONIS_RAM_ONLY
   return Status::Invalid;
 #endif
   pr_debug("EXT2 ATA demand root slot="); pr_debug_hex(boot.slot); pr_debug("\n");
@@ -146,16 +146,16 @@ void initialize_startup() {
   for (u32 i=0; i<16; ++i)
     if (info.uuid.bytes[i] != boot_info.uuid[i]) panic("System UUID mismatch",i,boot_info.slot);
   volume::Policy policy; policy.candidate_mask = &candidates; policy.allow_raw = true; policy.readonly = false;
-#ifdef SINO_EXT2_READONLY
+#ifdef PAVONIS_EXT2_READONLY
   policy.readonly = true;
 #endif
-#ifdef SINO_EXT2_UUID
-  const char* uuid = SINO_EXT2_UUID;
+#ifdef PAVONIS_EXT2_UUID
+  const char* uuid = PAVONIS_EXT2_UUID;
   for (u32 i=0;i<16;++i) { auto digit=[](char c)->u8{return (u8)(c<='9'?c-'0':c-'a'+10);};policy.expected.bytes[i]=(u8)(digit(uuid[2*i])*16+digit(uuid[2*i+1])); }
   policy.mode = volume::SelectionMode::MatchUuid;
 #endif
-#if SINO_RAM_ONLY
-#if SINO_HP
+#if PAVONIS_RAM_ONLY
+#if PAVONIS_HP
   auto inventory=volume::ata_inventory();
   inventory.count=1;
   policy.allow_raw=false;
@@ -198,7 +198,7 @@ void initialize_startup() {
     if (s != Status::Ok && s != Status::NotFound) { panic("EXT2 program identity",(u32)s,0); }
   }
   ext2_boot_status = (i32)running.data_status;
-#if SINO_RAM_ONLY && !SINO_HP
+#if PAVONIS_RAM_ONLY && !PAVONIS_HP
   pr_debug("EXT2 data discovery disabled; read-only workspace\n");
 #else
   if (running.data_status != Status::Ok)
@@ -206,7 +206,7 @@ void initialize_startup() {
 #endif
   pr_debug("EXT2 system root ready; data status=");pr_debug_hex((u32)running.data_status);pr_debug("\n");
 }
-#if SINO_HP
+#if PAVONIS_HP
 bool finish_hp() {
   if (!disk_hp_safe()) return false;
   if (!running.data.mount.valid()) return !disk_hp_ready();

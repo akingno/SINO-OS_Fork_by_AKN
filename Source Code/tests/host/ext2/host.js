@@ -35,7 +35,7 @@ else {
     prepare(dir);
     const sources=['fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/block_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)].map(n=>path.join(root,'Source Code/src32',n+'.cpp'));
     const options={encoding:'utf8',windowsHide:true,timeout:120000};
-    const build=execFileSync(tool('g++'),['-DSINO_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'host.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...sources,'-o',exe],options);fs.writeFileSync(path.join(dir,'build.log'),build);
+    const build=execFileSync(tool('g++'),['-DPAVONIS_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'host.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...sources,'-o',exe],options);fs.writeFileSync(path.join(dir,'build.log'),build);
     const output=execFileSync(exe,[dir,group],options);fs.writeFileSync(path.join(dir,'output.log'),output);
     const ids=output.trim().split(/\r?\n/).map(line=>{assert(line.startsWith('PASS '));return line.slice(5);});assert.deepEqual([...ids].sort(),[...names].sort());
     if(group==='read')for(const name of ['ext2-1024','ext2-2048','ext2-4096','rev0','plain','large'])checkDigests(dir,name);

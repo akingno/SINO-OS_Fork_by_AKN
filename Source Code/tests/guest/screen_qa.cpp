@@ -3,7 +3,7 @@
 int main() {
   const auto* args=StartupVector();
   if (!args) { return 2; }
-  sino::terminal::Screen screen;
+  pavonis::terminal::Screen screen;
   const bool capture=getenv("CAPTURE")!=nullptr;
   int rc=screen.enter(args->in,args->out,capture);
   if (rc<0) {
@@ -11,7 +11,7 @@ int main() {
     StreamWriteAll(args->err,message,sizeof(message)-1);
     return 1;
   }
-  using sino::terminal::Key;
+  using pavonis::terminal::Key;
   if (capture) { screen.pushScreen(); }
   u32 row=1, column=1, count=0;
   char trace[24]{};
@@ -25,7 +25,7 @@ int main() {
     screen.move(row,column);
     screen.text("@");
     screen.cursor(false);
-    sino::terminal::Event event{};
+    pavonis::terminal::Event event{};
     rc=screen.next(event);
     if (rc==S_OK && event.key==Key::Text && (event.value=='f' || event.value=='n')) {
       // Bypass leave and deliberately strand the decoder inside a CSI.

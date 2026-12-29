@@ -9,8 +9,12 @@ const json=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 function prepare(source,dir) {
     const build=json(path.join(source,'build.json'));
     assert(build.serialLog && build.buildId,'Expected a -SerialLog build');
-    const image=path.join(source,require('../boot-image').filename(build.storagePolicy));
-    if(build.storagePolicy)require('../boot-image').verify(fs.readFileSync(image),json(path.join(source,'boot-manifest.json')),build.storagePolicy);
+    const boot=require('../boot-image'), name=boot.filename(build.storagePolicy);
+    const bootMeta=build.storagePolicy && json(path.join(source,'boot-manifest.json'));
+    const oldName=name.replace(/^PAVONIS/,'SINO');
+    const legacy=bootMeta ? bootMeta.filename===oldName : !fs.existsSync(path.join(source,name));
+    const image=path.join(source,legacy?oldName:name);
+    if(bootMeta)boot.verify(fs.readFileSync(image),bootMeta,build.storagePolicy,legacy);
     assert.equal(hash(image),build.bootImageSha256,'Wrong boot image');
     fs.mkdirSync(path.dirname(dir),{recursive:true});
     fs.mkdirSync(dir); // No reuse, even for an empty directory.
@@ -71,7 +75,7 @@ function analyze(dir) {
         result.boots.push(boot);
     }
     function line(text){
-        const id=text.match(/^SINO BUILD ID: ([\w.-]{1,64})$/);
+        const id=text.match(/^(?:PAVONIS|SINO) BUILD ID: ([\w.-]{1,64})$/);
         // HP firmware can send an ANSI setup line before the first loader marker.
         if(meta.protocol===1 && !boot && /^(?:\\x1b\[[0-9;=]*[A-Za-z])+$/.test(text))
             return fs.writeSync(out,'['+ms+'ms firmware] '+text+'\n');

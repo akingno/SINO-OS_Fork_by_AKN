@@ -1,6 +1,6 @@
 #include "process_create.h"
-#ifndef SINO_MEMORY_WAIT_PROBE_H
-#define SINO_MEMORY_WAIT_PROBE_H
+#ifndef PAVONIS_MEMORY_WAIT_PROBE_H
+#define PAVONIS_MEMORY_WAIT_PROBE_H
 // Included explicitly by reclaim_probe.cpp; shares its checked allocation helpers.
 namespace memorywait {
 struct Call {
@@ -17,7 +17,7 @@ int run(void* raw) {
   c.entered = 1;
   c.begin = StreamTicks();
   if (c.kind == 1) { c.status = WaitProcess(c.handle, (ProcessCompletion*)c.output, c.timeout); }
-  else if (c.kind == 2) { c.status = sino::thread::join(c.handle, (ThreadResult*)c.output, c.timeout); }
+  else if (c.kind == 2) { c.status = pavonis::thread::join(c.handle, (ThreadResult*)c.output, c.timeout); }
   else if (c.kind == 3) { c.status = TerminalCall(TERM_READ, c.handle, c.output, 1, TERM_READ_BLOCK, c.timeout); }
   else if (c.kind == 4) {
     c.status=api(SYS_DIR_READ,c.handle,(u32)c.output,sizeof(DirPageV2));
@@ -31,7 +31,7 @@ int run(void* raw) {
 }
 void start(u32 i, int handle, void* output, u32 kind = 0, u32 timeout = 200) {
   calls[i] = {handle, output, kind, timeout};
-  require(sino::thread::create(run, &calls[i], ThreadCreateFlags::Detached) > 0, "memory waiter thread");
+  require(pavonis::thread::create(run, &calls[i], ThreadCreateFlags::Detached) > 0, "memory waiter thread");
   const u32 begin = StreamTicks();
   while (!calls[i].entered) { require(StreamTicks() - begin < 100, "waiter entered"); Yield(0); }
 }
@@ -117,29 +117,29 @@ int completion() {
   return 0;
 }
 int gated(void* gate) {
-  require(sino::event::wait((int)gate) == S_OK, "join target gate");
+  require(pavonis::event::wait((int)gate) == S_OK, "join target gate");
   return 73;
 }
 int join(bool timeout) {
-  int gate = sino::event::create();
-  int target = sino::thread::create(gated, (void*)gate);
+  int gate = pavonis::event::create();
+  int target = pavonis::thread::create(gated, (void*)gate);
   require(gate > 0 && target > 0, "memory join target");
   void* p = buffer(false);
   start(0, target, p, 2, timeout ? 5 : 200);
   ThreadResult other;
-  require(sino::thread::query(target, &other) == S_BUSY && sino::thread::detach(target) == S_BUSY,
+  require(pavonis::thread::query(target, &other) == S_BUSY && pavonis::thread::detach(target) == S_BUSY,
           "join claim survives initial prepare OOM");
   if (timeout) {
     finished(0, S_TIMEOUT);
-    require(sino::thread::detach(target) == S_OK, "join timeout releases consumer claim");
-    require(sino::event::set(gate, true) == S_OK, "release detached join target");
+    require(pavonis::thread::detach(target) == S_OK, "join timeout releases consumer claim");
+    require(pavonis::event::set(gate, true) == S_OK, "release detached join target");
     Yield(2);
     require(Close(gate) == S_OK && AnonUnmap(p) == S_OK, "timed join cleanup");
     return 0;
   }
-  require(sino::event::set(gate, true) == S_OK, "finish join target");
+  require(pavonis::event::set(gate, true) == S_OK, "finish join target");
   finished(0, S_OK);
-  require(((ThreadResult*)p)->code == 73 && sino::thread::query(target, &other) == S_BADHANDLE,
+  require(((ThreadResult*)p)->code == 73 && pavonis::thread::query(target, &other) == S_BADHANDLE,
           "join record consumed exactly once after successful copy");
   require(Close(gate) == S_OK && AnonUnmap(p) == S_OK, "join memory wait cleanup");
   return 0;

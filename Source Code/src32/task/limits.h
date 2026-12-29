@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_LIMITS_H
-#define SINO_TASK_LIMITS_H
+#ifndef PAVONIS_TASK_LIMITS_H
+#define PAVONIS_TASK_LIMITS_H
 
 namespace task {
 inline constexpr int MaxProcesses = 64;

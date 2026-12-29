@@ -6,12 +6,12 @@ Pass 3A: Optimizing directories
 Pass 4: Checking reference counts
 Pass 5: Checking group summary information
 
-/root/sino-ext2-DG78MG/plain.img: ***** FILE SYSTEM WAS MODIFIED *****
-/root/sino-ext2-DG78MG/plain.img: 872/8568 files (0.1% non-contiguous), 1641/33792 blocks
+/root/pavonis-ext2-DG78MG/plain.img: ***** FILE SYSTEM WAS MODIFIED *****
+/root/pavonis-ext2-DG78MG/plain.img: 872/8568 files (0.1% non-contiguous), 1641/33792 blocks
 e2fsck 1.47.2 (1-Jan-2025)
 Pass 1: Checking inodes, blocks, and sizes
 Pass 2: Checking directory structure
 Pass 3: Checking directory connectivity
 Pass 4: Checking reference counts
 Pass 5: Checking group summary information
-/root/sino-ext2-DG78MG/plain.img: 875/8568 files (0.1% non-contiguous), 1785/33792 blocks
+/root/pavonis-ext2-DG78MG/plain.img: 875/8568 files (0.1% non-contiguous), 1785/33792 blocks

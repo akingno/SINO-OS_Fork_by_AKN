@@ -48,7 +48,7 @@ async function main(arg) {
     assert(arg, 'Pass an ordinary BuildOnly directory');
     const buildDir = path.resolve(arg), build = JSON.parse(fs.readFileSync(path.join(buildDir,'build.json')));
     assert.equal(sources().sha256, build.sourceSha256, 'current source identity');
-    let bootDisk = fs.readFileSync(path.join(buildDir,'SINO.img'));
+    let bootDisk = fs.readFileSync(path.join(buildDir,'PAVONIS.img'));
     assert.equal(createHash('sha256').update(bootDisk).digest('hex'), build.bootImageSha256);
     const directory = fs.mkdtempSync(path.join(buildDir,'console-'));
     let scheduleStats, ticksAddress;
@@ -66,7 +66,7 @@ async function main(arg) {
     const rootProbe=roots && fs.readFileSync(path.join(buildDir,'rootqa.xqtb'));
     if (roots) {
         assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
-        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.XQTB':rootProbe,'GSH.XQTB':rootProbe});
+        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.XQTB':rootProbe,'PVSH.XQTB':rootProbe});
     } else if (background || jobs || jobOOM || pipeline || sdk) {
         const fixture=name=>{
             const bytes=fs.readFileSync(path.join(buildDir,name+'.xqtb'));
@@ -75,7 +75,7 @@ async function main(arg) {
         };
         if (sdk) bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},null,{screenqa:fixture('screenqa')});
         else if (!background) bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},null,{a:fixture('outaudit')});
-        else bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GSH.XQTB':fixture('shlaudit')},null,{'bg.xqtb':fixture('outaudit')});
+        else bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'PVSH.XQTB':fixture('shlaudit')},null,{'bg.xqtb':fixture('outaudit')});
     } else if (startup || namespace) {
         const hello=fs.readFileSync(path.join(buildDir,'hello-fixture.xqtb'));
         assert.equal(createHash('sha256').update(hello).digest('hex'),build.consoleFixtures['hello-fixture']);
@@ -83,10 +83,10 @@ async function main(arg) {
             'app.xqtb':hello, 'hello-fixture.xqtb':Buffer.from('invalid shadow image')
         } : {});
     } else if (audit || oom) {
-        const replacements=oom ? [['GCMD','outaudit'],...(oomLarge ? [['GSH','shlaudit']] : [])] : [['CONHOST','conaudit'],['GCMD','outaudit']];
+        const replacements=oom ? [['GCMD','outaudit'],...(oomLarge ? [['PVSH','shlaudit']] : [])] : [['CONHOST','conaudit'],['GCMD','outaudit']];
         {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.xqtb'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.XQTB']=bytes;}bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,changed);}
     }
-    fs.writeFileSync(path.join(directory,'SINO.img'), bootDisk);
+    fs.writeFileSync(path.join(directory,'PAVONIS.img'), bootDisk);
     {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:(editor?24:64)*1024*1024,entries:editor?editor.entries():namespace?[{path:'/user/existing',data:Buffer.from('old contents\n')}]:roots?[
         {path:'/user/program.xqtb',mode:0o755,data:rootProbe},
         {path:'/user/box/local',data:Buffer.from('local')}
@@ -103,7 +103,7 @@ async function main(arg) {
     const stderr = fs.openSync(path.join(directory,'qemu-stderr.log'),'a');
     child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(memoryMiB),'-vga','std',
         '-nic','none','-display','none','-serial','none','-monitor','none','-no-reboot',
-        ...require('../../tools/vm-volumes').bootArgs('SINO.img'),
+        ...require('../../tools/vm-volumes').bootArgs('PAVONIS.img'),
         '-drive','file=data.img,format=raw,if=ide,index=0',
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9',
         '-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`],{cwd:directory,windowsHide:true,stdio:['ignore','ignore',stderr]});
@@ -144,7 +144,7 @@ async function main(arg) {
         assert.equal(after.readUInt32LE(4),before.readUInt32LE(4),'no idle user-thread dispatches');
         assert(after.readUInt32LE(28)>before.readUInt32LE(28),'idle_halt continues during PIT interrupts');
         await type('echo awake\n');
-        await until(async()=>(/\nawake\ngsh:~ \$$/).test(await screen()),
+        await until(async()=>(/\nawake\npvsh:~ \$$/).test(await screen()),
             'keyboard resumes the idle console and RTC cache stays fresh');
     }
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
@@ -156,11 +156,11 @@ async function main(arg) {
             else await key(codes[c] || c);
         }
     }
-    async function command(text,expected,prompt='gsh:~ $'){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith(prompt);},text);}
+    async function command(text,expected,prompt='pvsh:~ $'){await type(text+'\n');await until(async()=>{const s=await screen();return s.includes(expected)&&s.endsWith(prompt);},text);}
     // Keep the resource-exhaustion thresholds, but type each command only once.
     // Match the latest response so a previous success cannot mask a failed retry.
     async function repeatCommand(text,expected,count) {
-        const prompt='gsh:~ $';
+        const prompt='pvsh:~ $';
         for(let i=0;i<count;i++) {
             if(i) await key('up'); else await type(text);
             await until(async()=> (await screen()).endsWith(prompt+' '+text),'draft '+text);
@@ -173,7 +173,7 @@ async function main(arg) {
         await stop(); launch();
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'reconnect');
         await until(()=>log().includes('CONSOLE SHELL ready'),'Shell restart');
-        await until(async()=>(await screen()).endsWith('gsh:~ $'),'restarted prompt');
+        await until(async()=>(await screen()).endsWith('pvsh:~ $'),'restarted prompt');
     }
     async function check(id,fn){const item={id,result:'FAIL'};report.cases.push(item);await fn();item.result='PASS';console.log('PASS '+id);}
     try {
@@ -181,12 +181,12 @@ async function main(arg) {
         report.profile = await vm.verify(q,memoryMiB);
         if(roots) {
             await until(()=>log().includes('ROOT done'),'root process completion');
-            assert(log().includes('SINO BUILD ID: '+build.buildId));
-            assert(!log().includes('SINO SHELL BRIDGE'));
+            assert(log().includes('PAVONIS BUILD ID: '+build.buildId));
+            assert(!log().includes('PAVONIS SHELL BRIDGE'));
             for(const id of cases) await check(id,async()=>assert(log().includes('ROOT '+id.split('.').pop()+'\n')));
         } else if(chainExit) {
             await check(cases[0],async()=>{
-                const prompt=async()=> (await screen()).endsWith('gsh:~ $');
+                const prompt=async()=> (await screen()).endsWith('pvsh:~ $');
                 await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
                 await until(prompt,'initial prompt');
                 await type('a write >front|a seven\n');
@@ -215,7 +215,7 @@ async function main(arg) {
                 await command('cat back','\nconfirmed\nwritable\n');
             });
         } else if(colorTest) {
-            const prompt='gsh:~ $';
+            const prompt='pvsh:~ $';
             async function attrs(text,expected) {
                 await until(async()=>{
                     const b=await guestMemory(0xb8000,4000,'colors.bin');
@@ -245,10 +245,10 @@ async function main(arg) {
                 await command('echo background=blue >config/colors.conf','');
                 await command('echo text=blue >>config/colors.conf','');
                 await command('colors reload',''); await reset();
-                await attrs(prompt,[26,26,26,26,27,26,26]);
+                await attrs(prompt,[26,26,26,26,26,27,26,26]);
                 await command('pwd','/home/user'); await attrs('/home/user',[17]);
                 await command('colors reset',''); await reset();
-                await attrs(prompt,[10,10,10,10,11]);
+                await attrs(prompt,[10,10,10,10,10,11]);
                 await command('colors reload',''); await reset();
             });
             await check(cases[2],async()=>{
@@ -259,7 +259,7 @@ async function main(arg) {
                 await key('ctrl','c');
                 await type('echo '+'a'.repeat(68)+'bc');
                 await key('left'); await key('left'); await type('x'); await key('ret');
-                await until(async()=>(await screen()).endsWith('\n'+'a'.repeat(68)+'xbc\ngsh:~ $'),'wrapped insertion');
+                await until(async()=>(await screen()).endsWith('\n'+'a'.repeat(68)+'xbc\npvsh:~ $'),'wrapped insertion');
                 await command('echo hello | grep -i "HEL" >hits','');
                 await key('up');
                 await until(async()=>(await screen()).endsWith('echo hello | grep -i "HEL" >hits'),'plain history');
@@ -277,11 +277,14 @@ async function main(arg) {
                 const files=require('../support/ext2-snapshot')(path.join(directory,'data.img'));
                 assert.equal(files.get('/home/user/errors').data.toString(),'unknown command: bad\n');
                 await attrs(prompt,[26]);
-                await command('echo prompt=yellow >config/colors.conf','');
+                await command('echo background=blue >config/colors.conf','');
+                await command('echo prompt=yellow >>config/colors.conf','');
             });
             await check(cases[4],async()=>{
                 await reboot();
-                await attrs(prompt,[14,14,14,14,11]);
+                await attrs(prompt,[30,30,30,30,30,27]);
+                await until(async()=>(await guestMemory(0xb8000,4000,'start.bin')).every((a,i)=>!(i%2) || a>>4===1),
+                    'configured background fills the start screen');
                 await command('colors | grep prompt','\nprompt=yellow\n');
                 await command('echo bad >config/colors.conf','');
                 await reboot();
@@ -293,14 +296,14 @@ async function main(arg) {
                 snapshot:()=>require('../support/ext2-snapshot')(path.join(directory,'data.img'))});
         } else if(sdk) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
-            await until(async()=> (await screen()).endsWith('gsh:~ $'),'initial prompt');
+            await until(async()=> (await screen()).endsWith('pvsh:~ $'),'initial prompt');
             await check(cases[0],async()=>{
                 await type('screenqa\n');
                 await until(async()=> (await screen())==='SDK ready\n @','SDK first frame');
                 await type('x'); await key('right'); await key('down'); await key('backspace');
                 await until(async()=> (await screen())==='SDK ready xRDB\n\n  @','one action per key');
                 await key('ctrl','d');
-                await until(async()=> (await screen()).endsWith('SDK done\ngsh:~ $'),'EOF returns prompt');
+                await until(async()=> (await screen()).endsWith('SDK done\npvsh:~ $'),'EOF returns prompt');
                 await command('echo resumed','\nresumed\n');
             });
             await check(cases[1],async()=>{
@@ -308,17 +311,17 @@ async function main(arg) {
                 await command('wc out','\n0 0 0\n');
                 await command('screenqa <out || echo input','\ninput\n');
                 await command('screenqa &','exit 1 screenqa &');
-                await command('jobs','jobs\ngsh:~ $');
+                await command('jobs','jobs\npvsh:~ $');
                 await type('screenqa\n');
                 await until(async()=> (await screen())==='SDK ready\n @','second entry');
                 await type('q');
-                await until(async()=> (await screen()).endsWith('SDK done\ngsh:~ $'),'normal exit');
+                await until(async()=> (await screen()).endsWith('SDK done\npvsh:~ $'),'normal exit');
             });
             const pids=name=>Array.from(log().matchAll(/PROCESS start (\S+) pid=(0x[0-9A-Fa-f]+)/g))
                 .filter(m=>m[1]===name).map(m=>Number(m[2]));
-            const original=pids('gsh.xqtb');
+            const original=pids('pvsh.xqtb');
             assert.equal(original.length,1);
-            const prompt='gsh:/boot $';
+            const prompt='pvsh:/boot $';
             async function run(text='screenqa') {
                 await type(text+'\n');
                 await until(async()=> (await screen())==='SDK ready\n @','fresh app');
@@ -334,7 +337,7 @@ async function main(arg) {
                 const pos=b.filter((_,i)=>!(i%2)).toString().lastIndexOf(prompt);
                 assert(pos>=0);
                 for(let i=0;i<prompt.length;i++) assert.equal(b[2*(pos+i)+1],i>=4 && i<prompt.length-2?11:10);
-                assert.deepEqual(pids('gsh.xqtb'),original);
+                assert.deepEqual(pids('pvsh.xqtb'),original);
             }
             await check(cases[2],async()=>{
                 await command('export TAG=kept','');
@@ -417,16 +420,16 @@ async function main(arg) {
             });
         } else if(pipeline) {
             async function command(text,expected) {
-                const draft='gsh:~ $ '+text;
+                const draft='pvsh:~ $ '+text;
                 await type(text);
                 await until(async()=> (await screen()).endsWith(draft),'draft '+text);
                 await key('ret');
                 await until(async()=>{
                     const s=await screen(), pos=s.lastIndexOf(draft+'\n');
-                    return pos>=0 && s.endsWith('gsh:~ $') && s.slice(pos+draft.length).includes(expected);
+                    return pos>=0 && s.endsWith('pvsh:~ $') && s.slice(pos+draft.length).includes(expected);
                 },text);
             }
-            const prompt=async()=> (await screen()).endsWith('gsh:~ $');
+            const prompt=async()=> (await screen()).endsWith('pvsh:~ $');
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
             await until(prompt,'pipeline prompt');
             if(lists) {
@@ -444,12 +447,12 @@ async function main(arg) {
                     await command('echo $?','\n0\n');
                     await command('jobs >slots; wc slots','\n0 0 0\n');
                     await command('cat snapshot','');
-                    assert.match(await screen(),/cat snapshot\n[1-9]\d* [1-9]\d* [1-9]\d*\ngsh:~ \$$/);
+                    assert.match(await screen(),/cat snapshot\n[1-9]\d* [1-9]\d* [1-9]\d*\npvsh:~ \$$/);
                     await command('echo intact >xno','');
                     await command('a notify &','[1] running a notify &');
                     await type('cat "no'); await key('left'); await key('left');
                     await type('x'); await key('backspace');
-                    const draft='gsh:~ $ cat "no', notice='[1] done a notify &';
+                    const draft='pvsh:~ $ cat "no', notice='[1] done a notify &';
                     const editing=await screen();
                     assert(editing.endsWith(draft) && !editing.includes('utf8:'),'editing before output');
                     await until(async()=> (await screen()).endsWith('utf8:?  !\n'+notice+'\n'+draft),
@@ -457,14 +460,14 @@ async function main(arg) {
                     const restored=await screen();
                     for(const text of [notice,draft]) assert.equal(restored.split(text).length-1,1,text);
                     await type('x'); await key('end'); await type('"\n');
-                    await until(async()=> (await screen()).endsWith('gsh:~ $ cat "xno"\nintact\ngsh:~ $'),
+                    await until(async()=> (await screen()).endsWith('pvsh:~ $ cat "xno"\nintact\npvsh:~ $'),
                         'caret retained before n');
                 });
                 await check(cases[1],async()=>{
                     await type('a linger|echo last; a mark\n');
                     await until(()=>log().includes('LIST READER GONE'),'last stage closed its input');
                     await key('ctrl','c');
-                    await until(async()=> (await screen()).endsWith('\ncanceled\ngsh:~ $'),'whole job canceled');
+                    await until(async()=> (await screen()).endsWith('\ncanceled\npvsh:~ $'),'whole job canceled');
                     await command('status','status code=130 reason=3');
                     await type('echo prefix; a; a mark\n');
                     await until(()=>log().includes('JOB HOLD'),'foreground hold');
@@ -484,9 +487,9 @@ async function main(arg) {
                     await type('clear; ls\n');
                     await until(async()=>{
                         const s=await screen();
-                        return s.includes('slow.bin') && !s.includes('oldtext') && s.endsWith('gsh:~ $');
+                        return s.includes('slow.bin') && !s.includes('oldtext') && s.endsWith('pvsh:~ $');
                     },'clear before ls');
-                    assert.equal((await screen()).split('gsh:~ $').length,2,'one prompt');
+                    assert.equal((await screen()).split('pvsh:~ $').length,2,'one prompt');
                     await command('a &','running a &');
                     const at=log().length;
                     await command('exit; exit','repeat exit');
@@ -505,15 +508,15 @@ async function main(arg) {
                     await type('&& pw\t');
                     await until(async()=> (await screen()).endsWith('&& pwd'),'command after &&');
                     await key('ret');
-                    await until(async()=> (await screen()).endsWith('\n/home/user\ngsh:~ $'),'one terminal copy');
+                    await until(async()=> (await screen()).endsWith('\n/home/user\npvsh:~ $'),'one terminal copy');
                     await command('cat "space name"','\n/home/user\n');
                     await command('export WORD=first','');
                     const original='echo "$WORD" $?; export WORD=again; bad';
                     await command(original,'\nfirst 0\nunknown command: bad\n');
                     await key('up');
-                    await until(async()=> (await screen()).endsWith('gsh:~ $ '+original),'raw list recalled once');
+                    await until(async()=> (await screen()).endsWith('pvsh:~ $ '+original),'raw list recalled once');
                     await key('ret');
-                    await until(async()=> (await screen()).endsWith('\nagain 127\nunknown command: bad\ngsh:~ $'),'fresh expansion');
+                    await until(async()=> (await screen()).endsWith('\nagain 127\nunknown command: bad\npvsh:~ $'),'fresh expansion');
                     await command('cat esc','\nlog?[2J?[31mDATA\n');
                     await command('cat esc >copy','');
                     await command('cat esc | tee duplicate','\nlog?[2J?[31mDATA\n');
@@ -525,18 +528,18 @@ async function main(arg) {
                     await until(async()=>{
                         const b=await guestMemory(0xb8000,4000,'paint.bin');
                         const start=2*80+4, prompt=4*80;
-                        if(b[2*start]!==65 || b[2*prompt]!==103) return false;
+                        if(b[2*start]!==65 || b[2*prompt]!==112) return false;
                         const colors=[4,10,7,0x41,0];
                         for(let i=0;i<2000;i++) {
-                            const ch='ABCDE'[i-start] || 'gsh:~ $'[i-prompt] || ' ';
+                            const ch='ABCDE'[i-start] || 'pvsh:~ $'[i-prompt] || ' ';
                             assert.equal(b[2*i],ch.charCodeAt(0),'glyph '+i);
-                            assert.equal(b[2*i+1],colors[i-start] ?? [10,10,10,10,11,10,10,10][i-prompt] ?? 7,'attribute '+i);
+                            assert.equal(b[2*i+1],colors[i-start] ?? [10,10,10,10,10,11,10,10,10][i-prompt] ?? 7,'attribute '+i);
                         }
                         return true;
                     },'addressed VGA colors and default prompt');
                     await key('ctrl','l');
-                    await until(async()=> (await guestMemory(0xb8000,4000,'clear.bin'))[0]===103,'clear color scene');
-                    assert.equal(await screen(),'gsh:~ $');
+                    await until(async()=> (await guestMemory(0xb8000,4000,'clear.bin'))[0]===112,'clear color scene');
+                    assert.equal(await screen(),'pvsh:~ $');
                 });
             } else {
                 await check(cases[0],async()=>{
@@ -546,7 +549,7 @@ async function main(arg) {
                     await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
                     await command('cat nofile|wc','\ncat: file error -4: /home/user/nofile (not found)\n0 0 0\n');
                     await command('echo x|wc > out','');
-                    assert((await screen()).endsWith('echo x|wc > out\ngsh:~ $'));
+                    assert((await screen()).endsWith('echo x|wc > out\npvsh:~ $'));
                     await command('cat out','\n1 1 2\n');
                     await command('echo x|wc >','syntax error');
                     await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
@@ -606,9 +609,9 @@ async function main(arg) {
                 });
             }
         } else if(jobs || jobOOM) {
-            const prompt=async()=> (await screen()).endsWith('gsh:~ $');
+            const prompt=async()=> (await screen()).endsWith('pvsh:~ $');
             const held=()=> (log().match(/JOB HOLD/g)||[]).length;
-            const shells=()=> (log().match(/PROCESS start gsh[.]xqtb /g)||[]).length;
+            const shells=()=> (log().match(/PROCESS start pvsh[.]xqtb /g)||[]).length;
             const hold=async()=>{
                 const count=held(); await type('a\n');
                 await until(()=>held()>count,'foreground started');
@@ -638,11 +641,11 @@ async function main(arg) {
                     await command('bg','[2] running a');
                     await command('jobs','jobs\n[1] running a &\n[2] running a');
                     await type('fg\n');await cancel();
-                    await command('jobs','jobs\n[1] running a &\ngsh:~ $');
+                    await command('jobs','jobs\n[1] running a &\npvsh:~ $');
                     await type('fg 1\n');await cancel();
                     const pids=name=>Array.from(log().matchAll(/PROCESS start (\S+) pid=(0x[0-9A-Fa-f]+)/g))
                         .filter(m=>m[1]===name).map(m=>Number(m[2]));
-                    const shell=pids('gsh.xqtb').at(-1), host=pids('conhost.xqtb').at(-1);
+                    const shell=pids('pvsh.xqtb').at(-1), host=pids('conhost.xqtb').at(-1);
                     assert(shell && host);
                     for(const pid of [shell,host]) {
                         const cmd='kill '+pid+' || echo $?';
@@ -655,19 +658,19 @@ async function main(arg) {
                     const [leader,middle,first]=pids('a').slice(-3);
                     assert.equal(new Set([leader,middle,first]).size,3);
                     await command('kill '+middle+' && echo mid','\nmid\n');
-                    await command('jobs','jobs\n[1] running a | a | a &\ngsh:~ $');
+                    await command('jobs','jobs\n[1] running a | a | a &\npvsh:~ $');
                     await command('kill '+leader+' && echo leader','\nleader\n');
                     await command('kill '+first+' && echo last','\nlast\n');
                     const notice='[1] ended reason=3 a | a | a &';
                     await until(async()=> (await screen()).includes(notice) && await prompt(),'pipeline completion');
                     await command('kill '+middle+' || echo $?','kill: process not found\n1\n');
-                    await command('jobs','jobs\ngsh:~ $');
+                    await command('jobs','jobs\npvsh:~ $');
                     assert.equal((await screen()).split(notice).length-1,1,'one completion notice');
                     await hold(); await key('ctrl','z');
                     await until(async()=> (await screen()).includes('[1] stopped a') && await prompt(),'slot reused');
                     await command('kill '+pids('a').at(-1)+' && echo stopped','\nstopped\n');
                     await until(async()=> (await screen()).includes('[1] ended reason=3 a\n') && await prompt(),'stopped member canceled');
-                    assert.equal(pids('gsh.xqtb').at(-1),shell);
+                    assert.equal(pids('pvsh.xqtb').at(-1),shell);
                 });
                 await check(cases[1],async()=>{
                     await command('echo durable > saved &','[1] done echo durable');
@@ -699,7 +702,7 @@ async function main(arg) {
                     await command('exit','repeat exit'); assert.equal(shells(),before);
                     await command('pwd','\n/home/user\n');
                     await key('ctrl','d');
-                    await until(async()=> (await screen()).endsWith('active jobs; repeat exit or Ctrl+D to end them\ngsh:~ $'),'EOF warns again');
+                    await until(async()=> (await screen()).endsWith('active jobs; repeat exit or Ctrl+D to end them\npvsh:~ $'),'EOF warns again');
                     assert.equal(shells(),before);
                     await key('ctrl','d');
                     await until(()=>log().includes('CONSOLE SHELL restarting') && shells()>before,'new Shell');
@@ -707,7 +710,7 @@ async function main(arg) {
                     const offset=log().length;
                     await sleep(1200);
                     assert(!log().slice(offset).includes('JOB ALIVE'),'old session jobs stopped');
-                    await command('jobs','jobs\ngsh:~ $');
+                    await command('jobs','jobs\npvsh:~ $');
                     await command('echo restarted','\nrestarted\n');
                 });
             }
@@ -715,34 +718,34 @@ async function main(arg) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'background Shell');
             await check(cases[0],async()=>{
                 await type('echo helo'); await key('left');
-                await until(async()=>{const s=await screen();return s.includes('background row') && s.endsWith('gsh:~ $ echo helo');},'redrawn draft');
+                await until(async()=>{const s=await screen();return s.includes('background row') && s.endsWith('pvsh:~ $ echo helo');},'redrawn draft');
                 await key('l');
-                await until(async()=>(await screen()).endsWith('gsh:~ $ echo hello'),'caret preserved');
+                await until(async()=>(await screen()).endsWith('pvsh:~ $ echo hello'),'caret preserved');
                 await key('ret');
-                await until(async()=>{const s=await screen();return s.includes('\nhello\n') && s.endsWith('gsh:~ $');},'command during background output');
+                await until(async()=>{const s=await screen();return s.includes('\nhello\n') && s.endsWith('pvsh:~ $');},'command during background output');
             });
         } else if(namespace) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'namespace console');
-            await until(async()=>(await screen()).endsWith('gsh:~ $'),'home prompt');
+            await until(async()=>(await screen()).endsWith('pvsh:~ $'),'home prompt');
             await check(cases[0],async()=>{
                 await command('pwd','\n/home/user\n');
                 await command('ls /','apps/');
                 for(const name of ['boot/','home/'])assert((await screen()).includes(name));
-                await command('cd /boot','','gsh:/boot $');
-                await command('pwd','\n/boot\n','gsh:/boot $');
+                await command('cd /boot','','pvsh:/boot $');
+                await command('pwd','\n/boot\n','pvsh:/boot $');
                 await command('cd ~','');
-                await command('cd -','','gsh:/boot $');
+                await command('cd -','','pvsh:/boot $');
                 await command('cd ~','');
             });
             await check(cases[1],async()=>{
                 await type('cd /ho\tus\t');
                 await until(async()=>(await screen()).endsWith('cd /home/user/'),'complete across mount');
                 await key('ret');
-                await until(async()=>(await screen()).endsWith('gsh:~ $'),'completed cd');
+                await until(async()=>(await screen()).endsWith('pvsh:~ $'),'completed cd');
             });
             await check(cases[2],async()=>{
                 await command('app.xqtb one two','\nhello one two\n');
-                await command('hello-fixture.xqtb one two','gsh:~ $ hello-fixture.xqtb one two\nhello one two\n');
+                await command('hello-fixture.xqtb one two','pvsh:~ $ hello-fixture.xqtb one two\nhello one two\n');
             });
             await check(cases[3],async()=>{
                 await command('cat existing','\nold contents\n');
@@ -754,48 +757,48 @@ async function main(arg) {
         } else if(startup) {
             await check(cases[0],async()=>{
                 await until(()=>log().includes('CONSOLE SHELL ready'),'startup console');
-                assert(log().includes(`SINO BUILD ID: ${build.buildId}`));
-                assert(!log().includes('SINO SHELL BRIDGE'));
-                await until(async()=> (await screen()).endsWith('gsh:~ $'),'startup shell');
+                assert(log().includes(`PAVONIS BUILD ID: ${build.buildId}`));
+                assert(!log().includes('PAVONIS SHELL BRIDGE'));
+                await until(async()=> (await screen()).endsWith('pvsh:~ $'),'startup shell');
                 await command('hello-fixture.xqtb one two','\nhello one two\n');
                 await command('status','status code=42 ');
             });
-        } else if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('~ = /home/user (read-only)')&&s.endsWith('gsh:~ $');},'visible fallback reason');await command('pwd','/');await command('colors init','read-only filesystem');});
+        } else if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('~ = /home/user (read-only)')&&s.endsWith('pvsh:~ $');},'visible fallback reason');await command('pwd','/');await command('colors init','read-only filesystem');});
         }else if (oom) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
-            await until(async()=>(await screen()).endsWith('gsh:~ $'),'initial prompt');
+            await until(async()=>(await screen()).endsWith('pvsh:~ $'),'initial prompt');
             await check(cases[0],async()=> {
                 if(oomLarge) assert(log().includes('LARGE SHELL READY'));
                 const before=(log().match(/CONSOLE SHELL ready/g)||[]).length;
                 await type('echo oom\n');
-                await until(async()=>{const s=await screen();return s.includes('ended: not enough memory')&&s.endsWith('gsh:~ $');},'OOM returns to surviving Shell',60000);
+                await until(async()=>{const s=await screen();return s.includes('ended: not enough memory')&&s.endsWith('pvsh:~ $');},'OOM returns to surviving Shell',60000);
                 assert.equal((log().match(/CONSOLE SHELL ready/g)||[]).length,before,'same Shell survives');
                 assert(!log().includes('CONSOLE OOM UNEXPECTED SUCCESS'));
                 await command('echo bulk','OUTPUT DONE');
             });
         } else if (audit) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
-            await until(async()=>(await screen()).endsWith('gsh:~ $'),'initial prompt');
+            await until(async()=>(await screen()).endsWith('pvsh:~ $'),'initial prompt');
             const readyCount=()=> (log().match(/CONSOLE SHELL ready/g)||[]).length;
             await check(cases[0],async()=> {
                 const before=readyCount(); await type('echo read\n');
                 await until(async()=>(await screen()).includes('INPUT READY'),'reader');
                 await key('up'); await key('esc'); await key('shift','1'); await until(()=>log().includes('CONSOLE input rejected: not enough memory'),'injected input OOM'); await key('ctrl','c');
-                await until(async()=>(await screen()).endsWith('gsh:~ $'),'cancel after rejected keys');
+                await until(async()=>(await screen()).endsWith('pvsh:~ $'),'cancel after rejected keys');
                 assert.equal(readyCount(),before,'input rejection keeps original session');
             });
             await check(cases[1],async()=> {
                 const before=readyCount(); await type('echo read\n');
                 await until(async()=>(await screen()).endsWith('INPUT READY'),'line reader');
                 await type('x'.repeat(1025)+'\n');
-                await until(async()=>{const s=await screen();return s.includes('LINE PASS')&&s.endsWith('gsh:~ $');},'full line still accepts Enter');
+                await until(async()=>{const s=await screen();return s.includes('LINE PASS')&&s.endsWith('pvsh:~ $');},'full line still accepts Enter');
                 assert.equal(readyCount(),before,'line overflow keeps session');
             });
             await check(cases[2],async()=> {
                 for(let i=0;i<6;++i) {
                     const before=readyCount(); await key('ctrl','r');
                     await until(()=>readyCount()===before+1,'kernel restarts exited conhost',5000);
-                    await until(async()=>(await screen()).endsWith('gsh:~ $'),'replacement prompt');
+                    await until(async()=>(await screen()).endsWith('pvsh:~ $'),'replacement prompt');
                 }
             });
             await check(cases[3],async()=> {
@@ -806,7 +809,7 @@ async function main(arg) {
                 const before=readyCount();
                 for(let i=0;i<8;++i) {
                     await type('echo read\n'); await key('ctrl','c');
-                    await until(async()=>(await screen()).endsWith('gsh:~ $'),'handoff cancellation');
+                    await until(async()=>(await screen()).endsWith('pvsh:~ $'),'handoff cancellation');
                 }
                 assert.equal(readyCount(),before,'handoff cancellation never terminates Shell');
             });
@@ -846,8 +849,8 @@ async function main(arg) {
             });
         } else {
         await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'autostart');
-            assert(log().includes(`SINO BUILD ID: ${build.buildId}`));assert(!log().includes('SINO SHELL BRIDGE'));
-            await until(async()=>(await screen()).endsWith('gsh:~ $'),'visible prompt');
+            assert(log().includes(`PAVONIS BUILD ID: ${build.buildId}`));assert(!log().includes('PAVONIS SHELL BRIDGE'));
+            await until(async()=>(await screen()).endsWith('pvsh:~ $'),'visible prompt');
             await sleep(100);
             await confirmIdle();});
         await check(cases[1],async()=>{await type('echo helo');await key('left');await type('l');await key('ret');
@@ -861,11 +864,11 @@ async function main(arg) {
             await command("echo -e '" + 'row\\n'.repeat(24) + "last' > page.txt",'');
             await command('cat page.txt','\nlast\n');});
         await check(cases[3],async()=>{
-            const starts=()=>log().match(/PROCESS start (gsh|conhost)\.xqtb /g).length;
+            const starts=()=>log().match(/PROCESS start (pvsh|conhost)\.xqtb /g).length;
             const before=starts();
             await type('cp slow.bin canceled.bin\n');await sleep(300);
             await key('ctrl','c');await key('ctrl','c');
-            await until(async()=>(await screen()).endsWith('gsh:~ $'),'cancel');await command('echo resumed','\nresumed\n');
+            await until(async()=>(await screen()).endsWith('pvsh:~ $'),'cancel');await command('echo resumed','\nresumed\n');
             assert.equal(starts(),before,'repeat cancel keeps the same console and shell');
             const offset=log().length;
             await type('cat >partial\n');
@@ -873,26 +876,26 @@ async function main(arg) {
             await sleep(250); await type('alpha\nbeta\n');
             await until(async()=> (await screen()).includes('\nalpha\nbeta'),'two lines accepted');
             await sleep(250); await key('ctrl','c');
-            await until(async()=> (await screen()).endsWith('gsh:~ $'),'cancel interactive cat');
-            await command('cat partial','cat partial\nalpha\nbeta\ngsh:~ $');
+            await until(async()=> (await screen()).endsWith('pvsh:~ $'),'cancel interactive cat');
+            await command('cat partial','cat partial\nalpha\nbeta\npvsh:~ $');
             await command('clear',''); await key('ctrl','c'); await command('status','status code=130');
             await command('clear',''); await type('echo unwanted'); await key('ctrl','c');
-            await until(async()=>(await screen()).endsWith('gsh:~ $'),'draft canceled');
+            await until(async()=>(await screen()).endsWith('pvsh:~ $'),'draft canceled');
             await key('up'); await key('down');
-            assert((await screen()).endsWith('gsh:~ $'),'history does not restore canceled draft');
+            assert((await screen()).endsWith('pvsh:~ $'),'history does not restore canceled draft');
             await command('status','status code=130'); await command('echo fresh','\nfresh\n');
             assert(!(await screen()).includes('\nunwanted\n'),'canceled draft never executes');});
         await check(cases[4],async()=>{await key('ctrl','spc');await command('echo nihao','\nnihao\n');});
         await check(cases[5],async()=>{const before=log().length;await key('ctrl','d');
             await until(()=>log().slice(before).includes('CONSOLE SHELL restarting'),'restart');
-            await until(async()=>{const s=await screen();return !s.includes('nihao')&&s.endsWith('gsh:~ $');},'new prompt');await command('echo restarted','\nrestarted\n');});
+            await until(async()=>{const s=await screen();return !s.includes('nihao')&&s.endsWith('pvsh:~ $');},'new prompt');await command('echo restarted','\nrestarted\n');});
         await check(cases[6],async()=>{
             // A long wrapped command plus its output exercises the same circular history.
             await command('echo '+ 'abcdefghij'.repeat(16),'abcdefghij');
             await command('help','');
             const live = await screen();
             await key('shift','pgup');
-            await until(async()=>{const s=await screen();return s!==live&&s.split('\n')[24]==='gsh:~ $';},'pinned prompt');
+            await until(async()=>{const s=await screen();return s!==live&&s.split('\n')[24]==='pvsh:~ $';},'pinned prompt');
             const older=await screen();
             await sleep(200);assert.equal(await screen(),older,'history stays still while idle');
             await key('shift','pgdn');
@@ -900,9 +903,9 @@ async function main(arg) {
         });
         await check(cases[7],async()=>{
             await type('echo draft');await key('shift','pgup');
-            await until(async()=>(await screen()).split('\n')[24]==='gsh:~ $ echo draft','pinned draft');
+            await until(async()=>(await screen()).split('\n')[24]==='pvsh:~ $ echo draft','pinned draft');
             await key('left');await type('x');await key('ret');
-            await until(async()=>{const s=await screen();return s.includes('\ndrafxt\n')&&s.endsWith('gsh:~ $');},'resume draft editing');
+            await until(async()=>{const s=await screen();return s.includes('\ndrafxt\n')&&s.endsWith('pvsh:~ $');},'resume draft editing');
         });
         await check(cases[8],async()=>{
             await type('cp slow.bin scroll.bin\n');await sleep(300);
@@ -910,17 +913,17 @@ async function main(arg) {
             const before=(await screen()).split('\n').slice(0,24).join('\n');
             await sleep(3400);
             await until(async()=>{const lines=(await screen()).split('\n');
-                return lines[24]==='gsh:~ $'&&lines.slice(0,24).join('\n')===before;
+                return lines[24]==='pvsh:~ $'&&lines.slice(0,24).join('\n')===before;
             },'new output keeps history anchored',60000);
             await key('shift','pgdn');
-            await until(async()=>{const s=await screen();return s.includes('gsh:~ $ cp slow.bin scroll.bin\n')&&s.endsWith('gsh:~ $');},'completed command retained');
+            await until(async()=>{const s=await screen();return s.includes('pvsh:~ $ cp slow.bin scroll.bin\n')&&s.endsWith('pvsh:~ $');},'completed command retained');
         });
         }
         assert.deepEqual(report.cases.map(item=>item.id),cases,'console cases match --list');
         assert.equal(sources().sha256,build.sourceSha256,'source unchanged during tests');report.result='PASS';
     } catch(e){report.error=e.stack;throw e;}
     finally{await stop();
-        assert(fs.readFileSync(path.join(directory,"SINO.img")).equals(bootDisk),"boot disk changed");
+        assert(fs.readFileSync(path.join(directory,"PAVONIS.img")).equals(bootDisk),"boot disk changed");
         fs.writeFileSync(path.join(directory,'console-report.json'),JSON.stringify(report,null,2));console.log('Report: '+directory);}
 }
 main(process.argv[2]).catch(e=>{console.error(e);process.exitCode=1;});

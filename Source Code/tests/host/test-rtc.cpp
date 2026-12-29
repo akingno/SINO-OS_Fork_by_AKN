@@ -1,5 +1,5 @@
 /* Compile the actual driver with a register backend; no duplicate decoder. */
-#define SINO_RTC_HOST_TEST 1
+#define PAVONIS_RTC_HOST_TEST 1
 #include "../../src32/rtc.cpp"
 #include "../../src32/pit.h"
 #include "../../user/clock_text.h"

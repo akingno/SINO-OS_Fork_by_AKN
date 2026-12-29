@@ -4,7 +4,7 @@ const {spawn}=require('node:child_process'),{createInterface}=require('node:read
 const {Link,limit}=require('./link'),{analyze}=require('./capture');
 const [dir,port,reconnect]=process.argv.slice(2);
 const file=x=>path.join(dir,x),start=Date.now(),meta=JSON.parse(fs.readFileSync(file('manifest.json')));
-const channel='SINO-'+crypto.randomUUID();
+const channel='PAVONIS-'+crypto.randomUUID();
 Object.assign(meta,{port,baud:115200,channel,protocol:1,node:process.version,local:new Date().toString()});
 fs.writeFileSync(file('manifest.json'),JSON.stringify(meta,null,2));
 let offset=0,connection=0,child,stopped=false;
@@ -16,7 +16,7 @@ const link=new Link(meta.buildId,b=>child.stdin.write(b.toString('base64')+'\n')
     process.stdout.write(b.toString('latin1').replace(/[^\x20-\x7e\r\n\t]/g,'?'));
 },(direction,{session,id,type,seq,body,flags})=>log('frames',{direction,session:session?.toString('hex'),id,type,seq,flags,bytes:body?.length}));
 function publish(to,bytes,replace){
-    const tmp=path.join(path.dirname(to),'.sino-'+crypto.randomUUID());
+    const tmp=path.join(path.dirname(to),'.pavonis-'+crypto.randomUUID());
     const fd=fs.openSync(tmp,'wx');
     try{
         try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}

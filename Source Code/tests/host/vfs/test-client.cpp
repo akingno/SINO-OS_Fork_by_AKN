@@ -1,8 +1,8 @@
 #include "sdk-support.h"
 #include "../../../user/fs_client.h"
-#include "../../../user/gsh_parse.h"
+#include "../../../user/pvsh_parse.h"
 #include "../../../user/shell_completion.h"
-namespace client = sino::fs_client;
+namespace client = pavonis::fs_client;
 struct ClientHarness : Harness {
   ClientHarness() { base.backend.ops.iterate = iterate; }
 };
@@ -23,37 +23,37 @@ static u32 visible(const Harness& h) {
   u32 result = 0; for (const auto& slot : h.slots) { if (slot.visible) { ++result; } } return result;
 }
 static void longnames() {
-  sino::shell_completion::Word word;
+  pavonis::shell_completion::Word word;
   for(const char* text : {"cat \"space na", "cat 'space na", "cat space\\ na"}) {
-    STATUS(sino::shell_completion::locate(text,(u32)std::strlen(text),(u32)std::strlen(text),word),S_OK);
+    STATUS(pavonis::shell_completion::locate(text,(u32)std::strlen(text),(u32)std::strlen(text),word),S_OK);
     assert(word.begin==4 && !word.command && std::string(word.prefix)=="space na");
   }
   for(const char* text : {"echo x>spa", "echo x>>spa"}) {
-    STATUS(sino::shell_completion::locate(text,(u32)std::strlen(text),(u32)std::strlen(text),word),S_OK);
+    STATUS(pavonis::shell_completion::locate(text,(u32)std::strlen(text),(u32)std::strlen(text),word),S_OK);
     assert(!word.command && std::string(word.prefix)=="spa" && word.end==std::strlen(text));
   }
   for(const char* text : {"cat x|ec", "a&&ec", "a||ec", "a; >out ec", "2>&1 ec", "cat $X|ec"}) {
     const auto size=(u32)std::strlen(text);
-    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    STATUS(pavonis::shell_completion::locate(text,size,size,word),S_OK);
     assert(word.command && std::string(word.prefix)=="ec" && word.begin==size-2);
   }
   for(const char* text : {"<in", "a|2>>in", "cat 0<in", "cat 'a|b' in"}) {
     const auto size=(u32)std::strlen(text);
-    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    STATUS(pavonis::shell_completion::locate(text,size,size,word),S_OK);
     assert(!word.command && std::string(word.prefix)=="in");
   }
   for (const char* text : {"mkdir -","echo a; md -p","mkdir 2>err -"}) {
     const auto size=(u32)std::strlen(text);
-    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    STATUS(pavonis::shell_completion::locate(text,size,size,word),S_OK);
     assert(word.mkdirOption && !word.command);
   }
   for (const char* text : {"mkdir -- -","mkdir a -","mkdir >-","mkdir | rm -","touch -"}) {
     const auto size=(u32)std::strlen(text);
-    STATUS(sino::shell_completion::locate(text,size,size,word),S_OK);
+    STATUS(pavonis::shell_completion::locate(text,size,size,word),S_OK);
     assert(!word.mkdirOption);
   }
   const char* middle="cat 'space wrong' tail";
-  STATUS(sino::shell_completion::locate(middle,(u32)std::strlen(middle),11,word),S_OK);
+  STATUS(pavonis::shell_completion::locate(middle,(u32)std::strlen(middle),11,word),S_OK);
   assert(word.begin==4 && word.end==17 && std::string(word.prefix)=="space ");
 
   ClientHarness h; Heap heap; client::Session session;
@@ -67,7 +67,7 @@ static void longnames() {
   h.script().add(1, control, NodeKind::Regular, "control");
   h.script().add(1, std::string(255, 'z'), NodeKind::Regular, "max");
   u32 seen = 0; std::vector<std::string> raw, displayed;
-  STATUS(session.scan(h.client, ".", [&](int dir, const sino::directory_v2::EntryView& entry) {
+  STATUS(session.scan(h.client, ".", [&](int dir, const pavonis::directory_v2::EntryView& entry) {
     ++seen; char text[1021]; STATUS(client::display_name(entry, text, sizeof(text)), S_OK);
     raw.emplace_back(entry.name, entry.name_bytes); displayed.emplace_back(text);
     FileStatV2 stat{}; STATUS(client::stat_child(h.client, dir, entry, stat), S_OK);
@@ -125,7 +125,7 @@ static void completion() {
   }
   // Consumers can stream every entry for display rather than misreport a full list.
   u32 count = 0;
-  STATUS(session.scan(h.client, ".", [&](int, const sino::directory_v2::EntryView&) { ++count; return S_OK; }), S_OK);
+  STATUS(session.scan(h.client, ".", [&](int, const pavonis::directory_v2::EntryView&) { ++count; return S_OK; }), S_OK);
   assert(count == 141);
   auto dir = h.script().add(1, "folder", NodeKind::Directory); (void)dir;
   STATUS(session.complete(h.client, ".", "fold", result), S_OK);
@@ -192,7 +192,7 @@ static void failure() {
   STATUS(session.change_directory(h.client, "a"), S_NOMEM);
   assert(std::string(session.cwd()).empty() && std::string(session.previous_cwd()) == "a"); h.fail_prepare = 0;
   // A callback error also closes the borrowed temporary directory handle.
-  STATUS(session.scan(h.client, ".", [](int, const sino::directory_v2::EntryView&) { return S_IO; }), S_IO);
+  STATUS(session.scan(h.client, ".", [](int, const pavonis::directory_v2::EntryView&) { return S_IO; }), S_IO);
   assert(visible(h) == 1); session.release();
   client::Policy limited; limited.entries = 2;
   STATUS(session.initialize(1, heap.memory(), limited), S_OK);

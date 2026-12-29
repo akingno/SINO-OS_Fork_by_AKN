@@ -34,7 +34,7 @@ static int compute(void* seed) {
 }
 static bool joined(int tid) {
   ThreadResult r{};
-  return tid>0 && !sino::thread::join(tid,&r,500) && !r.code;
+  return tid>0 && !pavonis::thread::join(tid,&r,500) && !r.code;
 }
 static int run(const char* mode) {
   if (streq(mode,"clean")) {
@@ -46,7 +46,7 @@ static int run(const char* mode) {
   } else if (streq(mode,"defaults")) {
     unsigned short cw=0x077f;
     asm volatile("fldcw %0" :: "m"(cw));
-    if (!joined(sino::thread::create(defaults))) return 2;
+    if (!joined(pavonis::thread::create(defaults))) return 2;
     unsigned short after;
     asm volatile("fnstcw %0" : "=m"(after));
     if (after!=cw) return 3;
@@ -64,7 +64,7 @@ static int run(const char* mode) {
     for (;;) { asm volatile("fchs"); Yield(1); }
   } else {
     int n=streq(mode,"other")?73:11;
-    int tid=sino::thread::create(compute,(void*)(n+16));
+    int tid=pavonis::thread::create(compute,(void*)(n+16));
     if (compute((void*)n) || !joined(tid)) return 6;
   }
   Log("FP PASS "); Log(mode); Log("\n");

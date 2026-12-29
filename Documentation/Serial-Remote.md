@@ -1,4 +1,4 @@
-# 从 Windows 协助操作真机上的 SINO OS
+# 从 Windows 协助操作真机上的 Pavonis OS
 
 > 给接手的 AI：先读本文和[这台 HP 的整机配置、BIOS 设置与串口实测](HP-Compaq-6730b.md)，按当前任务操作。Windows 上能完成的检查和测试由你执行。需要机主操作时，每次只给一个明确步骤，说明预期画面，等机主反馈再继续。
 
@@ -16,11 +16,11 @@
 
 **按当前状态选择入口。**
 
-1. **已有采集器且 HP 在 gsh**：找到该进程打印的 `Capture:` 目录，直接做[只读连通检查](#只读连通检查)。不要启动第二个采集器。只有旧日志目录时，先确认采集进程是否还活着。
-2. **已有刷好的远程开发盘**：找到与盘上镜像匹配的构建目录，按下文启动采集。HP 已经开机也可接入，但无法补采之前的启动日志。上次通过验收的构建为 `Build Output\dev\runs\hp-20261229-191346-863f3e8b`。只有确认仍用这版时才用这个目录。
+1. **已有采集器且 HP 在 pvsh**：找到该进程打印的 `Capture:` 目录，直接做[只读连通检查](#只读连通检查)。不要启动第二个采集器。只有旧日志目录时，先确认采集进程是否还活着。
+2. **已有刷好的远程开发盘**：找到与盘上镜像匹配的构建目录，按下文启动采集。HP 已经开机也可接入，但无法补采之前的启动日志。上次通过验收的构建为 `Build Output\dev\runs\hp-20261229-191346-863f3e8b`。只有确认仍用这版时才用这个目录。此盘仍显示 `gsh`，镜像为 `SINO-hp.img`。14.7.5 起新构建显示 `pvsh`。
 3. **需要测试新代码或缺少匹配的镜像**：按下文构建、核对介质并请机主刷盘。仅执行已有系统命令时，无需例行重刷。
 
-仅限可信的直连 RS-232 线。收到命令的一方会按普通 gsh 权限运行命令，命令本身可以修改工作区。随机会话号和 CRC 用于识别陈旧或损坏的数据，不能验证对方身份。不要把端口转发到网络。普通、只采集和 ShellBridge 镜像不开启此服务。
+仅限可信的直连 RS-232 线。收到命令的一方会按普通 pvsh 权限运行命令，命令本身可以修改工作区。随机会话号和 CRC 用于识别陈旧或损坏的数据，不能验证对方身份。不要把端口转发到网络。普通、只采集和 ShellBridge 镜像不开启此服务。
 
 ## 在 Windows 10 启动采集
 
@@ -38,14 +38,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -Hp
 $build = 'Build Output\dev\runs\hp-替换为实际编号'
 $meta = Get-Content -LiteralPath (Join-Path $build 'build.json') -Raw | ConvertFrom-Json
 if (!$meta.remote -or !$meta.serialLog -or $meta.storagePolicy -ne 'HpWorkspace') { throw 'Wrong build' }
-$image = Join-Path $build 'SINO-hp.img'
+$image = Join-Path $build 'PAVONIS-hp.img'
+if (!(Test-Path -LiteralPath $image)) { $image = Join-Path $build 'SINO-hp.img' }
 if ((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -ne $meta.bootImageSha256) { throw 'Image mismatch' }
 $meta.buildId
 (Resolve-Path -LiteralPath $image).Path
 [IO.Ports.SerialPort]::GetPortNames()
 ~~~
 
-**需要刷盘时**，请机主把 Debian 恢复盘单独放好，只插入 SINO 实验盘。用下列只读命令核对设备。两只盘都可能显示 Kingston DataTraveler 3.0，不能只认 E 盘、容量或型号。对照本机历史记录 `Build Output\hardware\stage14.4-20261229-163833-preflight\before.json` 中实验盘的序列号。无法唯一确认时先停下，让机主辨认。确认后把镜像绝对路径和目标设备发给机主，等 balenaEtcher 显示 Flash Complete 并通过校验。取消 Windows 格式化提示。
+**需要刷盘时**，请机主把 Debian 恢复盘单独放好，只插入 PAVONIS 实验盘。用下列只读命令核对设备。两只盘都可能显示 Kingston DataTraveler 3.0，不能只认 E 盘、容量或型号。对照本机历史记录 `Build Output\hardware\stage14.4-20261229-163833-preflight\before.json` 中实验盘的序列号。无法唯一确认时先停下，让机主辨认。确认后把镜像绝对路径和目标设备发给机主，等 balenaEtcher 显示 Flash Complete 并通过校验。取消 Windows 格式化提示。
 
 ~~~powershell
 Get-Disk | Where-Object BusType -eq 'USB' |
@@ -58,7 +59,7 @@ Get-Disk | Where-Object BusType -eq 'USB' |
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirectory $build -Port COM3 -Reconnect
 ~~~
 
-看到 `Listening` 后再请机主把实验盘安全弹出并插到关机的 HP。下一步请机主开机，连续轻按 Esc，按 F9 选择 USB Hard Drive 或 Kingston。等到 `gsh:~ $`，确认工作区显示 `read-write`。如果是 `read-only`，可继续只读诊断，暂停写入。
+看到 `Listening` 后再请机主把实验盘安全弹出并插到关机的 HP。下一步请机主开机，连续轻按 Esc，按 F9 选择 USB Hard Drive 或 Kingston。等到 `pvsh:~ $`，确认工作区显示 `read-write`。如果是 `read-only`，可继续只读诊断，暂停写入。
 
 ## 只读连通检查
 
@@ -93,7 +94,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirec
 Get-FileHash .\sample.bin, .\returned.bin
 ~~~
 
-每次请求独立启动 Ring 3 gsh，从 /home/user 开始，stdin 立即 EOF。可以使用管道、列表和重定向。每路最多保留 65536 字节，超出继续排空，truncated 位 0、1 分别代表 stdout、stderr。命令期限 3000 个 tick，超时关闭该终端会话。不支持后台任务、交互编辑、镜像本地键盘或屏幕。仅远程子 Shell 收到远程 exit。安全停机仍在 HP 本地执行 exit 并等待 HP SAFE TO POWER OFF。
+每次请求独立启动 Ring 3 pvsh，从 /home/user 开始，stdin 立即 EOF。可以使用管道、列表和重定向。每路最多保留 65536 字节，超出继续排空，truncated 位 0、1 分别代表 stdout、stderr。命令期限 3000 个 tick，超时关闭该终端会话。不支持后台任务、交互编辑、镜像本地键盘或屏幕。仅远程子 Shell 收到远程 exit。安全停机仍在 HP 本地执行 exit 并等待 HP SAFE TO POWER OFF。
 
 上传限 /home/user，下载限 /home/user 和 /boot。路径为 UTF-8，最多 4095 字节，每段最多 255 字节，无空段或点段。文件上限 1 MiB。已有目标默认拒绝，显式 -Replace 才替换。下载先在同目录独占创建临时文件，刷新关闭后发布，默认新建需要支持硬链接的 Windows 文件系统。上传使用 Stage、Publish、Commit。publication 为 0 表示没有发布，1 表示已发布且持久性未确认，2 表示已提交。断线后 unknown 时禁止自动重试命令、上传或 FIN。先等待 15 秒或重新握手，再下载核对 SHA-256，必要时安全冷启动验证。
 

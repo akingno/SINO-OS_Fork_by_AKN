@@ -1,5 +1,5 @@
-#ifndef SINO_PROCESS_MANAGEMENT_PROBE_H
-#define SINO_PROCESS_MANAGEMENT_PROBE_H
+#ifndef PAVONIS_PROCESS_MANAGEMENT_PROBE_H
+#define PAVONIS_PROCESS_MANAGEMENT_PROBE_H
 #include "process_create.h"
 namespace processprobe {
 static CliInfo cli;
@@ -134,8 +134,8 @@ static int run(const char* mode) {
     return 0;
   }
   if (streq(mode, "/p16-thread-time")) {
-    int thread = sino::thread::create(compute, nullptr); ThreadResult result;
-    require(thread > 0 && sino::thread::join(thread, &result, 1000) == S_OK, "retired worker time"); return 0;
+    int thread = pavonis::thread::create(compute, nullptr); ThreadResult result;
+    require(thread > 0 && pavonis::thread::join(thread, &result, 1000) == S_OK, "retired worker time"); return 0;
   }
   if (streq(mode, "/p16-tree")) { auto result = done(child("/p16-cpu")); require(result.cpu_us > 20000, "child execution"); return 0; }
   if (streq(mode, "/p16-fraction")) {

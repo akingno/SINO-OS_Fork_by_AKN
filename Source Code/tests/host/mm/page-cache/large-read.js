@@ -34,7 +34,7 @@ function volumes(folder) {
     // needs the data label in its only superblock.
     if (four) {
         const label = Buffer.alloc(16);
-        label.write('SINO');
+        label.write('PAVO');
         const fd = fs.openSync(file,'r+');
         try { fs.writeSync(fd,label,0,label.length,1024+120); } finally { fs.closeSync(fd); }
     }

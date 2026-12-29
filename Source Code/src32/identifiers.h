@@ -1,5 +1,5 @@
-#ifndef SINO_IDENTIFIERS_H
-#define SINO_IDENTIFIERS_H
+#ifndef PAVONIS_IDENTIFIERS_H
+#define PAVONIS_IDENTIFIERS_H
 #include "types.h"
 
 // 单核、内核不可抢占；这些编号只由普通内核路径修改，不由 IRQ 分配。

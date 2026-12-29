@@ -1,5 +1,5 @@
-#ifndef SINO_CONSOLE_VIEW_H
-#define SINO_CONSOLE_VIEW_H
+#ifndef PAVONIS_CONSOLE_VIEW_H
+#define PAVONIS_CONSOLE_VIEW_H
 #include "terminal_model.h"
 #include "../src32/api.h"
 #ifdef __cplusplus

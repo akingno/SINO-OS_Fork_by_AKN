@@ -1,5 +1,5 @@
-#ifndef SINO_MM_ADDR_H
-#define SINO_MM_ADDR_H
+#ifndef PAVONIS_MM_ADDR_H
+#define PAVONIS_MM_ADDR_H
 #include "../types.h"
 #include "../panic.h"
 #ifdef __cplusplus

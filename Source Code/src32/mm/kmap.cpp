@@ -8,7 +8,7 @@
 
 static u32* kmap_table;
 static phys_t kmap_slot[KMAP_SLOTS];
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 u32 kmap_active_slots() {
   u32 count = 0;
   for (auto frame : kmap_slot) { count += frame != 0; }
@@ -23,7 +23,7 @@ void kmap_init(u32* table) {
 void* kmap(phys_t page) {
   if (!page || !page_aligned(page))
     panic("kmap: invalid page", page, 0);
-#ifndef SINO_KMAP_FORCE_SLOT
+#ifndef PAVONIS_KMAP_FORCE_SLOT
   if (page < direct_map_end)
     return phys_to_virt(page);
 #endif

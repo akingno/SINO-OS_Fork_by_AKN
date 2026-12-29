@@ -1,5 +1,5 @@
-#ifndef SINO_FS_MEMORY_DEVICE_H
-#define SINO_FS_MEMORY_DEVICE_H
+#ifndef PAVONIS_FS_MEMORY_DEVICE_H
+#define PAVONIS_FS_MEMORY_DEVICE_H
 #include "block_device.h"
 namespace fs::block {
 // Borrowed immutable bytes: backing storage and this object must outlive all

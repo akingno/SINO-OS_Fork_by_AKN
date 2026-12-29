@@ -1,5 +1,5 @@
-#ifndef SINO_USER_PROCESS_INFO_H
-#define SINO_USER_PROCESS_INFO_H
+#ifndef PAVONIS_USER_PROCESS_INFO_H
+#define PAVONIS_USER_PROCESS_INFO_H
 #include "sdk.h"
 static inline void process_number(u64 value, char* out) {
   char reverse[21]; u32 count = 0;

@@ -127,20 +127,20 @@ void multipleThreads() {
   Worker workers[Participants] = {{0}, {1}, {2}, {3}};
   int threads[Participants - 1];
   for (u32 i = 0; i < Participants - 1; ++i) {
-    threads[i] = sino::thread::create(threadWork, &workers[i + 1]);
+    threads[i] = pavonis::thread::create(threadWork, &workers[i + 1]);
     require(threads[i] > 0, "start heap worker");
   }
   require(threadWork(&workers[0]) == 1, "main thread participated");
   for (u32 i = 0; i < Participants - 1; ++i) {
     ThreadResult result;
-    require(sino::thread::join(threads[i], &result, 900) == S_OK && result.code == (int)i + 2,
+    require(pavonis::thread::join(threads[i], &result, 900) == S_OK && result.code == (int)i + 2,
             "join all heap workers");
   }
 }
 
 void directMapping() {
-  const u32 maxPayload = ANON_PREFERRED_BYTES - sizeof(sino::heap::detail::BigBlock);
-  require(!malloc(ANON_MAX_BYTES - sizeof(sino::heap::detail::BigBlock) + 1), "heap header fits within the anonymous window");
+  const u32 maxPayload = ANON_PREFERRED_BYTES - sizeof(pavonis::heap::detail::BigBlock);
+  require(!malloc(ANON_MAX_BYTES - sizeof(pavonis::heap::detail::BigBlock) + 1), "heap header fits within the anonymous window");
   auto* whole = static_cast<volatile u8*>(malloc(maxPayload));
   require(whole && (u32)pageBase((const void*)whole) == USER_DYNAMIC_BASE &&
           malloc_size((const void*)whole) == maxPayload, "heap reserves the full high window");

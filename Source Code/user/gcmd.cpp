@@ -6,25 +6,25 @@
 #include "status_text.h"
 #include "clock_text.h"
 #include "system_stats.h"
-#include "gsh_parse.h"
+#include "pvsh_parse.h"
 #include "shell_echo.h"
 static int put(const char*);
 #include "file_commands.h"
 static CommandView cli;
 static u32 errorStream;
 static StreamInfo outputInfo;
-static sino::Output output;
+static pavonis::Output output;
 static int& outputError=output.error;
 static u8 pending[STREAM_IO_MAX];
 
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 static u32 fileWrites;
 #endif
 // Never replay a confirmed prefix after an error. Pipes and terminals go
 // straight to the blocking SDK writer, even for small fragments.
 static int sendOutput(int handle,const void* data,u32 bytes) {
   if (outputError) return outputError;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (outputInfo.type==STREAM_FILE) ++fileWrites;
 #endif
   int rc=shell_write(handle,data,bytes,outputInfo.type);
@@ -137,8 +137,8 @@ static int run(int argc,char** argv) {
     return 2;
   if (QueryStreamInfo(cli.out,&outputInfo)<0) return 1;
   bool buffered=outputInfo.type==STREAM_FILE;
-#ifdef SINO_SHELL_BRIDGE
-  if (buffered && getenv("SINO_TEST_DIRECT")) buffered=false;
+#ifdef PAVONIS_SHELL_BRIDGE
+  if (buffered && getenv("PAVONIS_TEST_DIRECT")) buffered=false;
 #endif
   output.bind(cli.out,pending,buffered ? sizeof(pending) : 0,sendOutput);
   const char *command = cli.argv[0];
@@ -228,15 +228,15 @@ int main(int argc,char** argv) {
     }
     result=grep ? 2 : 1;
   }
-#ifdef SINO_SHELL_BRIDGE
-  if ((line_filters::fileBytes || line_filters::queuePeak) && getenv("SINO_TEST_LINES")) {
+#ifdef PAVONIS_SHELL_BRIDGE
+  if ((line_filters::fileBytes || line_filters::queuePeak) && getenv("PAVONIS_TEST_LINES")) {
     char text[21];
     process_number(line_filters::fileBytes,text);
     Log("TAIL READ "); Log(text);
     process_number(line_filters::queuePeak,text);
     Log(" QUEUE "); Log(text); Log("\n");
   }
-  if (fileWrites && getenv("SINO_TEST_COUNT")) {
+  if (fileWrites && getenv("PAVONIS_TEST_COUNT")) {
     char n[12]; number(fileWrites,n);
     Log("GCMD OUTPUT CALLS "); Log(n); Log("\n");
   }

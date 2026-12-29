@@ -110,10 +110,10 @@ int writeFault(void* address) {
 
 void fillFragmentQuota(volatile u8* base) {
   // A two-page head lets range-unmap start inside it and traverse every fragment.
-  require(sino::mprotect((void*)base, 2 * PageBytes, Protection::Read) == S_OK,
+  require(pavonis::mprotect((void*)base, 2 * PageBytes, Protection::Read) == S_OK,
           "read-only two-page head");
   for (unsigned i = 3; i < ANON_MAX_FRAGMENTS; i += 2) {
-    require(sino::mprotect((void*)(base + i * PageBytes), PageBytes, Protection::Read) == S_OK,
+    require(pavonis::mprotect((void*)(base + i * PageBytes), PageBytes, Protection::Read) == S_OK,
             "fill fragment quota with alternating flags");
   }
 }
@@ -123,7 +123,7 @@ int fragmentTest(const char* mode) {
   volatile u8* page = reserve(budget ? FragmentQuotaPages : 4);
   auto addr = [&](unsigned i) { return (void*)(page + i * PageBytes); };
   auto protect = [&](unsigned i, unsigned n, bool write) {
-    return sino::mprotect(addr(i), n * PageBytes, write ? Protection::ReadWrite : Protection::Read);
+    return pavonis::mprotect(addr(i), n * PageBytes, write ? Protection::ReadWrite : Protection::Read);
   };
   auto output = [&](unsigned i) { return QuerySystemInfo((SystemInfo*)addr(i)); };
   if (budget) {
@@ -188,14 +188,14 @@ void waitAcrossUnmap(ReadMapping mapping) {
   PipePair pipe;
   require(PipeCreate(16, &pipe) == S_OK, "create range wait pipe");
   RangeRead read{(int)pipe.read, (void*)buffer, false};
-  const int tid = sino::thread::create(readFromPipe, &read);
+  const int tid = pavonis::thread::create(readFromPipe, &read);
   require(tid > 0, "start range waiter");
   const u32 start = StreamTicks();
   while (!read.started && StreamTicks() - start < 100) { Yield(1); }
   // Give the reader a dispatch after announcing entry to the empty pipe read.
   Yield(4);
   ThreadResult result;
-  require(read.started && sino::thread::query(tid, &result) == S_AGAIN,
+  require(read.started && pavonis::thread::query(tid, &result) == S_AGAIN,
           "empty pipe read is pending");
   require(AnonUnmapRange((void*)buffer, PageBytes) == S_OK, "unmap pending read buffer");
   if (mapping != ReadMapping::Hole) {
@@ -203,12 +203,12 @@ void waitAcrossUnmap(ReadMapping mapping) {
     require(*buffer == 0, "replacement page has fresh backing");
     *buffer = 'B';
     if (mapping == ReadMapping::ReadOnly) {
-      require(sino::mprotect((void*)buffer, PageBytes, MemoryProtection::Read) == S_OK,
+      require(pavonis::mprotect((void*)buffer, PageBytes, MemoryProtection::Read) == S_OK,
               "make replacement buffer read-only");
     }
   }
   require(StreamWrite(pipe.write, "R", 1) == 1, "wake pending range reader");
-  require(sino::thread::join(tid, &result, 100) == S_OK && result.tid == (u32)tid,
+  require(pavonis::thread::join(tid, &result, 100) == S_OK && result.tid == (u32)tid,
           "range waiter completes normally");
   char queued = 0;
   if (mapping == ReadMapping::ReadWrite) {
@@ -276,11 +276,11 @@ int unmapRangeTest(const char* mode) {
     auto* adjacent = reserve(1);
     require(adjacent == page + 8 * PageBytes &&
             unmap(7, 2) == S_INVALID, "reject adjacent allocation boundary");
-    require(sino::mprotect(addr(4), 4 * PageBytes, Protection::Read) == S_OK, "split");
+    require(pavonis::mprotect(addr(4), 4 * PageBytes, Protection::Read) == S_OK, "split");
     require(unmap(3, 3) == S_OK, "cross-permission");
     require(page[2 * PageBytes] == 0x12 && page[6 * PageBytes] == 0x16, "cross-perm content");
     require(unmap(1, 6) == S_INVALID, "cross-hole");
-    require(sino::mprotect(addr(1), 6 * PageBytes, Protection::Read) == S_INVALID, "protect across hole");
+    require(pavonis::mprotect(addr(1), 6 * PageBytes, Protection::Read) == S_INVALID, "protect across hole");
     require(unmap(0, 2) == S_INVALID, "base covered");
     require(AnonUnmapRange((void*)(page + 1), PageBytes) == S_INVALID, "misaligned");
     require(AnonUnmapRange(addr(1), 0) == S_INVALID, "zero bytes");
@@ -326,7 +326,7 @@ int protectionTest(const char* mode) {
   volatile u8* page = reserve(1);
   void* base = (void*)page;
   if (streq(mode, "mp-retry-write")) {
-    require(sino::thread::create(writeFault, base, ThreadCreateFlags::Detached) > 0,
+    require(pavonis::thread::create(writeFault, base, ThreadCreateFlags::Detached) > 0,
             "start faulting writer");
     // Stay runnable. The worker's deferred fault queues it behind this thread.
     for (;;) {
@@ -335,19 +335,19 @@ int protectionTest(const char* mode) {
       if (status == S_NOMEM) { break; }
       require(status == S_OK && AnonUnmap((void*)tmp) == S_OK, "wait for injected pressure");
     }
-    require(sino::mprotect(base, PageBytes, Protection::Read) == S_OK, "downgrade before retry");
+    require(pavonis::mprotect(base, PageBytes, Protection::Read) == S_OK, "downgrade before retry");
     Log("MP DOWNGRADED\n");
     hold();
   }
   if (streq(mode, "mp-abi")) {
     SystemInfo info;
     require(QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_MPROTECT) &&
-            sino::mprotect((void*)(page + 1), PageBytes, Protection::Read) == S_INVALID &&
-            sino::mprotect(base, 1, Protection::Read) == S_INVALID &&
+            pavonis::mprotect((void*)(page + 1), PageBytes, Protection::Read) == S_INVALID &&
+            pavonis::mprotect(base, 1, Protection::Read) == S_INVALID &&
             api(SYS_MPROTECT, (u32)base, PageBytes, 7) == S_INVALID &&
-            sino::mprotect((void*)USER_ARGUMENTS, PageBytes, Protection::ReadWrite) == S_INVALID &&
+            pavonis::mprotect((void*)USER_ARGUMENTS, PageBytes, Protection::ReadWrite) == S_INVALID &&
             AnonSetPurgeable(base, true) == S_OK &&
-            sino::mprotect(base, PageBytes, Protection::Read) == S_INVALID &&
+            pavonis::mprotect(base, PageBytes, Protection::Read) == S_INVALID &&
             AnonSetPurgeable(base, false) == S_OK, "protection ABI and eligibility");
   }
   if (streq(mode, "mp-io")) {
@@ -360,7 +360,7 @@ int protectionTest(const char* mode) {
     require(AnonUnmap(base) == S_OK && AnonUnmap((void*)tail) == S_OK &&
             reserve(1) == page && reserve(1) == tail, "fresh lazy prefix and suffix");
     char data[2];
-    require(sino::mprotect((void*)tail, PageBytes, Protection::Read) == S_OK &&
+    require(pavonis::mprotect((void*)tail, PageBytes, Protection::Read) == S_OK &&
             StreamWrite(pair.write, "CD", 2) == 2 &&
             StreamReadBlocking(pair.read, cross, 2, 100) == S_INVALID &&
             StreamReadBlocking(pair.read, data, 2, 100) == 2 && data[0] == 'C' && data[1] == 'D',
@@ -372,7 +372,7 @@ int protectionTest(const char* mode) {
   const bool retryRead = streq(mode, "mp-retry-read");
   require(hot || cold || retryRead || streq(mode, "mp-abi"), "unknown protection probe mode");
   if (hot) { *page = 42; }
-  require(sino::mprotect(base, PageBytes, Protection::Read) == S_OK &&
+  require(pavonis::mprotect(base, PageBytes, Protection::Read) == S_OK &&
           AnonSetPurgeable(base, true) == S_INVALID, "protect ordinary region");
   if (cold || hot) {
     Log("MP EXPECT WRITE FAULT\n");
@@ -385,9 +385,9 @@ int protectionTest(const char* mode) {
     *page = 77;
     require(false, "retried read granted write");
   }
-  require(sino::mprotect(base, PageBytes, Protection::ReadWrite) == S_OK, "restore write");
+  require(pavonis::mprotect(base, PageBytes, Protection::ReadWrite) == S_OK, "restore write");
   *page = 37;
-  require(sino::mprotect(base, PageBytes, Protection::Read) == S_OK && *page == 37, "preserve contents");
+  require(pavonis::mprotect(base, PageBytes, Protection::Read) == S_OK && *page == 37, "preserve contents");
   return 0;
 }
 
@@ -523,7 +523,7 @@ int main() {
   if (mode[0] == 'm' && mode[1] == 'p' && mode[2] == '-') { return protectionTest(mode); }
   if (streq(mode, "hold-workers")) {
     for (u32 i = 0; i < 3; ++i) {
-      require(sino::thread::create([](void*) -> int { hold(); }, nullptr) > 0,
+      require(pavonis::thread::create([](void*) -> int { hold(); }, nullptr) > 0,
               "create sleeping victim worker");
     }
     Yield(1); // All workers enter retained kernel stacks before readiness.
@@ -537,12 +537,12 @@ int main() {
     const bool denied = streq(mode, "cache-denied");
     const u32 base = AnonMap(17 * PageBytes);
     require(AnonMapStatus(base) == (denied ? S_NOMEM : S_OK), "cache admission map");
-    const int tid = sino::thread::create([](void*) -> int { return 73; }, nullptr);
+    const int tid = pavonis::thread::create([](void*) -> int { return 73; }, nullptr);
     if (denied) {
       require(tid == S_NOMEM, "cache admission denied thread");
     } else {
       ThreadResult result{};
-      require(tid > 0 && sino::thread::join(tid, &result, 500) == S_OK && result.code == 73, "cache admission thread");
+      require(tid > 0 && pavonis::thread::join(tid, &result, 500) == S_OK && result.code == 73, "cache admission thread");
       require(AnonUnmap((void*)base) == S_OK, "cache admission unmap");
     }
     Log(denied ? "CACHE DENIED PASS\n" : "CACHE ADMITTED PASS\n");
@@ -587,7 +587,7 @@ int main() {
       memory[i] = (u8)(i ^ 0x79);
     }
     if (readOnly) {
-      require(sino::mprotect((void*)memory, LowOffset + PageBytes, Protection::Read) == S_OK,
+      require(pavonis::mprotect((void*)memory, LowOffset + PageBytes, Protection::Read) == S_OK,
               "set sparse recovery mapping read-only");
     }
     logNumber("POOL RECOVERY READY ", (u32)memory);
@@ -669,18 +669,18 @@ int main() {
       *byte = 0x6d;
       return 17;
     };
-    const int first = sino::thread::create(touch, (void*)memory);
+    const int first = pavonis::thread::create(touch, (void*)memory);
     require(first > 0, "create first faulting peer");
     if (streq(mode, "table-cancel")) {
       Yield(0); // Worker faults; this already-ready parent cancels its reservation.
       Log("MEMORY CANCEL PASS\n");
       Exit(0);
     }
-    const int second = sino::thread::create(touch, (void*)memory);
+    const int second = pavonis::thread::create(touch, (void*)memory);
     require(second > 0, "create second faulting peer");
     ThreadResult a, b;
-    require(sino::thread::join(first, &a, 500) == S_OK && a.code == 17 &&
-            sino::thread::join(second, &b, 500) == S_OK && b.code == 17 && *memory == 0x6d,
+    require(pavonis::thread::join(first, &a, 500) == S_OK && a.code == 17 &&
+            pavonis::thread::join(second, &b, 500) == S_OK && b.code == 17 && *memory == 0x6d,
             "same page survives peer mapping and the reserved retry");
     Log("MEMORY PEERS PASS\n");
     return 0;

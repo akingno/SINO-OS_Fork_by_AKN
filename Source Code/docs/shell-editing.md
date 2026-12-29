@@ -1,11 +1,11 @@
 # Shell line editing
 
-The [text console](text-console.md) starts `gsh.xqtb` at boot. The Shell edits
+The [text console](text-console.md) starts `pvsh.xqtb` at boot. The Shell edits
 the command line and the console host draws the resulting text and caret.
 
 ## One owner of the edit line
 
-gsh owns a bounded 1023-byte UTF-8 line and a byte cursor at codepoint boundaries.
+pvsh owns a bounded 1023-byte UTF-8 line and a byte cursor at codepoint boundaries.
 At the prompt it uses raw input without backend echo. Left/Right/Home/End,
 Delete and Backspace edit codepoints; Up/Down recall the 16-entry history and
 restore the unfinished draft when returning below the newest entry. Enter

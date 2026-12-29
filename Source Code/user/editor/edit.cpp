@@ -5,7 +5,7 @@
 #include "../shell_commands.h"
 
 namespace editor {
-using namespace sino::terminal;
+using namespace pavonis::terminal;
 enum class Mode : u8 { Body, Help, Search, Goto, Quit, SaveAs, Overwrite };
 static Document doc;
 static History history;
@@ -47,7 +47,7 @@ static int writeSpan(int stage,u32 offset,const u8* p,u32 count) {
   return S_OK;
 }
 static int publish(int expected,const FileStatV2& observed) {
-  int stage=sino::replacement::stage(FS_AT_CWD,target,expected,observed);
+  int stage=pavonis::replacement::stage(FS_AT_CWD,target,expected,observed);
   if (stage<0) { return stage; }
   int rc=writeSpan(stage,0,doc.data,doc.gap);
   const u32 tail=doc.size-doc.gap;
@@ -55,8 +55,8 @@ static int publish(int expected,const FileStatV2& observed) {
   CommitInfoV2 result{};
   if (rc>=0) { rc=FilePublishV2(stage,&result); }
   if (rc>=0) {
-#ifdef SINO_SHELL_BRIDGE
-    if (getenv("SINO_TEST_EDIT_COMMIT")) { Log("EDIT COMMIT ARM\n"); Yield(100); }
+#ifdef PAVONIS_SHELL_BRIDGE
+    if (getenv("PAVONIS_TEST_EDIT_COMMIT")) { Log("EDIT COMMIT ARM\n"); Yield(100); }
 #endif
     rc=FileCommitV2(stage,&result);
     if (rc==S_CHANGED) { Close(stage); return rc; }
@@ -68,7 +68,7 @@ static int publish(int expected,const FileStatV2& observed) {
     // Reopen while the published stage still pins its version.
     int current=0;
     FileStatV2 now{};
-    stale=sino::replacement::observe(FS_AT_CWD,target,current,now)<0 || !current ||
+    stale=pavonis::replacement::observe(FS_AT_CWD,target,current,now)<0 || !current ||
           now.mount_id!=result.mount_id || now.object_key!=result.object_key || now.change!=result.change;
     if (!stale) {
       if (file>0) { Close(file); }
@@ -96,7 +96,7 @@ static bool save(bool confirm,bool exiting) {
   int temporary=0,rc=S_OK;
   FileStatV2 other{};
   if (!same || confirm) {
-    rc=sino::replacement::observe(FS_AT_CWD,target,temporary,other);
+    rc=pavonis::replacement::observe(FS_AT_CWD,target,temporary,other);
     if (rc>=0 && temporary && !confirm) {
       Close(temporary); finish=exiting; mode=Mode::Overwrite; return true;
     }
@@ -134,7 +134,7 @@ static int expand(char* dest,const char* name) {
   return S_OK;
 }
 static int readFile() {
-  int observed=sino::replacement::observe(FS_AT_CWD,path,file,version);
+  int observed=pavonis::replacement::observe(FS_AT_CWD,path,file,version);
   if (observed<0) { return observed; }
   if (!file) {
     char parent[sizeof(path)];

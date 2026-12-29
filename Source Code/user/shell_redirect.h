@@ -1,5 +1,5 @@
 #pragma once
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 // Only the dedicated session fixture probes free slots. Duplicate an existing
 // object so that filling the local table cannot exhaust the global object pool.
 struct SlotProbe {

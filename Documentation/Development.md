@@ -18,9 +18,9 @@ This builds a boot disk image and opens a QEMU window at the SINO text Shell. Sa
 
 ## Tools and storage
 
-- `SINO_TOOLCHAIN` points to the GCC/Binutils bin directory when the tools are outside PATH.
-- `SINO_QEMU_DIR` points to the QEMU directory. The launcher also searches PATH and the standard Windows installation directory.
-- `Build Output/dev/runs/<build-id>/` contains SINO.img, source fingerprints, build metadata and any logs produced for that run.
+- `PAVONIS_TOOLCHAIN` points to the GCC/Binutils bin directory when the tools are outside PATH.
+- `PAVONIS_QEMU_DIR` points to the QEMU directory. The launcher also searches PATH and the standard Windows installation directory.
+- `Build Output/dev/runs/<build-id>/` contains PAVONIS.img, source fingerprints, build metadata and any logs produced for that run.
 - `Build Output/dev/data-ext2.img` is the persistent development disk. The release launcher uses its own `Data/data-ext2.img`.
 - `Source Code/build32/` contains shared build intermediates. Use the root entry points to serialize builds in the checkout.
 

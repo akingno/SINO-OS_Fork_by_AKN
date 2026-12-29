@@ -1,6 +1,6 @@
-#ifndef SINO_MM_TEST_FAULT_H
-#define SINO_MM_TEST_FAULT_H
-#ifdef SINO_SHELL_BRIDGE
+#ifndef PAVONIS_MM_TEST_FAULT_H
+#define PAVONIS_MM_TEST_FAULT_H
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "../types.h"
 
 // 仅供只读启动卷上的指定探针使用；不提供用户态控制接口。

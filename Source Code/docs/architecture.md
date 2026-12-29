@@ -1,4 +1,4 @@
-# SINO 系统架构
+# PAVONIS 系统架构
 
 ## 基础决策
 
@@ -85,12 +85,12 @@ INT 0x80 提供有界的文件、进程、线程、同步事件、句柄和文�
 
 ## 文字控制台与用户程序
 
-普通镜像由内核启动唯一受信任的 `conhost.xqtb`，再启动严格 Ring 3 的 `gsh.xqtb`。
+普通镜像由内核启动唯一受信任的 `conhost.xqtb`，再启动严格 Ring 3 的 `pvsh.xqtb`。
 conhost 管理 128 行历史、键盘滚屏和输入行显示；内核提交 80×25 VGA 文字帧，支持 16 色前景和 8 色背景。
 Shift+PageUp/PageDown 浏览历史时保持视口，并将当前输入光标所在行固定在底部。
 ShellBridge 镜像保持独立无窗口测试通道。
 
-正式产品包含 conhost、gsh、gcmd 和独立编辑器 edit，均为 Ring 3 程序，conhost 启动并监督 gsh，gsh 直接创建命令进程。
+正式产品包含 conhost、pvsh、gcmd 和独立编辑器 edit，均为 Ring 3 程序，conhost 启动并监督 pvsh，pvsh 直接创建命令进程。
 
 ## RTC 与时间
 

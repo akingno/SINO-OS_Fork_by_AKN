@@ -1,5 +1,5 @@
-#ifndef SINO_MM_UACCESS_H
-#define SINO_MM_UACCESS_H
+#ifndef PAVONIS_MM_UACCESS_H
+#define PAVONIS_MM_UACCESS_H
 
 #include "../types.h"
 #ifdef __cplusplus

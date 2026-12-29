@@ -2,7 +2,7 @@
 #include "terminal_sdk.h"
 #include "terminal_model.h"
 namespace screen_tests {
-using namespace sino::terminal;
+using namespace pavonis::terminal;
 struct Sink : Native {
   static inline int failure, modes, sent, writes;
   static inline u32 epoch, flags;

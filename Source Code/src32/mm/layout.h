@@ -1,5 +1,5 @@
-#ifndef SINO_MM_LAYOUT_H
-#define SINO_MM_LAYOUT_H
+#ifndef PAVONIS_MM_LAYOUT_H
+#define PAVONIS_MM_LAYOUT_H
 #include "../types.h"
 #include "../boot-layout.h"
 #include "../task/limits.h"

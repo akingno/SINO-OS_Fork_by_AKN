@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_ABI_H
-#define SINO_VFS_ABI_H
+#ifndef PAVONIS_VFS_ABI_H
+#define PAVONIS_VFS_ABI_H
 #include "request.h"
 #include "../api.h"
 namespace vfs {

@@ -1,6 +1,6 @@
 #include "file_fixture.h"
-#ifndef SINO_TASK_LIVENESS_PROBE_H
-#define SINO_TASK_LIVENESS_PROBE_H
+#ifndef PAVONIS_TASK_LIVENESS_PROBE_H
+#define PAVONIS_TASK_LIVENESS_PROBE_H
 namespace liveness {
 static void liveRequire(bool ok, u32 line) { if (!ok) { char text[16]; number(line,text); Log("USER PROBE FAIL: task liveness line="); Log(text); Log("\n"); Exit(1); } }
 #define require(ok) liveRequire((ok),__LINE__)
@@ -20,7 +20,7 @@ static int churn(void* raw) {
   while (!done) { const u32 p=AnonMap(4096); require(AnonMapStatus(p)==0); require(AnonUnmap((void*)p)==0); ++progress[i]; }
   return 0;
 }
-static void join(int tid) { ThreadResult out; require(tid>0 && sino::thread::join(tid,&out,2000)==0 && out.code==0); }
+static void join(int tid) { ThreadResult out; require(tid>0 && pavonis::thread::join(tid,&out,2000)==0 && out.code==0); }
 static int run(const char* mode) {
   if (!streq(mode,"/audit-fair")) {
     const u32 address = AnonMap(PayloadBytes); require(AnonMapStatus(address) == 0);
@@ -31,13 +31,13 @@ static int run(const char* mode) {
     for(u32 i=0;i<8*1024*1024;i+=4096) { *(volatile u8*)(p+i)=1; }
     require(TestWrite("/home/user/audit-gate",payload,8192)==0);
     Log("AUDIT SAVE READY\n");
-    const int saver=sino::thread::create(save); require(saver>0);
+    const int saver=pavonis::thread::create(save); require(saver>0);
     while(!saving) { Yield(0); } Yield(1);
     Log("AUDIT RANGE BEGIN\n"); require(AnonUnmap((void*)p)==0);
     join(saver); Log("AUDIT GATE DONE\n"); return 0;
   }
   if (streq(mode,"/audit-fair")) {
-    int tids[8]; for(u32 i=0;i<8;++i) { tids[i]=sino::thread::create(churn,(void*)i); require(tids[i]>0); }
+    int tids[8]; for(u32 i=0;i<8;++i) { tids[i]=pavonis::thread::create(churn,(void*)i); require(tids[i]>0); }
     const u32 begin=now(); u32 last=begin;
     while(now()-begin<450) { const u32 t=now(); const u32 gap=t-last; if(gap>longest)longest=gap; require(gap<=427); last=t; ++observations; Yield(0); }
     done=true; for(int tid:tids) { join(tid); }
@@ -45,7 +45,7 @@ static int run(const char* mode) {
     require(observations>20); char text[16]; number(longest,text); Log("AUDIT FAIR max ticks="); Log(text); Log("\n"); Log("AUDIT FAIR DONE\n"); return 0;
   }
   if (streq(mode,"/audit-bulk")) {
-    int watcher=sino::thread::create(monitor);require(watcher>0);Yield(1);
+    int watcher=pavonis::thread::create(monitor);require(watcher>0);Yield(1);
     for(u32 i=0;i<32;++i) { char name[48]; copy(name,"/home/user/audit-large-"); number(i,name+strlen(name)); require(TestWrite(name,payload,PayloadBytes)==0); }
     require(TestSync()==0); done=true; join(watcher);
     require(observations>5 && longest<=40);

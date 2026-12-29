@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_BACKEND_H
-#define SINO_VFS_BACKEND_H
+#ifndef PAVONIS_VFS_BACKEND_H
+#define PAVONIS_VFS_BACKEND_H
 #include "vfs.h"
 #include "reclaim.h"
 

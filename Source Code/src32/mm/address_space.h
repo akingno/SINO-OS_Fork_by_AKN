@@ -1,5 +1,5 @@
-#ifndef SINO_MM_ADDRESS_SPACE_H
-#define SINO_MM_ADDRESS_SPACE_H
+#ifndef PAVONIS_MM_ADDRESS_SPACE_H
+#define PAVONIS_MM_ADDRESS_SPACE_H
 #include "../api.h"
 #include "paging.h"
 #include "vma.h"
@@ -66,7 +66,7 @@ struct AddressSpace {
   AddressLayout layout;
   u64 identity;
   bool closing;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   bool traceRange;
 #endif
   AddressTransaction transaction;

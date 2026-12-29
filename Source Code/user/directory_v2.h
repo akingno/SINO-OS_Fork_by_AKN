@@ -1,10 +1,10 @@
-#ifndef SINO_USER_DIRECTORY_V2_H
-#define SINO_USER_DIRECTORY_V2_H
+#ifndef PAVONIS_USER_DIRECTORY_V2_H
+#define PAVONIS_USER_DIRECTORY_V2_H
 #include "../src32/api.h"
 
 // Portable SDK byte helpers; no syscall or host runtime dependencies. B's SDK
 // wrapper calls read_page using SYS_DIR_READ, C's clients share this iterator.
-namespace sino::directory_v2 {
+namespace pavonis::directory_v2 {
 constexpr u32 record_bytes(u32 name_bytes) { return (sizeof(DirEntryV2) + name_bytes + 1 + 7) & ~7u; }
 inline u64 integer(const u8* bytes, u32 count) {
   u64 result = 0;

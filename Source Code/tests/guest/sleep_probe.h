@@ -1,6 +1,6 @@
 #include "process_create.h"
-#ifndef SINO_SLEEP_PROBE_H
-#define SINO_SLEEP_PROBE_H
+#ifndef PAVONIS_SLEEP_PROBE_H
+#define PAVONIS_SLEEP_PROBE_H
 namespace sleepprobe {
 static void require(bool ok) { if (!ok) { Log("SLEEP PROBE FAIL\n"); Exit(1); } }
 static int gate;
@@ -25,8 +25,8 @@ static int run(const char* mode) {
   }
   if (streq(mode, "/sleep-join")) {
     gate = api(SYS_EVENT_CREATE, 0, 0, 0); require(gate > 0);
-    int tid = sino::thread::create(target, nullptr); require(tid > 0);
-    ThreadResult result; return sino::thread::join(tid, &result, 0);
+    int tid = pavonis::thread::create(target, nullptr); require(tid > 0);
+    ThreadResult result; return pavonis::thread::join(tid, &result, 0);
   }
   if (streq(mode, "/sleep-group")) {
     require(TestSpawn("/boot/probe.xqtb", "/sleep-pipe") > 0);

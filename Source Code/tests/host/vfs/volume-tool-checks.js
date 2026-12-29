@@ -6,7 +6,7 @@ module.exports = directory => {
         const file = path.join(directory, name), fd = fs.openSync(file, 'wx');
         try { fs.ftruncateSync(fd, bytes); } finally { fs.closeSync(fd); } return file;
     };
-    const bootDisk = image('SINO.img', 2048), legacy = image('legacy.img', 16 * 1024 * 1024);
+    const bootDisk = image('PAVONIS.img', 2048), legacy = image('legacy.img', 16 * 1024 * 1024);
     const one = image('fixture,one.img', 33 * 1024 * 1024), two = image('protected.img', 9 * 1024 * 1024);
     const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     const before = [one, two].map(hash);
@@ -22,15 +22,15 @@ module.exports = directory => {
     const plan = volumes.plan(bootDisk, legacy, {profile:'isolated', fixtures:[fixture, {file:two, ideIndex:3, readonly:false}]});
     assert.deepEqual(plan.map(item => item.ideIndex), [0, 1, 2, 3]);
     const args = volumes.args(plan, directory); assert(args.some(arg => arg.includes('fixture,,one.img')));
-    assert(args.some(arg => arg.includes('index=1,id=sino-volume-1') && arg.endsWith('readonly=on')));
+    assert(args.some(arg => arg.includes('index=1,id=pavonis-volume-1') && arg.endsWith('readonly=on')));
     assert.equal(plan[2].readonly,false);
-    assert(args.includes('ide-hd,drive=sino-volume-2,bus=ide.1,unit=0,bootindex=1'));
+    assert(args.includes('ide-hd,drive=pavonis-volume-2,bus=ide.1,unit=0,bootindex=1'));
     const blocks = plan.map(item => ({device:item.id, inserted:{file:item.file, ro:item.readonly}}));
     assert(volumes.verify(blocks, plan, directory).every(item => item.verified));
     assert.throws(() => volumes.verify(blocks.slice(1), plan, directory));
     const wrong = JSON.parse(JSON.stringify(blocks)); wrong[1].inserted.ro = false;
     assert.throws(() => volumes.verify(wrong, plan, directory), /readonly/);
-    wrong[1].inserted.ro = true; wrong[1].device = 'sino-volume-3';
+    wrong[1].inserted.ro = true; wrong[1].device = 'pavonis-volume-3';
     assert.throws(() => volumes.verify(wrong, plan, directory), /mapping identity/);
     for (const faultSectors of [[], [-1], [1,1], [one.length+33*1024*1024], ['1']]) {
         assert.throws(() => volumes.plan(bootDisk,legacy,{profile:'isolated',fixtures:[{...fixture,faultSectors}]}), /fault sectors/);

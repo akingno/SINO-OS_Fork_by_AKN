@@ -4,7 +4,7 @@
 // stdin) must be consumed from its current position, without seeking.
 namespace line_filters {
 constexpr int QueueFull=4;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 static u64 fileBytes;
 static u32 queuePeak;
 #endif
@@ -56,7 +56,7 @@ struct TailQueue {
         else first=block;
         last=block;
         ++blocks;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
         u32 allocated=sizeof(TailQueue)+blocks*sizeof(Block);
         if (allocated>queuePeak) queuePeak=allocated;
 #endif
@@ -98,7 +98,7 @@ int fileTail(int file,u64 length,u32 lines,Emit emit) {
       int n=FileReadAtV2(file,offset+done,data+done,size-done);
       if (n<=0) return n<0 ? n : S_CHANGED;
       done+=(u32)n;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       fileBytes+=(u32)n;
 #endif
     }

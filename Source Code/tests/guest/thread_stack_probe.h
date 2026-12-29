@@ -3,7 +3,7 @@
 #include "thread_probe.h"
 
 namespace threadprobe::stacktest {
-namespace thread = sino::thread;
+namespace thread = pavonis::thread;
 static volatile u32 worker_done;
 static threadprobe::StackSample worker_stack;
 

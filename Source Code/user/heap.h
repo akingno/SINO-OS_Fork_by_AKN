@@ -1,10 +1,10 @@
-#ifndef SINO_USER_HEAP_H
-#define SINO_USER_HEAP_H
+#ifndef PAVONIS_USER_HEAP_H
+#define PAVONIS_USER_HEAP_H
 
 #include "../src32/api.h"
 #include <new> // Placement construction in mapper-owned storage.
 
-namespace sino::heap {
+namespace pavonis::heap {
 
 struct MapResult {
   void* base;
@@ -428,6 +428,6 @@ private:
   detail::SlabCache<detail::ColdLimit> cold_{};
 };
 
-} // namespace sino::heap
+} // namespace pavonis::heap
 
 #endif

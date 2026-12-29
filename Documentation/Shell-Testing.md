@@ -1,4 +1,4 @@
-# 宿主直接执行 SINO Shell
+# 宿主直接执行 PAVONIS Shell
 
 在仓库根目录使用 Windows PowerShell，工具要求与 Development.md 一致。
 
@@ -24,7 +24,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 | 文件 | 内容 |
 | --- | --- |
-| SINO.img、build.json、prepare.json | 本轮镜像、哈希、构建编号与输入指纹 |
+| PAVONIS.img、build.json、prepare.json | 本轮镜像、哈希、构建编号与输入指纹 |
 | shell-job.json | 请求参数 |
 | shell-report.json | 阶段、逐项期望和实际、耗时、异常与清理结果 |
 | command-N.out | 精确的命令输出字节 |
@@ -38,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test.ps1 -SelfTest -Suite 
 
 ## 连接与协议
 
-构建脚本的显式 -ShellBridge 开关定义 SINO_SHELL_BRIDGE。启用后，内核主循环通过 COM1 轮询收发，每轮最多推进 128 个字节，发送端就绪前会返回主循环。命令执行在正常内核环境中进行。
+构建脚本的显式 -ShellBridge 开关定义 PAVONIS_SHELL_BRIDGE。启用后，内核主循环通过 COM1 轮询收发，每轮最多推进 128 个字节，发送端就绪前会返回主循环。命令执行在正常内核环境中进行。
 
 宿主只在 127.0.0.1 的临时端口监听，QEMU 串口作为客户端接入。测试框架核对客户机构建编号、协议启用日志、启动盘镜像哈希和私有磁盘挂载。传输是本机开发控制接口，具备当前内核 Shell 的能力，应仅在自己的测试 VM 中启用。
 

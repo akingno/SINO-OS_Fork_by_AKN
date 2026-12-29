@@ -21,9 +21,9 @@ static int run(const char* mode) {
   if (streq(mode,"broken")) asm volatile("movl $0,4(%ebp); ud2");
   if (streq(mode,"main")) return overflow(nullptr);
   if (streq(mode,"worker")) {
-    int tid=sino::thread::create(overflow);
+    int tid=pavonis::thread::create(overflow);
     ThreadResult result{};
-    return sino::thread::join(tid,&result,100);
+    return pavonis::thread::join(tid,&result,100);
   }
   return 1;
 }

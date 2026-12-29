@@ -1,4 +1,4 @@
-SINO 0.10 / Source information
+PAVONIS 0.10 / Source information
 
 AKN fork: https://github.com/akingno/SINO-OS_Fork_by_AKN
 Upstream: https://github.com/SkysoftStudio-Felix/SINO-OS

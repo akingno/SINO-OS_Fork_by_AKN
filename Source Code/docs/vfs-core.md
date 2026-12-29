@@ -88,7 +88,7 @@ forget、release 和 OpenFile 分批释放不睡眠，沿用共享维护预算�
 
 ## 目录授权
 
-授权沿用现有 FS_* 句柄权利，目录边界采用 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的显式相对起点/受限遍历思路。Linux 完整权限与并发 rename 模型不直接搬入：SINO 不检查 UID/GID/rwx/ACL，Beneath 在引用栈上限制范围，并对并发目录移动执行版本重验。
+授权沿用现有 FS_* 句柄权利，目录边界采用 [Linux pathname lookup](https://docs.kernel.org/filesystems/path-lookup.html) 的显式相对起点/受限遍历思路。Linux 完整权限与并发 rename 模型不直接搬入：PAVONIS 不检查 UID/GID/rwx/ACL，Beneath 在引用栈上限制范围，并对并发目录移动执行版本重验。
 
 DirectoryAuthority持有唯一目录位置与可授予权利上限；AuthorityContext是该对象及当前句柄权利的借用视图。复制/委派只收缩视图，分享同一对象，不重新绑定目录或增加整条祖先引用。在途操作由对象层持引用保活整个打开状态；关闭阻止新请求，最后释放须等待在途引用归还；子目录open才建立独立对象，以子目录自身为边界。OpenFile持有目录内容，独立VFS不另建对象池、引用计数或句柄代数。
 
@@ -195,7 +195,7 @@ api.h与SDK共用目录v2声明，并通过sizeof/offsetof及i386编译检查布
 
 ## 文件 v2、名称与 SDK
 
-参考 [Linux 定位读写及 O_APPEND](https://man7.org/linux/man-pages/man2/open.2.html)、[stat 的逻辑长度/分配量区分](https://man7.org/linux/man-pages/man2/stat.2.html) 和 [fsync 的持久化边界](https://man7.org/linux/man-pages/man2/fsync.2.html)。保留显式 u64 位置、共享 inode 身份、追加时在同一修改边界选择 EOF；不采用隐式 file position 或 Linux 的全套 errno/libc。SINO 继续直接返回 S_* 负值，ReadOnly/NoSpace/Corrupt/FileTooLarge 不折叠成 Denied/Io，不设置全局 errno。发布可见性与持久化确认仍独立，关闭不隐式 commit。
+参考 [Linux 定位读写及 O_APPEND](https://man7.org/linux/man-pages/man2/open.2.html)、[stat 的逻辑长度/分配量区分](https://man7.org/linux/man-pages/man2/stat.2.html) 和 [fsync 的持久化边界](https://man7.org/linux/man-pages/man2/fsync.2.html)。保留显式 u64 位置、共享 inode 身份、追加时在同一修改边界选择 EOF；不采用隐式 file position 或 Linux 的全套 errno/libc。PAVONIS 继续直接返回 S_* 负值，ReadOnly/NoSpace/Corrupt/FileTooLarge 不折叠成 Denied/Io，不设置全局 errno。发布可见性与持久化确认仍独立，关闭不隐式 commit。
 
 api.h 固定 FileIoV2=32、FileStatV2=56、StageSpecV2=32、CommitInfoV2=56，均 size/version=实际大小/2；全部偏移有静态断言。用户地址/句柄/单次容量是 u32；位置、长度、allocated_bytes、mount_id/object_key、change、commit_sequence 是 u64。追加只允许 WriteAt 且 offset=0，普通文件和未发布 Stage 均适用。名称 255、路径缓冲 4096（含 NUL），整个路径先校验分量长度再解析，不裁剪也不消除 a/../b，非法请求不将截断名称交给后端。
 
@@ -211,7 +211,7 @@ SDK的 `file_v2.h` Client共用这些结构，经无所有权传输层发起原s
 
 ## 打开状态与两段释放
 
-参考 [Linux VFS](https://docs.kernel.org/filesystems/vfs.html) 的独立打开 file 与共享 inode、最后打开引用的 release 和 inode evict 分工。Linux 的部分释放允许阻塞，[workqueue](https://docs.kernel.org/core-api/workqueue.html) 也有独立工作线程；SINO 采用已有 Object 最后引用通知、filesys_close 与 filesys_release_step 的两段边界，重资源在 MaintenanceBudget 下接续，不引入另一套引用计数、句柄身份、队列或工作线程。
+参考 [Linux VFS](https://docs.kernel.org/filesystems/vfs.html) 的独立打开 file 与共享 inode、最后打开引用的 release 和 inode evict 分工。Linux 的部分释放允许阻塞，[workqueue](https://docs.kernel.org/core-api/workqueue.html) 也有独立工作线程；PAVONIS 采用已有 Object 最后引用通知、filesys_close 与 filesys_release_step 的两段边界，重资源在 MaintenanceBudget 下接续，不引入另一套引用计数、句柄身份、队列或工作线程。
 
 `open_file.h/cpp` 定义打开内容，持有类型、权利上限、节点或目录授权或 Stage，以及释放阶段。`allocate_open_file` 分配内容并接管预留附件，`open_file_reservation` 对接请求的空结果容器，`publish_open_file` 验证绑定后转为 Live。复制打开对象分享同一内容。独立 open 各自拥有打开内容，其 `NodeRef` 可以指向同一 inode 并读取该节点的当前 `change`。APPEND 仍是一次显式操作。
 

@@ -586,7 +586,7 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
   }
   return S_AGAIN;
 }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 void terminal::consoleSelfTest() {
   auto* t = static_cast<Terminal*>(kzalloc(sizeof(Terminal)));
   if (!t) {

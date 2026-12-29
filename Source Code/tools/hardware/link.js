@@ -63,7 +63,7 @@ class Link {
             this.queue.push(p);this.wake?.();
         },b=>{
             text(b);tail+=b.toString('latin1');
-            if(/!SINO EMERGENCY|LDR ENTER|KERNEL ENTER/.test(tail)){
+            if(/!(?:PAVONIS|SINO) EMERGENCY|LDR ENTER|KERNEL ENTER/.test(tail)){
                 if(tail.includes('LDR ENTER'))this.generation++;
                 this.abort('target reboot or emergency');tail='';
             }

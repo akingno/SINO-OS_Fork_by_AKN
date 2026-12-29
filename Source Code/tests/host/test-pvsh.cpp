@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../user/gsh_parse.h"
+#include "../../user/pvsh_parse.h"
 #include "../../user/filter_args.h"
 #include "../../user/ls_options.h"
 #include "../../user/path_args.h"
@@ -14,15 +14,15 @@ static char* lookup(const char* name) {
 }
 #include "../../user/shell_highlight.h"
 int main(int argc,char** argv) {
-  using namespace sino::colors;
+  using namespace pavonis::colors;
   Palette palette;
   if (argc==2 && (!strcmp(argv[1],"layout") || !strcmp(argv[1],"highlight"))) {
     TerminalEdit frame{};
     auto make=[&](std::string cmd) {
-      const std::string raw="gsh:~ $ "+cmd;
-      frame.size=sizeof(frame); frame.version=3; frame.bytes=raw.size(); frame.cursor=8;
+      const std::string raw="pvsh:~ $ "+cmd;
+      frame.size=sizeof(frame); frame.version=3; frame.bytes=raw.size(); frame.cursor=9;
       memcpy(frame.text,raw.data(),raw.size());
-      highlight(frame,8,palette);
+      highlight(frame,9,palette);
       assert(!memcmp(frame.text,raw.data(),raw.size()) && terminal_edit_valid(&frame));
     };
     make("cat a | grep -i \"x$HOME\" >f");
@@ -31,20 +31,20 @@ int main(int argc,char** argv) {
       auto valid=[&](){return terminal_edit_valid(&frame);};
       frame.version=2; assert(!valid()); frame.version=3;
       frame.styles[0].background=8; assert(!valid()); frame.styles[0].background=0;
-      frame.styles[1].end=4; assert(!valid());
+      frame.styles[1].end=5; assert(!valid());
       make("a"); frame.runs=65; assert(!valid());
       make("a"); frame.styles[frame.runs-1].end++; assert(!valid());
       make("a"); frame.styles[0].foreground=16; assert(!valid());
-      make("\xc3\xa9"); frame.styles[frame.runs-2].end=9; assert(!valid());
+      make("\xc3\xa9"); frame.styles[frame.runs-2].end=10; assert(!valid());
       return 0;
     }
     auto fg=[&](int i) {
       for (u32 r=0;r<frame.runs;r++) {
-        if (i+8<frame.styles[r].end) { return (int)frame.styles[r].foreground; }
+        if (i+9<frame.styles[r].end) { return (int)frame.styles[r].foreground; }
       }
       return -1;
     };
-    assert(fg(-8)==10 && fg(-4)==11 && fg(0)==10 && fg(4)==7 && fg(6)==15);
+    assert(fg(-9)==10 && fg(-4)==11 && fg(0)==10 && fg(4)==7 && fg(6)==15);
     assert(fg(8)==10 && fg(13)==11 && fg(16)==14 && fg(18)==13 && fg(25)==15);
     make("unknown -- -a 'open $x"); assert(fg(0)==7 && fg(11)==7 && fg(20)==14);
     make("DIR|"); assert(fg(0)==10 && fg(3)==15);
@@ -241,6 +241,6 @@ int main(int argc,char** argv) {
   assert(shell_parse(maximum, 255, &w) == 0 && w.used == 256);
   assert(shell_integer("2147483647", &n) == 0 && n == 2147483647);
   assert(shell_integer("-2147483649", &n) < 0);
-  puts("GSH PARSER PASS");
+  puts("PVSH PARSER PASS");
   return 0;
 }

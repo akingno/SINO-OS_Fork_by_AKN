@@ -1,5 +1,5 @@
-#ifndef SINO_PANIC_H
-#define SINO_PANIC_H
+#ifndef PAVONIS_PANIC_H
+#define PAVONIS_PANIC_H
 #include "kernel.h"
 #ifdef __cplusplus
 extern "C" {

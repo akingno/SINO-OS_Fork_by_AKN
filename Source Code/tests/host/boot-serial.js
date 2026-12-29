@@ -17,11 +17,11 @@ module.exports=async function(args,boot){
     const dir=path.resolve(args[0]), build=JSON.parse(fs.readFileSync(path.join(dir,'build.json')));
     assert(build.serialLog);
     assert.equal(build.sourceSha256,sources().sha256);
-    assert.equal(hash(path.join(dir,'SINO.img')),build.bootImageSha256);
+    assert.equal(hash(path.join(dir,'PAVONIS.img')),build.bootImageSha256);
     const root=fs.mkdtempSync(path.join(dir,'serial-boot-'));
     const report={buildId:build.buildId,result:'FAIL',cases:[]};
     const reportFile=path.join(root,'serial-report.json');
-    const image=fs.readFileSync(path.join(dir,'SINO.img'));
+    const image=fs.readFileSync(path.join(dir,'PAVONIS.img'));
     const replay=(file,name)=>{
         const output=path.join(root,name);
         execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',
@@ -33,12 +33,12 @@ module.exports=async function(args,boot){
     async function run(name,disk,options={}){
         const folder=path.join(root,name);
         fs.mkdirSync(folder);
-        fs.writeFileSync(path.join(folder,'SINO.img'),disk);
+        fs.writeFileSync(path.join(folder,'PAVONIS.img'),disk);
         const serial=path.join(folder,'serial.bin');
         await boot(qemuPath(),folder,build.buildId,{serial:true,drives:[],...options,async observe(){
             if(options.serial===false)return;
             const end=Date.now()+5000;
-            const last=options.panic?' trace: ':options.failure?'SINO loader failed':'CONSOLE SHELL ready\n';
+            const last=options.panic?' trace: ':options.failure?'PAVONIS loader failed':'CONSOLE SHELL ready\n';
             while(!fs.readFileSync(serial,'utf8').includes(last)){
                 assert(Date.now()<end,'Missing serial marker: '+last);
                 await sleep(30);
@@ -54,7 +54,7 @@ module.exports=async function(args,boot){
         },
         replay(){
             const file=path.join(root,'sample.bin');
-            const id='SINO BUILD ID: '+build.buildId+'\n';
+            const id='PAVONIS BUILD ID: '+build.buildId+'\n';
             fs.writeFileSync(file,Buffer.concat([Buffer.alloc(4095,65),Buffer.from('\r\n\n'+id+'LDR ENTER\n'+id+'tail'),Buffer.from([255])]));
             const result=replay(file,'fragmented');
             assert.equal(result.boots.length,2);
@@ -68,7 +68,7 @@ module.exports=async function(args,boot){
             const log=fs.readFileSync(path.join(folder,'serial.bin'),'utf8');
             assert.match(log,/LDR ENTER\nLDR MAP\nLDR LOAD\nLDR JUMP\nKERNEL ENTER\n/);
             const e9=fs.readFileSync(path.join(folder,'kernel.log'),'utf8');
-            for(const marker of ['SINO BUILD ID: '+build.buildId,'TIMER IRQ0 delivered','EXT2 system root ready','SINO CLI ready','CONSOLE SHELL ready'])
+            for(const marker of ['PAVONIS BUILD ID: '+build.buildId,'TIMER IRQ0 delivered','EXT2 system root ready','PAVONIS CLI ready','CONSOLE SHELL ready'])
                 assert(log.includes(marker)&&e9.includes(marker),marker);
         },
         async absent(){
@@ -85,7 +85,7 @@ module.exports=async function(args,boot){
             const folder=await run('panic-vm',damaged,{failure:true,panic:true});
             const file=path.join(folder,'serial.bin');
             const log=fs.readFileSync(file,'utf8');
-            assert.match(log,/!SINO EMERGENCY\n\[PANIC\] kernel halt caller=0x[0-9A-F]{8}\b/);
+            assert.match(log,/!PAVONIS EMERGENCY\n\[PANIC\] kernel halt caller=0x[0-9A-F]{8}\b/);
             const result=replay(file,'panic-analysis');
             assert.equal(result.crashes.length,1);
             assert.match(result.crashes[0].decoded||'',/initialize_startup/);
@@ -94,7 +94,7 @@ module.exports=async function(args,boot){
         identity(){
             const folder=path.join(root,'unmatched');
             capture.prepare(dir,folder);
-            const raw=Buffer.from('SINO BUILD ID: old\nKERNEL PANIC: test\n trace: 0x00011000\n');
+            const raw=Buffer.from('PAVONIS BUILD ID: old\nKERNEL PANIC: test\n trace: 0x00011000\n');
             fs.writeFileSync(path.join(folder,'serial.bin'),raw);
             const events=Array.from(raw,(_,offset)=>({kind:'data',ms:offset,bytes:1,offset}));
             events.push({kind:'disconnect',offset:raw.length,ms:raw.length});

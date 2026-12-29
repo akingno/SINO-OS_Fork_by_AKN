@@ -6,7 +6,7 @@ org 0
     %error "Kernel exceeds bounce buffer boundary"
 %endif
 %macro serial_mark 1
-%if SINO_SERIAL_LOG
+%if PAVONIS_SERIAL_LOG
     pushf
     pushad
     push ds
@@ -30,7 +30,7 @@ start:
     sti
     cld
     mov [drive], dl
-%if SINO_SERIAL_LOG
+%if PAVONIS_SERIAL_LOG
     mov dx, 0x3fb
     mov al, 3
     out dx, al
@@ -98,7 +98,7 @@ start:
     xor ax, ax
     mov es, ax
     %define PARAM (0x7c00 + BOOT_PARAMS + 8)
-    cmp dword [es:PARAM-8], 'SINO'
+    cmp dword [es:PARAM-8], 'PAVO'
     jne failure
     cmp dword [es:PARAM-4], 'HD01'
     jne failure
@@ -136,7 +136,7 @@ start:
     mov dword [es:BOOT_HANDOFF], 0
     mov dword [es:BOOT_HANDOFF+24], -1
 
-%if !SINO_RAM_ONLY
+%if !PAVONIS_RAM_ONLY
     ; Poll only legacy ATA ports. Multiple matching clones are ambiguous.
     xor bp, bp
 .scan:
@@ -242,7 +242,7 @@ clipped_end:
 .done:
     ret
 
-%if !SINO_RAM_ONLY
+%if !PAVONIS_RAM_ONLY
 ; BP = IDE index. Compare all 512 bytes without changing the BIOS MBR.
 ; Use IDENTIFY before READ so ATAPI and non-512-byte media fall back.
 match_ata:
@@ -475,7 +475,7 @@ print:
     jmp print
 .done:
     ret
-%if SINO_SERIAL_LOG
+%if PAVONIS_SERIAL_LOG
 serial_enter db 10,'LDR ENTER',10,0
 serial_map db 'LDR MAP',10,0
 serial_load db 'LDR LOAD',10,0
@@ -536,26 +536,26 @@ retries db 0
 chunk dw 0
 remaining dd 0
 destination dd 0
-message db 'Loading SINO 0.10 32-bit kernel and SINO SH...', 13, 10, 0
+message db 'Loading PAVONIS 0.10 32-bit kernel and PavoShell...', 13, 10, 0
 digits db '0123456789ABCDEF'
 last_status db 0
-read_error db 'SINO loader failed: disk read',0
-copy_error db 'SINO loader failed: BIOS copy',0
+read_error db 'PAVONIS loader failed: disk read',0
+copy_error db 'PAVONIS loader failed: BIOS copy',0
 detail db ' AH=0x'
 status_hex db '00 LBA=0x'
 lba_hex db '00000000 sectors=0x'
 count_hex db '00 resets='
 retry_digit db '0',13,10,0
-map_failed db 'SINO loader failed: incomplete E820 map.',13,10,0
-exhausted db 'SINO loader failed: insufficient direct memory for system volume. bytes=0x'
+map_failed db 'PAVONIS loader failed: incomplete E820 map.',13,10,0
+exhausted db 'PAVONIS loader failed: insufficient direct memory for system volume. bytes=0x'
 required_hex db '00000000',13,10,0
-failed db 'SINO loader failed: disk read or memory range error.', 13, 10, 0
+failed db 'PAVONIS loader failed: disk read or memory range error.', 13, 10, 0
 align 4
 dap db 16,0
 dw 0,0,0x7000
 dap_lba dd 0,0
 times BOOT_LOADER_BYTES-4-($-$$) db 0
-%if SINO_RAM_ONLY
+%if PAVONIS_RAM_ONLY
 db 'RAM1'
 %else
 db 'AUT1'

@@ -85,7 +85,7 @@ static int pipe_wait_worker(void* argument) {
 }
 static void begin_wait(int i, int reading, u32 handle, u8* buffer, u32 timeout, u32 bytes=1) {
   probes[i] = (WaitProbe){.reading=reading, .handle=handle, .timeout=timeout, .bytes=bytes, .buffer=buffer};
-  require(sino::thread::create(pipe_wait_worker, &probes[i], ThreadCreateFlags::Detached) > 0,
+  require(pavonis::thread::create(pipe_wait_worker, &probes[i], ThreadCreateFlags::Detached) > 0,
           "start pipe waiter");
   u32 start = StreamTicks();
   while (!probes[i].started && StreamTicks() - start < 30) Yield(1);

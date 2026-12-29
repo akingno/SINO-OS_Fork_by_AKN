@@ -1,6 +1,6 @@
-# SINO OS Fork by Akingno
+# Pavonis OS
 
-SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态 CLI，启动后直接进入支持 16 色的文字 Shell。
+PAVONIS 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态 CLI，启动后直接进入支持 16 色的 PavoShell（`/boot/pvsh.xqtb`）。
 
 > Fork 于 [SkysoftStudio-Felix/SINO-OS](https://github.com/SkysoftStudio-Felix/SINO-OS) (`bf0cad1`) 的独立衍生版本。本 fork 独立维护内核与用户态 CLI。
 
@@ -94,7 +94,7 @@ Documentation/        项目文档与许可
 
 ## 构建与验证
 
-启动文件为 BIOS/MBR 硬盘镜像 `SINO.img`。QEMU 从第三个 IDE 位置启动，系统分区只读。若用 Rufus 的 DD 模式或 `dd` 写入 U 盘，会覆盖整盘并丢失原有数据。详见 [引导布局](Source%20Code/docs/boot-image.md)。
+启动文件为 BIOS/MBR 硬盘镜像 `PAVONIS.img`。QEMU 从第三个 IDE 位置启动，系统分区只读。若用 Rufus 的 DD 模式或 `dd` 写入 U 盘，会覆盖整盘并丢失原有数据。详见 [引导布局](Source%20Code/docs/boot-image.md)。
 
 Windows 下运行 `启动开发版.cmd`，重新构建并启动 QEMU；仅构建使用：
 

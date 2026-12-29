@@ -23,7 +23,7 @@ struct Target {
       int rc=FileGetStatV2(file.value,&st);
       if (rc<0) { return rc; }
     } else {
-      int rc=sino::replacement::observe(root,path,old.value,st);
+      int rc=pavonis::replacement::observe(root,path,old.value,st);
       if (rc<0) { return rc; }
     }
     int h=append ? file.value : old.value;
@@ -35,17 +35,17 @@ struct Target {
       stream.value=FileStream(h,STREAM_MODE_APPEND);
       return stream.value<0 ? stream.value : S_OK;
     }
-    file.value=sino::replacement::stage(root,path,h,st);
+    file.value=pavonis::replacement::stage(root,path,h,st);
     return file.value<0 ? file.value : S_OK;
   }
 
   int write(const u8* data,u32 size) {
     while (size) {
       u32 request=size;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       // ext2 reserves an entire append before writing. Force one short
       // transfer on the private test disk, then submit the real suffix.
-      if (stream.value>0 && !offset && size>1024 && getenv("SINO_TEST_TEE_SHORT")) request=1024;
+      if (stream.value>0 && !offset && size>1024 && getenv("PAVONIS_TEST_TEE_SHORT")) request=1024;
 #endif
       int n=stream.value>0 ? StreamWriteBlocking(stream.value,data,request,0)
                            : FileWriteAtV2(file.value,offset,data,request);
@@ -110,8 +110,8 @@ inline int execute(const CommandView& cli,u32 input,const StreamInfo& out) {
   }
   // Even an interrupted append can leave a visible prefix or a new file.
   if ((args.append && target.file.value>0) || (!args.append && file==S_OK && eof)) {
-#ifdef SINO_SHELL_BRIDGE
-    if (getenv("SINO_TEST_TEE_COMMIT")) { Log("TEE COMMIT ARM\n"); Yield(100); }
+#ifdef PAVONIS_SHELL_BRIDGE
+    if (getenv("PAVONIS_TEST_TEE_COMMIT")) { Log("TEE COMMIT ARM\n"); Yield(100); }
 #endif
     rc=args.append ? CommitWorkspace(&result) : FileCommitV2(target.file.value,&result);
     if (rc==S_OK && !result.durable) rc=S_IO;

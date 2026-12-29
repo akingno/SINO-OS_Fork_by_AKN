@@ -34,7 +34,7 @@ void parkJob(Thread& t) {
     panic("Unsafe job park", t.process->pid, t.tid);
   }
   t.state = ThreadState::BLOCKED;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (t.process->stopProbe) { pr_debug("PAUSE parked\n"); }
 #endif
 }
@@ -45,7 +45,7 @@ void publishThread(Thread& t) {
   if (t.process == &kernelProcess) { ++identifier_stats.kernelThreads; }
   threadPublished(t);
   t.firstDispatch = true;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (t.process->stopOnPublish) {
     t.process->stopOnPublish = false;
     setGroupStopped(t.process->sessionId, t.process->group_id, true);

@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_KERNEL_WAIT_H
-#define SINO_TASK_KERNEL_WAIT_H
+#ifndef PAVONIS_TASK_KERNEL_WAIT_H
+#define PAVONIS_TASK_KERNEL_WAIT_H
 #include "../types.h"
 namespace task {
 struct Thread;
@@ -7,11 +7,11 @@ class WaitQueue {
   Thread* head_;
   Thread* tail_;
   u32 epoch_;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   u32 sleeps_;
 #endif
 public:
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   u32 sleeps() const { return sleeps_; }
 #endif
   u32 epoch() const { return epoch_; }
@@ -26,7 +26,7 @@ void* threadIdentity();
 void heldLock(int delta);
 int startKernel(void (*entry)());
 void waitForProcessCleanup(u32 pid);
-#if SINO_HP
+#if PAVONIS_HP
 bool usersGone();
 #endif
 bool deviceExitPending();

@@ -1,5 +1,5 @@
-#ifndef SINO_TEST_VFS_RANGE_SUPPORT_H
-#define SINO_TEST_VFS_RANGE_SUPPORT_H
+#ifndef PAVONIS_TEST_VFS_RANGE_SUPPORT_H
+#define PAVONIS_TEST_VFS_RANGE_SUPPORT_H
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>

@@ -77,18 +77,18 @@ static bool keyboard_command(u8 cmd) {
 }
 [[gnu::noinline]] static void dispatch_device_irq(Frame* f) {
   u32 irq = f->vector - 32;
-#if !SINO_RAM_ONLY || SINO_PROBE || SINO_HP
+#if !PAVONIS_RAM_ONLY || PAVONIS_PROBE || PAVONIS_HP
   if (irq == 14 || irq == 15) { disk_irq(irq); }
 #endif
   if (irq == 0) {
     pit::advance(ticks,tickHigh);
     process_tick(f);
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (irq == 4)
     shell_bridge_irq();
 #endif
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
   if (irq == 4) serial_log::interrupt();
 #endif
   if (irq == 1) {
@@ -252,37 +252,37 @@ static void init_thread() {
   { sync::Lock lock(test); if (!lock || !test.owned()) panic("Mutex selftest", 0, 0); }
   { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }
   pr_debug("TASK kernel init and mutex self-check passed\n");
-#if SINO_HP
-  pr_debug("SINO storage=HpWorkspace\n");
+#if PAVONIS_HP
+  pr_debug("PAVONIS storage=HpWorkspace\n");
   disk_hp_init();
-#elif SINO_PROBE
-  pr_debug("SINO storage=ProbeReadOnly\n");
+#elif PAVONIS_PROBE
+  pr_debug("PAVONIS storage=ProbeReadOnly\n");
   disk_probe();
-#elif SINO_RAM_ONLY
-  pr_debug("SINO storage=RamOnly\n");
+#elif PAVONIS_RAM_ONLY
+  pr_debug("PAVONIS storage=RamOnly\n");
 #else
-  pr_debug("SINO storage=Auto\n");
+  pr_debug("PAVONIS storage=Auto\n");
   KLOG_PHASE("ata.init");
   disk_init();
 #endif
   KLOG_PHASE("vfs.reclaim");
   if (vfs::start_reclaim_worker() != vfs::Status::Ok) { panic("VFS reclaim worker allocation", 0, 0); }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   vfs::reclaim_selftest();
 #endif
   KLOG_PHASE("ext2.mount");
   fs::ext2::initialize_startup();
   KLOG_PHASE("runtime");
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   terminal::consoleSelfTest();
   shell_bridge_init();
 #else
-  pr_debug("SINO CLI ready\n");
+  pr_debug("PAVONIS CLI ready\n");
   for (;;) {
     const u32 started = ticks;
     const int pid = process_launch_console();
     if (pid > 0) { task::waitForProcessCleanup((u32)pid); }
-#if SINO_HP
+#if PAVONIS_HP
     if (pid>0) {
       const u32 deadline=ticks+12000;
       while ((!task::usersGone() || vfs::reclaim_work()) && (i32)(ticks-deadline)<0)
@@ -303,13 +303,13 @@ static void init_thread() {
     }
   }
 #endif
-  pr_debug("SINO CLI ready\n");
+  pr_debug("PAVONIS CLI ready\n");
 }
 extern "C" void kmain(void) {
   serial_log::init();
-  pr_debug("SINO 0.10 native 32-bit kernel entered, CS=0x08\n");
-#ifdef SINO_BUILD_ID
-  pr_debug("SINO BUILD ID: " SINO_BUILD_ID "\n");
+  pr_debug("PAVONIS 0.10 native 32-bit kernel entered, CS=0x08\n");
+#ifdef PAVONIS_BUILD_ID
+  pr_debug("PAVONIS BUILD ID: " PAVONIS_BUILD_ID "\n");
 #endif
   KLOG_PHASE("arch.init");
   arch_init();
@@ -343,7 +343,7 @@ extern "C" void kmain(void) {
   while (ticks - begin < 3)
     halt();
   pr_debug("TIMER IRQ0 delivered in protected mode\n");
-#if SINO_RAM_ONLY && SINO_SERIAL_LOG
+#if PAVONIS_RAM_ONLY && PAVONIS_SERIAL_LOG
   pr_debug("TIMER masks=");
   pr_debug_hex(((u32)inb(0xa1) << 8) | inb(0x21));
   pr_debug(" divisor=");
@@ -359,7 +359,7 @@ extern "C" void kmain(void) {
   for (;;) {
     serial_log::poll();
     rtc_poll();
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     shell_bridge_poll();
 #endif
     net_poll();
@@ -367,7 +367,7 @@ extern "C" void kmain(void) {
     cli();
     const u32 now = ticks;
     bool pending = task::hasWork(now) || rtc::hasWork(now) || net::hasWork(now);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     pending = pending || shellbridge::hasWork(now);
 #endif
     if (pending) {

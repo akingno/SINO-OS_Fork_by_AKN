@@ -1,5 +1,5 @@
-#ifndef SINO_KEYBOARD_H
-#define SINO_KEYBOARD_H
+#ifndef PAVONIS_KEYBOARD_H
+#define PAVONIS_KEYBOARD_H
 #ifdef __cplusplus
 extern "C" {
 #endif

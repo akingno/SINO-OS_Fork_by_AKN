@@ -46,7 +46,7 @@ try {
     assert.throws(()=>build('multi',{out,dir}),e=>e.status>0);
     assert(!fs.existsSync(path.join(selected,'multi.xqtb')) && !fs.existsSync(path.join(selected,'manifest.json')));
     pass('failure');
-    for (const bad of ['gsh','hello-fixture','multi','Upper','a.b','a'.repeat(27)]) {
+    for (const bad of ['pvsh','hello-fixture','multi','Upper','a.b','a'.repeat(27)]) {
         const invalid = path.join(dir,bad+'.cpp');
         fs.writeFileSync(invalid,'');
         assert.throws(()=>discover(dir),/Invalid or duplicate/);

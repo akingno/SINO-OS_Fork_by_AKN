@@ -3,7 +3,7 @@ set -euo pipefail
 export LC_ALL=C
 scripts=$(cd "$(dirname "$0")" && pwd)
 dest=$(realpath "${1:?output directory required}")
-work=$(mktemp -d /root/sino-ext2-XXXXXX)
+work=$(mktemp -d /root/pavonis-ext2-XXXXXX)
 mounted=0
 cleanup() { if [ "$mounted" = 1 ]; then umount "$work/mnt"; fi; rm -rf -- "$work"; }
 trap cleanup EXIT

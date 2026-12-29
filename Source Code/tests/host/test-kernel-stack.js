@@ -15,8 +15,8 @@ async function main(args) {
     const source = path.resolve(args[0]);
     const build = JSON.parse(fs.readFileSync(path.join(source, 'build.json'), 'utf8'));
     const directory = fs.mkdtempSync(path.join(source, 'kernel-stack-'));
-    build.bootDisk = path.join(directory, 'SINO.img');
-    fs.copyFileSync(path.join(source, 'SINO.img'), build.bootDisk, fs.constants.COPYFILE_EXCL);
+    build.bootDisk = path.join(directory, 'PAVONIS.img');
+    fs.copyFileSync(path.join(source, 'PAVONIS.img'), build.bootDisk, fs.constants.COPYFILE_EXCL);
     fs.writeFileSync(path.join(directory, 'build.json'), JSON.stringify(build));
     fs.writeFileSync(path.join(directory, 'shell-job.json'), JSON.stringify({timeoutMs:5000}));
     return run(directory, {execute: async ({channel, guestLog, qmp, report}) => {
@@ -47,7 +47,7 @@ async function main(args) {
         const armed = log.indexOf('TASK kernel stack overflow probe armed');
         assert(armed >= 0 && armed < diagnostic.index, 'diagnostic follows the deliberate overflow');
         assert.match(await qmp.hmp('info registers'), /\bHLT=1\b/, 'CPU halted on the double fault stack');
-        assert.equal(guestLog().match(/SINO BUILD ID:/g).length, 1, 'no guest reset');
+        assert.equal(guestLog().match(/PAVONIS BUILD ID:/g).length, 1, 'no guest reset');
         item.result = 'PASS';
     }});
 }

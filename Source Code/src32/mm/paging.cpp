@@ -272,7 +272,7 @@ u32* paging_user_create(void) {
     write: 是否允许用户写入
 */
 u32* paging_user_reserve_table(const u32* pd) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (mmtest::fail(pd, mmtest::Stage::Table)) { return nullptr; }
 #else
   static_cast<void>(pd);
@@ -329,7 +329,7 @@ UserMigrationResult paging_user_migrate_low(const u32* pd, u32 va) {
   if ((original & (USER_FLAGS | Global)) != USER_FLAGS || !mm::isLowUserPage(source)) {
     return UserMigrationResult::Skipped;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (mmtest::fail(pd, mmtest::Stage::MigrationHigh)) { return UserMigrationResult::NoDestination; }
 #endif
   const phys_t target = mm::allocMigrationPage();

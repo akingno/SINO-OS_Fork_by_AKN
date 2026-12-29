@@ -1,4 +1,4 @@
-# SINO.img boot layout
+# PAVONIS.img boot layout
 
 The build produces one bootable raw hard disk image. QEMU uses the third IDE
 slot (index 2) with bootindex=1. Personal data normally lives on IDE0.
@@ -16,7 +16,7 @@ node "Source Code/tests/host/test-boot.js" --ram --list
 node "Source Code/tests/host/test-boot.js" --ram "<printed build directory>"
 ~~~
 
-The dedicated ram-* directory holds SINO-ram.img, build.json, boot-manifest.json,
+The dedicated ram-* directory holds PAVONIS-ram.img, build.json, boot-manifest.json,
 the matching kernel and user symbols, and the ext2 sidecars. Confirm storagePolicy
 is RamOnly, imageBytes is the exact raw file size, bootImageSha256 matches the
 image, and the build ID matches the saved symbols. Only the raw image goes on
@@ -30,7 +30,7 @@ validates the system UUID. The ATA driver is excluded, IRQ14/15 remain
 masked, and data discovery is disabled. The existing /home/user on the
 immutable root remains readable. There is no runtime USB access. The serial
 log records the slot, physical base, size and UUID. The firmware can still
-enumerate devices before entering SINO.
+enumerate devices before entering PAVONIS.
 
 For a physical trial, first check the independent Linux recovery stick and
 remove it. Identify a separate disposable USB device by model, capacity and
@@ -51,7 +51,7 @@ All LBAs use 512-byte sectors. See src32/boot-layout.h and tools/boot-image.js.
 | 9 onward | Kernel, loaded at 0x11000, up to 380 KiB |
 | 2048 onward | Active type 0x83 partition containing [ext2](ext2-images.md) with 4 KiB blocks |
 
-The MBR reserves bytes 0–439 for code and parameters. SINOHD01 at offset 384
+The MBR reserves bytes 0–439 for code and parameters. PAVOHD01 at offset 384
 precedes four little-endian u32 fields (kernel LBA, kernel bytes, system LBA,
 system bytes) and the 16-byte system UUID. The builder sizes the partition
 from the file manifest. Its size determines the end of the image.
@@ -78,13 +78,13 @@ The allocator starts at 4 MiB, reclaiming 48 MiB on IDE boots.
 A USB boot with one identical IDE clone may use that clone. Disconnect
 clones before boot if the exact physical source matters. Multiple matches
 force the BIOS copy. QEMU exposes writable devices, so the kernel excludes
-the system UUID and SINO-SYSTEM label from [data selection](volume-selection.md).
+the system UUID and PAVO-SYSTEM label from [data selection](volume-selection.md).
 
 ## One disk with separate system and data partitions
 
 Use Linux with a stopped, unmounted target. Verify the whole device and
 partition names with `lsblk`. The examples assume 512-byte sectors, legacy
-BIOS, a disk larger than 1 GiB and a regular SINO.img from this build.
+BIOS, a disk larger than 1 GiB and a regular PAVONIS.img from this build.
 The first partition spans [1 MiB, 1 GiB), leaving 1023 MiB for ext2. The
 builder rejects images crossing the data boundary. The kernel allows
 larger partitions and checks actual device and filesystem bounds.
@@ -93,10 +93,10 @@ larger partitions and checks actual device and filesystem bounds.
 the verified device. Check the partition table before formatting partition 2.
 
 ```sh
-dd if=SINO.img of=/dev/sdX bs=1M conv=fsync
+dd if=PAVONIS.img of=/dev/sdX bs=1M conv=fsync
 printf '2048,2095104,83,*\n2097152,,83\n' | sfdisk --wipe never --wipe-partitions never /dev/sdX
 sfdisk -l /dev/sdX
-mke2fs -t ext2 -L SINO /dev/sdX2
+mke2fs -t ext2 -L PAVO /dev/sdX2
 ```
 
 **Upgrade only an existing installation with this exact layout.** Verify
@@ -108,10 +108,10 @@ important data before modifying physical media.
 ```sh
 (
   set -e
-  test "$(stat -c %s SINO.img)" -le 1073741824
-  dd if=SINO.img of=/dev/sdX bs=440 count=1 conv=notrunc,fsync
-  dd if=SINO.img of=/dev/sdX bs=512 skip=1 seek=1 count=2047 conv=notrunc,fsync
-  dd if=SINO.img of=/dev/sdX bs=1M skip=1 seek=1 conv=notrunc,fsync
+  test "$(stat -c %s PAVONIS.img)" -le 1073741824
+  dd if=PAVONIS.img of=/dev/sdX bs=440 count=1 conv=notrunc,fsync
+  dd if=PAVONIS.img of=/dev/sdX bs=512 skip=1 seek=1 count=2047 conv=notrunc,fsync
+  dd if=PAVONIS.img of=/dev/sdX bs=1M skip=1 seek=1 conv=notrunc,fsync
 )
 ```
 

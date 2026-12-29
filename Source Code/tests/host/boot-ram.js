@@ -21,7 +21,7 @@ function customMap(root,image,records) {
     fs.writeFileSync(path.join(root,'map.asm'),fixture);
     const flags=Object.entries(require('../../tools/boot-layout')).map(([k,v])=>'-D'+k+'='+v);
     execFileSync(path.join(base,'tools/nasm-3.02/nasm.exe'),
-        [...flags,'-DSINO_SERIAL_LOG=1','-DSINO_RAM_ONLY=1','-f','bin','map.asm','-o','map.bin'],
+        [...flags,'-DPAVONIS_SERIAL_LOG=1','-DPAVONIS_RAM_ONLY=1','-f','bin','map.asm','-o','map.bin'],
         {cwd:root,windowsHide:true});
     const disk=Buffer.from(image);
     fs.readFileSync(path.join(root,'map.bin')).copy(disk,512);
@@ -50,8 +50,8 @@ exports.tests=({run,read,image,dir,root,report,build})=>{
         async usb(){
             await run('only','usb2',[],'Read-only workspace',['cat /boot/about.txt','See /boot/kernel.txt']);
             const log=serial('only');
-            for(const marker of ['LDR ENTER','KERNEL ENTER','SINO storage=RamOnly','EXT2 BIOS memory root',
-                'EXT2 system uuid='+build.systemUuid,'EXT2 data discovery disabled','SINO CLI ready','CONSOLE SHELL ready'])
+            for(const marker of ['LDR ENTER','KERNEL ENTER','PAVONIS storage=RamOnly','EXT2 BIOS memory root',
+                'EXT2 system uuid='+build.systemUuid,'EXT2 data discovery disabled','PAVONIS CLI ready','CONSOLE SHELL ready'])
                 assert(log.includes(marker),marker);
             assert.doesNotMatch(log,/ATA demand|readonly-workspace/);
             assert.match(log,/PAGE E820 entries=0x[0-9A-F]{8}/);
@@ -70,7 +70,7 @@ exports.tests=({run,read,image,dir,root,report,build})=>{
                     assert(before.length>=2);
                     assert((await memory('0x7c00',512,'mbr.bin')).equals(image.subarray(0,512)));
                     await execute('pwd','/home/user');
-                    await execute('ls /boot','gsh.xqtb');
+                    await execute('ls /boot','pvsh.xqtb');
                     await execute('ps','PID PPID STATE');
                     await execute('touch hp-test','read-only session');
                     await execute('cat hp-test','not found');

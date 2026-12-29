@@ -20,14 +20,14 @@ async function shell(api) {
             await quietShell(context, log);
             await context.until(() => log().includes('SHELL PASS'), 'Shell regains foreground');
             const echoLog = log().split('SHELL PASS', 1)[0];
-            const updates = [...echoLog.matchAll(/PROCESS foreground (gsh|gcmd)\.xqtb pid=(0x[0-9A-F]{8}) reclaim=(0x[0-9A-F]{8})\n/g)];
+            const updates = [...echoLog.matchAll(/PROCESS foreground (pvsh|gcmd)\.xqtb pid=(0x[0-9A-F]{8}) reclaim=(0x[0-9A-F]{8})\n/g)];
             assert.deepEqual(updates.map(([, name, , score]) => [name, Number(score)]),
-                [['gsh', 200], ['gcmd', 0], ['gsh', 0]]);
-            assert.equal(new Set(updates.filter(([, name]) => name === 'gsh').map(([, , pid]) => pid)).size, 1);
+                [['pvsh', 200], ['gcmd', 0], ['pvsh', 0]]);
+            assert.equal(new Set(updates.filter(([, name]) => name === 'pvsh').map(([, , pid]) => pid)).size, 1);
             const shellPid = updates[0][2];
             const command = echoLog.match(/PROCESS start gcmd\.xqtb pid=(0x[0-9A-F]{8}) reclaim=0x00000190\n/);
             assert(command, 'command starts parked at background priority');
-            assert.match(echoLog, /PROCESS start gsh\.xqtb pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
+            assert.match(echoLog, /PROCESS start pvsh\.xqtb pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
             const commandPid = command[1];
             assert.deepEqual([...echoLog.matchAll(/PROCESS group pid=(0x[0-9A-F]{8}) id=(0x[0-9A-F]{8})\n/g)]
                 .filter(([, pid]) => pid === commandPid).map(([, pid, group]) => [pid, group]), [[commandPid, commandPid]],

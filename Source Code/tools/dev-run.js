@@ -89,9 +89,9 @@ function record(directory) {
         storagePolicy,imageBytes:bootDisk.length,systemUuid:manifest.systemUuid,bootDisk:path.join(directory,manifest.filename),bootImageSha256:sha(bootDisk),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
-        ext2Uuid:storagePolicy==='HpWorkspace'?'36801d74b8454b93a92f39c96308216a':(process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
+        ext2Uuid:storagePolicy==='HpWorkspace'?'36801d74b8454b93a92f39c96308216a':(process.env.PAVONIS_EXT2_UUID || process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
         ext2System:true,
-        ext2Readonly:['RamOnly','ProbeReadOnly'].includes(storagePolicy)||process.env.SINO_EXT2_READONLY==='1',
+        ext2Readonly:['RamOnly','ProbeReadOnly'].includes(storagePolicy)||(process.env.PAVONIS_EXT2_READONLY || process.env.SINO_EXT2_READONLY)==='1',
         createdAt:new Date().toISOString()
     };
     for (const name of ['boot.bin','loader.bin','kernel-normal.bin'])
@@ -101,8 +101,8 @@ function record(directory) {
     const user=path.join(sourceRoot,'build32/user/all');
     const bridge=manifest.files.some(f=>f.name==='PROBE.XQTB');
     for (const {name} of readJSON(path.join(user,'manifest.json')).files) {
-        if (name==='gsh-bridge') continue;
-        const target = bridge && name==='gsh'?'gsh-bridge':name;
+        if (name==='pvsh-bridge') continue;
+        const target = bridge && name==='pvsh'?'pvsh-bridge':name;
         fs.copyFileSync(path.join(user,target+'.debug'),path.join(symbols,name+'.debug'));
     }
     const fixture = fs.readFileSync(path.join(sourceRoot,'build32/user/all/schedload.xqtb'));
@@ -132,7 +132,7 @@ function record(directory) {
 }
 
 function qemuPath() {
-    const folders = [process.env.SINO_QEMU_DIR,path.join(process.env.ProgramFiles || 'C:\\Program Files','qemu')].filter(Boolean);
+    const folders = [process.env.PAVONIS_QEMU_DIR,path.join(process.env.ProgramFiles || 'C:\\Program Files','qemu')].filter(Boolean);
     for (const name of ['qemu-system-i386w.exe','qemu-system-i386.exe']) {
         try { folders.push(path.dirname(execFileSync('where.exe',[name],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','ignore']}).trim().split(/\r?\n/)[0])); } catch {}
     }
@@ -140,7 +140,7 @@ function qemuPath() {
         const file = path.join(folder,name);
         if (fs.existsSync(file)) return file;
     }
-    throw Error('QEMU not found. Install it or set SINO_QEMU_DIR.');
+    throw Error('QEMU not found. Install it or set PAVONIS_QEMU_DIR.');
 }
 
 async function availablePort() {
@@ -167,7 +167,7 @@ async function run(directory) {
     require('./check-data')(dataFile,path.join(directory,'disk-check'),build.bootDisk);
     const volumeMap = volumes.plan(build.bootDisk, dataFile);
     const port = await availablePort();
-    const name = `SINO Dev ${build.buildId}`;
+    const name = `PAVONIS Dev ${build.buildId}`;
     const args = ['-L',firmware,'-name',name,'-machine','pc','-accel','tcg',...vm.args(),'-vga','std','-nic','none',
         ...volumes.args(volumeMap, directory),'-rtc','base=localtime',
         '-display','gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off',
@@ -191,7 +191,7 @@ async function run(directory) {
             if (child.exitCode !== null) throw Error('QEMU exited: '+fs.readFileSync(path.join(directory,'startup.log'),'utf8'));
             const log = fs.existsSync(logFile)?fs.readFileSync(logFile,'utf8'):'';
             if (log.includes('KERNEL PANIC')) throw Error('Guest kernel panic. See '+logFile);
-            if (log.includes(`SINO BUILD ID: ${build.buildId}\n`) && log.includes('SINO CLI ready')) break;
+            if (log.includes(`PAVONIS BUILD ID: ${build.buildId}\n`) && log.includes('PAVONIS CLI ready')) break;
             if (Date.now()>deadline) throw Error('Guest did not confirm this build ID and CLI readiness. See '+logFile);
             await sleep(100);
         }

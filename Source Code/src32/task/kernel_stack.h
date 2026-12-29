@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_KERNEL_STACK_H
-#define SINO_TASK_KERNEL_STACK_H
+#ifndef PAVONIS_TASK_KERNEL_STACK_H
+#define PAVONIS_TASK_KERNEL_STACK_H
 #include "../mm/paging.h"
 
 namespace task {

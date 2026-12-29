@@ -1,5 +1,5 @@
-#ifndef SINO_API_H
-#define SINO_API_H
+#ifndef PAVONIS_API_H
+#define PAVONIS_API_H
 /* Values are shared with separately linked Ring 3 programs. */
 #include "types.h"
 #ifdef __cplusplus
@@ -362,23 +362,23 @@ typedef struct {
 } CommitInfoV2;
 static_assert(sizeof(FileIoV2) == 32 && sizeof(FileStatV2) == 56 &&
   sizeof(StageSpecV2) == 32 && sizeof(CommitInfoV2) == 56, "file v2 ABI sizes");
-#define SINO_FILE_OFFSET(type, field, offset) static_assert(__builtin_offsetof(type, field) == offset, "file v2 offset: " #type "." #field)
-SINO_FILE_OFFSET(FileIoV2, size, 0); SINO_FILE_OFFSET(FileIoV2, version, 4);
-SINO_FILE_OFFSET(FileIoV2, offset, 8); SINO_FILE_OFFSET(FileIoV2, buffer, 16);
-SINO_FILE_OFFSET(FileIoV2, bytes, 20); SINO_FILE_OFFSET(FileIoV2, flags, 24); SINO_FILE_OFFSET(FileIoV2, reserved, 28);
-SINO_FILE_OFFSET(FileStatV2, size, 0); SINO_FILE_OFFSET(FileStatV2, version, 4);
-SINO_FILE_OFFSET(FileStatV2, kind, 8); SINO_FILE_OFFSET(FileStatV2, readonly, 12);
-SINO_FILE_OFFSET(FileStatV2, length, 16); SINO_FILE_OFFSET(FileStatV2, allocated_bytes, 24);
-SINO_FILE_OFFSET(FileStatV2, mount_id, 32); SINO_FILE_OFFSET(FileStatV2, object_key, 40); SINO_FILE_OFFSET(FileStatV2, change, 48);
-SINO_FILE_OFFSET(StageSpecV2, size, 0); SINO_FILE_OFFSET(StageSpecV2, version, 4);
-SINO_FILE_OFFSET(StageSpecV2, path, 8); SINO_FILE_OFFSET(StageSpecV2, expected_file, 12);
-SINO_FILE_OFFSET(StageSpecV2, expected_change, 16); SINO_FILE_OFFSET(StageSpecV2, flags, 24); SINO_FILE_OFFSET(StageSpecV2, reserved, 28);
-SINO_FILE_OFFSET(CommitInfoV2, size, 0); SINO_FILE_OFFSET(CommitInfoV2, version, 4);
-SINO_FILE_OFFSET(CommitInfoV2, published, 8); SINO_FILE_OFFSET(CommitInfoV2, durable, 12);
-SINO_FILE_OFFSET(CommitInfoV2, mount_id, 16); SINO_FILE_OFFSET(CommitInfoV2, object_key, 24);
-SINO_FILE_OFFSET(CommitInfoV2, change, 32); SINO_FILE_OFFSET(CommitInfoV2, commit_sequence, 40);
-SINO_FILE_OFFSET(CommitInfoV2, status, 48); SINO_FILE_OFFSET(CommitInfoV2, reserved, 52);
-#undef SINO_FILE_OFFSET
+#define PAVONIS_FILE_OFFSET(type, field, offset) static_assert(__builtin_offsetof(type, field) == offset, "file v2 offset: " #type "." #field)
+PAVONIS_FILE_OFFSET(FileIoV2, size, 0); PAVONIS_FILE_OFFSET(FileIoV2, version, 4);
+PAVONIS_FILE_OFFSET(FileIoV2, offset, 8); PAVONIS_FILE_OFFSET(FileIoV2, buffer, 16);
+PAVONIS_FILE_OFFSET(FileIoV2, bytes, 20); PAVONIS_FILE_OFFSET(FileIoV2, flags, 24); PAVONIS_FILE_OFFSET(FileIoV2, reserved, 28);
+PAVONIS_FILE_OFFSET(FileStatV2, size, 0); PAVONIS_FILE_OFFSET(FileStatV2, version, 4);
+PAVONIS_FILE_OFFSET(FileStatV2, kind, 8); PAVONIS_FILE_OFFSET(FileStatV2, readonly, 12);
+PAVONIS_FILE_OFFSET(FileStatV2, length, 16); PAVONIS_FILE_OFFSET(FileStatV2, allocated_bytes, 24);
+PAVONIS_FILE_OFFSET(FileStatV2, mount_id, 32); PAVONIS_FILE_OFFSET(FileStatV2, object_key, 40); PAVONIS_FILE_OFFSET(FileStatV2, change, 48);
+PAVONIS_FILE_OFFSET(StageSpecV2, size, 0); PAVONIS_FILE_OFFSET(StageSpecV2, version, 4);
+PAVONIS_FILE_OFFSET(StageSpecV2, path, 8); PAVONIS_FILE_OFFSET(StageSpecV2, expected_file, 12);
+PAVONIS_FILE_OFFSET(StageSpecV2, expected_change, 16); PAVONIS_FILE_OFFSET(StageSpecV2, flags, 24); PAVONIS_FILE_OFFSET(StageSpecV2, reserved, 28);
+PAVONIS_FILE_OFFSET(CommitInfoV2, size, 0); PAVONIS_FILE_OFFSET(CommitInfoV2, version, 4);
+PAVONIS_FILE_OFFSET(CommitInfoV2, published, 8); PAVONIS_FILE_OFFSET(CommitInfoV2, durable, 12);
+PAVONIS_FILE_OFFSET(CommitInfoV2, mount_id, 16); PAVONIS_FILE_OFFSET(CommitInfoV2, object_key, 24);
+PAVONIS_FILE_OFFSET(CommitInfoV2, change, 32); PAVONIS_FILE_OFFSET(CommitInfoV2, commit_sequence, 40);
+PAVONIS_FILE_OFFSET(CommitInfoV2, status, 48); PAVONIS_FILE_OFFSET(CommitInfoV2, reserved, 52);
+#undef PAVONIS_FILE_OFFSET
 typedef struct {
   u32 size, version, argc, in, out, err, argv_bytes, reserved;
   u32 offsets[RUN_ARGC];

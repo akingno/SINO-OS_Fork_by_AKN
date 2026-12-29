@@ -1,4 +1,4 @@
-#if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
+#if defined(PAVONIS_SHELL_BRIDGE) || defined(SELFTEST)
 #include "kernel.h"
 #include "uart.h"
 #include "task/kernel_wait.h"
@@ -11,7 +11,7 @@
 #include "lib/kstring.h"
 #include "mm/page.h"
 #include "mm/page_cache.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "mm/maintenance.h"
 #include "mm/kmap.h"
 extern "C" u32 disk_io_counts[3], system_read_counts[4];
@@ -127,7 +127,7 @@ static int command(Context* c,int argc,char** argv) {
         !task::testStopGroup(pid, stop)) return error(out, cmd, "expected pause probe PID and state change");
     return 0;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (streq(cmd, "mmtest-cache-pressure")) {
     const auto s = mm::cache::stats();
     const auto& r = mm::cache::reclaimed;
@@ -319,7 +319,7 @@ static int execute(char* text, Sink* out, int) {
   if(!argc) return S_INVALID;
   Context c{out}; return command(&c,argc,argv);
 }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 static constexpr u16 BRIDGE_UART = uart::base;
 static u8* bridge_request; /* Two pages, only in explicit command-channel builds. */
 static u8* bridge_rx;
@@ -375,7 +375,7 @@ void shell_bridge_init(void) {
     if (bridge_request) kpage_free_contiguous(bridge_request, 2);
     if (bridge_rx) kpage_free_contiguous(bridge_rx, 2);
     bridge_request = bridge_rx = 0;
-    KLOG_ERROR("SINO","SHELL BRIDGE allocation failed","pages",2); return;
+    KLOG_ERROR("PAVONIS","SHELL BRIDGE allocation failed","pages",2); return;
   }
   bridge_rx_head = bridge_rx_tail = bridge_rx_overflow = 0;
   run_bridge_init();
@@ -385,7 +385,7 @@ void shell_bridge_init(void) {
   bridge_needed = 12;
   outb(0x21, inb(0x21) & (u8)~16u);
   outb(BRIDGE_UART + 1, 1); /* Receive only; no parsing or allocation in IRQ. */
-  pr_debug("SINO SHELL BRIDGE v1 ready\n");
+  pr_debug("PAVONIS SHELL BRIDGE v1 ready\n");
 }
 
 void shell_bridge_irq(void) {

@@ -11,7 +11,7 @@ function shell(dir,script,label) {
 module.exports=(dir,exe,options)=>{
   const script=`set -eu
 export LC_ALL=C
-work=$(mktemp -d /root/sino-write-check-XXXXXX)
+work=$(mktemp -d /root/pavonis-write-check-XXXXXX)
 mkdir "$work/windows" "$work/mount"
 cleanup() { mountpoint -q "$work/mount" && umount "$work/mount"; mountpoint -q "$work/windows" && umount "$work/windows"; rm -rf --one-file-system -- "$work"; }
 trap cleanup EXIT
@@ -39,7 +39,7 @@ for name in stage published; do
 done
 cp "$work/windows/result-ext2-1024.img" "$work/roundtrip.img"
 mount -t ext2 -o loop "$work/roundtrip.img" "$work/mount"
-test "$(wc -c < "$work/mount/sino-data")" = 448000
+test "$(wc -c < "$work/mount/pavonis-data")" = 448000
 printf 'Linux to SINO\\n' > "$work/mount/linux-added"
 sync
 umount "$work/mount"
@@ -52,7 +52,7 @@ cp "$work/roundtrip.img" "$work/windows/linux-roundtrip.img"
 };
 module.exports.prepare=dir=>shell(dir,`set -eu
 export LC_ALL=C
-work=$(mktemp -d /root/sino-write-fixtures-XXXXXX)
+work=$(mktemp -d /root/pavonis-write-fixtures-XXXXXX)
 mkdir "$work/windows" "$work/mount"
 cleanup() { mountpoint -q "$work/mount" && umount "$work/mount"; mountpoint -q "$work/windows" && umount "$work/windows"; rm -rf --one-file-system -- "$work"; }
 trap cleanup EXIT
@@ -77,7 +77,7 @@ cp "$work/inline.img" "$work/windows/inline.img"
 `,'linux-prepare');
 module.exports.results=dir=>shell(dir,`set -eu
 export LC_ALL=C
-work=$(mktemp -d /root/sino-write-results-XXXXXX)
+work=$(mktemp -d /root/pavonis-write-results-XXXXXX)
 cleanup() { mountpoint -q "$work" && umount "$work"; rmdir "$work"; }
 trap cleanup EXIT
 mount -t drvfs ${quote(path.resolve(dir))} "$work"

@@ -18,7 +18,7 @@ WaitJob(0, out, timeout) 和 WaitProcess(0, out, timeout) 分别选择调用者�
 
 在 ShellBridge 构建 `regression-20261228-154637-798ea522` 上，`test-shell-chain.js` 用现有目录的临时副本测量空槽。七个后台作业加八段首尾重定向链的测量结果见 `chain-handles.json`。
 
-| 时点 | gsh 本地句柄占用 |
+| 时点 | pvsh 本地句柄占用 |
 | --- | ---: |
 | 终端主客户端、三个标准流、根目录和工作目录提交句柄 | 6 |
 | 加七个后台组长 WAIT | 13 |
@@ -34,7 +34,7 @@ Shell 打开的写目标与交给子程序的写权限分别记账。停止只�
 
 ContinueJob(pid, PROCESS_FOREGROUND) 由根 Shell 调用，一次切前台并放行，重复放行不再入队。WaitProcess 观察组长本身，WaitJob(leader_wait, out, timeout) 报告暂停，或等最后成员发布并返回组长历史结果。非组长 WAIT 返回 S_INVALID。超时不改输出，最终结果可重复读取。作业持有组长完成对象和终端引用，提前关闭观察句柄不会取消作业。最后成员发布时自动归还前台并恢复 Shell 模式 0，未放行的作业结束不改变输入状态。
 
-生产 gsh 和无界面 gsh 都使用上述路径。见[交互启动时序图](interactive-runs.md)。
+生产 pvsh 和无界面 pvsh 都使用上述路径。见[交互启动时序图](interactive-runs.md)。
 
 ## 身份与完成
 
@@ -52,16 +52,16 @@ ConsoleWait 只观察根 Shell 完成及终端与键盘事件。关闭最后一�
 
 ## Ctrl+C与模式交接
 
-Shell 持有前台时，原始事件队列中的 Ctrl+C 同时充当待处理中断。gsh 在执行一行前后调用 `TakeShellInterrupt()`。`ContinueJob` 在放行和重置终端前也执行同一检查。检查只移除已排队的 Ctrl+C，保留其余事件的顺序。命中返回 `S_INTERRUPTED`（-27），前台和作业状态不变。新建管道回滚，fg/bg 保留原作业。提示符仍由编辑器消费按键。交接之后的输入由新前台组的模式解释。
+Shell 持有前台时，原始事件队列中的 Ctrl+C 同时充当待处理中断。pvsh 在执行一行前后调用 `TakeShellInterrupt()`。`ContinueJob` 在放行和重置终端前也执行同一检查。检查只移除已排队的 Ctrl+C，保留其余事件的顺序。命中返回 `S_INTERRUPTED`（-27），前台和作业状态不变。新建管道回滚，fg/bg 保留原作业。提示符仍由编辑器消费按键。交接之后的输入由新前台组的模式解释。
 
-处理模式下成功取消活动组会记录 `JOB_INPUT_CANCELED`。最后一个成员清理时将来源保存到作业完成记录。最终 WaitJob / PollJob 结果的 detail 高位置位，低位用 `PROCESS_DETAIL_MASK` 读取。即使组长先正常退出，gsh 也据此设置状态 130。WaitProcess、GetProcessResult 和停止通知不带该位。管理取消、挂断、回滚及原始按键不会设置该位。
+处理模式下成功取消活动组会记录 `JOB_INPUT_CANCELED`。最后一个成员清理时将来源保存到作业完成记录。最终 WaitJob / PollJob 结果的 detail 高位置位，低位用 `PROCESS_DETAIL_MASK` 读取。即使组长先正常退出，pvsh 也据此设置状态 130。WaitProcess、GetProcessResult 和停止通知不带该位。管理取消、挂断、回滚及原始按键不会设置该位。
 
 TERM_MODE位：LINE=1、ECHO=2、PROCESSED=4。默认模式为7；0为无回显原始输入。conhost如实上报TERM_KEY/value=3，由终端决定：
 
 - PROCESSED开启：登记前台组全部成员的CANCELED/code=0终止请求。
 - PROCESSED关闭：排入TERM_KEY/value=3，交给程序自行处理。TERM_CANCEL保留为控制端的同义输入路径，同样服从模式；没有Shell专用TERM_INTERRUPT分支。
 
-gsh编辑和创建作业时使用0；终端在交接给命令时恢复7。原始Ctrl+C清除当前行与草稿、记状态130并重绘。前台交接、作业完成和控制端关闭共用终端交接/重置逻辑，清理旧输入、编辑状态和事件；恢复Shell时直接恢复0，保留待排出的输出。组长完成而成员仍存活时，仅置PROCESSED位，保留LINE/ECHO，保证Ctrl+C仍能取消余下作业。规范行输入最多255个内容字节，另留1字节接收换行；多余内容丢弃，退格仍可用。
+pvsh编辑和创建作业时使用0；终端在交接给命令时恢复7。原始Ctrl+C清除当前行与草稿、记状态130并重绘。前台交接、作业完成和控制端关闭共用终端交接/重置逻辑，清理旧输入、编辑状态和事件；恢复Shell时直接恢复0，保留待排出的输出。组长完成而成员仍存活时，仅置PROCESSED位，保留LINE/ECHO，保证Ctrl+C仍能取消余下作业。规范行输入最多255个内容字节，另留1字节接收换行；多余内容丢弃，退格仍可用。
 
 ## 终止与回收
 

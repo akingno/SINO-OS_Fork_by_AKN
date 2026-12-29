@@ -1,8 +1,8 @@
-#ifndef SINO_SHELL_COMPLETION_H
-#define SINO_SHELL_COMPLETION_H
+#ifndef PAVONIS_SHELL_COMPLETION_H
+#define PAVONIS_SHELL_COMPLETION_H
 #include "fs_client.h"
-#include "gsh_parse.h"
-namespace sino::shell_completion {
+#include "pvsh_parse.h"
+namespace pavonis::shell_completion {
 struct Word { u32 begin=0,end=0; bool command=true, mkdirOption=false; char prefix[FILE_V2_PATH_BYTES]{}; };
 // Decode only the prefix before the caret, but replace the complete raw word.
 // Quotes may be unfinished at the caret. Never normalize filesystem components.

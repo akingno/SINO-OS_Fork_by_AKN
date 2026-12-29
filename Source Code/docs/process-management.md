@@ -44,7 +44,7 @@ CreateProcessVector 检查功能位，不补 argv[0]。省略第五参或传 nul
 
 规格显式提供 argv、标准流、根目录授权；仅支持 PROCESS_STRICT，caps=0。旧布局的 argv 最多 16 项、共 3072 字节，偏移连续且每项 NUL 结尾，最后 NUL 恰好结束字节块。CliInfo 为 version=2、3168 字节，仍在单页内。无隐式句柄继承；没有绑定的流为零。权限与终端绑定全部完成后才提交 PID、发布主线程。
 
-conhost 以 control 创建根 gsh，持有会话管理权。后续命令由 gsh 直接选择映像和授权，父进程为 gsh。所有创建的 request_id 都必须为零。
+conhost 以 control 创建根 pvsh，持有会话管理权。后续命令由 pvsh 直接选择映像和授权，父进程为 pvsh。所有创建的 request_id 都必须为零。
 
 ShellBridge 每个运行令牌持有三条普通管道，输出由宿主实时读取。结束原因 5 已退役。旧 SPAWN、SPAWN_TRACKED、KILL、PROCESS_CANCEL、PROCESSES、PROCESS_GROUP 和 RUN_START/RESULT/READ/LIMITS 编号保留但返回 S_INVALID；SDK 封装及 Shell run/kill 删除。FEATURE_BOUNDED_RUN 退役，FEATURE_PROCESS_CREATE=8388608，FEATURE_FOREGROUND_JOB=16777216，FEATURE_PROCESS_FS=33554432，FEATURE_STARTUP_VECTOR=67108864，FEATURE_SYSTEM_SNAPSHOT=134217728，总掩码268427247。
 
@@ -66,7 +66,7 @@ ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接�
 
 总CPU时间复用PIT校准TSC和线程 runCycles；线程释放前累计到进程历史，不丢失退出工作线程。运行中的IRQ计入当前线程；调度主循环和空闲不归进程。用户/内核划分按10ms tick采样比例缩放，总和等于CPU时间；没有样本时全部归内核。elapsed_us 按10ms tick计墙钟时间，CPU字段单位微秒但不承诺微秒采样精度。子进程清理发布时把自身及子孙CPU累计给当时父进程；孤儿累计给内核，已定稿父完成记录不会追溯改写。
 
-内存从活动VMA及residentPages派生，不把稀疏工作栈预留算为物理驻留。gcmd ps 显示PID、父PID、文字状态、开始时间、CPU和驻留；gsh status 读取上一命令完成记录显示 elapsed_us/user_us/system_us。
+内存从活动VMA及residentPages派生，不把稀疏工作栈预留算为物理驻留。gcmd ps 显示PID、父PID、文字状态、开始时间、CPU和驻留；pvsh status 读取上一命令完成记录显示 elapsed_us/user_us/system_us。
 
 `SYS_PROCESS_MANAGE` 保留 ECX=0 的单进程取消及 ECX=1 的继续操作。ECX=2（`CancelJob`）只允许本会话根 Shell 指定当前作业的完整组号（EBX），EDX 必须为零。零组号或未知标志返回 S_INVALID，自身和非根调用者返回 S_DENIED，本会话找不到该作业返回 S_CLOSED。组长可以已经退出。取消包括停放、停止及普通后代，禁止继续或加入，撤销未消费的停止通知。返回成功只代表接受请求，仍须 WaitJob 等待清理。ECX=3（`TakeShellInterrupt`）要求 EBX 和 EDX 为零，由前台根 Shell 消费本行中断，见[作业控制](job-control.md)。
 
@@ -78,5 +78,5 @@ ProcessInfoV2 为168字节、version=2，调用者先填写 size/version，接�
 
 ProcessInfoV2扩展至168字节，旧152字节请求和列表步长继续合法；新调度字段及CPU/回收解耦规则见task-subsystem.md。
 
-ProcessCompletion仍为72字节v2：偏移24的原保留字为detail，0表示无附加原因，1（PROCESS_DETAIL_OOM）表示内存回收终止或不可恢复的缺页内存不足，2（PROCESS_DETAIL_STACK）表示当前线程触及栈保护区。偏移 28 为 fault_eip，保存 PROCESS_FAULTED 的出错指令地址，其他原因填 0。显式分配失败不把随后正常退出标记为OOM。宿主RunSession和gsh共同消费该字段，后者显示`ended: not enough memory`。
+ProcessCompletion仍为72字节v2：偏移24的原保留字为detail，0表示无附加原因，1（PROCESS_DETAIL_OOM）表示内存回收终止或不可恢复的缺页内存不足，2（PROCESS_DETAIL_STACK）表示当前线程触及栈保护区。偏移 28 为 fault_eip，保存 PROCESS_FAULTED 的出错指令地址，其他原因填 0。显式分配失败不把随后正常退出标记为OOM。宿主RunSession和pvsh共同消费该字段，后者显示`ended: not enough memory`。
 普通内存范围事务的执行时间计入发起线程并参与反馈降级；进程退出后的清理仍归调度上下文。

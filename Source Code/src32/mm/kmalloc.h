@@ -1,5 +1,5 @@
-#ifndef SINO_MM_KMALLOC_H
-#define SINO_MM_KMALLOC_H
+#ifndef PAVONIS_MM_KMALLOC_H
+#define PAVONIS_MM_KMALLOC_H
 
 #include "../types.h"
 

@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_DIRECTORY_H
-#define SINO_VFS_DIRECTORY_H
+#ifndef PAVONIS_VFS_DIRECTORY_H
+#define PAVONIS_VFS_DIRECTORY_H
 #include "request.h"
 #include "../api.h"
 

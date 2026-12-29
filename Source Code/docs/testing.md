@@ -14,7 +14,7 @@
 | 只编译 | `dev.ps1 -BuildOnly` | 生成 启动镜像，不启动 VM |
 | 编译并验证 Ring 3 | `dev.ps1 -VerifyOnly` | 转入 process 无界面专项（8 项），使用私有盘 |
 
-构建产物在 `Build Output/dev/runs/<构建编号>/`。QEMU 显示 80×25 文字控制台并自动进入 gsh，键盘使用 US 布局。启动和中断信息写入 `kernel.log`。文字控制台的 9 项基础检查和 3 项跨重启自动保存检查见 [text-console.md](text-console.md)。
+构建产物在 `Build Output/dev/runs/<构建编号>/`。QEMU 显示 80×25 文字控制台并自动进入 pvsh，键盘使用 US 布局。启动和中断信息写入 `kernel.log`。文字控制台的 9 项基础检查和 3 项跨重启自动保存检查见 [text-console.md](text-console.md)。
 
 开发/发行/默认共享VM使用数据盘 IDE0、启动硬盘 IDE2（bootindex=1）。开发verification.json及共享shell-report.json保存经QMP核对的volumeMap；发行Data/volume-map.json只记录启动映射。共享shell.run的显式isolated配置可将其他大小夹具复制到本轮私有目录并挂到IDE1/3，必须指定只读属性；默认入口不接受额外盘。此映射不作为UUID或文件系统证据，选择/隔离接口见 [volume-selection.md](volume-selection.md)，现有构建可复用而不按几何重编译。
 
@@ -33,17 +33,17 @@
 node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建编号>'
 ```
 
-检查该目录内 SINO.img 的哈希、MBR 和 ext2 系统分区。随后从 IDE 硬盘启动私有 VM，通过内核日志确认构建编号、ext2 系统卷挂载、计时器中断和启动完成。检查普通镜像的 ShellBridge 隔离。每次执行使用从模板复制的私有 ext2 数据盘，日志保存在构建目录下的 `boot-*`。此入口仅使用日志，无键鼠和截图操作。
+检查该目录内 PAVONIS.img 的哈希、MBR 和 ext2 系统分区。随后从 IDE 硬盘启动私有 VM，通过内核日志确认构建编号、ext2 系统卷挂载、计时器中断和启动完成。检查普通镜像的 ShellBridge 隔离。每次执行使用从模板复制的私有 ext2 数据盘，日志保存在构建目录下的 `boot-*`。此入口仅使用日志，无键鼠和截图操作。
 
 ## 发行启动器
 
-`release/Start SINO.cmd`、`release/launch.ps1`、`release/check-data.ps1`、`release/new-data.ps1` 与 `SINO.img` 放在同一目录。
-启动器从 启动镜像 启动，首次运行通过 new-data.ps1 创建默认 1 GiB 的稀疏 ext2 盘（4 KiB 块，首次启动前可设置 SINO_DATA_MIB，范围 16–524288 MiB），路径为 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
+`release/Start PAVONIS.cmd`、`release/launch.ps1`、`release/check-data.ps1`、`release/new-data.ps1` 与 `PAVONIS.img` 放在同一目录。
+启动器从 启动镜像 启动，首次运行通过 new-data.ps1 创建默认 1 GiB 的稀疏 ext2 盘（4 KiB 块，首次启动前可设置 PAVONIS_DATA_MIB，范围 16–524288 MiB），路径为 `Data/data-ext2.img`；保留旧 data.img。Shell 成功修改后自动提交；提交失败明确报告，不提供手动 sync。
 
 ## 环境要求
 
 - **宿主**：Windows，WSL Debian（见 [用户程序构建](app-dev-guide.md)），GCC/GNU Binutils（能生成 i386 目标），Node.js，源码包含 NASM 3.02
-- **环境变量**：`SINO_TOOLCHAIN`（GCC bin 目录）、`SINO_QEMU_DIR`（QEMU 目录）
+- **环境变量**：`PAVONIS_TOOLCHAIN`（GCC bin 目录）、`PAVONIS_QEMU_DIR`（QEMU 目录）
 - **客户机**：32 位 x86，4096 MiB RAM、单核，标准 VGA 文字模式，PS/2，BIOS/MBR，ATA IDE
 - **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。只读样本解析可使用仓库压缩样本离线验证；Linux 互操作、fsck 和非清洁盘恢复检查要求 WSL；命令与二进制清单格式见 [ext2 专项](../tests/host/ext2-system/README.md)。
 
@@ -185,10 +185,10 @@ Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构
 
 B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项（先 --list），生成 ext2 结构使用 Windows/Node，用户程序编译需要 WSL Debian；此专项还需要现有 GCC、WSL Debian root、e2fsprogs 和 drvfs 挂载权限。`tests/host/ext2/image/test.js` 仅挂载本轮私有输出目录，执行 `e2fsck -fn`，返回非零即失败，不修复、不挂载镜像、不修改用户数据盘。本轮保存检查脚本、Linux 版本、各镜像 fsck 日志及 SHA256。生成格式和容量边界见 [ext2-images.md](ext2-images.md)。
 
-稳定 `node 'Source Code/tests/host/test-ext2.js' write`（20 项）、`write-faults`（8 项）与 `write-order`（14 项）需要本机 WSL Debian、root 运行权限、e2fsprogs（mke2fs/e2fsck/debugfs）、util-linux、acl/attr、Perl 基础解释器和 coreutils（含 sha256sum）。先对同一组加 `--list`。不自动安装软件或修改 WSL 配置；缺少环境即失败，不降为 SINO 自读自写。
+稳定 `node 'Source Code/tests/host/test-ext2.js' write`（20 项）、`write-faults`（8 项）与 `write-order`（14 项）需要本机 WSL Debian、root 运行权限、e2fsprogs（mke2fs/e2fsck/debugfs）、util-linux、acl/attr、Perl 基础解释器和 coreutils（含 sha256sum）。先对同一组加 `--list`。不自动安装软件或修改 WSL 配置；缺少环境即失败，不降为 PAVONIS 自读自写。
 
 `tests/host/ext2/write/linux.js` 为已保存的验收脚本：仅用 mktemp 在 /root 创建私有工作目录，临时 drvfs 挂载本轮 Windows 输出文件夹，loop 只接脚本复制的普通镜像。正常往返用 ext2 驱动，默认 ACL/内嵌属性样本用 ext4 驱动及现有 128/512 字节 inode 样本；生产解析器再次验证特性集。保留生成脚本、getfacl/getfattr 和 fsck 记录。结束时卸载并清理 Linux 临时副本，Windows 本轮结果保留；不操作用户磁盘、Debian 系统分区或仓库原始样本。
 
 正常镜像使用 e2fsck -fn，任何错误失败，不靠修复通过。stage/发布后旧引用两种中断单列修复前 -fn、-p 退出码和修复后 -fn，核对无关已提交字节。逐写/flush 故障专项验证后端隔离与资源交接，正常基线也做 fsck；不宣称它的每个错误镜像均经 Linux 修复。
 
-先从本次启动镜像取得系统 UUID，排除同 UUID 的卷及所有 SINO-SYSTEM 卷。仅当唯一的 SINO 数据卷非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`SINO_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录> <本轮 SINO.img 或 system.ext2>`。开发默认使用 `Build Output/dev/data-ext2.img`，旧 data.img 保留且不自动迁移。
+先从本次启动镜像取得系统 UUID，排除同 UUID 的卷及所有 PAVO-SYSTEM 卷。仅当唯一的 PAVONIS 数据卷非清洁时，启动器使用 WSL Debian `/usr/sbin/e2fsck -p`；`PAVONIS_WSL_DISTRO` 可指定发行版。精确盘路径、分区偏移、检查退出码及前后日志保存在本轮 disk-check 目录。清洁盘无需工具；工具缺失或错误则阻止启动，不自动 -y。私有恢复入口为 `node "Source Code/tools/check-data.js" <已停止的精确镜像> <报告目录> <本轮 PAVONIS.img 或 system.ext2>`。开发默认使用 `Build Output/dev/data-ext2.img`，旧 data.img 保留且不自动迁移。

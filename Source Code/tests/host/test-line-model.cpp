@@ -93,20 +93,20 @@ static void handoff() {
 static void prompt_after_cancel() {
   v={};
   terminal_model_init(&m,80,25);
-  const char cancel[]="\033[31mcanceled\n\033[0m";
+  const char cancel[]="\033[31mcanceled!\n\033[0m";
   terminal_edit_write(&m,&v,(const u8*)cancel,sizeof(cancel)-1);
-  assert(m.cells[1][8].foreground==4);
+  assert(m.cells[1][9].foreground==4);
   TerminalEdit f{};
-  memcpy(f.text,"gsh:~ $ ",8);
-  f.cursor=f.bytes=8;
+  memcpy(f.text,"pvsh:~ $ ",9);
+  f.cursor=f.bytes=9;
   f.runs=1;
-  f.styles[0]={8,10,0};
+  f.styles[0]={9,10,0};
   terminal_edit_apply(&m,&v,&f);
   assert(m.cells[0][0].foreground==4 && m.cells[1][0].foreground==10);
-  assert(m.cells[1][8].foreground==7 && m.cells[1][8].codepoint==' ');
+  assert(m.cells[1][9].foreground==7 && m.cells[1][9].codepoint==' ');
   f.styles[0].background=7;
   terminal_edit_apply(&m,&v,&f);
-  assert(m.cells[1][8].foreground==0 && m.cells[1][8].background==7);
+  assert(m.cells[1][9].foreground==0 && m.cells[1][9].background==7);
   v={};
 }
 static void positions() {

@@ -1,5 +1,5 @@
-#ifndef SINO_MM_PAGE_CACHE_H
-#define SINO_MM_PAGE_CACHE_H
+#ifndef PAVONIS_MM_PAGE_CACHE_H
+#define PAVONIS_MM_PAGE_CACHE_H
 #include "../types.h"
 namespace mm { struct MaintenanceBudget; }
 
@@ -56,7 +56,7 @@ void cleanup_step(MaintenanceBudget&);
 // One optional low frame for edge reads, valid across backend waits.
 u8* try_scratch();
 void release_scratch(u8* page);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 enum class Failure : u32 { None, Frame, Metadata };
 extern Failure failure;
 extern u32 bypasses;

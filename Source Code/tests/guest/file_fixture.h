@@ -1,5 +1,5 @@
-#ifndef SINO_TEST_FILE_FIXTURE_H
-#define SINO_TEST_FILE_FIXTURE_H
+#ifndef PAVONIS_TEST_FILE_FIXTURE_H
+#define PAVONIS_TEST_FILE_FIXTURE_H
 #include "sdk.h"
 // Test fixture operations, not a public SDK or a kernel compatibility path.
 // The candidate exclusively uses explicit directory grants and v2 wire layouts.
@@ -47,8 +47,8 @@ inline int TestList(const char* p,TestFileInfo* out,u32 max){
   int root=TestRoot(p,FS_LOOKUP|FS_READ|FS_ENUM);if(root<0)return root;int dir=OpenAtV2(root,p,FS_LOOKUP|FS_READ|FS_ENUM,OPEN_DIRECTORY);Close(root);if(dir<0)return dir;
   u8 data[1024];DirPageV2 page{sizeof(page),2};page.buffer=(u32)data;page.capacity=sizeof(data);u32 count=0;int result=0;
   while(!page.done&&count<max){u64 previous=page.cursor;result=DirectoryReadV2(dir,&page);if(result<0)break;
-    sino::directory_v2::Iterator it;result=it.reset(page,data,sizeof(data),previous);if(result<0)break;
-    sino::directory_v2::EntryView e{};while(count<max&&it.next(e)){if(streq(e.name,".")||streq(e.name,".."))continue;
+    pavonis::directory_v2::Iterator it;result=it.reset(page,data,sizeof(data),previous);if(result<0)break;
+    pavonis::directory_v2::EntryView e{};while(count<max&&it.next(e)){if(streq(e.name,".")||streq(e.name,".."))continue;
       TestFileInfo& o=out[count++];memcpy(o.name,e.name,e.name_bytes+1);o.size=0;o.dir=e.kind==DirectoryKindV2::Directory;
       int f=OpenAtV2(dir,e.name,FS_READ,o.dir?OPEN_DIRECTORY:0);if(f>0){FileStatV2 s{};int r=FileGetStatV2(f,&s);Close(f);if(r==0)o.size=s.length;else result=r;}else result=f;
       if(result<0)break;}

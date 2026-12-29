@@ -1,9 +1,9 @@
 # Shell workspace
 
-The trusted console host grants gsh a single root. The Shell changes to
-`/home/user` and displays `gsh:~ $`. The system volume contains `/boot` and
-`/apps`. The data volume mounts at /home. Both gsh and its workers run with
-caps=0. gsh uses EXECUTE for image selection and DELEGATE for limited gcmd
+The trusted console host grants pvsh a single root. The Shell changes to
+`/home/user` and displays `pvsh:~ $`. The system volume contains `/boot` and
+`/apps`. The data volume mounts at /home. Both pvsh and its workers run with
+caps=0. pvsh uses EXECUTE for image selection and DELEGATE for limited gcmd
 grants. External programs inherit the root and a cwd snapshot. Standard
 streams remain explicit.
 Applications call CommitWorkspace after their own successful mutations.

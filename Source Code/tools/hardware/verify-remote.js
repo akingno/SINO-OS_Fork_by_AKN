@@ -22,7 +22,7 @@ const tests={
         assert.equal(read('serial.bin').toString().split('HP SAFE TO POWER OFF').length,3);
     },
     commands(r){
-        for(const [i,arg,match] of [[0,'ps',/gsh\.xqtb/],[1,'free',/KiB/],[2,'echo alpha | grep alpha',/^alpha\n$/],
+        for(const [i,arg,match] of [[0,'ps',/(?:pvsh|gsh)\.xqtb/],[1,'free',/KiB/],[2,'echo alpha | grep alpha',/^alpha\n$/],
             [3,'cat missing-hp-file',/^$/],[6,'wc -c hp146.bin',/4097/],[10,'pwd',/^\/home\/user\n$/],[14,'wc -c hp146.bin',/4097/]]){
             const p=r[i];
             assert.equal(p.arg,arg);assert.equal(p.status,0);assert.equal(p.exit,i===3?1:0);

@@ -14,9 +14,9 @@ const directory=path.resolve(process.argv[2]),build=JSON.parse(fs.readFileSync(p
   if(name==='unsupported')data.writeUInt32LE(data.readUInt32LE(1120)|0x40,1120);
   if(name==='unclean')data.writeUInt16LE(2,1082);
   if(name==='slot3'){
-    // A system clone relabelled SINO must not compete with the real data disk.
+    // A system clone relabelled PAVO must not compete with the real data disk.
     const clone=fs.readFileSync(path.join(directory,'system.ext2'));
-    clone.fill(0,1144,1160);clone.write('SINO',1144);
+    clone.fill(0,1144,1160);clone.write('PAVO',1144);
     fs.writeFileSync(path.join(folder,'clone.img'),clone);
   }
   if(name==='slot3'){const disk=Buffer.alloc(data.length+2048*512);data.copy(disk,2048*512);disk[510]=0x55;disk[511]=0xaa;disk[450]=0x83;disk.writeUInt32LE(2048,454);disk.writeUInt32LE(data.length/512,458);data=disk;}

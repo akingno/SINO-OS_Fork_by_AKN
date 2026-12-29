@@ -8,7 +8,7 @@ static_assert(FEATURE_EVENT_WAIT == 32768u, "event discovery bit");
 
 namespace eventprobe {
 namespace {
-namespace event = sino::event;
+namespace event = pavonis::event;
 u32 ticks() { return (u32)api(SYS_TICKS, 0, 0, 0); }
 void require(bool ok, const char* label) {
   if (!ok) {
@@ -36,7 +36,7 @@ void start(u32 index, int handle, u32 timeout) {
   auto& waiter = waiters[index];
   waiter.handle = handle;
   waiter.timeout = timeout;
-  require(sino::thread::create(waitForEvent, &waiter, ThreadCreateFlags::Detached) > 0,
+  require(pavonis::thread::create(waitForEvent, &waiter, ThreadCreateFlags::Detached) > 0,
           "create waiter");
 }
 void until(u32 count, bool entered) {

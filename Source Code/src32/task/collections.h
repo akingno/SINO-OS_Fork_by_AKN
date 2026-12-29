@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_COLLECTIONS_H
-#define SINO_TASK_COLLECTIONS_H
+#ifndef PAVONIS_TASK_COLLECTIONS_H
+#define PAVONIS_TASK_COLLECTIONS_H
 #include "../types.h"
 namespace task {
 template<class T> class IntrusiveQueue;

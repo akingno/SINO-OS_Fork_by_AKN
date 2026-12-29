@@ -28,7 +28,7 @@ struct Output {
   u32 handle;
   Writer writer;
   bool terminal;
-  sino::Output* pending;
+  pavonis::Output* pending;
   int read(int input,void* data,u32 bytes) {
     return pending ? pending->read(input,data,bytes) : StreamReadBlocking(input,data,bytes,0);
   }
@@ -255,7 +255,7 @@ static int consume(Output& out,u32 input,const StreamInfo& outputInfo,
 }
 using Report=int (*)(const char*,int);
 static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const StreamInfo* info=nullptr,
-                   Report report=nullptr,sino::Output* pending=nullptr) {
+                   Report report=nullptr,pavonis::Output* pending=nullptr) {
   filter_args::Inputs inputs{};
   if (!filter_args::parse(cli.argc,cli.argv,inputs) || inputs.command==filter_args::Kind::Tee) return Usage;
   StreamInfo queried{};

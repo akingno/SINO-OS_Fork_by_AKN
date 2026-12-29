@@ -2,11 +2,11 @@ bits 32
 section .start progbits alloc exec nowrite align=16
 global user_start:function (end-user_start)
 extern APP_MAIN
-extern sino_startup
+extern pavonis_startup
 user_start:
     cld
     and esp, -16
-    call sino_startup
+    call pavonis_startup
     sub esp, 4
     test eax, eax
     jz .legacy

@@ -1,5 +1,5 @@
-#ifndef SINO_SDK_H
-#define SINO_SDK_H
+#ifndef PAVONIS_SDK_H
+#define PAVONIS_SDK_H
 #include "../src32/api.h"
 #include "directory_v2.h"
 #include "file_v2.h"
@@ -275,10 +275,10 @@ static inline int Close(int h) {
 }
 void copy(char *, const char *);
 void Log(const char *);
-__attribute__((cdecl,noreturn)) void sino_thread_start(int (*entry)(void*), void* argument);
+__attribute__((cdecl,noreturn)) void pavonis_thread_start(int (*entry)(void*), void* argument);
 #ifdef __cplusplus
 }
-namespace sino {
+namespace pavonis {
 namespace file_v2 {
 struct NativeTransport {
   u32 address(const void* pointer, u32) { return (u32)pointer; }
@@ -291,37 +291,37 @@ static inline int mprotect(void* base, u32 bytes, MemoryProtection protection) {
 }
 
 static inline int OpenAtV2(int directory, const char* path, u32 rights, u32 flags = 0) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).open(directory, path, rights, flags);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).open(directory, path, rights, flags);
 }
 static inline int FileReadAtV2(int file, u64 offset, void* buffer, u32 bytes) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).read(file, offset, buffer, bytes);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).read(file, offset, buffer, bytes);
 }
 static inline int FileWriteAtV2(int file, u64 offset, const void* buffer, u32 bytes, u32 flags = 0) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).write(file, offset, buffer, bytes, flags);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).write(file, offset, buffer, bytes, flags);
 }
 static inline int FileAppendV2(int file, const void* buffer, u32 bytes) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).append(file, buffer, bytes);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).append(file, buffer, bytes);
 }
 static inline int FileGetStatV2(int file, FileStatV2* output) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).stat(file, output);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).stat(file, output);
 }
 static inline int DirectoryReadV2(int directory, DirPageV2* page) {
   if (!page) { return S_INVALID; }
-  sino::file_v2::NativeTransport transport;
-  return sino::file_v2::Client(transport).directory(directory, *page, (void*)page->buffer, page->capacity);
+  pavonis::file_v2::NativeTransport transport;
+  return pavonis::file_v2::Client(transport).directory(directory, *page, (void*)page->buffer, page->capacity);
 }
 static inline int FileStageV2(int directory, const char* path, int expected_file, u64 expected_change, u32 flags = 0) {
-  sino::file_v2::NativeTransport transport;
-  return sino::file_v2::Client(transport).stage(directory, path, expected_file, expected_change, flags);
+  pavonis::file_v2::NativeTransport transport;
+  return pavonis::file_v2::Client(transport).stage(directory, path, expected_file, expected_change, flags);
 }
 static inline int FilePublishV2(int stage, CommitInfoV2* output) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).publish(stage, output);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).publish(stage, output);
 }
 static inline int FileCommitV2(int stage, CommitInfoV2* output) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).commit(stage, output);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).commit(stage, output);
 }
 static inline int DirectoryCommitV2(int directory, CommitInfoV2* output) {
-  sino::file_v2::NativeTransport transport; return sino::file_v2::Client(transport).commit_directory(directory, output);
+  pavonis::file_v2::NativeTransport transport; return pavonis::file_v2::Client(transport).commit_directory(directory, output);
 }
 
 static inline int Open(const char* path, u32 rights, u32 flags = 0) {
@@ -341,7 +341,7 @@ static inline int CommitWorkspace(CommitInfoV2* result) {
   return status;
 }
 
-namespace sino::event {
+namespace pavonis::event {
 inline int create() { return api(SYS_EVENT_CREATE, 0, 0, 0); }
 inline int set(int handle, bool signaled) {
   return api(SYS_EVENT_SET, (u32)handle, signaled ? 1u : 0u, 0);
@@ -357,7 +357,7 @@ inline bool available() {
   return QuerySystemInfo(&info) == S_OK && (info.features & FEATURE_EVENT_WAIT) != 0;
 }
 }
-namespace sino::thread {
+namespace pavonis::thread {
 using Entry = int (*)(void*);
 inline bool available() {
   SystemInfo info;
@@ -366,7 +366,7 @@ inline bool available() {
 inline int create(Entry entry, void* argument = nullptr,
                   ThreadCreateFlags flags = ThreadCreateFlags::Joinable, u32 stackBytes = 16384) {
   ThreadCreateSpec spec{sizeof(spec), 2, (u32)entry, (u32)argument,
-                        (u32)sino_thread_start, (u32)flags, stackBytes};
+                        (u32)pavonis_thread_start, (u32)flags, stackBytes};
   return api(SYS_THREAD_CREATE, (u32)&spec, sizeof(spec), 0);
 }
 inline int query(int tid, ThreadResult* out) {

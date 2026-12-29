@@ -1,19 +1,14 @@
-/* User Shell welcome lettering, emitted as plain text. */
-#ifndef SINO_USER_BANNER_H
-#define SINO_USER_BANNER_H
-#ifdef __cplusplus
-extern "C" {
-#endif
-#define BANNER_ROWS 6
-static const char *const banner[BANNER_ROWS][2] = {
-  {"  _____   _____          ", "  _____   _    _   ______   _        _      "},
-  {" / ____| |_   _|         ", " / ____| | |  | | |  ____| | |      | |     "},
-  {"| (___     | |     _____ ", "| (___   | |__| | | |__    | |      | |     "},
-  {" \\___ \\    | |    |_____|", " \\___ \\  |  __  | |  __|   | |      | |     "},
-  {" ____) |  _| |_          ", " ____) | | |  | | | |____  | |____  | |____ "},
-  {"|_____/  |_____|         ", "|_____/  |_|  |_| |______| |______| |______|"}
+#pragma once
+#include "sdk.h"
+
+// Start-up lettering of the Shell. Every mark is shown as '#': '#' and '+' are
+// the outer and inner ring of a letter, 'O' and 'o' those of the peacock's eye.
+static constexpr u32 BANNER_WIDTH=79;
+static constexpr char banner[][BANNER_WIDTH+1]={
+  "######     ##    ##    ##    OOOOOO     ###### ##    ## ####### ##      ##",
+  "#+   +#   #++#   #+    +#   OOooooOO   #+      #+    +# #+      #+      #+",
+  "#+   +#  #+  +#  #+    +#  OOoo  ooOO  #+      #++++++# #++++   #+      #+",
+  "#++++#  #+    +#  #+  +#   OOoo  ooOO   +++++  #+    +# #+      #+      #+",
+  "#+      #++++++#   #++#     OOooooOO        +# #+    +# #+      #+      #+",
+  "##      ##    ##    ##       OOOOOO    ######  ##    ## ####### ####### #######"
 };
-#ifdef __cplusplus
-}
-#endif
-#endif

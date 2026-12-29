@@ -1,5 +1,5 @@
-#ifndef SINO_RUN_BRIDGE_H
-#define SINO_RUN_BRIDGE_H
+#ifndef PAVONIS_RUN_BRIDGE_H
+#define PAVONIS_RUN_BRIDGE_H
 #include "types.h"
 #ifdef __cplusplus
 extern "C" {

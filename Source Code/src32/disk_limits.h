@@ -1,5 +1,5 @@
-#ifndef SINO_DISK_LIMITS_H
-#define SINO_DISK_LIMITS_H
+#ifndef PAVONIS_DISK_LIMITS_H
+#define PAVONIS_DISK_LIMITS_H
 #include "types.h"
 
 namespace ata {

@@ -1,5 +1,5 @@
-#ifndef SINO_MM_E820_H
-#define SINO_MM_E820_H
+#ifndef PAVONIS_MM_E820_H
+#define PAVONIS_MM_E820_H
 #include "addr.h"
 #include "layout.h"
 #ifdef __cplusplus

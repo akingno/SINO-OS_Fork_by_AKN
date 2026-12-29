@@ -1,5 +1,5 @@
-#ifndef SINO_MM_RANGE_H
-#define SINO_MM_RANGE_H
+#ifndef PAVONIS_MM_RANGE_H
+#define PAVONIS_MM_RANGE_H
 #include "address_space.h"
 #include "maintenance.h"
 namespace mm {

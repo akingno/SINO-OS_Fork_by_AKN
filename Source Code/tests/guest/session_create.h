@@ -1,5 +1,5 @@
-#ifndef SINO_TEST_SESSION_CREATE_H
-#define SINO_TEST_SESSION_CREATE_H
+#ifndef PAVONIS_TEST_SESSION_CREATE_H
+#define PAVONIS_TEST_SESSION_CREATE_H
 #include "process_create.h"
 static int TestSpawnRoot(int control, int directory, u32 rights, const char* image,
                          const char* arg, u32* rootPid=nullptr) {

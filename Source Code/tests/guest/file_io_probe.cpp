@@ -50,8 +50,8 @@ static int c_deep(void*) {
 }
 static void c_cleanup(bool cancel) {
   cFile=open_file("continuous");cDirectory=OpenAt(root,"d1",FS_READ|FS_LOOKUP,OPEN_DIRECTORY);check(cDirectory>0,"C deep directory");
-  u32 tids[5];for(u32 i=0;i<4;++i){int tid=sino::thread::create(c_reader,(void*)i);check(tid>0,"C reader create");tids[i]=(u32)tid;}
-  int tid=sino::thread::create(c_deep);check(tid>0,"C deep create");tids[4]=(u32)tid;
+  u32 tids[5];for(u32 i=0;i<4;++i){int tid=pavonis::thread::create(c_reader,(void*)i);check(tid>0,"C reader create");tids[i]=(u32)tid;}
+  int tid=pavonis::thread::create(c_deep);check(tid>0,"C deep create");tids[4]=(u32)tid;
   Log("EXT2 C tids ");for(u32 t:tids){char hex[10]{};for(u32 i=0;i<8;++i){hex[i]="0123456789abcdef"[(t>>(28-i*4))&15];}hex[8]=' ';Log(hex);}Log("\n");
   Log("EXT2 C cleanup ready\n");cGo=1;Yield(cancel?500:120);
   Log("EXT2 C normal exit\n");Exit(0);
@@ -75,7 +75,7 @@ static void c_io(bool dir) {
   }else{
     int f=OpenAt(root,"indexed",FS_READ|FS_LOOKUP|FS_ENUM,OPEN_DIRECTORY);check(f>0,"C IO directory");
     DirPageV2 page=DirectoryPageV2(data,65536);check(DirectoryReadV2(f,&page)==S_OK&&page.count&&!page.done&&page.cursor==8192,"C safe directory prefix");
-    sino::directory_v2::Iterator iter;check(iter.reset(page,data,sizeof(data),0)==S_OK,"C prefix wire");sino::directory_v2::EntryView e;u32 count=0,sum=0,x=0;
+    pavonis::directory_v2::Iterator iter;check(iter.reset(page,data,sizeof(data),0)==S_OK,"C prefix wire");pavonis::directory_v2::EntryView e;u32 count=0,sum=0,x=0;
     while(iter.next(e)){u32 h=hash_bytes(2166136261u,e.name,e.name_bytes);u8 kind=(u8)e.kind;h=hash_bytes(h,&kind,1);h=hash_bytes(h,&e.object_key,8);++count;sum+=h;x^=h;}
     u32 result[]={count,sum,x};send(result,sizeof(result));send(&page.cursor,8);
     check(DirectoryReadV2(f,&page)==S_IO&&page.cursor==8192,"C next directory read reports IO");Close(f);

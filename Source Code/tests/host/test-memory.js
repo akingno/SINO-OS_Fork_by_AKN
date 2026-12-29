@@ -25,8 +25,8 @@ function bootFile(directory, name) {
 
 async function boot(source, label, memoryMiB, verify) {
     const directory = fs.mkdtempSync(path.join(source, label + '-'));
-    const bootDisk = path.join(directory, 'SINO.img');
-    fs.copyFileSync(path.join(source, 'SINO.img'), bootDisk, fs.constants.COPYFILE_EXCL);
+    const bootDisk = path.join(directory, 'PAVONIS.img');
+    fs.copyFileSync(path.join(source, 'PAVONIS.img'), bootDisk, fs.constants.COPYFILE_EXCL);
     const build = {...readJSON(path.join(source, 'build.json')), bootDisk};
     fs.writeFileSync(path.join(directory, 'build.json'), JSON.stringify(build));
     fs.writeFileSync(path.join(directory, 'shell-job.json'), JSON.stringify({timeoutMs:5000}));
@@ -703,7 +703,7 @@ async function reclaimContracts(source) {
                 gatePresent = false;
                 const log = () => guestLog().slice(offset);
                 await until(() => log().includes('SHELL RECLAIM READY'));
-                const shell = Number(log().match(/PROCESS start gsh\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
+                const shell = Number(log().match(/PROCESS start pvsh\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
                 const child = context.candidate?Number([...log().matchAll(/PROCESS start brokerqa\.xqtb pid=(0x[\da-f]+)/ig)].at(-1)?.[1]):Number(log().match(/PROCESS start gcmd\.xqtb pid=(0x[\da-f]+)/i)?.[1]);
                 assert(shell && child, 'real Shell and a live foreground command');
                 // Protect only the test controller. Shell and command use production selection.

@@ -34,17 +34,17 @@ struct Parser {
     if (*p>='a' && *p<='z') {
       while ((*p>='a' && *p<='z') || (*p>='0' && *p<='9')) ++p;
       const char* end=p;
-      if (name(start,end,"pi")) return sino::math::pi;
+      if (name(start,end,"pi")) return pavonis::math::pi;
       if (!take('(')) return fail(p,"expected '('");
       double x=expression(1,depth+1);
       if (name(start,end,"pow") || name(start,end,"atan2")) {
         if (!take(',')) return fail(p,"expected ','");
         double y=expression(1,depth+1);
         if (!take(')')) return fail(p,"expected ')'");
-        return name(start,end,"pow")?sino::math::pow(x,y):sino::math::atan2(x,y);
+        return name(start,end,"pow")?pavonis::math::pow(x,y):pavonis::math::atan2(x,y);
       }
       if (!take(')')) return fail(p,"expected ')'");
-      using namespace sino::math;
+      using namespace pavonis::math;
       static const struct { const char* id; double (*fn)(double); } functions[]={
         {"sqrt",sqrt},{"sin",sin},{"cos",cos},{"tan",tan},{"atan",atan},
         {"asin",asin},{"acos",acos},{"exp",exp},{"exp2",exp2},
@@ -54,9 +54,9 @@ struct Parser {
       return fail(start,"unknown function");
     }
     double value;
-    const auto status=sino::decimal::parse(start,value,&p);
-    if (status==sino::decimal::Status::Invalid) return fail(p,"expected number");
-    if (status!=sino::decimal::Status::Ok) return fail(start,"number out of range");
+    const auto status=pavonis::decimal::parse(start,value,&p);
+    if (status==pavonis::decimal::Status::Invalid) return fail(p,"expected number");
+    if (status!=pavonis::decimal::Status::Ok) return fail(start,"number out of range");
     return value;
   }
   // Right-associative exponentiation binds more tightly than unary minus.
@@ -74,7 +74,7 @@ struct Parser {
       else if (op=='-') x-=y;
       else if (op=='*') x*=y;
       else if (op=='/') x/=y;
-      else x=sino::math::pow(x,y);
+      else x=pavonis::math::pow(x,y);
     }
     return x;
   }
@@ -101,7 +101,7 @@ inline int execute(u32 argc,char** argv) {
     diagnostic("calc: column ",text,": ",parser.reason);
     return 2;
   }
-  if (sino::decimal::format(value,text,sizeof(text),15)!=sino::decimal::Status::Ok) return 1;
+  if (pavonis::decimal::format(value,text,sizeof(text),15)!=pavonis::decimal::Status::Ok) return 1;
   return put(text)<0 || put("\n")<0;
 }
 } // namespace calc

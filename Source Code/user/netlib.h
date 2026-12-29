@@ -1,5 +1,5 @@
-#ifndef SINO_NETLIB_H
-#define SINO_NETLIB_H
+#ifndef PAVONIS_NETLIB_H
+#define PAVONIS_NETLIB_H
 #include "socket.h"
 #ifdef __cplusplus
 extern "C" {

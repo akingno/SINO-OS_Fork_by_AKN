@@ -9,7 +9,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 using System.Text;
-public static class SinoPort {
+public static class PavonisPort {
     static SerialPort port;
     static readonly AutoResetEvent answered=new AutoResetEvent(false);
     static string answer;
@@ -58,4 +58,4 @@ public static class SinoPort {
     }
 }
 '@
-[SinoPort]::Run($Port,$Channel)
+[PavonisPort]::Run($Port,$Channel)

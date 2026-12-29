@@ -47,7 +47,7 @@ __attribute__((noinline)) IoResult partial(const Device& device, u64 lba, u32 wi
 IoResult Volume::read(u64 offset, void* buffer, u32 bytes) const {
   Status status = preflight(offset, bytes, buffer, false);
   if (status != Status::Ok || !bytes) return {status, 0};
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (device_.identity <= 4 && device_.context == &disks[device_.identity - 1])
     ++disk_reads[device_.identity - 1].volumes;
 #endif
@@ -80,7 +80,7 @@ Status Volume::flush() const {
   if (!device_.ops.flush) { return Status::NotSupported; }
   return device_.ops.flush(device_.context);
 }
-#if SINO_RAM_ONLY && !SINO_PROBE && !SINO_HP
+#if PAVONIS_RAM_ONLY && !PAVONIS_PROBE && !PAVONIS_HP
 Status ata_device(u32, Device&) { return Status::NotSupported; }
 #else
 namespace {
@@ -104,9 +104,9 @@ Status ata_device(u32 slot, Device& out) {
   if (!disk.present || !disk.sectors) { return Status::NotFound; }
   u64 sectors = disk.sectors;
   out = {slot + 1ull, sectors, ata::SectorBytes,
-#if SINO_HP
+#if PAVONIS_HP
          slot!=0 || !disk_hp_ready(),
-#elif SINO_PROBE
+#elif PAVONIS_PROBE
          true,
 #else
          false,

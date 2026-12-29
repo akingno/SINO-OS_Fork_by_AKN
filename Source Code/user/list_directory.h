@@ -42,8 +42,8 @@ struct Table {
   u32 count=0, remaining=Budget;
   ~Table() { if (rows) AnonUnmap(rows); }
   int init() {
-#ifdef SINO_SHELL_BRIDGE
-    if (getenv("SINO_TEST_LS_SMALL")) remaining=4096;
+#ifdef PAVONIS_SHELL_BRIDGE
+    if (getenv("PAVONIS_TEST_LS_SMALL")) remaining=4096;
 #endif
     u32 address=AnonMap(remaining);
     int rc=AnonMapStatus(address);
@@ -97,10 +97,10 @@ inline void format(u64 bytes,bool human,char* text) {
 
 inline int emit(const Item& item,const Options& opts,Report report) {
   char name[4*FILE_V2_NAME_MAX+1];
-  sino::directory_v2::EntryView entry{};
+  pavonis::directory_v2::EntryView entry{};
   entry.name=item.name;
   entry.name_bytes=item.bytes;
-  int rc=sino::fs_client::display_name(entry,name,sizeof(name));
+  int rc=pavonis::fs_client::display_name(entry,name,sizeof(name));
   if (rc<0) return rc;
   if (item.error && report) report(name,item.error);
   if (opts.longForm) {
@@ -134,10 +134,10 @@ inline int list(const CommandView& cli,int root,Report report) {
     u64 cursor=page.cursor;
     int rc=DirectoryReadV2(dir.value,&page);
     if (rc<0) return rc;
-    sino::directory_v2::Iterator entries;
+    pavonis::directory_v2::Iterator entries;
     rc=entries.reset(page,buffer,4096,cursor);
     if (rc<0) return rc;
-    sino::directory_v2::EntryView entry{};
+    pavonis::directory_v2::EntryView entry{};
     while (entries.next(entry)) {
       if (!opts.all && entry.name[0]=='.') continue;
       Item item{0,entry.name,0,entry.name_bytes,entry.kind==DirectoryKindV2::Directory};

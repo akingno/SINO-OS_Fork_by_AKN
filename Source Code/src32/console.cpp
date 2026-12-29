@@ -137,7 +137,7 @@ void con_flush(void) {
 }
 void console_panic(const char* s, u32 vector, u32 error, const u32* pc, u32 count) {
   con_clear();
-  con_write("SINO kernel panic\n");
+  con_write("PAVONIS kernel panic\n");
   con_write(s);
   con_put('\n');
   char b[11];

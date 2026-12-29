@@ -1,6 +1,6 @@
 #include "file_fixture.h"
-#ifndef SINO_DISK_PROBE_H
-#define SINO_DISK_PROBE_H
+#ifndef PAVONIS_DISK_PROBE_H
+#define PAVONIS_DISK_PROBE_H
 namespace diskprobe {
 static void diskRequire(bool ok, u32 line) { if (!ok) { char text[16]; number(line,text); Log("USER PROBE FAIL: disk wait line="); Log(text); Log("\n"); Exit(1); } }
 #define require(ok) diskRequire((ok),__LINE__)
@@ -49,9 +49,9 @@ static int run(const char* mode) {
     output = (void*)address; *(volatile u32*)output = 0;
     Log("DISK COMMIT READY\n");
     // READY logging waits for the host to arm the delay and release this probe.
-    const int tid = sino::thread::create(closer, nullptr); require(tid > 0);
+    const int tid = pavonis::thread::create(closer, nullptr); require(tid > 0);
     require(TestFileCommit(stageHandle, (TestCommitInfo*)output) == S_INVALID);
-    ThreadResult result; require(sino::thread::join(tid, &result, 500) == 0);
+    ThreadResult result; require(pavonis::thread::join(tid, &result, 500) == 0);
     TestFileStat check{}; require(TestFileGetStat(replacement, &check) == 0);
     require(check.length == 9 && check.kind == FILE_STAGING);
     require(Close(replacement) == 0 && Close(home) == 0);

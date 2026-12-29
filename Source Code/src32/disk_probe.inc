@@ -32,7 +32,7 @@ bool legacy_controller() {
   pr_debug("PCI IDE compatibility 1f0/3f6 IRQ14 170/376 IRQ15\n");
   return true;
 }
-#if SINO_PROBE
+#if PAVONIS_PROBE
 bool sample(const fs::block::Volume& v, u32 lba,u32 length,u8* a,u8* b) {
   using vfs::Status;
   const u64 start=u64(lba)*512;
@@ -83,7 +83,7 @@ bool probe_reads(u32 slot,u8* a,u8* b) {
 }
 #endif
 }
-#if SINO_PROBE
+#if PAVONIS_PROBE
 void disk_probe() {
   disk_init();
   for (int d=0;d<4;d++) {

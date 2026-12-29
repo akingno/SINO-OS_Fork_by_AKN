@@ -52,7 +52,7 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));
         if (!blockGroup) { sources.push(path.join(__dirname, 'vfs/synchronization.cpp')); }
         if (blockGroup) { sources.push(path.join(root, 'Source Code/src32/fs/block_device.cpp')); }
-        const output = execFileSync(tool('g++'), ['-DSINO_VFS_HOST', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
+        const output = execFileSync(tool('g++'), ['-DPAVONIS_VFS_HOST', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
             '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
             path.join(__dirname, 'vfs/test-' + sourceName + '.cpp'), ...sources, '-o', exe],
             {encoding:'utf8', windowsHide:true, timeout:30000});

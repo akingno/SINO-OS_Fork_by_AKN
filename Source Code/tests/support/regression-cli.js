@@ -8,7 +8,7 @@ async function existing(suite, args = process.argv.slice(2)) {
         const source = path.resolve(args[0]);
         const build = JSON.parse(fs.readFileSync(path.join(source, 'build.json'), 'utf8'));
         const directory = fs.mkdtempSync(path.join(path.dirname(source), 'regression-check-'));
-        const bootDisk = path.join(directory, 'SINO.img');
+        const bootDisk = path.join(directory, 'PAVONIS.img');
         fs.copyFileSync(build.bootDisk, bootDisk, fs.constants.COPYFILE_EXCL);
         fs.copyFileSync(path.join(source, 'kernel-normal.exe'), path.join(directory, 'kernel-normal.exe'));
         fs.copyFileSync(path.join(source,'empty-data.ext2'),path.join(directory,'empty-data.ext2'));

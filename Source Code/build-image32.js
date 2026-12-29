@@ -2,7 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const root=__dirname,build=path.join(root,'build32'),variant=process.argv[2]||'normal';
 const destination=path.resolve(process.argv[4]||build);
 const storagePolicy=require('./tools/boot-image').policy(process.argv[7],process.argv[8],process.argv[9]);
-const filename=variant==='test'?'SINO-test.img':require('./tools/boot-image').filename(storagePolicy);
+const filename=variant==='test'?'PAVONIS-test.img':require('./tools/boot-image').filename(storagePolicy);
 const targetImage=path.join(destination,filename);
 const boot=fs.readFileSync(path.join(build,'boot.bin')),loader=fs.readFileSync(path.join(build,'loader.bin')),kernel=fs.readFileSync(path.join(build,`kernel-${variant}.bin`));
 const map=fs.readFileSync(path.join(build,`kernel-${variant}.map`),'utf8');
@@ -15,7 +15,7 @@ entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
 const user=path.join(build,'user','all');
 const programs=JSON.parse(fs.readFileSync(path.join(user,'manifest.json')));
 for(const [name] of require('./tools/user-programs').programs(bridge).images) {
-    const target=bridge && name==='gsh'?'gsh-bridge':name;
+    const target=bridge && name==='pvsh'?'pvsh-bridge':name;
     entries.push([name.toUpperCase()+'.XQTB',fs.readFileSync(path.join(user,target+'.xqtb'))]);
 }
 for(const {name,sources} of programs.files) if(sources[0].startsWith('apps/'))
@@ -62,5 +62,5 @@ for(const [name,capacityBytes,files] of [
 
 const system=fs.readFileSync(path.join(build,`system-${variant}.ext2`));
 const image=require('./tools/boot-image').publish(targetImage,boot,loader,kernel,system);
-fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({remote:process.argv[10]?.toLowerCase()==='true',storagePolicy,imageBytes:image.length,systemUuid:system.subarray(1128,1144).toString('hex'),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
+fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({remote:process.argv[10]?.toLowerCase()==='true',storagePolicy,imageBytes:image.length,systemUuid:system.subarray(1128,1144).toString('hex'),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'PAVONIS',version:'0.10',bits:32,interface:'PAVONIS CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
 console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, ext2 system image`);

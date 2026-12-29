@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_VOLUME_H
-#define SINO_VFS_VOLUME_H
+#ifndef PAVONIS_VFS_VOLUME_H
+#define PAVONIS_VFS_VOLUME_H
 #include "../fs/block_device.h"
 
 namespace vfs::volume {

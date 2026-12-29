@@ -26,7 +26,7 @@ static int run(const char* mode) {
   if (streq(mode,"/pause-child")) { Log("PAUSE born process\n"); return 0; }
   if (streq(mode,"/pause-birth")) {
     require(!api(SYS_TICKS,0x919,0,0),"arm thread publication");
-    int tid=sino::thread::create(born);
+    int tid=pavonis::thread::create(born);
     liveness::join(tid);
     require(!api(SYS_TICKS,0x919,0,0),"arm process publication");
     int h=TestSpawn("/boot/probe.xqtb","/pause-child");
@@ -50,7 +50,7 @@ static int run(const char* mode) {
     require(StreamTicks()-begin>=60,"sleep elapsed");
   } else {
     require(!PipeCreate(32,&pipe),"pipe");
-    int worker=sino::thread::create(compute), waiter=sino::thread::create(reader);
+    int worker=pavonis::thread::create(compute), waiter=pavonis::thread::create(reader);
     require(worker>0 && waiter>0,"threads");
     Yield(2);
     Log("PAUSE mixed ready\n");

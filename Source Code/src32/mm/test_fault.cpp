@@ -1,5 +1,5 @@
 #include "test_fault.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "../klog.h"
 #include "../panic.h"
 #include "page.h"

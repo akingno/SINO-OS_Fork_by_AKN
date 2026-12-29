@@ -7,7 +7,7 @@ async function infrastructure({directory, command, readJSON}) {
     const folder = path.join(directory, 'infrastructure');
     fs.mkdirSync(folder);
     await command(process.execPath, [path.join(hostRoot, 'test-src32-refactor.js')],
-        path.join(folder, 'output.txt'), {SINO_REFACTOR_REPORT_DIR:folder});
+        path.join(folder, 'output.txt'), {PAVONIS_REFACTOR_REPORT_DIR:folder});
     const result = readJSON(path.join(folder, 'src32-refactor-report.json'));
     assert.equal(result.goalSatisfied, true);
     assert(result.checks.length === 4 && result.checks.every(c => c.result === 'PASS'));
@@ -18,11 +18,11 @@ async function infrastructure({directory, command, readJSON}) {
     const modelOutput = path.join(folder, 'terminal-model-output.txt');
     await command(model, [], modelOutput);
     assert.equal(fs.readFileSync(modelOutput, 'utf8').trim(), 'TERMINAL MODEL PASS');
-    const parser=path.join(folder,'gsh-parser.exe');
-    await command(host.tool('g++'),[path.join(hostRoot,'test-gsh.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',parser],path.join(folder,'gsh-build.txt'));
-    const parserOutput=path.join(folder,'gsh-output.txt');
+    const parser=path.join(folder,'pvsh-parser.exe');
+    await command(host.tool('g++'),[path.join(hostRoot,'test-pvsh.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',parser],path.join(folder,'pvsh-build.txt'));
+    const parserOutput=path.join(folder,'pvsh-output.txt');
     await command(parser,[],parserOutput);
-    assert.equal(fs.readFileSync(parserOutput,'utf8').trim(),'GSH PARSER PASS');
+    assert.equal(fs.readFileSync(parserOutput,'utf8').trim(),'PVSH PARSER PASS');
     const editor=path.join(folder,'line-edit.exe');
     await command(host.tool('g++'),[path.join(hostRoot,'test-line-edit.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-missing-field-initializers','-o',editor],path.join(folder,'line-edit-build.txt'));
     const editOutput=path.join(folder,'line-edit-output.txt');await command(editor,[],editOutput);assert.equal(fs.readFileSync(editOutput,'utf8').trim(),'LINE EDIT PASS');

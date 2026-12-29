@@ -2,7 +2,7 @@
 
 # User Shell
 
-At boot, the [text console](text-console.md) starts strict `/boot/gsh.xqtb`
+At boot, the [text console](text-console.md) starts strict `/boot/pvsh.xqtb`
 through [root creation](interactive-runs.md). The Shell opens a
 [writable workspace](workspace-shell.md).
 
@@ -19,7 +19,7 @@ The system volume is read-only. The data volume does not allow program execution
 root is rejected. Absolute paths restart at the grant root. Paths including NUL
 fit 4096 bytes. Failed Chdir preserves the old cwd. Active cwd and ancestor directories are protected against deletion and moves.
 
-gsh selects `gcmd.xqtb` for the tools in [shell-tools.md](shell-tools.md).
+pvsh selects `gcmd.xqtb` for the tools in [shell-tools.md](shell-tools.md).
 The tool name remains argv[0]. Each worker gets only its required directory rights.
 External programs inherit the root and cwd through INHERIT_FS.
 In a test image, `/boot/hello-fixture.xqtb one two` gets three arguments including the
@@ -242,7 +242,7 @@ so the next Shell does not unconditionally commit on startup.
 
 ## Verification
 
-`tests/host/test-gsh.js` checks parsing and expansion. `test-shell-redirect.js`
+`tests/host/test-pvsh.js` checks parsing and expansion. `test-shell-redirect.js`
 exercises the live Shell on a private volume, including write and commit failures.
 `test-shell-chain.js` covers conditional execution, builtin output and pipeline
 cleanup. Use `test-console.js --jobs` for single-PID cancellation and

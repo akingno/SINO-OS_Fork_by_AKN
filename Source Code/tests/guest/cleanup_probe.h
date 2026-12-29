@@ -1,7 +1,7 @@
 #include "file_fixture.h"
 #include "process_create.h"
-#ifndef SINO_CLEANUP_PROBE_H
-#define SINO_CLEANUP_PROBE_H
+#ifndef PAVONIS_CLEANUP_PROBE_H
+#define PAVONIS_CLEANUP_PROBE_H
 namespace cleanupprobe {
 static const char* Feed = "/home/user/.cleanup-feed";
 volatile u8* output;
@@ -35,7 +35,7 @@ int child(const char* mode, int directory = 0) {
     output = reserve(1); output[0] = 0x7c;
     logNumber("CLEANUP OUTPUT ", (u32)output);
     timeout = streq(mode, "cleanup-timeout") ? 10 : 0;
-    const int worker = sino::thread::create(reader);
+    const int worker = pavonis::thread::create(reader);
     require(worker > 0, "gated terminal reader");
     while (!entered) { Yield(0); }
     volatile u8* cache = reserve(256);
@@ -44,7 +44,7 @@ int child(const char* mode, int directory = 0) {
     Log("CLEANUP GATE READY\n");
     while (AnonQuery((void*)cache) != S_CHANGED) { Yield(1); }
     ThreadResult result;
-    require(sino::thread::join(worker, &result, 1000) == S_OK, "join gated waiter");
+    require(pavonis::thread::join(worker, &result, 1000) == S_OK, "join gated waiter");
     if (timeout) {
       char byte;
       require(result.code == S_TIMEOUT && output[0] == 0x7c && TerminalRead(terminal, &byte, 1) == 1 && byte == 'Q',

@@ -22,8 +22,8 @@ for file in out/*.xqtb; do
 done
 objdump -d out/probe.xqtb > disassembly
 awk '/sub .*0x1000,%esp/{getline; if (/movl .*0x0,\(%esp\)/) n++} END{exit(!n)}' disassembly
-grep -q 'call .*<sino_startup>' disassembly
-grep -q 'jmp .*<sino_thread_start>' disassembly
+grep -q 'call .*<pavonis_startup>' disassembly
+grep -q 'jmp .*<pavonis_thread_start>' disassembly
 echo segments >> out/verified.txt
 for file in out/*.debug; do
     base=$(basename "$file" .debug)
@@ -31,7 +31,7 @@ for file in out/*.debug; do
         readelf -Ws "out/$base.$ext" | awk '$4=="FUNC" {print $2,$3,$8}' | sort > "$ext.functions"
     done
     grep -q ' user_start$' xqtb.functions
-    grep -q ' sino_startup$' xqtb.functions
+    grep -q ' pavonis_startup$' xqtb.functions
     cmp debug.functions xqtb.functions
     grep -Eq '^40000000 +40000000 +[[:xdigit:]]+ +1 +user_start$' "out/$base.map"
 done

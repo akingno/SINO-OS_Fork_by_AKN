@@ -112,7 +112,7 @@ Process 单独内嵌回收链和运行期限节点。活动进程由 `retire` �
 WaitReason::EVENT 复用同一对象代数、通知后重试、到期优先及撤销协议，不另建等待器或轮询循环。
 SYS_EVENT_WAIT_BLOCK=0x151 显式阻塞；旧 SYS_EVENT_WAIT=0x115 继续只查询。Set(true) 保持置位并广播，Set(false) 只清除状态；通知不预先认定成功，Reset 先于重试时保留原期限重新挂起。
 `handle_close` 按句柄表和完整句柄值撤销等待。登记贯穿阻塞、通知后待重试和内存恢复，已到期的等待优先返回 S_TIMEOUT。关闭等待使用的局部句柄一般返回 S_BADHANDLE。`ConsoleWait` 的控制句柄关闭返回 S_CLOSED，Shell 或子进程的完成句柄关闭返回 S_BADHANDLE。join 等待依赖 TID，不登记句柄。关闭同一对象的其他副本不撤销该等待，取消、故障和退出通过同一等待清理路径摘除登记。
-SDK 使用 sino::event::{create,set,query,wait,available}，FEATURE_EVENT_WAIT 独立标识该能力；严格策略只授权当前进程持有的本地事件句柄。
+SDK 使用 pavonis::event::{create,set,query,wait,available}，FEATURE_EVENT_WAIT 独立标识该能力；严格策略只授权当前进程持有的本地事件句柄。
 
 ### 线程创建、退出记录与 join
 

@@ -158,9 +158,9 @@ static void fallback_space_test() {
   bytes[0] = 0x42; bytes[7 * Page] = 0x75;
   auto* result = (StartInfo*)(low + Page - 8);
   require(QueryStartInfo(result) == S_OK && result->policy == PROCESS_STRICT, "fallback cross-page syscall preparation");
-  require(sino::mprotect((void*)low, 2 * Page, MemoryProtection::Read) == S_OK &&
+  require(pavonis::mprotect((void*)low, 2 * Page, MemoryProtection::Read) == S_OK &&
           QueryStartInfo(result) == S_INVALID &&
-          sino::mprotect((void*)low, 2 * Page, MemoryProtection::ReadWrite) == S_OK,
+          pavonis::mprotect((void*)low, 2 * Page, MemoryProtection::ReadWrite) == S_OK,
           "fallback range protection and restoration");
   require(AnonUnmapRange((void*)(low + 2 * Page), 2 * Page) == S_OK, "fallback partial unmap");
   const u32 hole = AnonMap(2 * Page);
@@ -199,7 +199,7 @@ static void fallback_space_test() {
     fallbackWorkersRelease = true;
     for (u32 i = 0; i < 3; ++i) {
       ThreadResult result;
-      require(sino::thread::join(tids[i], &result, 200) == S_OK && result.code == 0 &&
+      require(pavonis::thread::join(tids[i], &result, 200) == S_OK && result.code == 0 &&
               QueryStartInfo((StartInfo*)(originalTops[i] - 16)) == S_INVALID,
               "joined worker returns its stack mapping");
     }

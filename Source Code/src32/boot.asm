@@ -58,13 +58,13 @@ fail:
     cli
     hlt
     jmp .halt
-error db 'SINO: BIOS LBA loader read failed.',0
+error db 'PAVONIS: BIOS LBA loader read failed.',0
 align 4
 packet db 16,0
     dw BOOT_LOADER_BYTES/512,0,0x1000
     dq 1
 times BOOT_PARAMS-($-$$) db 0
-db 'SINOHD01'
+db 'PAVOHD01'
 ; kernel LBA, bytes, system LBA, bytes, UUID
 times 32 db 0
 times 440-($-$$) db 0

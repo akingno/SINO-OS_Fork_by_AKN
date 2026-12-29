@@ -1,11 +1,11 @@
 #include "reclaim.h"
 #include "internal.h"
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
 #include "../sync/irq.h"
 #include "../task/kernel_wait.h"
 #include "../klog.h"
 #include "../kernel.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "open_file.h"
 #include "../object.h"
 #include "../panic.h"
@@ -13,14 +13,14 @@
 #endif
 namespace vfs {
 namespace {
-#ifdef SINO_VFS_HOST
+#ifdef PAVONIS_VFS_HOST
 struct Guard {};
 #else
 using Guard = sync::IrqGuard;
 #endif
 ReclaimJob* head;
 ReclaimJob* tail;
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
 task::WaitQueue ready{};
 bool started;
 mm::MaintenanceStats worker_stats{};
@@ -29,7 +29,7 @@ void queue(ReclaimJob& job) {
   job.next = nullptr; job.state = ReclaimState::Queued;
   if (tail) { tail->next = &job; } else { head = &job; }
   tail = &job;
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
   ready.notifyOne();
 #endif
 }
@@ -120,7 +120,7 @@ ReclaimProgress run_reclaim_batch(const MountRef& ref, ReclaimJob& job, mm::Main
   else { complete_reclaim(job, result.status); }
   return result;
 }
-#ifndef SINO_VFS_HOST
+#ifndef PAVONIS_VFS_HOST
 namespace {
 void reclaim_thread() {
   pr_debug("VFS reclaim worker ready\n");
@@ -143,7 +143,7 @@ Status start_reclaim_worker() {
   if (result < 0) { return static_cast<Status>(result); }
   started = true; return Status::Ok;
 }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 namespace {
 struct ReclaimTest {
   ReclaimJob job;

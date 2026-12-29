@@ -15,7 +15,7 @@
 
 生产后端通过正式 mount/选卷/claim 接到 VFS；覆盖 1/2/4 KiB、revision 0、无 sparse_super 的卷、512 字节 inode、三重间接/4 GiB 稀疏偏移、截断再扩展、硬链接替换/旧句柄、删除后写入和有预算回收。外部 ACL/xattr 复制/共享释放、真实默认 ACL 的新建拒绝与改名/替换放行、真实 inode 内属性保留/替换拒绝均有断言。
 
-这些写专项需要本机 WSL Debian root 和 e2fsprogs/acl/attr。linux.js 只临时挂载本轮输出目录；Linux loop 仅使用脚本新建的私有副本，不改仓库原样本或用户磁盘。正常 SINO 输出逐个 e2fsck -fn；另外 Linux 挂载读取并回写，卸载后由生产后端读回。两种中断场景保存修复前、-p 退出码、修复后报告，核对无关已提交文件。faults 逐个故障点断言 Faulted、无后续设备访问及 fence 归还，正常基线也交 Linux 检查；不把所有错误镜像声称为已由 fsck 修复。
+这些写专项需要本机 WSL Debian root 和 e2fsprogs/acl/attr。linux.js 只临时挂载本轮输出目录；Linux loop 仅使用脚本新建的私有副本，不改仓库原样本或用户磁盘。正常 PAVONIS 输出逐个 e2fsck -fn；另外 Linux 挂载读取并回写，卸载后由生产后端读回。两种中断场景保存修复前、-p 退出码、修复后报告，核对无关已提交文件。faults 逐个故障点断言 Faulted、无后续设备访问及 fence 归还，正常基线也交 Linux 检查；不把所有错误镜像声称为已由 fsck 修复。
 
 报告记录当前源码身份；输入镜像校验 SHA256，生成样本保留 ACL/attr 和 fsck 证据。成功仅使用本轮精确报告摘要，失败查对应 failure.log 或具体镜像的 fsck 报告。本专项不运行 QEMU，不代替 B/C 的正式调用者、设备时序和大文件 cp 性能验收。
 

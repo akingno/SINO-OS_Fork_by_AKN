@@ -1,5 +1,5 @@
-#ifndef SINO_SYNC_IRQ_H
-#define SINO_SYNC_IRQ_H
+#ifndef PAVONIS_SYNC_IRQ_H
+#define PAVONIS_SYNC_IRQ_H
 #include "../types.h"
 
 namespace sync {

@@ -1,4 +1,4 @@
-# SINO 开发对话入口
+# PAVONIS 开发对话入口
 
 适用范围：本仓库。先确定任务所属区域，读下表列出的入口与对应测试；接口或证据不足时再沿调用链扩大范围。无需先扫描全仓。
 
@@ -16,7 +16,7 @@
 | `Source Code/src32/sync/` | 单核短临界区与同步边界；IrqGuard 保存/恢复原 IF |
 | `Source Code/src32/mm/` | 独立内存管理子系统（page.cpp、slab.cpp、kmalloc.cpp、paging.cpp、kmap.cpp、vma.cpp、address_space.cpp、range.cpp、uaccess.cpp） |
 | `Source Code/src32/vfs/` | 新 VFS 引用/挂载/路径/范围/发布、授权、请求执行器、打开内容与文件/目录 v2（vfs.h、backend.h、authority.h、request.h、open_file.h、directory.h、abi.h；契约 docs/vfs-core.md）；唯一生产后端为 ext2 |
-| `Source Code/user/` | Ring 3 CLI 程序（gsh、gcmd、conhost 等） |
+| `Source Code/user/` | Ring 3 CLI 程序（pvsh、gcmd、conhost 等） |
 | `Source Code/tools/` | 构建、发布与共享开发工具 |
 | `Source Code/tests/` | 稳定套件、Ring 3 探针、共享工具；TESTING.md 为 AI 选测入口 |
 | `Source Code/tests/development/` | 当前功能的临时测试；显式登记和收尾，不自动回归 |
@@ -67,23 +67,23 @@
 | 运行独立 CLI | `.\run.ps1 -Program /boot/clitest.xqtb -Arguments echo` | 严格进程，独立 stdout/stderr |
 | 找接口 | `rg -n 'SYS_READ' 'Source Code/src32/task/process.cpp' 'Source Code/user/sdk.h'` | 替换符号和文件 |
 
-日常启动检查先执行 `-BuildOnly`，再把该次输出目录传给 `tests/host/test-boot.js`。独立系统专项显式接收本次构建目录。GCC/Binutils 和 QEMU 路径不在环境中时，设置 `SINO_TOOLCHAIN` 与 `SINO_QEMU_DIR`，见 [环境说明](Source Code/docs/testing.md#环境要求)。
+日常启动检查先执行 `-BuildOnly`，再把该次输出目录传给 `tests/host/test-boot.js`。独立系统专项显式接收本次构建目录。GCC/Binutils 和 QEMU 路径不在环境中时，设置 `PAVONIS_TOOLCHAIN` 与 `PAVONIS_QEMU_DIR`，见 [环境说明](Source Code/docs/testing.md#环境要求)。
 
 `node 'Source Code/verify-system.js'` 只运行 1 个宿主键盘逻辑检查，不需要 启动镜像；系统功能验收使用 regression.ps1。注册表变更运行 tests/host/test-regression-plan.js（12 项），报告选择变更运行 tests/host/test-report-summary.js --group selections（4 项）；路径相对 Source Code/。
 
-发行启动文件在 `Source Code/release/`：将 `SINO.img`、`Start SINO.cmd`、`launch.ps1`、`check-data.ps1`、`new-data.ps1` 放在同一目录，从 启动镜像 启动，个人文件写入 `Data/data-ext2.img`。
+发行启动文件在 `Source Code/release/`：将 `PAVONIS.img`、`Start PAVONIS.cmd`、`launch.ps1`、`check-data.ps1`、`new-data.ps1` 放在同一目录，从 启动镜像 启动，个人文件写入 `Data/data-ext2.img`。
 
 Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutSeconds 5` 设置超时。报告在 `Build Output/dev/runs/shell-.../`。通道仅在 `-ShellBridge` 构建中启用。
 
 ## 系统地图（路径相对 Source Code/）
 
 真机适配先读 [HP Compaq 6730b 硬件与 BIOS 基线](Documentation/HP-Compaq-6730b.md)，含实测串口、启动介质、内存地图和仍待验证的硬件条件。
-从 Windows 协助操作真机上的 SINO OS 时，先读 [真机操作与交接指南](Documentation/Serial-Remote.md)，按现场状态接入串口、运行命令、传输文件并安全停机。
+从 Windows 协助操作真机上的 Pavonis OS 时，先读 [真机操作与交接指南](Documentation/Serial-Remote.md)，按现场状态接入串口、运行命令、传输文件并安全停机。
 Stage 14 的实施顺序、日志开关、真机验收和交接见 [真机启动与双机调试计划](Documentation/Stage-14.md)。
 
-32 位 x86 BIOS，单体内核，纯文字控制台。退役 GUI 调用、旧线程调用和 SYS_LEASE 保留编号，两种策略下均返回 `S_INVALID`。普通镜像通过 VGA 80×25 文字控制台自动进入 Ring 3 gsh；gsh 直接创建 gcmd 或从可执行挂载点启动程序（显式路径或 PATH 查找，默认 /boot:/apps），conhost 只启动并监督根 Shell。ShellBridge 镜像提供独立测试通道，并打包无界面 Shell / 会话探针 brokerqa。普通镜像自动启动 conhost.xqtb 和 gsh.xqtb，日志依次确认 `SINO CLI ready` 与 `CONSOLE SHELL ready`；US 键盘直接输入，文字屏幕仅显示 ASCII，UTF-8 文件数据保留。主循环依次推进 RTC、ShellBridge（启用时）、网络、用户线程。SYS_CONSOLE=0x150 仅授予内核启动的 conhost；普通或严格启动的相同程序也不能取得设备权限。
+32 位 x86 BIOS，单体内核，纯文字控制台。退役 GUI 调用、旧线程调用和 SYS_LEASE 保留编号，两种策略下均返回 `S_INVALID`。普通镜像通过 VGA 80×25 文字控制台自动进入 Ring 3 pvsh；pvsh 直接创建 gcmd 或从可执行挂载点启动程序（显式路径或 PATH 查找，默认 /boot:/apps），conhost 只启动并监督根 Shell。ShellBridge 镜像提供独立测试通道，并打包无界面 Shell / 会话探针 brokerqa。普通镜像自动启动 conhost.xqtb 和 pvsh.xqtb，日志依次确认 `PAVONIS CLI ready` 与 `CONSOLE SHELL ready`；US 键盘直接输入，文字屏幕仅显示 ASCII，UTF-8 文件数据保留。主循环依次推进 RTC、ShellBridge（启用时）、网络、用户线程。SYS_CONSOLE=0x150 仅授予内核启动的 conhost；普通或严格启动的相同程序也不能取得设备权限。
 
-SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发行和验收默认 4096 MiB RAM、1 个虚拟 CPU；启动阶段的 64 MiB 临时映射保留。测试报告用 QMP 核对实际内存与 CPU；32 位非 PAE 仅管理 E820 在 4 GiB 以下的可用页，不保证安装 RAM 全部可用。
+PAVONIS.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发行和验收默认 4096 MiB RAM、1 个虚拟 CPU；启动阶段的 64 MiB 临时映射保留。测试报告用 QMP 核对实际内存与 CPU；32 位非 PAE 仅管理 E820 在 4 GiB 以下的可用页，不保证安装 RAM 全部可用。
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
@@ -131,15 +131,15 @@ SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发
 | 对象等待中的用户缓冲区 OOM | task/memory.cpp:recoverUserPage、task/process.cpp:waitCondition、task/wait.cpp:observeMemoryWait / handleClosed、object.cpp:handle_close | `tests/host/test-memory-waits.js <ShellBridge 目录>`（13 项，先 --list）；共用原 WaitKey/期限/join 占用和清理路径，选测组合见 TESTING.md |
 | 文本会话后端 | src32/terminal.cpp/.h、task/process.cpp:SYS_TERMINAL；tests/guest/terminal_tests.cpp | `regression.ps1 -Suite terminal`；契约 docs/terminal-sessions.md |
 | 终端阻塞读写与组合输入等待 | src32/terminal.cpp:wakeWaiter、task/process.cpp:SYS_TERMINAL / SYS_STREAM_WRITE / waitCondition；user/sdk.h:TerminalWaitInput | `.\regression.ps1 -Suite terminal-waits`（11 项）；Shell 和 SDK 调用变化按 TESTING.md 追加；契约 docs/terminal-sessions.md |
-| 阻塞等待 SDK 与 Shell | user/stream.h、user/sdk.h、user/gsh.cpp:external | `tests/host/test-shell-waits.js <ShellBridge 构建目录>`（4 项，目录须含同次构建的 kernel-normal.exe）；契约 docs/os-interface.md |
+| 阻塞等待 SDK 与 Shell | user/stream.h、user/sdk.h、user/pvsh.cpp:external | `tests/host/test-shell-waits.js <ShellBridge 构建目录>`（4 项，目录须含同次构建的 kernel-normal.exe）；契约 docs/os-interface.md |
 | 根 Shell 直接创建 | src32/api.h、task/process.cpp、terminal.cpp；tests/guest/interactive_tests.cpp | `regression.ps1 -Suite interactive`；契约 docs/interactive-runs.md |
-| Shell | user/gsh.cpp、gsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
-| Shell 作业、列表和重定向 | user/shell_jobs.h、gsh.cpp、shell_redirect.h、output.h | ShellBridge 下 test-jobs.js 5、test-shell-chain.js 5、test-shell-redirect.js 9，按模块选择，普通控制台 --jobs 4、--pipeline 5，先 --list |
+| Shell | user/pvsh.cpp、pvsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
+| Shell 作业、列表和重定向 | user/shell_jobs.h、pvsh.cpp、shell_redirect.h、output.h | ShellBridge 下 test-jobs.js 5、test-shell-chain.js 5、test-shell-redirect.js 9，按模块选择，普通控制台 --jobs 4、--pipeline 5，先 --list |
 | edit 编辑器 | user/editor/ 下的 edit.cpp、editor_document.h、editor_history.h，共用 user/replacement.h，契约 docs/editor.md | test-editor.js 16、普通 test-console.js --edit 11；保存故障 test-edit-commit.js 1，均先 --list，组合见 TESTING.md |
 | 前台终端 SDK | user/terminal_sdk.h、output.h、src32/terminal.cpp；docs/terminal-sdk.md | terminal 1，普通 test-console.js --sdk 7（先 --list --sdk），等待及前台改动按 TESTING.md 追加 |
-| 常用命令与欢迎文本 | user/gsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（2 项，真实 gsh/gcmd）；契约 docs/shell-tools.md |
-| 用户配置与 Shell 配色 | user/config.h、shell_colors.h、shell_color_io.h、shell_highlight.h、gsh.cpp | 新增 .conf 先读 [配置约定](Source Code/docs/config-files.md)。test-gsh.js --colors 4，普通 test-console.js --colors 5，均先 --list |
-| 行编辑与文本模型 | user/gsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
+| 常用命令与欢迎文本 | user/pvsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（2 项，真实 pvsh/gcmd）；契约 docs/shell-tools.md |
+| 用户配置与 Shell 配色 | user/config.h、shell_colors.h、shell_color_io.h、shell_highlight.h、pvsh.cpp | 新增 .conf 先读 [配置约定](Source Code/docs/config-files.md)。test-pvsh.js --colors 4，普通 test-console.js --colors 5，均先 --list |
+| 行编辑与文本模型 | user/pvsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
 | 文件持久化 | src32/filesys.cpp → vfs/io.cpp → fs/ext2/write* → block_device.cpp | files 2 / persistence 4，真实双卷和冷启动 |
 | 可写 ext2 后端（10.2 A） | src32/fs/ext2/write*.cpp、ext2.cpp、mount.cpp；契约 docs/ext2-write-order.md | 稳定 `test-ext2.js write` 19 项、`write-faults` 8 项、`write-order` 14 项，先 --list；含正式显式可写挂载、分配/文件/目录/属性/发布/回收、逐写故障及 WSL Debian fsck/往返。默认开机仍只读；不替代 B/C 的 Shell/PIO 集成。选测见 TESTING.md |
 | 有界块设备与卷视图 | src32/fs/block_device.h/cpp、disk_limits.h；契约 docs/block-device.md | `node 'Source Code/tests/host/test-vfs.js' block`，6 项，大盘另选 ext2-system/large-disk.js 4 项，先加 --list；新增单元做 BuildOnly；实际初始化/旧卷筛选/提交变化才按 TESTING 追加启动/persistence；不代表真实ext2或实体PIO时序验收 |
@@ -175,10 +175,10 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - SDK 堆提供 16 字节对齐，1–4080 字节使用 64 KiB slab，更大请求独立映射。每进程最多缓存 4 个 hot 和 12 个 cold 空 slab，预留失败时优先归还 cold 映射。契约见 [mm-access.md](Source Code/docs/mm-access.md#用户态堆)
 - 正式 VFS 为 ext2：活节点按需分配，16 个挂载，名称 255 字节、路径缓冲 4096（含 NUL）；长度/位置 u64，单次 I/O 64 KiB。Stage 替换 inode；目录提交要求 FS_COMMIT。旧 RAM 节点树、整文件 syscall、v1 结构/SDK 和 SINODSK1 快照已删除，旧编号拒绝。
 - 独立块设备卷视图按 u64 检查设备、卷及字节范围，ATA 按请求选择 LBA28 或 LBA48，硬盘要求 512 字节逻辑扇区，单次65536字节；读可不对齐，非对齐写入拒绝。只读不进入写/flush，部分错误保留已确认字节数，不自动重试或刷新。单扇区 PIO 按 READ/WRITE/FLUSH 阶段等待 IRQ，通道 Mutex 串行化；最多129次读或128次写，绝对期限与复位/停用见 docs/block-device.md。块 I/O 可睡眠，只允许 IF=1 的线程上下文。
-- vfs/volume 从运行时设备/MBR 主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持。系统 ext2 只读根，数据卷挂 /home；数据失败回退只读工作区并显示原因。开发/发行用独立 data-ext2.img，已有 data.img 原样保留；不自动格式化未知盘。首次创建默认 1 GiB 稀疏盘（4 KiB 块，SINO_DATA_MIB 可指定），测试模板仍为 16 MiB。
+- vfs/volume 从运行时设备/MBR 主分区或显式裸卷发现边界，坏表不回退，GPT/扩展布局不支持。系统 ext2 只读根，数据卷挂 /home；数据失败回退只读工作区并显示原因。开发/发行用独立 data-ext2.img，已有 data.img 原样保留；不自动格式化未知盘。首次创建默认 1 GiB 稀疏盘（4 KiB 块，PAVONIS_DATA_MIB 可指定），测试模板仍为 16 MiB。
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节。每页一次 `BackendOps.iterate`，由 `DirectorySink` 限制最多读取 64 KiB 目录数据；提交记录或跳过空槽的内部位置严格前进。页满、扫描额度不足或出错时先返回已验证的安全前缀。枚举无需逐项 stat/load，SDK 对 Again 最多自动重试两次。所有正式调用者只执行 v2。
 - 文件 v2 的 Io/Stat/Stage/Commit 为 32/56/32/56 字节；位置、长度、分配量、身份、change/确认序号为 u64。读写先返回已确认字节数，零进展时才返回原错误；按返回值续传，追加仍使用 offset=0。allocated_bytes 来自后端，commit 成功必须给出非零后端序号。Stage 的重复确认和 Changed 保留历史结果，目录每次提交所在卷。新核心按参数大小先拒绝 v1，不新增兼容执行路径；Stat/Publish/Commit/DirectoryCommit 的整个头先准备为可读写，错误报告遵守 v2 契约。
-- gsh 使用进程级 Chdir/GetCwd，fs_client 同步显示及补全缓存。进程只有一个授权根和当前目录。Shell 从 /home/user 启动，提示符显示 ~，普通程序用 CreateChild 继承根和 cwd。显式目录操作保留授权根边界。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。单根目录 Shell 验收用 test-console.js --namespace（4 项，先 --list）。Shell 输入行最多 1023 字节，动态 argv 与 envp 合计 128 KiB（含两张指针表）；助手契约见docs/fs-client.md。
+- pvsh 使用进程级 Chdir/GetCwd，fs_client 同步显示及补全缓存。进程只有一个授权根和当前目录。Shell 从 /home/user 启动，提示符显示 ~，普通程序用 CreateChild 继承根和 cwd。显式目录操作保留授权根边界。默认一次会话分配约57 KiB，目录缓冲4096、候选缓存128、扫描16384记录/256页；超候选预算继续计算全部匹配 common，并显式报告 more，扫描失败不修改行/cwd。单根目录 Shell 验收用 test-console.js --namespace（4 项，先 --list）。Shell 输入行最多 1023 字节，动态 argv 与 envp 合计 128 KiB（含两张指针表）；助手契约见docs/fs-client.md。
 - 64 个用户进程，另有独立内核进程槽；全局 1024 个稳定线程槽，每进程 64 条记录（含首线程和 EXITED），24 句柄
 - 每线程内核栈 8 KiB 可用，槽底 4 KiB 保护页不分配物理页。两张栈页逐页分配，优先高端池，由调度上下文回收。低端回收同分排序只计来自低端池的栈页。构建检查 6 KiB 栈预算，验收按 TESTING.md 选测。
 - 原地睡眠及终止解栈专项 `test-kernel-sleep.js <ShellBridge 目录>` 3 项，先 `--list`。Terminating 允许内核解栈但禁止返回 Ring 3；最后一个内核调用栈退出后才进入 Cleaning。系统调用保存现场后开 IRQ，内核不可抢占。详见 TESTING.md。
@@ -194,7 +194,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 - PID 是正整数 `(每槽 24 位代数 << 7) | (进程槽 + 1)`，仅完整比较；失败预留不消耗代数，资源回收完成才复用槽。Object 为每槽 32 位不回绕代数；Handle 保持 `(23 位 cookie << 8) | (句柄槽 + 1)`，cookie 按槽号全局计数、均衡选空槽，不按进程重置。达到末代后退役/返回 S_LIMIT，详见 [identifier-lifetime.md](Source Code/docs/identifier-lifetime.md)。PID 专项 `test-pids.js <ShellBridge 目录>` 8 项、宿主 `test-identifiers.js` 6 项（均 --list），追加条件见 TESTING.md。
 - 网络使用回环接口
 - 严格策略（caps=0）默认拒绝，按白名单授权；兼容策略保留旧应用访问
-- 管道读写、完成记录查询、终端字节读取、交互命令结果和手动复位 Event 支持显式线程级阻塞，超时为 0 表示无限等待，有限等待最多 60000 tick；Event 查询保留非阻塞，SDK 为 sino::event
+- 管道读写、完成记录查询、终端字节读取、交互命令结果和手动复位 Event 支持显式线程级阻塞，超时为 0 表示无限等待，有限等待最多 60000 tick；Event 查询保留非阻塞，SDK 为 pavonis::event
 
 ## 设计检查
 
@@ -220,9 +220,9 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 通用创建 CreateProcess/ProcessCreateSpec（92 字节 v1，兼容 72/76/80 字节前缀，startup_flags 支持 STARTUP_VECTOR=1 与 INHERIT_FS=2），request_id 必须为零，job=PROCESS_NEW_JOB 仅限根 Shell。完成记录 72 字节 v2、CliInfo 3168 字节 v2，仅旧布局 argv 3072/16。SDK CreateProcessVector 默认传当前导出环境，普通镜像私有 hello 用 test-console.js --startup 1 项。ManageProcess 按完整 PID 核对父进程和会话管理者，完成对象仅 WAIT。FS_EXECUTE=256，工作区默认不带执行权。独立 test-process.js management 9 / create 4 及分步选测见 TESTING.md。契约见 docs/process-management.md。旧 Spawn/Kill/Cancel/Processes/Run 系列、TERM_DESKTOP_RUN 和终端操作 12–16 退役。
 
 文件流重定向通过 Shell 打开并委派，`>` 原地截断，`>>` 追加，echo 与其他命令一致。user/output.h 提供借用缓冲、短写续传和等待输入前刷新。展示内建可作为前台管道首段，写满 64 KiB 时撤销，不阻塞停放中的读端。契约见 Source Code/docs/user-shell.md。
-前台组收尾期间重复取消不结束 conhost。全屏应用使用 sino::terminal::Screen，TERM_FOREGROUND_INFO/MODE=23/24，按 input_epoch 校验，ORDERED 只与 PROCESSED 联用，可加 CAPTURE=16 接管 Ctrl+C/D，队列 64 项，fg 后收到 Key::Resume 并由应用重绘。conhost 用 TERM_DISPLAY 在排完旧输出后处理 S_CHANGED 交接标记。绘制由 conhost 的 64 位逻辑单元转换到 VGA，应用不访问设备。
+前台组收尾期间重复取消不结束 conhost。全屏应用使用 pavonis::terminal::Screen，TERM_FOREGROUND_INFO/MODE=23/24，按 input_epoch 校验，ORDERED 只与 PROCESSED 联用，可加 CAPTURE=16 接管 Ctrl+C/D，队列 64 项，fg 后收到 Key::Resume 并由应用重绘。conhost 用 TERM_DISPLAY 在排完旧输出后处理 S_CHANGED 交接标记。绘制由 conhost 的 64 位逻辑单元转换到 VGA，应用不访问设备。
 
-作业控制契约见Source Code/docs/job-control.md；TERM_PROCESSED=4，原始Ctrl+C为TERM_KEY/value3。gsh 用 ContinueJob 放行、WaitJob 等整组清理，ConsoleWait 只监听设备、终端与根 Shell 完成；test-jobs.js5及按修改范围选择的组合，见TESTING.md。
+作业控制契约见Source Code/docs/job-control.md；TERM_PROCESSED=4，原始Ctrl+C为TERM_KEY/value3。pvsh 用 ContinueJob 放行、WaitJob 等整组清理，ConsoleWait 只监听设备、终端与根 Shell 完成；test-jobs.js5及按修改范围选择的组合，见TESTING.md。
 
 可信conhost固定系统类，其他用户进程四级反馈（2/4/8/16tick累计额度，400tick代数提升）；回收评分不参与CPU调度。ProcessInfoV2为168字节并保留152字节前缀。调度字段/延迟专项2项（--latency单选1），控制台负载专项1项，完整分步选择见tests/TESTING.md，契约见docs/task-subsystem.md。
 

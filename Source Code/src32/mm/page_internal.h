@@ -1,5 +1,5 @@
-#ifndef SINO_MM_PAGE_INTERNAL_H
-#define SINO_MM_PAGE_INTERNAL_H
+#ifndef PAVONIS_MM_PAGE_INTERNAL_H
+#define PAVONIS_MM_PAGE_INTERNAL_H
 
 #include "page.h"
 

@@ -5,7 +5,7 @@
 #include "output.h"
 #include "status_text.h"
 #include "elf_symbols.h"
-#include "gsh_parse.h"
+#include "pvsh_parse.h"
 #include "shell_echo.h"
 #include "filter_args.h"
 #include "ls_options.h"
@@ -15,17 +15,17 @@
 #include "fs_client.h"
 #include "shell_completion.h"
 #include "shell_highlight.h"
-namespace shade=sino::colors;
+namespace shade=pavonis::colors;
 static shade::Palette palette;
 static bool colorConsole;
 static shade::Role messageRole=shade::Text;
 #define SHELL_PATH_BYTES FILE_V2_PATH_BYTES
-static sino::fs_client::Session filesystem;
-static sino::file_v2::NativeTransport transport;
-static sino::file_v2::Client<sino::file_v2::NativeTransport> files(transport);
-static int raw_path(const char* base,const char* input,char* out) {return sino::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
+static pavonis::fs_client::Session filesystem;
+static pavonis::file_v2::NativeTransport transport;
+static pavonis::file_v2::Client<pavonis::file_v2::NativeTransport> files(transport);
+static int raw_path(const char* base,const char* input,char* out) {return pavonis::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
 static CliInfo cli;
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
 static bool batch;
 #endif
 static ShellWords words,targets;
@@ -47,11 +47,12 @@ static LineEditor editor;
 #define length editor.length
 static int clear_next, recall = -1, rejected;
 static char draft[SHELL_LINE];
+// VGA color index to ANSI color digit.
+static constexpr u8 ansi[]={0,4,2,6,1,5,3,7};
 static int paint(u32 handle,const void* data,u32 size,u8 fg,u8 bg=palette.index[shade::Background]) {
   if (!colorConsole || (handle!=cli.out && handle!=cli.err) || (fg==7 && bg==0)) {
     return shell_write(handle,data,size);
   }
-  static constexpr u8 ansi[]={0,4,2,6,1,5,3,7};
   char seq[]="\033[30;40m";
   if (fg>=8) { seq[2]='9'; }
   seq[3]+=(char)ansi[fg%8]; seq[6]+=(char)ansi[bg];
@@ -62,6 +63,21 @@ static int paint(u32 handle,const void* data,u32 size,u8 fg,u8 bg=palette.index[
 }
 static void put(const char *text,shade::Role role=messageRole) {
   if (paint(cli.out,text,strlen(text),palette.index[role])<0) { Exit(1); }
+}
+// The lettering has fixed colors, only its background follows the palette.
+static void show_banner() {
+  const u8 green=palette.index[shade::Background]==2 ? 10 : 2;
+  for (const char* row : banner) {
+    while (*row) {
+      const char ring=*row;
+      char text[BANNER_WIDTH];
+      u32 n=0;
+      for (; *row==ring || *row==' '; ++row) { text[n++]=*row==' ' ? ' ' : '#'; }
+      const u8 color=ring=='#' ? green : ring=='O' ? 10 : 9;
+      if (paint(cli.out,text,n,color)<0) { Exit(1); }
+    }
+    put("\n");
+  }
 }
 static void integer(i32 value) {
   u32 magnitude = (u32)value;
@@ -89,7 +105,7 @@ static void render_edit(u32 action) {
   static TerminalEdit frame;
   memset(&frame, 0, sizeof(frame));
   const bool home = path_prefix(cwd,"home/user");
-  copy(frame.text, home ? "gsh:~" : "gsh:/");
+  copy(frame.text, home ? "pvsh:~" : "pvsh:/");
   const char* display=home ? cwd+9 : cwd;u32 bytes=strlen(display);
   if(bytes>80){display+=bytes-80;while(((u8)*display&0xc0)==0x80){++display;}copy(frame.text+strlen(frame.text),"...");}
   copy(frame.text + strlen(frame.text), display);
@@ -330,7 +346,7 @@ static void killProcess() {
     status(2,PROCESS_EXITED,0);
     return;
   }
-  // gsh is neither its own parent nor the session manager. The kernel
+  // pvsh is neither its own parent nor the session manager. The kernel
   // checks the full PID and authority together, including self-denial.
   const int rc=ManageProcess(pid);
   if (rc==S_DENIED) put("kill: permission denied\n");
@@ -349,7 +365,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   }
   const ShellCommand *entry = shell_command(words.bytes);
   const char *command = entry ? entry->name : words.bytes;
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
   if(batch && (streq(command,"edit") || streq(command,"fg") || streq(command,"bg"))) {
     status(2,PROCESS_EXITED,S_DENIED);return;
   }
@@ -588,7 +604,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
     build.checking=false;
     if (interrupted()) return;
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   SlotProbe pressure;
   if (streq(shellMode,"shell-chain-test") && plan.count>1) {
     peakHandles=0;
@@ -604,7 +620,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
       put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
     }
     if (!i && plan.count>1 && displayCommand(words.bytes)) {
-      // No reader runs until ContinueJob. A full pipe must never block gsh.
+      // No reader runs until ContinueJob. A full pipe must never block pvsh.
       ShellDisplay display(build.writer,cli.err,true);
       for (u32 k=0;k<words.argc;k++) args[k]=words.bytes+words.offsets[k];
       display.run(words.bytes);
@@ -622,7 +638,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
     stage(build,plan.count>1,confirmed);
     if (build.count!=plan.count-i) { build.rollback(); return; }
   }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (streq(shellMode,"shell-chain-test") && peakHandles) {
     put("handles peak "); integer(peakHandles); put("\n");
   }
@@ -651,7 +667,7 @@ static void executeLine(void) {
     put(" at byte "); integer(parsed.error+1); put("\n");
     status(2,PROCESS_EXITED,0); return;
   }
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
   if(batch) for(u32 i=0;i<parsed.count;i++) if(parsed.pipes[i].next==ShellOp::Background) {
     status(2,PROCESS_EXITED,S_INVALID);return;
   }
@@ -689,10 +705,10 @@ static int starts(const char *s, const char *prefix) {
   return 1;
 }
 static void complete_input(void) {
-  static sino::shell_completion::Word word;
-  if(sino::shell_completion::locate(line,length,editor.cursor,word)<0){return;}
+  static pavonis::shell_completion::Word word;
+  if(pavonis::shell_completion::locate(line,length,editor.cursor,word)<0){return;}
   if (word.mkdirOption && (streq(word.prefix,"-") || streq(word.prefix,"-p"))) {
-    if (sino::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,
+    if (pavonis::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,
                                       word.begin,word.end,"-p",true)==S_OK) render_edit(0);
     return;
   }
@@ -719,7 +735,7 @@ static void complete_input(void) {
       if (++dirs>32) { more=true; break; }
       memcpy(dir,start,bytes); dir[bytes]=0;
       u32 before=matches;
-      int rc=filesystem.scan(files,dir,[&](int,const sino::directory_v2::EntryView& e){
+      int rc=filesystem.scan(files,dir,[&](int,const pavonis::directory_v2::EntryView& e){
         if(e.kind==DirectoryKindV2::Regular && e.name_bytes>5 && streq(e.name+e.name_bytes-5,".xqtb")) {
           // Only emit unescaped command names accepted by the application builder.
           for(u32 i=0;i<e.name_bytes-5u;++i) {
@@ -742,7 +758,7 @@ static void complete_input(void) {
       render_edit(1);
       for(u32 i=0;i<matches;++i){put(choices[i]);put("\n");}
       if(more) put("... more matches\n");
-    }else if(sino::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,common,matches==1)<0){return;}
+    }else if(pavonis::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,common,matches==1)<0){return;}
   }else{
     static char parent[FILE_V2_PATH_BYTES],spelling[FILE_V2_PATH_BYTES];
     copy(spelling,word.prefix);u32 prefix=0;
@@ -750,7 +766,7 @@ static void complete_input(void) {
     memcpy(parent,spelling,prefix);parent[prefix]=0;
     const char* search=expand_home(prefix?parent:".");
     if (!search) return;
-    sino::fs_client::Completion result;
+    pavonis::fs_client::Completion result;
     if(filesystem.complete(files,search,word.prefix+prefix,result)<0||!result.matches){return;}
     if(strlen(result.common)>strlen(word.prefix+prefix)||result.matches==1){
       spelling[prefix]=0;
@@ -758,8 +774,8 @@ static void complete_input(void) {
     }else{
       render_edit(1);
       for(u32 i=0;i<result.stored;++i){const auto* candidate=filesystem.candidate(i);char escaped[1021];
-        sino::directory_v2::EntryView entry{};entry.name=candidate->name;entry.name_bytes=candidate->bytes;
-        if(sino::fs_client::display_name(entry,escaped,sizeof(escaped))==S_OK){put(escaped);put("\n");}}
+        pavonis::directory_v2::EntryView entry{};entry.name=candidate->name;entry.name_bytes=candidate->bytes;
+        if(pavonis::fs_client::display_name(entry,escaped,sizeof(escaped))==S_OK){put(escaped);put("\n");}}
       if(result.more){put("... more matches\n");}
     }
   }
@@ -800,10 +816,10 @@ int main(int argc,char** argv) {
   root = StartDirectory();
   if (QueryStartInfo(&start) || start.policy != PROCESS_STRICT || start.caps ||
       (!startup && QueryCliInfo(&cli)) || terminal < 0 || root < 0) {
-    Log("gsh requires an interactive session\n");
+    Log("pvsh requires an interactive session\n");
     return 2;
   }
-  sino::fs_client::Memory memory{nullptr,
+  pavonis::fs_client::Memory memory{nullptr,
     [](void*,u32 bytes)->void*{u32 p=AnonMap(bytes);return AnonMapStatus(p)==S_OK?(void*)p:nullptr;},
     [](void*,void* p){AnonUnmap(p);}};
   if(filesystem.initialize(root,memory)<0 || Chdir("/home/user")<0 || GetCwd(cwd,sizeof(cwd))<0){return 1;}
@@ -825,12 +841,12 @@ int main(int argc,char** argv) {
   shellMode=startup ? (argc==1?argv[0]:"") : (cli.argc==1?cli.bytes:"");
   colorConsole=streq(shellMode,"shell-write-color");
   writable = colorConsole || streq(shellMode,"shell-write");
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
   batch=startup && argc==2 && streq(argv[0],"remote-once");
   if(batch) writable=true;
 #endif
   FileStatV2 workspace{};
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   writable = writable || streq(shellMode, "shell-commit-test") || streq(shellMode,"shell-chain-test");
 #endif
   homeDirectory=Open("/home/user",FS_LOOKUP | (writable ? FS_COMMIT : 0),OPEN_DIRECTORY);
@@ -838,7 +854,7 @@ int main(int argc,char** argv) {
 
   writable=writable&&!workspace.readonly;
   shade::update("reload",true);
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
   if(batch) {
     length=strlen(argv[1]);
     if(!length || length>=sizeof(line)) return 2;
@@ -847,14 +863,15 @@ int main(int argc,char** argv) {
     return last_code;
   }
 #endif
-  if (columns >= 56)
-    for (u32 row = 0; row < BANNER_ROWS; row++) {
-      put(banner[row][0]);
-      put("    ");
-      put(banner[row][1]);
-      put("\n");
-    }
-  put("SINO user Shell\nSINO 0.10 | ");
+  if (colorConsole) {
+    // A newline fills the next line with the Shell background, but the first
+    // line is older than the palette. Disk notices above it must stay.
+    char fill[]="\033[40m\033[K\033[0m";
+    fill[3]+=(char)ansi[palette.index[shade::Background]];
+    if (StreamWriteAll(cli.out,fill,sizeof(fill)-1)<0) { Exit(1); }
+  }
+  if (columns>=BANNER_WIDTH) { show_banner(); }
+  put("PavoShell\nPAVONIS 0.10 | ");
   integer((i32)columns);
   put(" x ");
   integer((i32)rows);

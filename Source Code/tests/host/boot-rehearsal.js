@@ -22,7 +22,7 @@ exports.tests=context=>{
     const {root,build,report,image,rescue}=context;
     function source(dir,meta){
         const manifest=JSON.parse(fs.readFileSync(path.join(dir,'boot-manifest.json')));
-        const bytes=fs.readFileSync(path.join(dir,'SINO-hp.img'));
+        const bytes=fs.readFileSync(path.join(dir,'PAVONIS-hp.img'));
         builder.verify(bytes,manifest,'HpWorkspace');
         assert.equal(sha(bytes),meta.bootImageSha256);
         assert.equal(meta.sourceSha256,build.sourceSha256);

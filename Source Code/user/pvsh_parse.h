@@ -1,5 +1,5 @@
-#ifndef SINO_GSH_PARSE_H
-#define SINO_GSH_PARSE_H
+#ifndef PAVONIS_PVSH_PARSE_H
+#define PAVONIS_PVSH_PARSE_H
 #include "../src32/types.h"
 #ifdef __cplusplus
 extern "C" {

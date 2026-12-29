@@ -17,7 +17,7 @@ function linux(command) {
     const args = ['-d','Debian','-u','root','--','bash','-se'];
     const input = `set -o pipefail
 export LC_ALL=C
-host=$(mktemp -d /root/sino-large-XXXXXX)
+host=$(mktemp -d /root/pavonis-large-XXXXXX)
 trap 'cd /root; if mountpoint -q "$host"; then umount "$host"; fi; rmdir "$host"' EXIT
 mount -t drvfs '${root.replaceAll("'","'\"'\"'")}' "$host"
 cd "$host"
@@ -27,7 +27,7 @@ ${command}
 }
 function create(size) {
     execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',
-        path.join(build,'new-data.ps1'),'-Image',file],{...options,env:{...process.env,SINO_DATA_MIB:size || ''}});
+        path.join(build,'new-data.ps1'),'-Image',file],{...options,env:{...process.env,PAVONIS_DATA_MIB:size || ''}});
 }
 function readAt(fd, start, length) {
     const bytes = Buffer.alloc(length);

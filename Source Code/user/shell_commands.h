@@ -1,5 +1,5 @@
-#ifndef SINO_SHELL_COMMANDS_H
-#define SINO_SHELL_COMMANDS_H
+#ifndef PAVONIS_SHELL_COMMANDS_H
+#define PAVONIS_SHELL_COMMANDS_H
 #include "../src32/types.h"
 #ifdef __cplusplus
 extern "C" {

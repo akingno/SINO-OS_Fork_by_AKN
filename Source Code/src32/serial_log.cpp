@@ -1,7 +1,7 @@
 #include "serial_log.h"
-#if SINO_SERIAL_LOG
+#if PAVONIS_SERIAL_LOG
 #include "uart.h"
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
 #include "remote_wire.h"
 #endif
 #include "sync/irq.h"
@@ -44,7 +44,7 @@ void reportLoss() {
 }
 }
 
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
 #include "remote_uart.inc"
 #endif
 void init() {
@@ -59,7 +59,7 @@ void init() {
 
 void queueMode() {
   if (mode==Mode::Early) mode=Mode::Queued;
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
   if(mode==Mode::Queued) {
     outb(uart::base+4,11);
     outb(uart::base+1,1);
@@ -68,14 +68,14 @@ void queueMode() {
 #endif
 }
 
-#if SINO_HP
+#if PAVONIS_HP
 // Single CPU, interrupts disabled, no subsequent producers. Reuse the
 // bounded polling writer without emitting a panic marker on normal exit.
 void finish() {
   if (mode!=Mode::Queued) return;
   budget=4u*1024*1024;
   mode=Mode::Early;
-  #if SINO_REMOTE
+  #if PAVONIS_REMOTE
   outb(uart::base+1,0);
   if(sent<queued) direct(tx+sent,queued-sent);
   #endif
@@ -94,11 +94,11 @@ void emergency() {
   if (mode==Mode::Off || mode==Mode::Panic) return;
   mode=Mode::Panic;
   budget=4u*1024*1024;
-  #if SINO_REMOTE
+  #if PAVONIS_REMOTE
   outb(uart::base+1,0);
   if(linked) direct((const u8*)"~~",2);
   #endif
-  constexpr u8 marker[]="\n!SINO EMERGENCY\n";
+  constexpr u8 marker[]="\n!PAVONIS EMERGENCY\n";
   direct(marker,sizeof(marker)-1);
 }
 
@@ -122,7 +122,7 @@ void write(const u8* data,u32 length) {
 // Producers never overwrite a byte until the consumer releases its slot.
 void poll() {
   if (mode!=Mode::Queued) return;
-#if SINO_REMOTE
+#if PAVONIS_REMOTE
   { sync::IrqGuard guard;
     if(linked) { if(size<capacity/2) reportLoss(); logBurst(); return; }
   }

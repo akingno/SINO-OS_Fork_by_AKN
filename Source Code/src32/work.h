@@ -1,5 +1,5 @@
-#ifndef SINO_WORK_H
-#define SINO_WORK_H
+#ifndef PAVONIS_WORK_H
+#define PAVONIS_WORK_H
 #include "types.h"
 // 空闲前的有界状态检查：IF=0，不在这里处理请求或等待硬件。
 // UART 状态读取会清除错误位，查询必须将其登记为待处理错误。

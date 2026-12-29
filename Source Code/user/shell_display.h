@@ -7,7 +7,7 @@ struct ShellDisplay {
   u32 err;
   u8 fg=palette.index[shade::Text];
   void samples();
-  sino::Output output;
+  pavonis::Output output;
   u8 buffer[4096];
   static int send(int handle,const void* bytes,u32 n) {
     int rc=paint(handle,bytes,n,palette.index[shade::Text]);

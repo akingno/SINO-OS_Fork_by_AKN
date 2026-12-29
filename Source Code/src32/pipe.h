@@ -1,5 +1,5 @@
-#ifndef SINO_PIPE_H
-#define SINO_PIPE_H
+#ifndef PAVONIS_PIPE_H
+#define PAVONIS_PIPE_H
 #include "object.h"
 #ifdef __cplusplus
 extern "C" {

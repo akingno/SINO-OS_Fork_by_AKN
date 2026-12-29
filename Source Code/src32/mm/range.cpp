@@ -167,7 +167,7 @@ bool range_step(AddressSpace& as, MaintenanceBudget& budget, const RangeHooks& h
           } else {
             if (!budget.take(Work::Reserve)) { return false; }
             VmaNode* out = nullptr;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
             if (!mmtest::fail(as.pd, mmtest::Stage::Fragment))
 #endif
             { out = static_cast<VmaNode*>(kmalloc(sizeof(VmaNode))); }

@@ -245,11 +245,11 @@ static void layers() {
   EXPECT(write_at(result.node, 0, "q", 1).status, Status::ReadOnly); assert(!readonly.script.writes);
   release(result); release(ro_object);
   const u64 system = s.add(1, "system"), console = s.add(system, "console.xqtb", NodeKind::Regular, "code");
-  s.add(system, "gsh.xqtb", NodeKind::Regular, "shell"); s.add(system, "other.xqtb", NodeKind::Regular, "fake");
+  s.add(system, "pvsh.xqtb", NodeKind::Regular, "shell"); s.add(system, "other.xqtb", NodeKind::Regular, "fake");
   s.add(system, "foreign");
   PathRef configured; absolute("/system", configured); SystemSource trusted;
   OK(configure_system_source(configured, view("console.xqtb"), trusted)); release(configured);
-  OK(resolve_system_program(trusted, view("gsh.xqtb"), SystemProgram::Program, result)); release(result);
+  OK(resolve_system_program(trusted, view("pvsh.xqtb"), SystemProgram::Program, result)); release(result);
   OK(resolve_system_program(trusted, view("console.xqtb"), SystemProgram::ConsoleHost, result));
   assert(metadata(result.node).uid == 777 && metadata(result.node).mode == 0); release(result);
   EXPECT(resolve_system_program(trusted, view("other.xqtb"), SystemProgram::ConsoleHost, result), Status::Denied);

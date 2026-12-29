@@ -1,5 +1,5 @@
-#ifndef SINO_TERMINAL_MODEL_H
-#define SINO_TERMINAL_MODEL_H
+#ifndef PAVONIS_TERMINAL_MODEL_H
+#define PAVONIS_TERMINAL_MODEL_H
 #include "../src32/types.h"
 #ifdef __cplusplus
 extern "C" {

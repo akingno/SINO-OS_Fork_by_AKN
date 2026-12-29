@@ -8,8 +8,8 @@ const builder=require('../../tools/boot-image'),hash=require('../../tools/hash-f
 const names=['layout','limits','transports','sata','unplug','selection','label','truncated'];
 const drive=(file,index)=>['-drive','file='+file+',format=raw,if=ide,index='+index];
 function transport(kind) {
-    if(kind==='ide') return require('../../tools/vm-volumes').bootArgs('SINO.img');
-    const args=['-drive','file=SINO.img,format=raw,if=none,id=system'];
+    if(kind==='ide') return require('../../tools/vm-volumes').bootArgs('PAVONIS.img');
+    const args=['-drive','file=PAVONIS.img,format=raw,if=none,id=system'];
     if(kind==='sata') return [...args,'-device','ich9-ahci,id=ahci','-device','ide-hd,drive=system,bus=ahci.0,bootindex=1'];
     return [...args,'-device',(kind==='usb2'?'usb-ehci':'qemu-xhci')+',id=usb',
             '-device','usb-storage,id=stick,bus=usb.0,drive=system,bootindex=1'];
@@ -39,7 +39,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
     async function run(label,kind='ide',extras=[],expect='',command=null,disk=image,options={}) {
         const folder=path.join(root,label);
         fs.mkdirSync(folder);
-        const target=path.join(folder,'SINO.img');
+        const target=path.join(folder,'PAVONIS.img');
         if(options.source) fs.linkSync(options.source,target);
         else fs.writeFileSync(target,disk);
         if(options.prepare) options.prepare(folder);
@@ -63,7 +63,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
                 return Array.from({length:2000},(_,i)=>String.fromCharCode(v[i*2])).join('');
             }
             if(failure){
-                await until(async()=> (await screen()).includes(options.error || (panic?'System partition missing':'SINO loader failed')),'expected diagnostic');
+                await until(async()=> (await screen()).includes(options.error || (panic?'System partition missing':'PAVONIS loader failed')),'expected diagnostic');
                 return;
             }
             const h=await memory('0x4f20',28,'handoff.bin');
@@ -86,10 +86,10 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
                 usable.fill(pass,Number((base+(pass?4095n:0n))/4096n),Number((end+(pass?0n:4095n))/4096n));
             }
             const available=usable.subarray(1024).reduce((a,b)=>a+b,0);
-            const stats=(await q.call('query-blockstats')).find(b=>b.device==='sino-volume-2');
+            const stats=(await q.call('query-blockstats')).find(b=>b.device==='pavonis-volume-2');
             result={ms:Date.now()-start,pages:Number(log().match(/PAGE watermarks total=(0x[0-9a-f]+)/i)[1]),bytes:stats?.stats.rd_bytes};
             result.adjusted=result.pages-available;
-            await until(async()=>{const text=await screen();return text.includes('gsh:~ $')&&text.includes(expect);},'missing screen text '+expect);
+            await until(async()=>{const text=await screen();return text.includes('pvsh:~ $')&&text.includes(expect);},'missing screen text '+expect);
             if(label==='unplug'){
                 await q.call('device_del',{id:'stick'});
                 await until(async()=>!(await q.hmp('info qtree')).includes('id "stick"'),'USB device retained');
@@ -103,7 +103,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
             }
             async function execute(input,output){
                 await type(input);
-                await until(async()=>{const s=await screen();return s.includes(output)&&s.trimEnd().endsWith('gsh:~ $');},'program result '+output);
+                await until(async()=>{const s=await screen();return s.includes(output)&&s.trimEnd().endsWith('pvsh:~ $');},'program result '+output);
             }
             if(command) await execute(...command);
             if(options.observe) await options.observe({q,log,until,screen,execute,type,memory});
@@ -118,7 +118,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
     const tests=ram||demand?extra.tests({run,read,image,dir,root,report,build,rescue:args[1]}):{
         layout(){
             assert.equal(stage.length,512);assert.equal(image.readUInt16LE(510),0xaa55);
-            assert.equal(stage.toString('ascii',384,392),'SINOHD01');
+            assert.equal(stage.toString('ascii',384,392),'PAVOHD01');
             assert(stage.subarray(392,510).every(x=>x===0));
             assert(image.subarray(0,392).equals(stage.subarray(0,392)));
             assert.equal(image[446],128);assert.equal(image[450],131);
@@ -151,18 +151,18 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
             const other=require('../support/boot-fixture')(image,dir,root,{'ABOUT.TXT':Buffer.from('different build')});
             const foreign=read('empty-data.ext2');foreign.write('ELSE',1144);
             const data=read('empty-data.ext2');
-            await run('mixed','ide',[[0,other],[1,foreign],[3,data,true]],'read-write',['touch marker','gsh:~ $ touch marker']);
-            await run('ambiguous','ide',[[0,data],[3,data]],'Multiple SINO data volumes IDE0 IDE3');
+            await run('mixed','ide',[[0,other],[1,foreign],[3,data,true]],'read-write',['touch marker','pvsh:~ $ touch marker']);
+            await run('ambiguous','ide',[[0,data],[3,data]],'Multiple PAVONIS data volumes IDE0 IDE3');
         },
         async label(){
             const fresh=path.join(root,'fresh.img');
             execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(dir,'new-data.ps1'),'-Image',fresh,'-SizeMiB','16'],{windowsHide:true});
-            assert.equal(fs.readFileSync(fresh).toString('ascii',1144,1148),'SINO');
+            assert.equal(fs.readFileSync(fresh).toString('ascii',1144,1148),'PAVO');
             const raw=path.join(root,'old.img');
             generate({output:raw,capacityBytes:16*1024*1024,entries:[{path:'/user/old',data:Buffer.from('preserved-record\n')}]});
             const data=fs.readFileSync(raw);data.fill(0,1144,1160);
             await run('unlabelled','ide',[[0,data]],'e2label');
-            data.write('SINO',1144);
+            data.write('PAVO',1144);
             await run('labelled','ide',[[0,data]],'read-write',['cat old','preserved-record']);
         },
         async truncated(){

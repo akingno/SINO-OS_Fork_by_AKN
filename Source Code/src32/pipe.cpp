@@ -19,12 +19,12 @@ typedef struct {
 } Pipe;
 static_assert(sizeof(Pipe) <= 128);
 static u32 pipe_count;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 // Cumulative allocations and live data pages, sampled outside timed transfers.
 extern "C" { u32 pipe_pages_allocated, pipe_pages_live; }
 #endif
 static void freeBuffer(Pipe* p) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   pipe_pages_live -= p->pageCount;
 #endif
   while (p->pageCount) kpage_free(p->pages[--p->pageCount]);
@@ -68,7 +68,7 @@ int pipe_create(Handle* owner, u32 capacity, PipePair* out, const u32* pd) {
   if (!p) return S_NOMEM;
   (void)pd;
   while (p->pageCount * PAGE_SIZE < capacity) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (pd && mmtest::fail(pd, mmtest::Stage::PipePage)) {
       freeBuffer(p);
       return S_NOMEM;
@@ -77,7 +77,7 @@ int pipe_create(Handle* owner, u32 capacity, PipePair* out, const u32* pd) {
     auto* page = static_cast<u8*>(kpage_alloc());
     if (!page) { freeBuffer(p); return S_NOMEM; }
     p->pages[p->pageCount++] = page;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     ++pipe_pages_allocated;
     ++pipe_pages_live;
 #endif

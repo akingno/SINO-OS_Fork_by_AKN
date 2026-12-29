@@ -1,5 +1,5 @@
-#ifndef SINO_FS_EXT2_H
-#define SINO_FS_EXT2_H
+#ifndef PAVONIS_FS_EXT2_H
+#define PAVONIS_FS_EXT2_H
 #include "../../vfs/backend.h"
 #include "../../vfs/volume.h"
 

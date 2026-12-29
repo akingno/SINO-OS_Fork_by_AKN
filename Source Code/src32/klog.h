@@ -1,8 +1,8 @@
-#ifndef SINO_KLOG_H
-#define SINO_KLOG_H
+#ifndef PAVONIS_KLOG_H
+#define PAVONIS_KLOG_H
 #include "types.h"
-#ifndef SINO_DEBUG_LOG
-#define SINO_DEBUG_LOG 0
+#ifndef PAVONIS_DEBUG_LOG
+#define PAVONIS_DEBUG_LOG 0
 #endif
 #ifdef __cplusplus
 extern "C" {
@@ -21,7 +21,7 @@ void klog_incident(const char* prefix, u32 value);
   klog_incident("[ERROR] " module " " event " " field "=", (u32)(value))
 #define KLOG_PANIC(module,event,field,value) \
   klog_incident("[PANIC] " module " " event " " field "=", (u32)(value))
-#if SINO_DEBUG_LOG
+#if PAVONIS_DEBUG_LOG
 void klog_set_phase(const char* literal);
 #define KLOG_PHASE(name) klog_set_phase(name)
 #else

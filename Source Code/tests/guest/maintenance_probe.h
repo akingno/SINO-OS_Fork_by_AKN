@@ -1,5 +1,5 @@
-#ifndef SINO_MAINTENANCE_PROBE_H
-#define SINO_MAINTENANCE_PROBE_H
+#ifndef PAVONIS_MAINTENANCE_PROBE_H
+#define PAVONIS_MAINTENANCE_PROBE_H
 namespace maintenanceprobe {
 volatile bool stop;
 volatile u8* noise;
@@ -40,14 +40,14 @@ int main(const char* mode) {
   if (changing || fair) {
     noise = reserve(4096);
     if (fair) { noise[0] = 1; }
-    helper = sino::thread::create(churn);
+    helper = pavonis::thread::create(churn);
     require(helper > 0, "maintenance concurrent mapping worker");
   }
   if (invalid) {
     changingCache = reserve(1536);
     for (u32 i = 0; i < 1536; ++i) { changingCache[i * PageBytes] = (u8)i; }
     require(AnonSetPurgeable((void*)changingCache, true) == S_OK, "mutable competing candidate");
-    helper = sino::thread::create(invalidate);
+    helper = pavonis::thread::create(invalidate);
     require(helper > 0, "candidate invalidation worker");
   }
   logNumber("BUDGET READY ", pages);
@@ -59,7 +59,7 @@ int main(const char* mode) {
   stop = true;
   if (helper) {
     ThreadResult result;
-    require(sino::thread::join(helper, &result, 100) == S_OK && !result.code && touched,
+    require(pavonis::thread::join(helper, &result, 100) == S_OK && !result.code && touched,
             "unrelated ready thread progressed during maintenance");
   }
   if (invalid) {

@@ -2,7 +2,7 @@
 
 实现位于 `src32/fs/ext2/`，通过现有 BackendOps、DirectorySink、有界 Volume 与卷选择器接入。普通和 ShellBridge 均在 init 线程中于 `storage_init` 之后、测试夹具之前执行开机挂载；失败记录 Status，继续启动旧系统。普通 Shell、程序加载仍使用 legacy；10.1 B 已接入新目录句柄上的正式 v2 syscall，C 的故障/退出验收已接入，10.2 普通工作区切换尚未开始。
 
-默认唯一合法候选、允许裸卷、只读；设置构建环境变量 `SINO_EXT2_UUID` 可按 UUID 选择，接受带连字符或连续 32 位十六进制。UUID 必须非零，构建先规范为小写。变量必须在整个构建开始前设置，默认验收不要设置。支持 MBR 主分区；块设备层按请求范围和设备能力选择 LBA28 或 LBA48。
+默认唯一合法候选、允许裸卷、只读；设置构建环境变量 `PAVONIS_EXT2_UUID` 可按 UUID 选择，接受带连字符或连续 32 位十六进制。UUID 必须非零，构建先规范为小写。变量必须在整个构建开始前设置，默认验收不要设置。支持 MBR 主分区；块设备层按请求范围和设备能力选择 LBA28 或 LBA48。
 
 UUID 由生成的配置头通过 `-include` 传给编译器，避免 PowerShell 5.1 的引号传递问题；`build.json.ext2Uuid` 为规范化的 32 位十六进制或 null。日志中的 UUID 使用标准连字符格式，64 位数只有一个 `0x`。失败标明 select/parse/register/attach 阶段；无可用卷显示 not found，但 `ext2_boot_status` 保留原始 Busy/NotFound。区间 Busy 也输出跳过诊断，不能覆盖更强的格式/I/O 错误。
 

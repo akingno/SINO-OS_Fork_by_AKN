@@ -1,5 +1,7 @@
 build32/
+pavonis.img
 sino.img
+pavonis32-test.img
 sino32-test.img
 
 .idea/

@@ -1,20 +1,20 @@
 #pragma once
 #include "types.h"
 
-#if SINO_SERIAL_LOG && defined(SINO_SHELL_BRIDGE)
+#if PAVONIS_SERIAL_LOG && defined(PAVONIS_SHELL_BRIDGE)
 #error COM1 cannot carry raw diagnostics and ShellBridge frames together
 #endif
 
 namespace serial_log {
-#if SINO_SERIAL_LOG
-#if SINO_REMOTE
+#if PAVONIS_SERIAL_LOG
+#if PAVONIS_REMOTE
 void interrupt();
 int receive(u8*,u32);
 int transmit(const u8*,u32);
 #endif
 void init();
 void queueMode();
-#if SINO_HP
+#if PAVONIS_HP
 void finish();
 #endif
 void write(const u8*,u32);

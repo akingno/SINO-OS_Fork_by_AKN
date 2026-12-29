@@ -1,5 +1,5 @@
-#ifndef SINO_X86_H
-#define SINO_X86_H
+#ifndef PAVONIS_X86_H
+#define PAVONIS_X86_H
 /* Wrappers for the privileged x86 instructions the kernel uses. */
 #include "types.h"
 #ifdef __cplusplus

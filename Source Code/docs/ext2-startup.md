@@ -4,13 +4,13 @@
 
 生产入口位于 `fs/ext2/startup.h/.cpp`，默认 init 调用 initialize_startup。普通与 ShellBridge 均使用系统 ext2 根和数据 ext2 /home，不再提供候选编译开关。build.json 的 ext2System=true 标识产物格式；系统卷来自同次固化的 system.ext2。
 
-调用者在线程上下文、发布任何命名空间消费者之前，提供 B0 的只读内存卷、实际 ATA inventory/Policy/Claims 与寿命覆盖启动后的 Startup 状态。只读系统卷直接注册并挂为根，不参加磁盘正式筛选；核对 `/boot`、`/home/user`、conhost/gsh/gcmd 三个必需程序节点。格式错误、缺少节点或已有根时失败并回滚，不能继续启动系统程序。
+调用者在线程上下文、发布任何命名空间消费者之前，提供 B0 的只读内存卷、实际 ATA inventory/Policy/Claims 与寿命覆盖启动后的 Startup 状态。只读系统卷直接注册并挂为根，不参加磁盘正式筛选；核对 `/boot`、`/home/user`、conhost/pvsh/gcmd 三个必需程序节点。格式错误、缺少节点或已有根时失败并回滚，不能继续启动系统程序。
 
 系统根建立后，复用运行时卷选择和 mount，把数据卷覆盖在 `/home`，不使用固定容量筛选。数据卷可写且没有 `/user` 时，以正式 VFS reserve/create/commit 创建并提交；readonly 但缺 user、缺盘、坏卷或正式歧义均退回系统盘上的空 `/home/user`，数据错误由 `Startup.data_status` 单独保留，调用者接入时必须打印诊断。readonly 数据卷已有 user 时保留该挂载并提供只读工作区。
 
 回滚须先归还所有临时 PathRef/NodeRef，再撤销数据挂载、后端与 claim，最后撤销系统根。`release_startup` 只用于尚无消费者的启动回滚或隔离验收，遇到占用返回 Busy，不提供运行时卸载接口。所有内存设备、磁盘上下文和 Startup 的所有权由启动调用者保持。
 
-临时专项 `tests/host/ext2-system/test.js <本轮构建目录>`，以 `--list` 替换目录预览 4 项。使用本轮构建固化的镜像及哈希，覆盖正常创建、数据回退、只读与失败回滚；自动创建后的数据镜像经过 Debian e2fsck -fn 且无 `? no`。正式 init、加载器、filesys 目录来源及 conhost/gsh/gcmd 已进入下述真实 VM 分步验收；保留 SDK/探针与计划矩阵已按模块分步核销，证据见 [B 实施记录](ext2-b-implementation.md)。
+临时专项 `tests/host/ext2-system/test.js <本轮构建目录>`，以 `--list` 替换目录预览 4 项。使用本轮构建固化的镜像及哈希，覆盖正常创建、数据回退、只读与失败回滚；自动创建后的数据镜像经过 Debian e2fsck -fn 且无 `? no`。正式 init、加载器、filesys 目录来源及 conhost/pvsh/gcmd 已进入下述真实 VM 分步验收；保留 SDK/探针与计划矩阵已按模块分步核销，证据见 [B 实施记录](ext2-b-implementation.md)。
 
 ## 正式调用者契约
 
@@ -27,13 +27,13 @@ SCS2 的格式校验仍在主循环；正式启动在独立内核线程执行，
 
 ## B 收尾的正式验收与保留边界
 
-测试协调文件由 `tests/guest/file_fixture.h` 使用显式目录授权和 File/Dir v2 创建、读取、发布与提交；该适配只用于探针。宿主准备文件由 `tests/support/file-fixture-command.js` 经受控 RunSession 启动测试夹具，生产命令覆盖仍通过真实 gsh/gcmd 会话。正式内核没有增加一套文件命令解释器。C 已删除默认旧构建分支和旧 SDK。
+测试协调文件由 `tests/guest/file_fixture.h` 使用显式目录授权和 File/Dir v2 创建、读取、发布与提交；该适配只用于探针。宿主准备文件由 `tests/support/file-fixture-command.js` 经受控 RunSession 启动测试夹具，生产命令覆盖仍通过真实 pvsh/gcmd 会话。正式内核没有增加一套文件命令解释器。C 已删除默认旧构建分支和旧 SDK。
 
 补全按光标所在完整词替换，支持未闭合引号、反斜杠转义、词中光标、工作区与 /boot 路由；正式超过 128 项仍扫描所有匹配计算共同前缀，并显示 more。OOM、扫描/行容量不足保持原行和 cwd；宿主 client 3 项覆盖失败边界，正式 VM 覆盖实际会话交接。
 
-正式矩阵 `matrix.js` 为 8 项：缺盘、非 ext2、坏格式、不支持特性、非清洁、多个正式、创建 user、IDE3 分区卷。`matrix.js readonly` 为 2 项：已有 user 与缺 user。后者用显式 `SINO_EXT2_READONLY=1` 构建记录挂载策略，并核对全盘哈希不变；QEMU 的 IDE 后端不接受只读 raw 盘，所以不把该策略测试描述成物理只读设备测试。
+正式矩阵 `matrix.js` 为 8 项：缺盘、非 ext2、坏格式、不支持特性、非清洁、多个正式、创建 user、IDE3 分区卷。`matrix.js readonly` 为 2 项：已有 user 与缺 user。后者用显式 `PAVONIS_EXT2_READONLY=1` 构建记录挂载策略，并核对全盘哈希不变；QEMU 的 IDE 后端不接受只读 raw 盘，所以不把该策略测试描述成物理只读设备测试。
 
-`lifecycle.js cold` 为 2 项，复用本次 vm.js 已停止的私有盘，重新创建 VM，读取后用 Debian fsck 与完整文件比对验证。`lifecycle.js performance` 为 3 项，使用 1024 MiB RAM/1 vCPU、4 GiB ext2、4096 字节块、1280 MiB 非稀疏文件，实际 gsh cp、冷启动、Linux 完整 SHA256/字节比对。最长 90 分钟；失败不能降低文件大小冒称通过。环境、指标及报告见阶段实施记录。
+`lifecycle.js cold` 为 2 项，复用本次 vm.js 已停止的私有盘，重新创建 VM，读取后用 Debian fsck 与完整文件比对验证。`lifecycle.js performance` 为 3 项，使用 1024 MiB RAM/1 vCPU、4 GiB ext2、4096 字节块、1280 MiB 非稀疏文件，实际 pvsh cp、冷启动、Linux 完整 SHA256/字节比对。最长 90 分钟；失败不能降低文件大小冒称通过。环境、指标及报告见阶段实施记录。
 
 faults memory/cleanup 各 2 项、io 2 项现由稳定 fstest 探针执行，直接使用系统根和数据卷。历史命名中的 C 指 10.1 C，不是开始 10.2 C。输出页/页表 OOM、同名非可信程序、退出/取消、设备安全前缀和资源恢复断言保留。C 已迁入稳定入口并删除独立 ext2qa、op8、legacy/FAT 及旧 ABI 执行器。
 

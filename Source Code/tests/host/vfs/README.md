@@ -23,7 +23,7 @@
 从仓库根目录 PowerShell 执行，必须显式选择一组：
 
 ```powershell
-$env:SINO_TOOLCHAIN = Split-Path -Parent (Get-Command gcc).Source
+$env:PAVONIS_TOOLCHAIN = Split-Path -Parent (Get-Command gcc).Source
 node 'Source Code/tests/host/test-vfs.js' range --list
 node 'Source Code/tests/host/test-vfs.js' range
 .\test-summary.ps1 -ReportFile 'Build Output/dev/runs/<本次vfs-range目录>/range-report.json'

@@ -16,7 +16,7 @@ node 'Source Code/tools/build-xqtb.js' --all
 Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 端需要 bash、tar、Clang/LLD、宿主 C++ 开发库、NASM、Binutils，专项还使用 GDB。批量构建只调用一次 WSL，使用默认用户的临时目录，无需盘符映射或 root。原生 Linux 可用 Node 和相同 Debian 工具直接运行。宿主校验器使用本机 C++ 库，目标程序只使用项目 SDK。
 
 - 在 `Source Code/apps/` 添加 `name.cpp` 或 `name/`，后者编译该目录第一层全部 .cpp，头文件可放在子目录。无需登记。名称限 1–26 个小写 ASCII 字母、数字、下划线或连字符，首字符为字母。拒绝系统程序、测试夹具和应用之间的重名，以及 Windows 设备名、entry、runtime 和 all。
-- 参考 [hello.cpp](../apps/hello.cpp)。推荐 `extern "C" int main()`。同时支持已有的 C++ main 无参、argc/argv 或 argc/argv/envp 形式。入口调用 sino_startup，按现有启动向量传参，返回值交给 SYS_EXIT。工作线程沿用 SDK 的 sino_thread_start。gsh-bridge 和 hello-fixture 分别是测试 Shell 变体和旧的 hello 探针。
+- 参考 [hello.cpp](../apps/hello.cpp)。推荐 `extern "C" int main()`。同时支持已有的 C++ main 无参、argc/argv 或 argc/argv/envp 形式。入口调用 pavonis_startup，按现有启动向量传参，返回值交给 SYS_EXIT。工作线程沿用 SDK 的 pavonis_thread_start。pvsh-bridge 和 hello-fixture 分别是测试 Shell 变体和旧的 hello 探针。
 - Clang 使用 i386 裸机目标、4 字节调用栈对齐、x87 和 4 KiB 栈探测。LLD 直接生成静态 ELF32。PT_NOTE 的 owner 是 Pavonis，type 和 ABI 均为 1。GDB 可能提示 .note.pavonis 位于 LOAD 外，因首个文件页仅供校验。调试符号和反汇编仍可使用。
 - [共享校验器](../src32/task/xqtb.h) 仅读首个文件页，以完整文件长度检查段范围。RX 起始地址为 0x40000000，文件和内存长度相同。可选 RW 段允许纯 BSS。段地址与文件偏移都按 4096 对齐。符号表和节名由宿主另查，内核不依赖它们。缺少 Pavonis 声明、动态链接或不支持的程序头均拒绝。
 
@@ -34,7 +34,7 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 - 64 个用户进程槽，另设内核进程槽；全局 1024 个线程槽，每进程最多 64 条线程记录
 - 每进程 24 个本地句柄
 - 用户主栈预留 1 MiB，初始只映射栈顶一页；工作栈默认 16 KiB，可选 4 KiB–1 MiB 并按需填页。两者下方均有 16 KiB 无映射保护区；工作栈由内核选址
-- `sino::thread::create` 启动的线程可以直接返回退出码，或通过 `sino::thread::exit` 提交退出码
+- `pavonis::thread::create` 启动的线程可以直接返回退出码，或通过 `pavonis::thread::exit` 提交退出码
 - 文件访问使用 File/Dir v2；读写先返回已确认字节数，零进展错误返回统一负数状态。旧整文件 Read/Write 已退役
 - 目录句柄权限只能收缩，数据卷禁执行；系统卷只读，文件授权不允许访问内核内存
 
@@ -75,9 +75,9 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 
 ### 线程与事件
 
-- `sino::thread::create(entry, argument, flags)`：启动工作线程并返回 TID，默认可 join
-- `sino::thread::join(tid, out, timeout)` / `query(tid, out)` / `detach(tid)` / `exit(code)`：阻塞或非阻塞领取结果、放弃结果、结束当前线程。`query` 成功也会消费结果
-- `sino::event::create()` / `set(handle, signaled)` / `wait(handle, timeout)` / `query(handle)`：手动复位事件，`wait` 阻塞，`query` 立即返回
+- `pavonis::thread::create(entry, argument, flags)`：启动工作线程并返回 TID，默认可 join
+- `pavonis::thread::join(tid, out, timeout)` / `query(tid, out)` / `detach(tid)` / `exit(code)`：阻塞或非阻塞领取结果、放弃结果、结束当前线程。`query` 成功也会消费结果
+- `pavonis::event::create()` / `set(handle, signaled)` / `wait(handle, timeout)` / `query(handle)`：手动复位事件，`wait` 阻塞，`query` 立即返回
 - 两个命名空间各有 `available()`，用于检查内核能力位
 
 ### 内存
@@ -85,7 +85,7 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 - `malloc` / `calloc` / `realloc` / `free` / `malloc_size`：SDK 堆，16 字节对齐，分配与释放可跨线程
 - `AnonMap(bytes)`：申请匿名映射，返回原始 `u32`，先用 `AnonMapStatus(result)` 判断，`S_OK` 时才作为地址使用
 - `AnonUnmap(base)` / `AnonUnmapRange(base, bytes)`：解除整份分配或其中一段
-- `sino::mprotect(base, bytes, protection)`：切换匿名页的只读和可写权限
+- `pavonis::mprotect(base, bytes, protection)`：切换匿名页的只读和可写权限
 - `AnonSetPurgeable(base, enabled)`：标记可在内存压力下丢弃的缓存。使用前先 `AnonLock(base)` 再 `AnonQuery(base)`，返回 `S_CHANGED` 时在锁内重建并重新标记，用完 `AnonUnlock(base)`
 
 错误码、配额和并发约定见 [os-interface.md](os-interface.md#anonymous-memory)。
@@ -141,7 +141,7 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 
 - [apps/hello.cpp](../apps/hello.cpp) 使用启动向量获取标准输出，运行时输入 `hello`。
 - `user/console_host.cpp`：受信任的文字控制台宿主
-- `user/gsh.cpp`：严格 Ring 3 Shell
+- `user/pvsh.cpp`：严格 Ring 3 Shell
 - `user/file_commands.h`、`user/gcmd.cpp`：读取和写入文件的工具
 
 ## 详细契约文档

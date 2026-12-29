@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Image,
-      [ValidateRange(16,524288)][int]$SizeMiB = $(if ($env:SINO_DATA_MIB) { $env:SINO_DATA_MIB } else { 1024 }))
+      [ValidateRange(16,524288)][int]$SizeMiB = $(if ($env:PAVONIS_DATA_MIB) { $env:PAVONIS_DATA_MIB } else { 1024 }))
 $ErrorActionPreference = 'Stop'
 # First use only. Never open an existing data disk for writing.
 if (Test-Path -LiteralPath $Image) { return }
@@ -9,7 +9,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-public static class SinoData {
+public static class PavonisData {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr input, int n,
         IntPtr output, int m, out int returned, IntPtr overlapped);
@@ -70,7 +70,7 @@ public static class SinoData {
             U32(sb,76,1); U32(sb,84,11); U16(sb,88,128);
             U32(sb,96,2); U32(sb,100,3); // filetype, sparse_super, large_file
             Guid.NewGuid().ToByteArray().CopyTo(sb,104);
-            System.Text.Encoding.ASCII.GetBytes("SINO").CopyTo(sb,120);
+            System.Text.Encoding.ASCII.GetBytes("PAVO").CopyTo(sb,120);
             for (int i=0; i<groups; i++) if (Backup(i)) {
                 U16(sb,90,i);
                 if (i==0) { f.Position=1024; f.Write(sb,0,1024); }
@@ -90,7 +90,7 @@ public static class SinoData {
 $target = [IO.Path]::GetFullPath($Image)
 $temporary = $target + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
 try {
-    [SinoData]::Create($temporary,$SizeMiB)
+    [PavonisData]::Create($temporary,$SizeMiB)
     [IO.File]::Move($temporary,$target)
 } finally {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }

@@ -188,7 +188,7 @@ the exact local waiting handle completes that wait with S_BADHANDLE, including
 an already-notified wait; closing another duplicate does not cancel it.
 Exit, cancellation and faults revoke all associated queue/timer membership.
 
-The C++ SDK exposes `sino::event::create`, `set`, `query`, `wait(handle, timeout=0)`
+The C++ SDK exposes `pavonis::event::create`, `set`, `query`, `wait(handle, timeout=0)`
 and `available` in sdk.h. `available` checks FEATURE_EVENT_WAIT; `wait` is one
 kernel call and has no polling fallback on older kernels.
 
@@ -234,7 +234,7 @@ rolls back pages and does not consume a TID.
 For exclusive stack top T, the kernel prepares `[T-12]=0`, `[T-8]=entry`,
 `[T-4]=argument`, then starts at the supplied trampoline with ESP=T-12. The
 current compiler contract requires 4-byte alignment. The SDK's C ABI
-`sino_thread_start` calls `int entry(void*)`, sends its return value to
+`pavonis_thread_start` calls `int entry(void*)`, sends its return value to
 THREAD_EXIT_CODE, and terminates the process with an error if that syscall
 unexpectedly returns. Each worker stack reserves the requested size (default 16 KiB), initially backs only
 the top page, and fills further pages on demand. Resident worker stack pages share
@@ -275,7 +275,7 @@ policy is 64 records per process, including the initial thread and EXITED
 records. Initial and kernel threads use the same creation core and receive
 internal TIDs but cannot be joined. No self-TID query is exposed.
 
-SDK namespace `sino::thread` provides `create`, `query`, `join`, `detach`, `exit`
+SDK namespace `pavonis::thread` provides `create`, `query`, `join`, `detach`, `exit`
 and `available`. `query` is a nonblocking join and consumes success, not a peek.
 `create` uses the SDK trampoline and defaults to Joinable; `join` defaults to
 an indefinite wait. No polling fallback or POSIX compatibility layer is added.
@@ -368,7 +368,7 @@ EBX is the base, ECX is the byte count and EDX is 1 (read) or 3 (read/write).
 Kernels with `FEATURE_MPROTECT_RANGE` accept any page-aligned base and nonzero
 page-multiple length covering live pages of one anonymous allocation. On kernels
 with only `FEATURE_MPROTECT`, pass the original base and full rounded length.
-The SDK exposes `sino::mprotect` and `MemoryProtection`.
+The SDK exposes `pavonis::mprotect` and `MemoryProtection`.
 
 Success returns `S_OK`, including an unchanged permission. A range that crosses
 a hole or allocation boundary, or includes discardable, locked or purged pages,

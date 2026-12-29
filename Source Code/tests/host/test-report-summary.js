@@ -40,7 +40,7 @@ const unknownSelection = fixture(); unknownSelection.suite = 'terminal-gui';
 check(!analyze(unknownSelection).passed);
 }
 if (group === 'all' || group === 'io') {
-const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'sino-summary-'));
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pavonis-summary-'));
 try {
     const file = path.join(folder, 'regression-report.json');
     const invoke = () => spawnSync(process.execPath, [path.join(__dirname, 'test-summary.js'), folder],

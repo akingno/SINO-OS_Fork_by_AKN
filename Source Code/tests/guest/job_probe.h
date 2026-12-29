@@ -1,6 +1,6 @@
 #include "file_fixture.h"
-#ifndef SINO_JOB_PROBE_H
-#define SINO_JOB_PROBE_H
+#ifndef PAVONIS_JOB_PROBE_H
+#define PAVONIS_JOB_PROBE_H
 #include "process_create.h"
 namespace jobprobe {
 static CliInfo cli;

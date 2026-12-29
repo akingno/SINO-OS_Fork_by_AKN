@@ -1,5 +1,5 @@
-#ifndef SINO_SHELL_ECHO_H
-#define SINO_SHELL_ECHO_H
+#ifndef PAVONIS_SHELL_ECHO_H
+#define PAVONIS_SHELL_ECHO_H
 #include "shell_commands.h"
 #ifdef __cplusplus
 extern "C" {

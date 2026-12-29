@@ -1,5 +1,5 @@
-#ifndef SINO_TERMINAL_H
-#define SINO_TERMINAL_H
+#ifndef PAVONIS_TERMINAL_H
+#define PAVONIS_TERMINAL_H
 #include "filesys.h"
 #include "api.h"
 #include "task/wait.h"
@@ -34,7 +34,7 @@ int consoleReady(const Object& control, const ConsoleWaitRequest& request,
 bool armConsoleKeyboard(task::WaitKey key);
 void disarmConsoleKeyboard(task::WaitKey key);
 void keyboardQueued();
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 void consoleSelfTest();
 #endif
 void wakeWaiter(u32 object, task::WaitReason reason);

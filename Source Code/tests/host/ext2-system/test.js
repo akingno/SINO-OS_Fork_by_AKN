@@ -12,12 +12,12 @@ try{
  generate({output:path.join(dir,'no-program.img'),system:true,capacityBytes:256*1024,entries:[{path:'/boot',directory:true},{path:'/home/user',directory:true}]});
  const units=['fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','fs/block_device','fs/memory_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)].map(n=>path.join(root,'Source Code/src32',n+'.cpp'));
  const exe=path.join(dir,'startup.exe'),options={encoding:'utf8',windowsHide:true,timeout:120000};
- fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),['-DSINO_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'host.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...units,'-o',exe],options));
+ fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),['-DPAVONIS_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'host.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...units,'-o',exe],options));
  const output=execFileSync(exe,[dir],options);fs.writeFileSync(path.join(dir,'output.log'),output);assert.deepEqual(output.trim().split(/\r?\n/),ids.map(n=>'PASS '+n));
  const quote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
  const script=`set -eu
 export LC_ALL=C
-work=$(mktemp -d /root/sino-startup-XXXXXX)
+work=$(mktemp -d /root/pavonis-startup-XXXXXX)
 cleanup(){ if mountpoint -q "$work"; then umount "$work" || return; fi; rmdir "$work"; }
 trap cleanup EXIT
 mount -t drvfs ${quote(dir)} "$work"

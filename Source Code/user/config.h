@@ -1,7 +1,7 @@
 #pragma once
 #include "../src32/types.h"
 
-namespace sino::config {
+namespace pavonis::config {
 constexpr u32 limit=4096;
 struct Result {
   u32 row;

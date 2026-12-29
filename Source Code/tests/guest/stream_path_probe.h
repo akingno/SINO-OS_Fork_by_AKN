@@ -81,7 +81,7 @@ static bool slow;
 static int worker(void* opaque) {
   u32 index=(u32)opaque;
   u8* buf=buffers[index];
-  if (sino::event::wait(gate,500)) return 1;
+  if (pavonis::event::wait(gate,500)) return 1;
   u32 at=0;
   for (;;) {
     u32 count=0;
@@ -119,18 +119,18 @@ static int measure(int argc,char** args) {
   slow=streq(args[1],"slow");
   u32 capacity=streq(args[2],"4")?4096:streq(args[2],"16")?16384:65536;
   chunk=streq(args[3],"4")?4096:65536;
-  gate=sino::event::create();
+  gate=pavonis::event::create();
   check(gate>0,"start gate");
   for (u32 i=1;i<stages;++i) check(!PipeCreate(capacity,&links[i-1]),"allocate benchmark ring");
   int threads[8]{};
   for (u32 i=0;i<stages;++i) {
     memset(buffers[i],0,sizeof(buffers[i]));
-    threads[i]=sino::thread::create(worker,(void*)i);
+    threads[i]=pavonis::thread::create(worker,(void*)i);
     check(threads[i]>0,"capacity worker");
   }
   Yield(2);
   u64 start=cycles();
-  check(!sino::event::set(gate,true),"release workers");
+  check(!pavonis::event::set(gate,true),"release workers");
   for (u32 i=0;i<stages;++i) stream_test::join_worker(threads[i]);
   u64 elapsed=cycles()-start;
   u32 result[]={(u32)elapsed,(u32)(elapsed>>32),totalBytes,stages,capacity,chunk};

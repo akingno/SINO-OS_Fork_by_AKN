@@ -1,5 +1,5 @@
-#ifndef SINO_TASK_SCHEDULE_H
-#define SINO_TASK_SCHEDULE_H
+#ifndef PAVONIS_TASK_SCHEDULE_H
+#define PAVONIS_TASK_SCHEDULE_H
 #include "../types.h"
 
 namespace task {

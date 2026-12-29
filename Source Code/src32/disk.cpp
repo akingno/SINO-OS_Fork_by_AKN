@@ -1,7 +1,7 @@
 /* One outstanding PIO command per channel. IRQ only acknowledges and wakes. */
 #include "disk.h"
-#if !SINO_RAM_ONLY || SINO_PROBE || SINO_HP
-#if defined(SINO_SHELL_BRIDGE) || SINO_PROBE || SINO_HP
+#if !PAVONIS_RAM_ONLY || PAVONIS_PROBE || PAVONIS_HP
+#if defined(PAVONIS_SHELL_BRIDGE) || PAVONIS_PROBE || PAVONIS_HP
 #include "fs/block_device.h"
 #include "mm/kmalloc.h"
 #endif
@@ -10,7 +10,7 @@
 #include "sync/irq.h"
 #include "task/kernel_wait.h"
 #include "klog.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 DiskReadStats disk_reads[4];
 #endif
 namespace {
@@ -19,12 +19,12 @@ struct Channel {
   sync::Mutex mutex;
   task::WaitQueue completion;
   bool active, failed;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   DiskReadStats* reading;
 #endif
 };
 Channel channels[2];
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 u32 testDelay, testDrop;
 int delayedDevice;
 u32 fixtureMode;
@@ -54,7 +54,7 @@ void select(int d, u32 lba) {
 void quarantine(int d) {
   auto& ch = channels[d / 2];
   ch.active = false;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   ch.reading = nullptr;
 #endif
   // A failed command is never retried. Drain an idle completion, otherwise
@@ -71,7 +71,7 @@ void quarantine(int d) {
   while ((i32)(ticks - deadline) < 0) {
     const u8 after = inb(control(d));
     if (!(after & (128 | 8))) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       if (testDrop == 2) break;
 #endif
       (void)inb(port(d) + 7); outb(control(d), 0); return;
@@ -85,7 +85,7 @@ void quarantine(int d) {
 }
 bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
   auto& ch = channels[d / 2];
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   // Delay only the selected private disk. Executable loads also issue ATA reads.
   if (testDelay && d == delayedDevice) {
     const u32 delayUntil = ticks + testDelay; testDelay = 0;
@@ -94,7 +94,7 @@ bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
     delayed.wait(delayed.epoch(), delayUntil, true);
   }
 #endif
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (testDrop || (d == 1 && fixtureMode == 2)) { deadline = ticks + 10; }
 #endif
   for (;;) {
@@ -105,11 +105,11 @@ bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
       return false;
     }
     if ((i32)(ticks - deadline) >= 0) { return false; }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     const u32 before = ch.completion.sleeps();
 #endif
     ch.completion.wait(observed, deadline, true);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (ch.reading) ch.reading->sleeps += ch.completion.sleeps() - before;
 #endif
   }
@@ -137,7 +137,7 @@ u32 issue(int d, u8 command) {
 }
 Disk disks[4];
 extern "C" u32 disk_wait_stats[4];
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 extern "C" { u32 disk_io_counts[3]; } // read sectors, write sectors, flush attempts; private observation
 #endif
 u32 disk_wait_stats[4]; // commands, IRQs, completed, errors; private inspection
@@ -145,21 +145,21 @@ void disk_irq(u32 irq) {
   const int index = irq == 14 ? 0 : 1;
   auto& ch = channels[index];
   const u8 status = inb(index ? 0x177 : 0x1f7);
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (ch.active && ch.reading && (status & 0xa9) == 8) ++ch.reading->ready;
 #else
   (void)status;
 #endif
   ++disk_wait_stats[1];
   if (ch.active) {
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
     if (testDrop) return;
     if (suppressNext && ch.reading == &disk_reads[1]) { suppressNext = false; return; }
 #endif
     ch.completion.notifyAll();
   }
 }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 int disk_test(u32 mode, u32 duration) {
   if (mode == 4 && duration < 4) {
     // QEMU rejects a non-power-of-two group. Exercise the real ABRT path.
@@ -182,7 +182,7 @@ int disk_test(u32 mode, u32 duration) {
   return result ? 0 : S_IO;
 }
 #endif
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 // Private raw fixture on IDE 1. Return only the confirmed prefix hash and counters.
 bool disk_sample(u32 offset, u32 bytes, u32 mode, u32* report) {
   using namespace fs::block;
@@ -212,14 +212,14 @@ bool disk_sample(u32 offset, u32 bytes, u32 mode, u32* report) {
   return true;
 }
 #endif
-#if SINO_PROBE || SINO_HP
+#if PAVONIS_PROBE || PAVONIS_HP
 #include "disk_probe.inc"
 #endif
-#if SINO_HP
+#if PAVONIS_HP
 #include "disk_hp.inc"
 #endif
 void disk_init(void) {
-#if SINO_PROBE || SINO_HP
+#if PAVONIS_PROBE || PAVONIS_HP
   if (!legacy_controller()) return;
 #endif
   outb(0x21, inb(0x21) & (u8)~4u);
@@ -236,7 +236,7 @@ void disk_init(void) {
     outb(p + 2, 0); outb(p + 3, 0); outb(p + 4, 0); outb(p + 5, 0);
     const u32 deadline = ticks + IdentifyTicks, epoch = issue(d, 0xec);
     if (!waitIrq(d, epoch, true, deadline)) {
-#if SINO_PROBE
+#if PAVONIS_PROBE
       field("IDENTIFY failed slot=",d);
       field(" signature=",inb(p+4) | (inb(p+5)<<8));
       field(" status=",inb(control(d))); pr_debug("\n");
@@ -250,9 +250,9 @@ void disk_init(void) {
     u64 sectors = ata::identify(words, disks[d].extended, disks[d].unsupported_sector);
     if (!sectors) continue;
     disks[d].present = 1; disks[d].sectors = sectors;
-#if SINO_HP
+#if PAVONIS_HP
     if (!d) hpIdentity(words);
-#elif SINO_PROBE
+#elif PAVONIS_PROBE
     field("IDENTIFY slot=",d); field(" flush=", (words[83]>>12)&3);
     field(" serial-fnv=",digest(reinterpret_cast<const u8*>(words+10),20)); pr_debug("\n");
 #else
@@ -268,23 +268,23 @@ void disk_init(void) {
   }
 }
 static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sectors) {
-#if SINO_PROBE
+#if PAVONIS_PROBE
   if (write) return 0;
-#elif SINO_HP
+#elif PAVONIS_HP
   if (write && (!hpAllowed || d || lba<HpStart || lba>=HpEnd)) return 0;
 #endif
   if (d < 0 || d >= 4) return 0;
   auto& ch = channels[d / 2];
   sync::Lock lock(ch.mutex, false);
   if (!lock || ch.failed || !disks[d].present || lba >= disks[d].sectors) return 0;
-#if SINO_HP
+#if PAVONIS_HP
   if (!d && hpFault) return 0;
 #endif
   ++disk_wait_stats[0];
   const u32 deadline = ticks + CommandTicks;
   select(d, ext ? 0 : (u32)lba);
   if (!shortWait(d, false, deadline, false)) {
-#if SINO_HP
+#if PAVONIS_HP
     if (!d) hpFault=true;
 #endif
     quarantine(d); ++disk_wait_stats[3]; return 0;
@@ -296,7 +296,7 @@ static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sector
     outb(p + 4, (u8)(lba >> 32)); outb(p + 5, (u8)(lba >> 40));
   }
   outb(p + 2, (u8)sectors); outb(p + 3, (u8)lba); outb(p + 4, (u8)(lba >> 8)); outb(p + 5, (u8)(lba >> 16));
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (write) ++disk_io_counts[1];
   else { ch.reading = &disk_reads[d]; ++ch.reading->commands; }
 #endif
@@ -318,14 +318,14 @@ static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sector
     while (done < sectors && (i32)(ticks - deadline) < 0 &&
            waitIrq(d, phase, true, deadline)) {
       phase = ch.completion.epoch();
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       if (d == 1 && fixtureMode == 2 && !done) suppressNext = true;
 #endif
       const u32 remaining = sectors - done;
       const u32 batch = group ? (remaining < group ? remaining : group) : 1;
       u32 words = batch * (ata::SectorBytes / 2);
       __asm__ volatile("rep insw" : "+D"(buffer), "+c"(words) : "d"(p) : "memory");
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       disk_io_counts[0] += batch; disk_reads[d].sectors += batch;
       if (d == 1 && fixtureMode == 1 && !done) {
         task::WaitQueue pause{};
@@ -339,11 +339,11 @@ static u32 transfer(int d, u64 lba, u8* buffer, bool write, bool ext, u32 sector
     }
   }
   ch.active = false;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   ch.reading = nullptr;
 #endif
   if (done != sectors) {
-#if SINO_HP
+#if PAVONIS_HP
     if (!d) hpFault=true;
 #endif
     quarantine(d); ++disk_wait_stats[3]; }
@@ -355,7 +355,7 @@ static u32 request(int d, u64 first, u32 count, u8* data, bool write) {
   auto mode = ata::address(disks[d].sectors, disks[d].extended, first, count);
   if (mode == ata::Address::Invalid) return 0;
   const bool ext = mode == ata::Address::Extended;
-#if SINO_HP
+#if PAVONIS_HP
   if (write && (d || !hpAllowed || first<HpStart || first>=HpEnd || count>HpEnd-first)) return 0;
 #endif
   if (!write) return transfer(d, first, data, false, ext, count);
@@ -367,10 +367,10 @@ static u32 request(int d, u64 first, u32 count, u8* data, bool write) {
 u32 disk_read(int d, u64 first, u32 count, u8* to) { return request(d, first, count, to, false); }
 u32 disk_write(int d, u64 first, u32 count, const u8* from) { return request(d, first, count, (u8*)from, true); }
 int disk_flush(int d) {
-#if SINO_HP
+#if PAVONIS_HP
   if (d || !hpAllowed) return 0;
 #endif
-#if SINO_PROBE
+#if PAVONIS_PROBE
   (void)d; return 0;
 #else
   if (d < 0 || d >= 4) return 0;
@@ -378,24 +378,24 @@ int disk_flush(int d) {
   sync::Lock lock(ch.mutex, false);
   if (!lock || ch.failed || !disks[d].present) return 0;
   ++disk_wait_stats[0];
-#if SINO_HP
+#if PAVONIS_HP
   if (hpFault) return 0;
   hpFault=true; // Cleared only by a confirmed completion under the channel lock.
 #endif
   const u32 deadline = ticks + FlushTicks;
   select(d, 0);
   if (!shortWait(d, false, deadline, false)) { quarantine(d); ++disk_wait_stats[3]; return 0; }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   ++disk_io_counts[2];
 #endif
   const u32 epoch = issue(d, 0xe7);
   const bool ok = waitIrq(d, epoch, false, deadline);
   ch.active = false;
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   ch.reading = nullptr;
 #endif
   if (!ok) { quarantine(d); ++disk_wait_stats[3]; } else { ++disk_wait_stats[2]; }
-#if SINO_HP
+#if PAVONIS_HP
   if (ok) hpFault=false;
 #endif
   return ok;

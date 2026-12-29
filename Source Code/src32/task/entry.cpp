@@ -8,7 +8,7 @@ extern "C" {
   int process_launch_console() { return task::launchConsole(); }
   void process_completion_release(int a0) { task::completionRelease(a0); }
   void process_pipe_wake(const Object* a0) { task::pipeWake(a0); }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   int process_launch(const char * a0, u32 a1) { return task::launch(a0, a1); }
   int process_launch_args(const char * a0, u32 a1, const char * a2) { return task::launchArgs(a0, a1, a2); }
   int process_launch_strict(const char * a0, const char * a1) { return task::launchStrict(a0, a1); }

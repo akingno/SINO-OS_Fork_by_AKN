@@ -95,7 +95,7 @@ struct Job {
     ProcessCreateSpec spec{};
     spec.size=sizeof(spec);spec.version=1;spec.policy=PROCESS_STRICT;
     spec.image_directory=spec.directory=directory;spec.directory_rights=FS_RIGHTS;
-    spec.path=(u32)"boot/gsh.xqtb";spec.control=term.h;
+    spec.path=(u32)"boot/pvsh.xqtb";spec.control=term.h;
     spec.in=readers[0].h;spec.out=writers[1].h;spec.err=writers[2].h;
     u32 pid;
     const char* argv[]={"remote-once",(char*)in.body};

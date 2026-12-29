@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_OPEN_FILE_H
-#define SINO_VFS_OPEN_FILE_H
+#ifndef PAVONIS_VFS_OPEN_FILE_H
+#define PAVONIS_VFS_OPEN_FILE_H
 #include "request.h"
 #include "reclaim.h"
 #include "../mm/maintenance.h"

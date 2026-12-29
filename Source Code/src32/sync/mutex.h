@@ -1,5 +1,5 @@
-#ifndef SINO_SYNC_MUTEX_H
-#define SINO_SYNC_MUTEX_H
+#ifndef PAVONIS_SYNC_MUTEX_H
+#define PAVONIS_SYNC_MUTEX_H
 #include "../task/kernel_wait.h"
 namespace sync {
 class Mutex {

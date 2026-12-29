@@ -2,7 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 module.exports=function snapshot(file){const folder=path.dirname(file),q=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
  const script=`set -eu
 export LC_ALL=C
-work=$(mktemp -d /root/sino-snapshot-XXXXXX)
+work=$(mktemp -d /root/pavonis-snapshot-XXXXXX)
 loop=
 mkdir "$work/host" "$work/volume"
 cleanup(){ cd /root; if mountpoint -q "$work/volume"; then umount "$work/volume"; fi; if [ -n "$loop" ]; then losetup -d "$loop"; fi; if mountpoint -q "$work/host"; then for attempt in $(seq 1 50); do if umount "$work/host" 2>"$work/unmount-error"; then break; fi; sleep 0.1; done; if mountpoint -q "$work/host"; then cat "$work/unmount-error" >&2; return 1; fi; fi; rm -f "$work/unmount-error"; rmdir "$work/volume" "$work/host" "$work"; }

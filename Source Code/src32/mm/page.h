@@ -3,8 +3,8 @@
  * 对外提供页分配和释放、页框元数据及页池水位查询。虚拟地址映射见 paging.h。
  */
 
-#ifndef SINO_MM_PAGE_H
-#define SINO_MM_PAGE_H
+#ifndef PAVONIS_MM_PAGE_H
+#define PAVONIS_MM_PAGE_H
 #include "../types.h"
 #include "layout.h"
 #ifdef __cplusplus

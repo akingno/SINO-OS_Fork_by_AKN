@@ -3,7 +3,7 @@
 本轮仅修 B，不开始 C。上一轮完成记录漏掉宿主非清洁盘检查接入，且若干调用者边界没有覆盖，原“B 已全部核销”结论不准确；本记录补充具体修正与各自构建证据，不重标旧报告。
 
 1. cat 保留 64 KiB 文件读取缓冲，但终端输出按最多 4096 字节拆分并逐段处理错误；4096、4097、70000 字节均核对完整输出。
-2. 宿主检查由 release/check-data.ps1 统一实现，tools/check-data.js 供开发与私有恢复使用，release/launch.ps1 直接调用同一 PowerShell 脚本。清洁盘不依赖 WSL；非清洁盘在 VM 停止后用 Debian /usr/sbin/e2fsck 检查精确裸卷或 MBR 分区。记录 -fn 前态、-p 退出码及 -fn 后态，后态同时拒绝 `? no`；只接受 -p 为 0/1 且重新读出的清洁状态正确。缺工具、占用、坏布局或未修复错误阻止启动，绝不自动 -y。SINO_WSL_DISTRO 可显式指定发行版。候选开发使用独立 data-ext2.img，默认仍用原 data.img，未执行 C。
+2. 宿主检查由 release/check-data.ps1 统一实现，tools/check-data.js 供开发与私有恢复使用，release/launch.ps1 直接调用同一 PowerShell 脚本。清洁盘不依赖 WSL；非清洁盘在 VM 停止后用 Debian /usr/sbin/e2fsck 检查精确裸卷或 MBR 分区。记录 -fn 前态、-p 退出码及 -fn 后态，后态同时拒绝 `? no`；只接受 -p 为 0/1 且重新读出的清洁状态正确。缺工具、占用、坏布局或未修复错误阻止启动，绝不自动 -y。PAVONIS_WSL_DISTRO 可显式指定发行版。候选开发使用独立 data-ext2.img，默认仍用原 data.img，未执行 C。
 3. 默认 process 探针读取 SNX 夹具的容量恢复 MAX_FILE；额外一个字节的数组仍保留给候选超 64 KiB 边界测试。
 4. 文件命令识别使用独立内部正值 NotAFileCommand，内核 S_NOTSUPPORTED 作为真实文件错误打印。
 5. ls -l 对单项 stat/open 失败显示该名称及错误码，继续列举；Unknown 类型遇到 IsDirectory 后按目录打开。目录名恢复 `/`；控制字节用 display_name 转义。

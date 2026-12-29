@@ -24,7 +24,7 @@ if(process.argv[3]==='--list') {
       fs.writeFileSync(path.join(dir,name+'.img'),zlib.gunzipSync(bytes));
     }
     const units=['fs/ext2/ext2','fs/ext2/mount','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/block_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)];
-    const args=['-DSINO_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-fno-exceptions','-fno-rtti',
+    const args=['-DPAVONIS_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-fno-exceptions','-fno-rtti',
       path.join(__dirname,group+'.cpp'),path.join(source,'tests/host/vfs/synchronization.cpp'),...units.map(n=>path.join(source,'src32',n+'.cpp')),'-o',exe];
     const options={encoding:'utf8',windowsHide:true,timeout:120000};
     fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),args,options));

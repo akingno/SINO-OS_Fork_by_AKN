@@ -1,7 +1,7 @@
 #pragma once
 #include "config.h"
 
-namespace sino::colors {
+namespace pavonis::colors {
 constexpr const char* names[]={
   "black","blue","green","cyan","red","magenta","brown","lightgray",
   "darkgray","lightblue","lightgreen","lightcyan","lightred","lightmagenta","yellow","white"

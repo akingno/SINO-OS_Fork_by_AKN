@@ -1,5 +1,5 @@
-#ifndef SINO_TEST_REQUEST_RECLAIM_SUPPORT_H
-#define SINO_TEST_REQUEST_RECLAIM_SUPPORT_H
+#ifndef PAVONIS_TEST_REQUEST_RECLAIM_SUPPORT_H
+#define PAVONIS_TEST_REQUEST_RECLAIM_SUPPORT_H
 #include <new>
 #include "../../../src32/vfs/reclaim.h"
 #include "../../../src32/mm/kmalloc.h"

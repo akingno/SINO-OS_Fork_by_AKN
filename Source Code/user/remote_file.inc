@@ -87,12 +87,12 @@ struct Transfer {
     dir.h=OpenAtV2(directory,base[1]=='b'?"boot":"home/user",
       put?(FS_LOOKUP|FS_READ|FS_WRITE|FS_CREATE|FS_REMOVE|FS_COMMIT):(FS_LOOKUP|FS_READ),OPEN_DIRECTORY);
     if(dir.h<0)return dir.h;
-    int rc=sino::replacement::observe(dir.h,relative,file.h,version);
+    int rc=pavonis::replacement::observe(dir.h,relative,file.h,version);
     if(rc)return rc;
     if(file.h && version.kind!=FILE_REGULAR)return S_ISDIR;
     if(put) {
       if(file.h && !replace)return S_EXISTS;
-      stage.h=sino::replacement::stage(dir.h,relative,file.h,version);
+      stage.h=pavonis::replacement::stage(dir.h,relative,file.h,version);
       return stage.h<0?stage.h:0;
     }
     if(!file.h)return S_NOTFOUND;
@@ -161,7 +161,7 @@ struct Transfer {
     FileStatV2 end{};
     int rc=FileGetStatV2(file.h,&end);
     if(rc)return rc;
-    if(!sino::file_v2::same_file(version,end) || end.change!=version.change || end.length!=total)return S_CHANGED;
+    if(!pavonis::file_v2::same_file(version,end) || end.change!=version.change || end.length!=total)return S_CHANGED;
     memcpy(block,&offset,8);memcpy(block+8,&sum,4);
     return send(Fin,++seq,block,12)?0:S_IO;
   }

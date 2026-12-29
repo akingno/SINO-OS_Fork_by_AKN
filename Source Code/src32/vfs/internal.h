@@ -1,5 +1,5 @@
-#ifndef SINO_VFS_INTERNAL_H
-#define SINO_VFS_INTERNAL_H
+#ifndef PAVONIS_VFS_INTERNAL_H
+#define PAVONIS_VFS_INTERNAL_H
 #include "backend.h"
 // Read-only host observation, not a user ABI. Includes loading/reserved nodes
 // and reserved/closing open states until their physical release.

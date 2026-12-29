@@ -45,23 +45,23 @@ void pipes() {
           Close((int)pair.read) == S_OK && Close((int)pair.write) == S_OK, "pipe transfer/close");
 }
 void events() {
-  int handle = sino::event::create();
+  int handle = pavonis::event::create();
   int duplicate = api(SYS_DUP, (u32)handle, 1, 0);
-  require(handle > 0 && duplicate > 0 && sino::event::set(handle, true) == S_OK &&
-          sino::event::wait(duplicate) == S_OK && Close(handle) == S_OK &&
+  require(handle > 0 && duplicate > 0 && pavonis::event::set(handle, true) == S_OK &&
+          pavonis::event::wait(duplicate) == S_OK && Close(handle) == S_OK &&
           Close(duplicate) == S_OK, "Event dup/set/wait/close");
   // 失败的第 25 次 Event 创建先创建 Object，再因句柄表满回滚，代数照样消耗。
   int held[23];
-  for (int& h : held) { h = sino::event::create(); require(h > 0, "fill handles"); }
-  require(sino::event::create() == S_LIMIT, "object allocation followed by handle rollback");
+  for (int& h : held) { h = pavonis::event::create(); require(h > 0, "fill handles"); }
+  require(pavonis::event::create() == S_LIMIT, "object allocation followed by handle rollback");
   for (int h : held) { require(Close(h) == S_OK, "close full table"); }
 }
 void threads() {
   ThreadResult result;
-  int tid = sino::thread::create(worker, nullptr);
-  require(tid > 0 && sino::thread::join(tid, &result, 100) == S_OK && result.code == 29,
+  int tid = pavonis::thread::create(worker, nullptr);
+  require(tid > 0 && pavonis::thread::join(tid, &result, 100) == S_OK && result.code == 29,
           "joinable thread workload");
-  tid = sino::thread::create(worker, nullptr, ThreadCreateFlags::Detached);
+  tid = pavonis::thread::create(worker, nullptr, ThreadCreateFlags::Detached);
   require(tid > 0, "detached thread workload");
   Yield(3);
 }

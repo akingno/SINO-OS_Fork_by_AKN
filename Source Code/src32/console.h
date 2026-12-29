@@ -1,5 +1,5 @@
-#ifndef SINO_CONSOLE_H
-#define SINO_CONSOLE_H
+#ifndef PAVONIS_CONSOLE_H
+#define PAVONIS_CONSOLE_H
 #include "types.h"
 #ifdef __cplusplus
 extern "C" {

@@ -1,5 +1,5 @@
-#ifndef SINO_OBJECT_H
-#define SINO_OBJECT_H
+#ifndef PAVONIS_OBJECT_H
+#define PAVONIS_OBJECT_H
 #include "api.h"
 #ifdef __cplusplus
 extern "C" {

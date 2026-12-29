@@ -1,5 +1,5 @@
-#ifndef SINO_TERMINAL_EDIT_MODEL_H
-#define SINO_TERMINAL_EDIT_MODEL_H
+#ifndef PAVONIS_TERMINAL_EDIT_MODEL_H
+#define PAVONIS_TERMINAL_EDIT_MODEL_H
 #include "terminal_model.h"
 #include "../src32/api.h"
 #ifdef __cplusplus

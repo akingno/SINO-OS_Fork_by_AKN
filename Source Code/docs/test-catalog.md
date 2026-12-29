@@ -19,7 +19,7 @@
 
 - `test-floating.js` 7 项，ShellBridge 下检查 x87 并发、切换恢复、清零、默认精度、异常、SSE 拒绝和结束回收。
 - `test-decimal.js` 4 项，宿主与 Node 对照打印、读入、随机往返和错误边界。
-- `test-calc.js` 1 项，ShellBridge 下检查实际 gsh/gcmd 计算与错误提示。
+- `test-calc.js` 1 项，ShellBridge 下检查实际 pvsh/gcmd 计算与错误提示。
 
 ## 统一入口：命令与接口
 
@@ -45,7 +45,7 @@
 | `infrastructure` | 8 | 日志和 4 个宿主模型 |
 | `rtc-driver` | 1 | RTC 解码、采样和缓存，date 格式、PIT 进位、整数换算与内存 KiB 边界 |
 | `shell-transport` | 6 | 私有宿主控制通道和帧恢复 |
-| `shell-commands` | 2 | 真实 gsh/gcmd、date、uptime、free 输出、多路径修改、补全、文件与复制集成 |
+| `shell-commands` | 2 | 真实 pvsh/gcmd、date、uptime、free 输出、多路径修改、补全、文件与复制集成 |
 | `runner-rejects-failure` | 1 | 测试器拒绝客户机失败 |
 
 `process` 和 `files` 包含各自的冷启动读取组；`persistence` 包含独立写入与读取组。这些数据依赖由注册表显式标明，业务套件不互相调用。
@@ -64,9 +64,9 @@
 | `test-console.js --edit` | 11 | 查看、拒绝、交接、修改、保存、冷启动、冲突与空间不足 |
 | `test-edit-commit.js` | 1 | ShellBridge 下编辑器发布后磁盘未确认 |
 | `test-console.js --sdk` | 7 | 稳定私盘探针 screen_qa.cpp，按键次序、重定向和后台拒绝、故障与取消交还、连续命令、暂停恢复 |
-| `test-gsh.js --colors` | 4 | 色表、配置解析、编辑词法与帧布局 |
+| `test-pvsh.js --colors` | 4 | 色表、配置解析、编辑词法与帧布局 |
 | `test-console.js --colors` | 5 | 配置初始化、刷新、输入原文和属性、回滚、重启 |
-| `test-gsh.js` | 2 | 命令帮助目录、宿主词法、延迟展开、列表及重定向语法 |
+| `test-pvsh.js` | 2 | 命令帮助目录、宿主词法、延迟展开、列表及重定向语法 |
 | `test-console.js --lists` | 4 | 状态、后台通知穿插、VGA 替代、定位与颜色、ESC 文件隔离、取消与暂停、清屏和退出、带引号的目标补全与历史重放 |
 | `test-shell-redirect.js` | 9 | 单段文件流、合流、cat/grep/wc 多文件与跨块过滤、stat 元数据与身份、uniq/sort 字节分组与预算、tee 双路写入与冲突、打开顺序、head/tail 与提前关闭、自追加与写入及提交故障 |
 | `test-tee-commit.js` | 1 | tee 发布后提交故障与非零状态 |
@@ -82,7 +82,7 @@
 | `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello-fixture.xqtb，验证 PATH、argv、HOME、PWD、标准流和返回码 |
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；多路径部分成功、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
-| `test-boot.js <普通 BuildOnly 目录>` | 1 | SINO.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
+| `test-boot.js <普通 BuildOnly 目录>` | 1 | PAVONIS.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
 | `test-boot.js --ram <RamOnly 串口 BuildOnly 目录>` | 8 | 构建身份、USB 根与 IDE 隔离、故障、E820 选址及小内存 |
 | `test-boot.js --serial <串口 BuildOnly 目录>` | 7 | 发送、宿主采集、启动与故障、符号身份 |
 | `test-boot.js --demand <普通 BuildOnly 目录>` | 8 | 大卷按需读取、USB 预载与选盘、故障、同通道取消、单盘升级和小内存 |
@@ -142,7 +142,7 @@
 | `test-vm-config.js` | 4 | 配置参数、QMP 身份及开发/发行/测试入口一致性；使用模拟 QMP，不启动 VM |
 | `test-keyboard.js` | 1 | 编译 `test-keyboard.cpp` 和生产键盘解码；`Source Code/verify-system.js` 直接转发到此入口 |
 | `test-src32-refactor.js --group diagnostics` | 4 | 编译并验证 klog；纳入 infrastructure |
-| infrastructure 中的 C++ 模型 | 4 | `test-terminal-model.cpp`、`test-gsh.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
+| infrastructure 中的 C++ 模型 | 4 | `test-terminal-model.cpp`、`test-pvsh.cpp`、`test-line-edit.cpp`、`test-line-model.cpp` |
 | rtc-driver 中的 C++ 模型 | 1 | `test-rtc.cpp`；验证生产 RTC 解码、采样、缓存、日期输出与本地计时边界 |
 
 前六个入口支持 `--list`（VFS 先指定组名），报告分别为 `Build Output/dev/runs/user-heap-*`、`mm-boundaries-*`、`identifiers-*`、`vfs-<group>-*`、`task-queues-*`、`vm-config-*` 下的 JSON。这些独立宿主项不计入统一注册表。C++ 文件由对应驱动编译，不另算一次测试；内部断言也不另计数。
@@ -163,7 +163,7 @@
 | `event_probe.cpp/.h`、`pid_probe.cpp/.h`、`scheduler_probe.cpp/.h`、`thread_probe.cpp/.h` | 链接到 probe 的组件，由相应宿主专项调用；不是独立 XQTB |
 | `handle_fixture.h` | Event、管道、终端探针共用的句柄容量夹具 |
 
-正式命令由 ext2-system/vm.js 的真实 gsh/gcmd 测试覆盖；控制通道仅承担测试协议。
+正式命令由 ext2-system/vm.js 的真实 pvsh/gcmd 测试覆盖；控制通道仅承担测试协议。
 
 ## 目录职责与重复覆盖边界
 

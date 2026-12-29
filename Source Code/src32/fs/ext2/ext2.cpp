@@ -1,12 +1,13 @@
 #include "ext2.h"
+#include "volume_label.h"
 #include "write.h"
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 #include "../../disk.h"
 #endif
 #include "../../mm/kmalloc.h"
 
 extern "C" { volatile u32 ext2_temporary_buffers = 0, ext2_inode_pins = 0; }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
 extern "C" { u32 system_read_counts[4], data_read_counts[4]; }
 #endif
 namespace fs::ext2 {
@@ -51,12 +52,12 @@ Status super(const block::Volume& v, Filesystem& f, u32& reserved, BootVolumes* 
     volume::Uuid id;
     for (u32 i = 0; i < 16; ++i) id.bytes[i] = b[104 + i];
     if (!volume::valid_uuid(boot->system)) {
-      if (!v.readonly() || !label_is(b + 120, "SINO-SYSTEM") || !volume::valid_uuid(id))
+      if (!v.readonly() || !label_is(b + 120, "PAVO-SYSTEM") || !volume::valid_uuid(id))
         return Status::Corrupt;
     } else {
-      if (volume::equal_uuid(id, boot->system) || label_is(b + 120, "SINO-SYSTEM"))
+      if (volume::equal_uuid(id, boot->system) || label_is(b + 120, "PAVO-SYSTEM"))
         return Status::NotFound;
-      if (!label_is(b + 120, "SINO")) {
+      if (!pavonis_data_label(b + 120)) {
         boot->other_label = true;
         return Status::NotFound;
       }
@@ -100,7 +101,7 @@ struct Inode { BackendStat stat{}; u32 pointers[15]{}; };
 Status inode(Filesystem& f, u64 key, Inode& out) {
   if ((key != 2 && key < f.first_inode) || key > f.inodes) { return Status::Corrupt; }
   u8 b[128];
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
   if (!f.writer) { ++system_read_counts[0]; }
 #endif
   Status s = write::copy_inode(f, key, b, sizeof(b));
@@ -209,7 +210,7 @@ IoResult read_cb(void* context, u64 key, u64 offset, void* buffer, u32 bytes) {
         const u32 left = bytes - done - count;
         count += left < f.block_size ? left : f.block_size;
       }
-#ifdef SINO_SHELL_BRIDGE
+#ifdef PAVONIS_SHELL_BRIDGE
       u32* counts = f.writer ? data_read_counts : system_read_counts;
       counts[1] += last - block + 1; counts[2] += count; ++counts[3];
       if (f.writer) {

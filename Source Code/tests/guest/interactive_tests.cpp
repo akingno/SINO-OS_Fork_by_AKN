@@ -32,30 +32,30 @@ static int hold_process_slot() {
   require(status == S_NOTFOUND, "process quota gate removed");
   return 0;
 }
-enum { GSH_SMOKE, GSH_HOLD_RESULT, GSH_REJECT_START, GSH_HANGUP,
-       GSH_SLEEP_ZERO, GSH_SLEEP_SEGMENTED, GSH_RECLAIM, GSH_HELLO };
-static int gsh_smoke(int scenario) {
+enum { PVSH_SMOKE, PVSH_HOLD_RESULT, PVSH_REJECT_START, PVSH_HANGUP,
+       PVSH_SLEEP_ZERO, PVSH_SLEEP_SEGMENTED, PVSH_RECLAIM, PVSH_HELLO };
+static int pvsh_smoke(int scenario) {
   int term = TerminalCreate(120, 25);
-  u32 rights = scenario == GSH_HELLO ? FS_WORKSPACE_RIGHTS : FS_READ | FS_LOOKUP | FS_ENUM;
+  u32 rights = scenario == PVSH_HELLO ? FS_WORKSPACE_RIGHTS : FS_READ | FS_LOOKUP | FS_ENUM;
   int dir = GrantDirectory("/home/user", rights | FS_DELEGATE);
-  if (scenario == GSH_HELLO) {
+  if (scenario == PVSH_HELLO) {
     int sub = OpenAtV2(dir,"cwd-test",FS_LOOKUP,OPEN_CREATE|OPEN_DIRECTORY|OPEN_EXCLUSIVE);
     require(sub>0 && !Close(sub),"working directory fixture");
   }
-  if (scenario == GSH_REJECT_START) require(TestWrite("/home/user/x","x",1)==0,"noexec fixture");
-  int shell = TestSpawnRoot(term,StartDirectory(),rights|FS_DELEGATE|FS_EXECUTE,"boot/gsh.xqtb","shell");
-  require(term > 0 && dir > 0 && shell > 0, "headless gsh launch");
+  if (scenario == PVSH_REJECT_START) require(TestWrite("/home/user/x","x",1)==0,"noexec fixture");
+  int shell = TestSpawnRoot(term,StartDirectory(),rights|FS_DELEGATE|FS_EXECUTE,"boot/pvsh.xqtb","shell");
+  require(term > 0 && dir > 0 && shell > 0, "headless pvsh launch");
   TerminalInfo initial{};
   require(TerminalGetInfo(term,&initial)==S_OK && initial.foreground,"root foreground");
-  const bool testing_sleep = scenario == GSH_SLEEP_ZERO || scenario == GSH_SLEEP_SEGMENTED;
+  const bool testing_sleep = scenario == PVSH_SLEEP_ZERO || scenario == PVSH_SLEEP_SEGMENTED;
   const char* command = "echo shell-ok\n";
   const char* marker = "shell-ok\n";
-  if (scenario == GSH_HOLD_RESULT) command = "/boot/brokerqa.xqtb probe-hold\n";
-  if (scenario == GSH_REJECT_START) { command = "/boot/missing.xqtb\n"; marker = "not found "; }
-  if (scenario == GSH_HELLO) { command = "cd cwd-test\n"; marker = ""; }
-  if (testing_sleep || scenario == GSH_HANGUP || scenario == GSH_RECLAIM) {
-    command = scenario==GSH_SLEEP_ZERO ? "/boot/brokerqa.xqtb echo probe-wait-zero\n" : "/boot/brokerqa.xqtb echo probe-wait-11\n";
-    marker = scenario==GSH_RECLAIM ? "ended: not enough memory" : "sleep done";
+  if (scenario == PVSH_HOLD_RESULT) command = "/boot/brokerqa.xqtb probe-hold\n";
+  if (scenario == PVSH_REJECT_START) { command = "/boot/missing.xqtb\n"; marker = "not found "; }
+  if (scenario == PVSH_HELLO) { command = "cd cwd-test\n"; marker = ""; }
+  if (testing_sleep || scenario == PVSH_HANGUP || scenario == PVSH_RECLAIM) {
+    command = scenario==PVSH_SLEEP_ZERO ? "/boot/brokerqa.xqtb echo probe-wait-zero\n" : "/boot/brokerqa.xqtb echo probe-wait-11\n";
+    marker = scenario==PVSH_RECLAIM ? "ended: not enough memory" : "sleep done";
   }
   u32 command_bytes = strlen(command);
   u32 step = 0;
@@ -67,7 +67,7 @@ static int gsh_smoke(int scenario) {
     command_bytes = strlen(command); marker_bytes = strlen(marker);
     sent = matched = finished = prompt_after = 0;
   };
-  while (StreamTicks() - begin < (testing_sleep || scenario==GSH_REJECT_START ? 1500u : 500u) && !prompt_after) {
+  while (StreamTicks() - begin < (testing_sleep || scenario==PVSH_REJECT_START ? 1500u : 500u) && !prompt_after) {
     char bytes[128];
     int n = TerminalDrain(term, bytes, sizeof(bytes));
     require(n >= 0 || n == S_AGAIN, "headless drain");
@@ -80,13 +80,13 @@ static int gsh_smoke(int scenario) {
               "headless edit acknowledgement");
       ready = 1;
       if (edit.action == 1 && sent == command_bytes) finished = 1;
-      prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, scenario==GSH_HELLO && step<3 ? "gsh:~/cwd-test $ " : "gsh:~ $ ");
-      if (prompt_after && scenario == GSH_HELLO) {
+      prompt_after = !edit.action && finished && matched == marker_bytes && streq(edit.text, scenario==PVSH_HELLO && step<3 ? "pvsh:~/cwd-test $ " : "pvsh:~ $ ");
+      if (prompt_after && scenario == PVSH_HELLO) {
         ++step;
         if (step==1) next("/boot/hello-fixture.xqtb one two\n","hello one two\n");
         if (step==2) next("status\n","status code=42 ");
         if (step==3) next("cd -\n","");
-      } else if (prompt_after && scenario == GSH_REJECT_START) {
+      } else if (prompt_after && scenario == PVSH_REJECT_START) {
         // Cross the 24-handle limit in one Shell, then prove its job slot is reusable.
         ++step;
         if (step < 25) next("/boot/x\n", "not found ");
@@ -107,7 +107,7 @@ static int gsh_smoke(int scenario) {
       require(TerminalGetInfo(term,&state)==S_OK, "inspect foreground");
       if (state.foreground && state.foreground != initial.foreground && !child) {
         child = 1;
-        if (scenario == GSH_HANGUP) {
+        if (scenario == PVSH_HANGUP) {
           require(TerminalFeed(term, TERM_HANGUP, 0, 0, 0) == S_OK, "hang up foreground job");
           ProcessCompletion completed{};
           require(ProcessWaitFor(shell, &completed, 100) == S_OK &&
@@ -115,23 +115,23 @@ static int gsh_smoke(int scenario) {
           hangup_observed = 1;
           break;
         }
-        if (scenario == GSH_RECLAIM) Log("SHELL RECLAIM READY\n");
-        if (scenario == GSH_HOLD_RESULT || scenario == GSH_SLEEP_SEGMENTED) {
+        if (scenario == PVSH_RECLAIM) Log("SHELL RECLAIM READY\n");
+        if (scenario == PVSH_HOLD_RESULT || scenario == PVSH_SLEEP_SEGMENTED) {
           // Let the controller sleep too, so host dispatch counters measure WaitJob.
-          Yield(scenario == GSH_HOLD_RESULT ? 100 : 500);
+          Yield(scenario == PVSH_HOLD_RESULT ? 100 : 500);
         }
       }
     }
     Yield(1);
   }
-  if (scenario==GSH_REJECT_START) require(TestRemove("/home/user/x",0)==0,"remove noexec fixture");
-  if (scenario==GSH_HELLO) require(step==4 && !RemoveAt(dir,"cwd-test",true),"released working directory");
-  require(hangup_observed || prompt_after, "gsh reaches the expected final state");
+  if (scenario==PVSH_REJECT_START) require(TestRemove("/home/user/x",0)==0,"remove noexec fixture");
+  if (scenario==PVSH_HELLO) require(step==4 && !RemoveAt(dir,"cwd-test",true),"released working directory");
+  require(hangup_observed || prompt_after, "pvsh reaches the expected final state");
   require(Close(term) == S_OK && Close(shell) == S_OK && Close(dir) == S_OK,
-          "headless gsh resources released");
-  if (scenario==GSH_RECLAIM) Log("SHELL RECLAIM PASS\n");
+          "headless pvsh resources released");
+  if (scenario==PVSH_RECLAIM) Log("SHELL RECLAIM PASS\n");
   if (!testing_sleep) {
-    Log(scenario == GSH_HANGUP ? "SHELL WAIT HANGUP PASS\n" : "SHELL PASS\n");
+    Log(scenario == PVSH_HANGUP ? "SHELL WAIT HANGUP PASS\n" : "SHELL PASS\n");
   }
   return 0;
 }
@@ -157,24 +157,24 @@ int main(void) {
   require(QueryStartInfo(&start) == 0, "startup policy");
   if (streq(Arguments(), "hold-process-slot")) { for (;;) { Yield(100); } }
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-smoke"))
-    return gsh_smoke(GSH_SMOKE);
+    return pvsh_smoke(PVSH_SMOKE);
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-reclaim")) {
     hold_process_slot();
-    return gsh_smoke(GSH_RECLAIM);
+    return pvsh_smoke(PVSH_RECLAIM);
   }
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-wait")) {
-    gsh_smoke(GSH_SMOKE);
-    gsh_smoke(GSH_HOLD_RESULT);
-    gsh_smoke(GSH_HELLO);
-    gsh_smoke(GSH_SLEEP_ZERO);
-    gsh_smoke(GSH_SLEEP_SEGMENTED);
+    pvsh_smoke(PVSH_SMOKE);
+    pvsh_smoke(PVSH_HOLD_RESULT);
+    pvsh_smoke(PVSH_HELLO);
+    pvsh_smoke(PVSH_SLEEP_ZERO);
+    pvsh_smoke(PVSH_SLEEP_SEGMENTED);
     Log("SHELL SLEEP PASS\n");
     return 0;
   }
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-error"))
-    return gsh_smoke(GSH_REJECT_START);
+    return pvsh_smoke(PVSH_REJECT_START);
   if (start.policy == PROCESS_COMPAT && streq(Arguments(), "shell-hangup"))
-    return gsh_smoke(GSH_HANGUP);
+    return pvsh_smoke(PVSH_HANGUP);
   if (start.policy == PROCESS_STRICT) {
     CliInfo cli;
     require(QueryCliInfo(&cli) == 0, "atomic cli before first instruction");

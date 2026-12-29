@@ -106,7 +106,7 @@ static int completion_worker(void* argument) {
 static void begin_wait(int index, int handle, ProcessCompletion* out) {
   WaitProbe* probe = &probes[index];
   *probe = (WaitProbe){.handle=handle, .out=out};
-  require(sino::thread::create(completion_worker, probe, ThreadCreateFlags::Detached) > 0,
+  require(pavonis::thread::create(completion_worker, probe, ThreadCreateFlags::Detached) > 0,
           "start completion waiter");
   u32 start = ticks();
   while (!probe->entered && ticks() - start < 30) Yield(1);

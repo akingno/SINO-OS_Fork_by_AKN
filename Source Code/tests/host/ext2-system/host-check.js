@@ -16,7 +16,7 @@ try{for(const name of names){const folder=path.join(dir,name);fs.mkdirSync(folde
  }
  const skipped=['system-uuid','system-label','unlabelled'].includes(name);
  if(name==='system-uuid')uuid.copy(data,1128);
- if(name==='system-label')data.write('SINO-SYSTEM',1144);
+ if(name==='system-label')data.write('PAVO-SYSTEM',1144);
  if(name==='unlabelled')data.fill(0,1144,1160);
  if(name==='duplicate'){
    const disk=Buffer.alloc(1048576+2*data.length);disk.writeUInt16LE(0xaa55,510);
@@ -29,14 +29,14 @@ try{for(const name of names){const folder=path.join(dir,name);fs.mkdirSync(folde
  }
  fs.writeFileSync(image,data);const before=hash(data);fs.writeFileSync(path.join(folder,'before.img'),data);
  const script=path.resolve('Source Code/release/check-data.ps1');let args=['-NoProfile','-ExecutionPolicy','Bypass','-File',script,'-Image',image,'-SystemImage',system,'-ReportDirectory',folder];
- if(['clean-no-tool','missing-tool'].includes(name))args.push('-Distro','SINO-no-such-distribution');
+ if(['clean-no-tool','missing-tool'].includes(name))args.push('-Distro','PAVONIS-no-such-distribution');
  if(name==='open-image'){const q=s=>"'"+s.replaceAll("'","''")+"'";args=['-NoProfile','-ExecutionPolicy','Bypass','-Command',`$f=[IO.File]::Open(${q(image)},'Open','ReadWrite','None');try{& ${q(script)} -Image ${q(image)} -SystemImage ${q(system)} -ReportDirectory ${q(folder)}}finally{$f.Dispose()}`];}
  const run=spawnSync('powershell.exe',args,{encoding:'utf8',windowsHide:true,timeout:180000});fs.writeFileSync(path.join(folder,'runner.log'),(run.stdout||'')+(run.stderr||''));
  const expected=skipped||['clean-no-tool','repair-raw','repair-partition'].includes(name);assert.equal(run.status===0,expected,name);const result=JSON.parse(fs.readFileSync(path.join(folder,'disk-check.json'),'utf8').replace(/^\uFEFF/,''));assert.equal(result.result,expected?'PASS':'FAIL');
  const after=fs.readFileSync(image);if(skipped||name==='duplicate'){
    assert(!result.attempted);assert.equal(hash(after),before);
    if(skipped)assert.equal(result.volumes[0].result,name==='unlabelled'?'ignored':'protected');
-   else assert.match(result.error,/Multiple SINO/);
+   else assert.match(result.error,/Multiple PAVONIS/);
  }else if(expected){assert.equal(after.readUInt16LE(offset+1082),1);const marker=Buffer.from('committed bytes remain'),at=data.indexOf(marker);assert(at>=0&&after.subarray(at,at+marker.length).equals(marker));if(name==='clean-no-tool'){assert(!result.attempted);assert.equal(hash(after),before);}else{assert(result.attempted);assert([0,1].includes(result.volumes[0].exitCode));assert.equal(result.volumes[0].offset,offset);}}
  else if(name==='manual-required'){assert.equal(result.volumes[0].exitCode,4);assert.match(result.error,/No automatic -y/);}else assert.equal(hash(after),before,'failed checker does not rewrite the image');
  report.cases.push({id:'ext2.host-check.'+name,result:'PASS',evidence:folder});

@@ -22,7 +22,7 @@ static int stream_child(const char* mode,u32 in,u32 out,u32 err=0) {
 }
 static void join_worker(int tid) {
   ThreadResult r{};
-  check(tid>0 && !sino::thread::join(tid,&r,1000) && !r.code,"stream worker");
+  check(tid>0 && !pavonis::thread::join(tid,&r,1000) && !r.code,"stream worker");
 }
 static void shared() {
   int f=fresh(), w=derive(f,STREAM_MODE_WRITE), v=api(SYS_DUP,w,FS_WRITE,0);
@@ -54,11 +54,11 @@ static void gate(int f) {
   *(u8*)target=0x55;
   check(StreamRead(active,(void*)USER_BASE,4)==S_INVALID,"bad destination");
   Log("STREAM read ready\n");
-  int tid=sino::thread::create(delayed);
+  int tid=pavonis::thread::create(delayed);
   check(tid>0,"delayed reader");
   while(!started) Yield(1);
   Yield(3);
-  check(!sino::mprotect(target,4096,MemoryProtection::Read) && !Close(active),"revoke during read");
+  check(!pavonis::mprotect(target,4096,MemoryProtection::Read) && !Close(active),"revoke during read");
   Log("STREAM revoked\n");
   check(StreamReadBlocking(duplicate,data,4096,1)==4096,"second reader");
   join_worker(tid);
@@ -79,7 +79,7 @@ static void appends() {
   int f=fresh();
   active=derive(f,STREAM_MODE_APPEND);
   int second=derive(f,STREAM_MODE_APPEND);
-  int tid=sino::thread::create(append_worker,(void*)active);
+  int tid=pavonis::thread::create(append_worker,(void*)active);
   check(tid>0 && !append_worker((void*)second),"append workers");
   join_worker(tid);
   check(FileReadAtV2(f,0,data,129)==128,"append length");

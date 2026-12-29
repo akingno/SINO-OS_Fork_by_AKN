@@ -41,10 +41,10 @@ const cases = [
             const text = fs.readFileSync(path.join(root, name), 'utf8');
             assert.match(text, /volumes\.plan\(/); assert.match(text, /volumes\.args\(/); assert.match(text, /volumes\.verify\(/);
         }
-        const bootArgs = require('../../tools/vm-volumes').bootArgs('SINO.img');
-        assert(bootArgs.includes('ide-hd,drive=sino-volume-2,bus=ide.1,unit=0,bootindex=1'));
+        const bootArgs = require('../../tools/vm-volumes').bootArgs('PAVONIS.img');
+        assert(bootArgs.includes('ide-hd,drive=pavonis-volume-2,bus=ide.1,unit=0,bootindex=1'));
         assert(release.includes(bootArgs[3]));
-        assert.match(release, /volume-map\.json/); assert.match(release, /sino-volume-0/); assert.match(release, /sino-volume-2/);
+        assert.match(release, /volume-map\.json/); assert.match(release, /pavonis-volume-0/); assert.match(release, /pavonis-volume-2/);
     }]
 ];
 async function main() {

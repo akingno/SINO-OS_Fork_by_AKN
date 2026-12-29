@@ -1,9 +1,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../src32/types.h"
-#define SINO_KERNEL_H
+#define PAVONIS_KERNEL_H
 /* Use the host libc declarations from <string.h>. */
-#define SINO_KSTRING_H
+#define PAVONIS_KSTRING_H
 static unsigned char output[128];
 static u32 used;
 static void outb(u16 port, u8 byte) {
@@ -33,11 +33,11 @@ int main(void) {
   KLOG_PHASE((++calls,"ps2.init"));
   KLOG_WARNING("ps2","ack-unavailable","command",0xf4);
   const char expected[]="[WARNING] ps2 ack-unavailable command=0x000000F4"
-#if SINO_DEBUG_LOG
+#if PAVONIS_DEBUG_LOG
     " phase=ps2.init"
 #endif
     "\n";
-  printf("CHECK\tklog.no-prefix-or-newline\t%d\n", raw && calls == SINO_DEBUG_LOG &&
+  printf("CHECK\tklog.no-prefix-or-newline\t%d\n", raw && calls == PAVONIS_DEBUG_LOG &&
          used == sizeof(expected)-1 && !memcmp(output,expected,used));
   return 0;
 }

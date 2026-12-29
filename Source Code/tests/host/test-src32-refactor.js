@@ -21,7 +21,7 @@ const unknown=args.filter((arg,i)=>arg!=='--list' && !(groupAt>=0 && (i===groupA
 assert.equal(unknown.length,0,'Unknown arguments: '+unknown.join(' '));
 const expected=group==='all' ? Object.values(groups).flat() : groups[group];
 if(args.includes('--list')) {console.log(expected.join('\n')+'\n'+expected.length+' cases');process.exit(0);}
-const run = path.resolve(process.env.SINO_REFACTOR_REPORT_DIR || path.join(root,
+const run = path.resolve(process.env.PAVONIS_REFACTOR_REPORT_DIR || path.join(root,
   '../Build Output/dev/runs', `src32-contract-${new Date().toISOString().replace(/[:.]/g, '-')}`));
 fs.mkdirSync(run, {recursive: true});
 const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -52,7 +52,7 @@ try {
   const modes = [0,1].map(debug => {
     const exe = path.join(run,'klog-test-'+debug+'.exe');
     const options = {windowsHide:true,timeout:30000};
-    execFileSync(host.tool('g++'),[path.join(__dirname,'test-klog.cpp'),'-DSINO_DEBUG_LOG='+debug,
+    execFileSync(host.tool('g++'),[path.join(__dirname,'test-klog.cpp'),'-DPAVONIS_DEBUG_LOG='+debug,
       '-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',exe],options);
     return execFileSync(exe,[],{...options,encoding:'utf8'}).trim().split(/\r?\n/).map(line=>{
       const match=line.match(/^CHECK\t([\w.-]+)\t([01])$/);

@@ -1,5 +1,5 @@
-#ifndef SINO_USER_SOCKET_H
-#define SINO_USER_SOCKET_H
+#ifndef PAVONIS_USER_SOCKET_H
+#define PAVONIS_USER_SOCKET_H
 #include "sdk.h"
 #include "../src32/net.h"
 #ifdef __cplusplus

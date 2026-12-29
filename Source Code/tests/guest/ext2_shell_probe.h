@@ -1,6 +1,6 @@
 #ifndef EXT2_STARTUP_SHELL_TEST_H
 #define EXT2_STARTUP_SHELL_TEST_H
-// Runs the real gsh and gcmd through their normal foreground session protocol.
+// Runs the real pvsh and gcmd through their normal foreground session protocol.
 static char shell_output[98304];
 static bool includes(const char* text,const char* part) {for(;*text;++text){u32 i=0;while(part[i]&&part[i]==text[i]){++i;}if(!part[i]){return true;}}return false;}
 static void expectShellFile(int directory,const char* name,const char* expected) {
@@ -183,7 +183,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
   bool performance=streq(mode,"ext2-perf"),cold=streq(mode,"ext2-cold")||streq(mode,"ext2-perf-cold");
   int control=TerminalCreate(120,25);
   int directory=GrantDirectory("/home/user",FS_WORKSPACE_RIGHTS);
-  int shell=TestSpawnRoot(control,StartDirectory(),FS_RIGHTS,"boot/gsh.xqtb",
+  int shell=TestSpawnRoot(control,StartDirectory(),FS_RIGHTS,"boot/pvsh.xqtb",
       streq(mode,"chain")?"shell-chain-test":
       (streq(mode,"ext2-commit-failure") || streq(mode,"redirect-failure") || streq(mode,"chain-save"))?"shell-commit-test":"shell-write");
   require(control>0&&directory>0&&shell>0,"ext2 shell startup");
@@ -316,12 +316,12 @@ static int ext2_shell(const char* mode="ext2-shell") {
   else if(streq(mode,"chain-save")) checkExitCommit(command);
   else if(streq(mode,"redirect")) checkRedirects(command,directory);
   else if(streq(mode,"edit-commit")) {
-    command("export SINO_TEST_EDIT_COMMIT=1\n",nullptr);
+    command("export PAVONIS_TEST_EDIT_COMMIT=1\n",nullptr);
     command("edit saved\n","* Published, disk commit not confirmed",false,true);
     Log("EDIT COMMIT PASS\n");
   }
   else if(streq(mode,"tee-commit")) {
-    command("export SINO_TEST_TEE_COMMIT=1\n",nullptr);
+    command("export PAVONIS_TEST_TEE_COMMIT=1\n",nullptr);
     command("echo abc | tee saved\n","tee: commit error");
     require(includes(shell_output,"abc\n"),"tee forwarded before commit failure");
     command("status\n","status code=1 ");
@@ -372,12 +372,12 @@ static int ext2_shell(const char* mode="ext2-shell") {
     expectShellFile(directory,"issues","ls: metadata error -15: pipe (not supported)\n");
     command("ls -S -r broken 2>issues\n","z\na\npipe\n");
     require(streq(shell_output,"z\na\npipe\n"),"ls reverse keeps failed entry last");
-    command("export SINO_TEST_LS_SMALL=1\n",nullptr);
+    command("export PAVONIS_TEST_LS_SMALL=1\n",nullptr);
     command("ls -S sizes >listing\n","ls: sorting budget exceeded");
     command("status\n","status code=1 ");
     expectShellFile(directory,"listing","");
     command("ls sizes | wc -l\n","183\n");
-    command("unset SINO_TEST_LS_SMALL\n",nullptr);
+    command("unset PAVONIS_TEST_LS_SMALL\n",nullptr);
     command("ls special\n","sub/");require(includes(shell_output,"line\\x0abreak"),"escaped control name");
     command("ls -l special\n","zz-last");require(includes(shell_output,"? error -15")&&includes(shell_output,"sub/"),"unsupported entry diagnosed and unknown directory resolved");
     command("cat special/link\n","file error -15",false,true);command("cat special/pipe\n","file error -15",false,true);command("cat special/device\n","file error -15",false,true);

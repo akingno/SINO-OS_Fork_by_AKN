@@ -9,9 +9,9 @@ static int exercise() {
   if (f<=0 || FileWriteAtV2(f,0,"A",1)!=1 || Close(f)) return 12;
   int dir=Open("src",FS_LOOKUP,OPEN_CREATE|OPEN_DIRECTORY|OPEN_EXCLUSIVE);
   if (dir<=0 || Close(dir)) return 13;
-  int tid = sino::thread::create([](void*) { return Chdir("src"); });
+  int tid = pavonis::thread::create([](void*) { return Chdir("src"); });
   ThreadResult joined{};
-  if (tid<=0 || sino::thread::join(tid,&joined,500) || joined.code ||
+  if (tid<=0 || pavonis::thread::join(tid,&joined,500) || joined.code ||
       GetCwd(path,sizeof(path)) || !streq(path,"/home/user/cwd-test/src")) return 20;
   if (Rename("/home/user/cwd-test","/home/user/moved")!=S_BUSY || Remove("../src",true)!=S_BUSY) return 14;
   f=Open("/boot/hello-fixture.xqtb",FS_READ);

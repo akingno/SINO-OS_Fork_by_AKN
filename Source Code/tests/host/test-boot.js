@@ -29,7 +29,7 @@ async function boot(executable, directory, buildId, options = {}) {
             '-L', firmware, '-machine', 'pc', '-accel', 'tcg', ...vm.args(options.memory,true),
             '-vga', 'std', '-nic', 'none', '-display', 'none', '-monitor', 'none',
             '-serial', options.endpoint || (options.serial ? 'file:serial.bin' : 'none'), '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
-            ...(options.transport || require('../../tools/vm-volumes').bootArgs('SINO.img')),
+            ...(options.transport || require('../../tools/vm-volumes').bootArgs('PAVONIS.img')),
             ...(options.drives || ['-drive', 'file=data.img,format=raw,if=ide,index=0']),
             '-debugcon', 'file:kernel.log', '-global', 'isa-debugcon.iobase=0xe9'
         ], {cwd:directory, windowsHide:true, stdio:['ignore', 'ignore', stderr]});
@@ -46,15 +46,15 @@ async function boot(executable, directory, buildId, options = {}) {
             const log = fs.existsSync(kernelLog) ? fs.readFileSync(kernelLog, 'utf8') : '';
             assert(options.panic || !log.includes('KERNEL PANIC'), 'Kernel panic during boot');
             assert(child.exitCode === null && child.signalCode === null, 'QEMU exited during boot');
-            if (options.failure && log.includes(options.panic?'KERNEL PANIC':'SINO loader failed')) {
+            if (options.failure && log.includes(options.panic?'KERNEL PANIC':'PAVONIS loader failed')) {
                 qmp = await new QMP(port).connect();
                 await vm.verify(qmp,options.memory,true);
                 await sleep(150);
-                if(!options.panic) assert(!fs.readFileSync(kernelLog,'utf8').includes('SINO BUILD ID'));
+                if(!options.panic) assert(!fs.readFileSync(kernelLog,'utf8').includes('PAVONIS BUILD ID'));
                 return await options.observe(qmp);
             }
-            if (log.includes('SINO CLI ready\n') && log.includes('CONSOLE SHELL ready\n')) {
-                assert(log.includes(`SINO BUILD ID: ${buildId}\n`), 'Guest build ID mismatch');
+            if (log.includes('PAVONIS CLI ready\n') && log.includes('CONSOLE SHELL ready\n')) {
+                assert(log.includes(`PAVONIS BUILD ID: ${buildId}\n`), 'Guest build ID mismatch');
                 assert(log.includes('EXT2 system root ready'), 'system volume did not mount');
                 assert(log.includes('TIMER IRQ0 delivered'), 'Timer interrupt did not arrive');
                 assert(log.includes('VFS reclaim worker ready'), 'Reclaim worker did not start');
@@ -68,13 +68,13 @@ async function boot(executable, directory, buildId, options = {}) {
                 assert(log.includes('RANGE transaction ownership self-check passed'), 'Range transaction checks did not pass');
                 assert(log.includes('TASK kernel stack area self-check passed (8 KiB usable + 4 KiB guard)'),
                     'Kernel entry stack checks did not pass');
-                assert(!log.includes('SINO SHELL BRIDGE'), 'Expected an ordinary build without ShellBridge');
+                assert(!log.includes('PAVONIS SHELL BRIDGE'), 'Expected an ordinary build without ShellBridge');
                 assert(!options.failure, 'truncated image reached kernel');
                 if (!options.drives) assert.match(log,/EXT2 system root ready; data status=0x00000000/);
                 assert.doesNotMatch(log,/FAT12 RAM disk ready/);
                 assert.doesNotMatch(log, /MEM watermark|MEM reclaim/, 'ordinary startup stays above LOW');
                 assert.match(log, /PROCESS start conhost\.xqtb pid=0x[0-9A-F]{8} reclaim=0xFFFFFCE0\n/);
-                assert.match(log, /PROCESS start gsh\.xqtb pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
+                assert.match(log, /PROCESS start pvsh\.xqtb pid=0x[0-9A-F]{8} reclaim=0x00000000\n/);
                 qmp = await new QMP(port).connect();
                 const profile = await vm.verify(qmp,options.memory,true);
                 if (options.observe) await options.observe(qmp);
@@ -104,7 +104,7 @@ async function main(args) {
     const directory = path.resolve(args[0]);
     const build = JSON.parse(fs.readFileSync(path.join(directory, 'build.json'), 'utf8'));
     assert(/^[A-Za-z0-9._-]{1,64}$/.test(build.buildId || ''), 'Invalid build ID');
-    const bootDisk = fs.readFileSync(path.join(directory, 'SINO.img'));
+    const bootDisk = fs.readFileSync(path.join(directory, 'PAVONIS.img'));
     assert.equal(hash(bootDisk), build.bootImageSha256, 'boot image does not match the build record');
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'boot-manifest.json'), 'utf8'));
     const probeNames = ['EXT2QA','TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','NETTEST','BROKERQA','HEAPTEST','IMAGEPROBE','RECLAIM'].map(n => n + '.XQTB');
@@ -118,10 +118,10 @@ async function main(args) {
 
     const executable = qemuPath();
     const run = fs.mkdtempSync(path.join(directory, 'boot-'));
-    fs.writeFileSync(path.join(run, 'SINO.img'), bootDisk, {flag:'wx'});
+    fs.writeFileSync(path.join(run, 'PAVONIS.img'), bootDisk, {flag:'wx'});
     console.log(`Boot logs: ${run}`);
     const profile = await boot(executable, run, build.buildId);
-    assert.equal(hash(fs.readFileSync(path.join(run,'SINO.img'))),build.bootImageSha256);
+    assert.equal(hash(fs.readFileSync(path.join(run,'PAVONIS.img'))),build.bootImageSha256);
     fs.writeFileSync(path.join(run, 'boot-report.json'), JSON.stringify({result:'PASS',
         buildId:build.buildId, profile, cases:[{id:'boot.ordinary', result:'PASS'}]}, null, 2));
     console.log(`PASS headless IDE boot for ${build.buildId} with system volume, timer IRQ0 and ShellBridge disabled`);

@@ -5,7 +5,7 @@ const {qemuPath}=require('../../tools/dev-run');
 exports.names=['missing','small','boundary'];
 exports.tests=({run,image})=>{
     const check=log=>{
-        assert(log.includes('SINO storage=ProbeReadOnly'));
+        assert(log.includes('PAVONIS storage=ProbeReadOnly'));
         assert(log.includes('EXT2 data discovery disabled'));
         assert(log.includes('PCI IDE compatibility'));
     };

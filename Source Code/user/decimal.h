@@ -1,7 +1,7 @@
 #pragma once
 #include "../src32/types.h"
 
-namespace sino::decimal {
+namespace pavonis::decimal {
 enum class Status { Ok, Invalid, Overflow, Underflow, NoSpace };
 
 namespace detail {
@@ -225,5 +225,5 @@ inline Status format(const double& value, char* out, u32 capacity, int precision
   for (int i=0;i<=pos;++i) out[i]=text[i];
   return Status::Ok;
 }
-} // namespace sino::decimal
+} // namespace pavonis::decimal
 

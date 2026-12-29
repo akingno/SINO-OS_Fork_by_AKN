@@ -1,7 +1,7 @@
 #pragma once
 #include "sdk.h"
 
-namespace sino {
+namespace pavonis {
 // Storage and handle are borrowed. A sink returns a byte count or a negative
 // status. On failure never replay a prefix that the sink already accepted.
 struct Output {

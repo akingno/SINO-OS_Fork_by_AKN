@@ -4,7 +4,7 @@
 
 ## 设计依据与边界
 
-生产 gsh 调用 Chdir 和 GetCwd，成功后用 sync_cwd 更新补全和上一目录缓存。内核持有真实的目录链，用户态拼写只用于显示、补全和已有 gcmd 参数处理。独立客户端的 change_directory 与 back 仍按显式根句柄工作，不会改变进程 cwd。
+生产 pvsh 调用 Chdir 和 GetCwd，成功后用 sync_cwd 更新补全和上一目录缓存。内核持有真实的目录链，用户态拼写只用于显示、补全和已有 gcmd 参数处理。独立客户端的 change_directory 与 back 仍按显式根句柄工作，不会改变进程 cwd。
 
 参考 [GNU Readline complete.c](https://gnu.googlesource.com/binutils-gdb/+/master/readline/readline/complete.c) 的全部匹配共同前缀、文件名引用及目录斜杠处理。这里不复制其实现或引入逐候选分配：只缓存有界候选、流式计算全部匹配前缀，显示使用独立转义文本。默认缓存 128 项不是目录或匹配总量上限。
 
