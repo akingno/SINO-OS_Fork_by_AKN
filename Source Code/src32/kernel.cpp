@@ -172,6 +172,7 @@ void arch_init(void) {
   outb(0x43, 0x36);
   outb(0x40, (u8)(1193182 / pit::Hz));
   outb(0x40, (u8)((1193182 / pit::Hz) >> 8));
+  KLOG_PHASE("ps2.init");
   controller(0xad);
   controller(0xa7);
   for (u32 i = 0; i < 64 && (inb(0x64) & 1); i++)
@@ -180,7 +181,7 @@ void arch_init(void) {
   data(0x61); // Translate keyboard scan codes, enable IRQ1, keep AUX disabled.
   controller(0xae);
   if (!keyboard_command(0xf4))
-    pr_debug("Keyboard ACK unavailable; continuing\n");
+    KLOG_WARNING("ps2","ack-unavailable","command",0xf4);
   outb(0x21, 0xf8);
   outb(0xa1, 0xff);
   pr_debug("IDT 256 gates, PIC remapped, PIT 100 Hz\n");
@@ -245,12 +246,16 @@ static void init_thread() {
   { sync::Lock lock(test); if (!lock || !test.owned()) panic("Mutex selftest", 0, 0); }
   { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }
   pr_debug("TASK kernel init and mutex self-check passed\n");
+  KLOG_PHASE("ata.init");
   disk_init();
+  KLOG_PHASE("vfs.reclaim");
   if (vfs::start_reclaim_worker() != vfs::Status::Ok) { panic("VFS reclaim worker allocation", 0, 0); }
 #ifdef SINO_SHELL_BRIDGE
   vfs::reclaim_selftest();
 #endif
+  KLOG_PHASE("ext2.mount");
   fs::ext2::initialize_startup();
+  KLOG_PHASE("runtime");
 #ifdef SINO_SHELL_BRIDGE
   terminal::consoleSelfTest();
   shell_bridge_init();
@@ -260,7 +265,8 @@ static void init_thread() {
     const u32 started = ticks;
     const int pid = process_launch_console();
     if (pid > 0) { task::waitForProcessCleanup((u32)pid); }
-    pr_debug("CONSOLE host restarting\n");
+    if (pid<0) KLOG_ERROR("console","launch-failed","status",pid);
+    else KLOG_WARNING("console","host-restarting","pid",pid);
     if (pid < 0 || ticks - started < 100) {
       pause.wait(pause.epoch(), ticks + 100);
     }
@@ -273,24 +279,38 @@ extern "C" void kmain(void) {
 #ifdef SINO_BUILD_ID
   pr_debug("SINO BUILD ID: " SINO_BUILD_ID "\n");
 #endif
+  KLOG_PHASE("arch.init");
   arch_init();
+  KLOG_PHASE("paging.bootstrap");
   paging_bootstrap();
+  KLOG_PHASE("page.init");
   page_init();
+  KLOG_PHASE("paging.kernel");
   init_kernel_page_tables();
+  KLOG_PHASE("console.init");
   con_init();
+  KLOG_PHASE("page.extended");
   page_publish_extended();
+  KLOG_PHASE("cache.init");
   mm::cache::init();
+  KLOG_PHASE("process.init");
   process_init();
+  KLOG_PHASE("net.init");
   net_init();
+  KLOG_PHASE("selftest");
   kernel_tests();
   net_tests();
+  KLOG_PHASE("rtc.init");
   rtc_init();
+  KLOG_PHASE("irq.enable");
   sti();
   sync::selfTest();
+  KLOG_PHASE("pit.wait");
   u32 begin = ticks;
   while (ticks - begin < 3)
     halt();
   pr_debug("TIMER IRQ0 delivered in protected mode\n");
+  KLOG_PHASE("task.start");
   if (task::startKernel(init_thread) < 0) panic("Kernel init allocation failed", 0, 0);
   // 每轮推进一次有界后台工作、至多派发一个线程，然后依据当前状态决定空闲。
   // PIT 保持周期运行，未来期限与轮询型设备仍可由后续 tick 推进。

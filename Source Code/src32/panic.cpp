@@ -25,6 +25,7 @@ static void beginReport() {
 
 void panic_exception(const Frame* f,u32 sp,u32 address) {
   beginReport();
+  KLOG_PANIC("cpu","exception","vector",f->vector);
   const char* message=f->vector==8?"double fault":crash::kind(f->vector);
   pr_debug("KERNEL exception: ");
   pr_debug(message);
@@ -34,6 +35,7 @@ void panic_exception(const Frame* f,u32 sp,u32 address) {
 
 void panic(const char* s,u32 v,u32 e) {
   beginReport();
+  KLOG_PANIC("kernel","halt","caller",__builtin_return_address(0));
   pr_debug("KERNEL PANIC: ");
   pr_debug(s);
   crash::field(" ",v);

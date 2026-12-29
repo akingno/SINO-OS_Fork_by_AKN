@@ -1,4 +1,4 @@
-param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog)
 $ErrorActionPreference = 'Stop'
 if ($BuildId -and $BuildId -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'BuildId must contain 1-64 ASCII letters, digits, dots, underscores or hyphens.' }
 $taskRoot = $PSScriptRoot
@@ -27,13 +27,15 @@ if ($BuildId) {
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
+$debugDefine = '-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent
+$bootDefines += $debugDefine
 $bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
     & $nasmPath @bootDefines -f bin -Wall -Werror -w-reloc-abs-word -w-reloc-abs-dword (Join-Path $sourcePath "$source.asm") -o (Join-Path $buildPath "$source.bin") -l (Join-Path $buildPath "$source.lst")
     if ($LASTEXITCODE -ne 0) { throw "Assembly failed: $source" }
 }
 # COFF relocations are resolved by the linker below.
-& $nasmPath -f win32 -Wall -Werror -w-reloc-abs-dword -w-reloc-rel-dword (Join-Path $sourcePath 'entry.asm') -o (Join-Path $buildPath 'entry.o')
+& $nasmPath $debugDefine -f win32 -Wall -Werror -w-reloc-abs-dword -w-reloc-rel-dword (Join-Path $sourcePath 'entry.asm') -o (Join-Path $buildPath 'entry.o')
 if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
 & node (Join-Path $taskRoot 'tools/build-user.js') $ShellBridge.IsPresent
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
@@ -45,6 +47,7 @@ foreach ($variant in $variants) {
     # Emit per-function stack reports beside objects for entry-stack audits.
     $stackFlags = @('-fstack-usage','-fcallgraph-info=su','-Wframe-larger-than=1024')
     $cflags = @('-m32','-march=i386','-std=c++17','-Os','-ffreestanding','-fno-builtin','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics','-fno-pic','-fno-pie','-fno-stack-protector','-fno-asynchronous-unwind-tables','-mno-stack-arg-probe','-mno-sse','-mno-mmx','-msoft-float','-mpreferred-stack-boundary=2','-mincoming-stack-boundary=2','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-register','-Wno-missing-field-initializers')
+    $cflags += $debugDefine
     if ($ext2Uuid) {
         $uuidHeader = Join-Path $buildPath 'ext2-config.h'
         Set-Content -LiteralPath $uuidHeader -Encoding ASCII -Value ('#define SINO_EXT2_UUID "' + $ext2Uuid + '"')
@@ -71,6 +74,6 @@ foreach ($variant in $variants) {
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
     & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")
     if ($LASTEXITCODE -ne 0) { throw 'Flat kernel extraction failed' }
-    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory
+    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent
     if ($LASTEXITCODE -ne 0) { throw '32-bit hard disk image creation failed' }
 }

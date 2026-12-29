@@ -1,4 +1,4 @@
-param([string]$OutputDirectory,[string]$BuildId,[switch]$ShellBridge)
+param([string]$OutputDirectory,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog)
 $ErrorActionPreference = 'Stop'
 if(-not $OutputDirectory){
     $parent=Split-Path -Parent $PSScriptRoot
@@ -6,7 +6,7 @@ if(-not $OutputDirectory){
     $OutputDirectory=if(Test-Path -LiteralPath $publicRuntime){$publicRuntime}else{$parent}
 }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-& (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $OutputDirectory -BuildId $BuildId -ShellBridge:$ShellBridge
+& (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $OutputDirectory -BuildId $BuildId -ShellBridge:$ShellBridge -DebugLog:$DebugLog
 if ($LASTEXITCODE -ne 0) { throw 'System build failed.' }
 
 foreach ($name in @('launch.ps1','check-data.ps1','new-data.ps1','Start SINO.cmd','Getting Started.txt')) {

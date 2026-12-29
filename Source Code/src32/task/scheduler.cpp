@@ -392,6 +392,7 @@ namespace task {
         constexpr u32 mask=PAGE_PRESENT|PAGE_USER;
         return (paging_user_flags(current->space.pd,va)&mask)==mask;
       });
+      KLOG_ERROR("task","user-fault","pid",current->pid);
       crash::field("USER crash pid=",current->pid);
       crash::field(" tid=",t.tid);
       pr_debug(" program="); pr_debug(current->name);

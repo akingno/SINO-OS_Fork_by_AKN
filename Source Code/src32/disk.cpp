@@ -80,7 +80,7 @@ void quarantine(int d) {
   ch.failed = true;
   outb(control(d), 2); // nIEN; channel stays unavailable until a cold boot.
   disks[(d / 2) * 2].present = disks[(d / 2) * 2 + 1].present = 0;
-  pr_debug("ATA channel stopped after incomplete command\n");
+  KLOG_ERROR("ATA","channel stopped after incomplete command","drive",d);
 }
 bool waitIrq(int d, u32 epoch, bool data, u32 deadline) {
   auto& ch = channels[d / 2];

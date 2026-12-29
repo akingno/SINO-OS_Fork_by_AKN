@@ -11,6 +11,7 @@
 | 构建与验证 | [模块选测指南](../tests/TESTING.md) | 日常修改应选择哪些测试 |
 | 构建与验证 | [test-catalog.md](test-catalog.md) | 系统、宿主、框架、探针和辅助文件分类 |
 | 引导与运行时 | [boot-image.md](boot-image.md) | BIOS/ext2 系统镜像和 MBR 硬盘布局 |
+| 引导与运行时 | [HP Compaq 6730b](../../Documentation/HP-Compaq-6730b.md) | 参考机硬件、BIOS 设置、双向串口实测与适配边界 |
 | 引导与运行时 | [runtime-infrastructure.md](runtime-infrastructure.md) | 日志 |
 | 内核与 ABI | [crash-reports.md](crash-reports.md) | 崩溃报告、dmesg、宿主地址翻译 |
 | 内核与 ABI | [os-interface.md](os-interface.md) | 系统调用、能力、等待、线程和匿名内存 |

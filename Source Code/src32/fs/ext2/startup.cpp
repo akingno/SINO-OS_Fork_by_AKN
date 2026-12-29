@@ -162,6 +162,8 @@ void initialize_startup() {
     if (s != Status::Ok && s != Status::NotFound) { panic("EXT2 program identity",(u32)s,0); }
   }
   ext2_boot_status = (i32)running.data_status;
+  if (running.data_status != Status::Ok)
+    KLOG_WARNING("ext2","readonly-workspace","status",ext2_boot_status);
   pr_debug("EXT2 system root ready; data status=");pr_debug_hex((u32)running.data_status);pr_debug("\n");
 }
 u32 workspace_candidates() { return candidates; }

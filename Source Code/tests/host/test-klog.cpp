@@ -27,7 +27,17 @@ int main(void) {
          used == 10 && !memcmp(output, "0x12ABCDEF", 10));
   used = 0;
   pr_debug("ready");
-  printf("CHECK\tklog.no-prefix-or-newline\t%d\n",
-         used == 5 && !memcmp(output, "ready", 5));
+  const bool raw = used == 5 && !memcmp(output, "ready", 5);
+  used = 0;
+  int calls=0;
+  KLOG_PHASE((++calls,"ps2.init"));
+  KLOG_WARNING("ps2","ack-unavailable","command",0xf4);
+  const char expected[]="[WARNING] ps2 ack-unavailable command=0x000000F4"
+#if SINO_DEBUG_LOG
+    " phase=ps2.init"
+#endif
+    "\n";
+  printf("CHECK\tklog.no-prefix-or-newline\t%d\n", raw && calls == SINO_DEBUG_LOG &&
+         used == sizeof(expected)-1 && !memcmp(output,expected,used));
   return 0;
 }

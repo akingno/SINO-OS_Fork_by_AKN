@@ -374,7 +374,7 @@ void shell_bridge_init(void) {
     if (bridge_request) kpage_free_contiguous(bridge_request, 2);
     if (bridge_rx) kpage_free_contiguous(bridge_rx, 2);
     bridge_request = bridge_rx = 0;
-    pr_debug("SINO SHELL BRIDGE allocation failed\n"); return;
+    KLOG_ERROR("SINO","SHELL BRIDGE allocation failed","pages",2); return;
   }
   bridge_rx_head = bridge_rx_tail = bridge_rx_overflow = 0;
   run_bridge_init();
@@ -434,7 +434,7 @@ void shell_bridge_poll(void) {
     if (flags & 0x200) sti();
     bridge_received = bridge_size = bridge_sent = 0; bridge_needed = 12;
     if (command_busy) command_aborted = true;
-    run_bridge_abort(); pr_debug("SHELL BRIDGE RX overflow; session aborted\n");
+    run_bridge_abort(); KLOG_ERROR("SHELL","BRIDGE RX overflow; session aborted","capacity",8192);
     return;
   }
   run_bridge_tick();

@@ -49,12 +49,19 @@ function check(id, ok, detail) {
 try {
  if(group==='all'||group==='diagnostics') {
 
-  const klogExe=path.join(run,'klog-test.exe');
-  execFileSync(host.tool('g++'),[path.join(__dirname,'test-klog.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',klogExe],{windowsHide:true,timeout:30000});
-  for(const line of execFileSync(klogExe,[],{encoding:'utf8',windowsHide:true,timeout:30000}).trim().split(/\r?\n/)) {
-    const match=line.match(/^CHECK\t([\w.-]+)\t([01])$/);assert(match,line);check(match[1],match[2]==='1');
-  }
-
+  const modes = [0,1].map(debug => {
+    const exe = path.join(run,'klog-test-'+debug+'.exe');
+    const options = {windowsHide:true,timeout:30000};
+    execFileSync(host.tool('g++'),[path.join(__dirname,'test-klog.cpp'),'-DSINO_DEBUG_LOG='+debug,
+      '-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',exe],options);
+    return execFileSync(exe,[],{...options,encoding:'utf8'}).trim().split(/\r?\n/).map(line=>{
+      const match=line.match(/^CHECK\t([\w.-]+)\t([01])$/);
+      assert(match,line);
+      return {id:match[1],ok:match[2]==='1'};
+    });
+  });
+  assert.deepEqual(modes[0].map(c=>c.id),modes[1].map(c=>c.id));
+  modes[0].forEach((c,i)=>check(c.id,c.ok && modes[1][i].ok));
  }
 } catch (error) {
   console.error(error.stack || String(error));

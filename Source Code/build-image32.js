@@ -61,5 +61,5 @@ for(const [name,capacityBytes,files] of [
 
 const system=fs.readFileSync(path.join(build,`system-${variant}.ext2`));
 const image=require('./tools/boot-image').publish(targetImage,boot,loader,kernel,system);
-fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({ext2System:true,name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
+fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
 console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, ext2 system image`);

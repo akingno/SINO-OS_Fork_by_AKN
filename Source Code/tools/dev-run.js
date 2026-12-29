@@ -76,12 +76,13 @@ function record(directory) {
     const manifest = readJSON(path.join(sourceRoot,'build32','manifest-normal.json'));
     if (manifest.sha256 !== sha(bootDisk)) throw Error('Boot-image manifest mismatch.');
 
+    if (manifest.debugLog !== prepared.debugLog) throw Error('DebugLog build mismatch.');
     const header = fs.readFileSync(path.join(sourceRoot,'build32','build-id.h'),'ascii');
     if (!header.includes(`"${prepared.buildId}"`)) throw Error('Build ID header mismatch.');
     if (!bootDisk.subarray(1048576).equals(fs.readFileSync(path.join(sourceRoot,'build32','system-normal.ext2'))))
         throw Error('Boot system partition mismatch');
     const build = {
-        buildId:prepared.buildId,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
+        buildId:prepared.buildId,debugLog:manifest.debugLog,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
         bootDisk:path.join(directory,'SINO.img'),bootImageSha256:sha(bootDisk),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
@@ -219,7 +220,7 @@ if (require.main === module) (async()=>{
         fs.mkdirSync(directory,{recursive:true});
         let commit='unknown';
         try {commit=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',windowsHide:true}).trim();} catch {}
-        writeJSON(path.join(directory,'prepare.json'),{buildId,sourceCommit:commit,source:sources()});
+        writeJSON(path.join(directory,'prepare.json'),{buildId,debugLog:(process.argv[5]||'').toLowerCase()==='true',sourceCommit:commit,source:sources()});
         console.log('Build directory: '+directory);
     } else if (command==='record') {
         console.log(JSON.stringify(record(directory),null,2));

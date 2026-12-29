@@ -40,9 +40,38 @@ u32 klog_read(void* out, u32 capacity) {
 void pr_debug(const char* s) {
   klog_write_bytes(s, strlen(s));
 }
-void pr_debug_hex(u32 v) {
+static void hex(char* text, u32 v) {
   const char* h = "0123456789ABCDEF";
-  char text[10]={'0','x'};
+  text[0]='0'; text[1]='x';
   for (int i=0;i<8;++i) text[i+2]=h[(v>>(28-4*i))&15];
+}
+void pr_debug_hex(u32 v) {
+  char text[10];
+  hex(text,v);
   klog_write_bytes(text,sizeof(text));
+}
+
+#if SINO_DEBUG_LOG
+static const char* volatile phase = "entry";
+void klog_set_phase(const char* literal) { phase=literal; }
+#endif
+
+void klog_incident(const char* prefix,u32 value) {
+  // Fit one ring write even on the exception stack. Never wait for a clock.
+  char line[128];
+  u32 n=0;
+  while (*prefix && n<sizeof(line)-11) line[n++]=*prefix++;
+  hex(line+n,value);
+  n+=10;
+#if SINO_DEBUG_LOG
+  const char* p=phase;
+  const char suffix[]=" phase=";
+  if (n+sizeof(suffix)<sizeof(line)) {
+    memcpy(line+n,suffix,sizeof(suffix)-1);
+    n+=sizeof(suffix)-1;
+    while (*p && n<sizeof(line)-1) line[n++]=*p++;
+  }
+#endif
+  line[n++]='\n';
+  klog_write_bytes(line,n);
 }
