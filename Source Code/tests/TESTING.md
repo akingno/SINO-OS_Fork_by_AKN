@@ -22,6 +22,8 @@ ATA 多扇区 PIO 使用 `node 'Source Code/tests/host/test-ata-read.js' '<Shell
 - BSS 2 项覆盖跨页输出、缺页重试和持续 OOM。主栈 2 项覆盖递归、向量、循环回收和溢出隔离。稀疏驻留选 images，参数编码选 managed-cli。涉及主栈时按下表追加 stack-memory、thread-waits 或 crash。
 - Shell 2 项覆盖同名程序、符号回退、命令查找与补全。涉及回溯、作业或 Shell 命令时按下表选测。
 
+真机串口日志用 `.\dev.ps1 -BuildOnly -SerialLog -DebugLog` 构建。`node "Source Code/tests/host/test-boot.js" --serial <本轮目录>` 共 7 项，以 `--list` 替换目录预览。含宿主 UART、采集回放、引导标记、无串口、Loader 错误、Panic 和符号身份。修改共用 UART 加 shell-transport 6，日志改动按下方组合选择。实物插拔另验。
+
 崩溃报告与日志（独立稳定专项，用 `--list` 替换目录预览）：
 
 - `node 'Source Code/tests/host/test-crash.js' '<ShellBridge 构建目录>'` 6 项。完成记录与用户回溯变更选 process、completion、completion-waits、shell-waits 共 23，thread-waits 8 和普通启动 1，合计 38 项。

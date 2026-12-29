@@ -28,7 +28,7 @@ async function boot(executable, directory, buildId, options = {}) {
         child = spawn(executable, [
             '-L', firmware, '-machine', 'pc', '-accel', 'tcg', ...vm.args(options.memory,true),
             '-vga', 'std', '-nic', 'none', '-display', 'none', '-monitor', 'none',
-            '-serial', 'none', '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
+            '-serial', options.serial ? 'file:serial.bin' : 'none', '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
             ...(options.transport || require('../../tools/vm-volumes').bootArgs('SINO.img')),
             ...(options.drives || ['-drive', 'file=data.img,format=raw,if=ide,index=0']),
             '-debugcon', 'file:kernel.log', '-global', 'isa-debugcon.iobase=0xe9'
@@ -91,6 +91,7 @@ async function boot(executable, directory, buildId, options = {}) {
 }
 
 async function main(args) {
+    if (args[0] === '--serial') return require('./boot-serial')(args.slice(1),boot);
     if (args[0] === '--demand') return require('./boot-disk')(args.slice(1),boot,true);
     if (args[0] === '--disk') return require('./boot-disk')(args.slice(1),boot);
     if (args.length === 1 && args[0] === '--list') { console.log('boot.ordinary  boot image identity, ext2 system, timer and ordinary boot (1 case)'); return; }

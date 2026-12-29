@@ -1,4 +1,5 @@
 #include "klog.h"
+#include "serial_log.h"
 #include "rtc.h"
 #include "kernel.h"
 #include "pit.h"
@@ -275,6 +276,7 @@ static void init_thread() {
   pr_debug("SINO CLI ready\n");
 }
 extern "C" void kmain(void) {
+  serial_log::init();
   pr_debug("SINO 0.10 native 32-bit kernel entered, CS=0x08\n");
 #ifdef SINO_BUILD_ID
   pr_debug("SINO BUILD ID: " SINO_BUILD_ID "\n");
@@ -302,6 +304,7 @@ extern "C" void kmain(void) {
   net_tests();
   KLOG_PHASE("rtc.init");
   rtc_init();
+  serial_log::queueMode();
   KLOG_PHASE("irq.enable");
   sti();
   sync::selfTest();
@@ -315,6 +318,7 @@ extern "C" void kmain(void) {
   // 每轮推进一次有界后台工作、至多派发一个线程，然后依据当前状态决定空闲。
   // PIT 保持周期运行，未来期限与轮询型设备仍可由后续 tick 推进。
   for (;;) {
+    serial_log::poll();
     rtc_poll();
 #ifdef SINO_SHELL_BRIDGE
     shell_bridge_poll();

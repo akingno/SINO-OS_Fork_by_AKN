@@ -1,0 +1,22 @@
+#pragma once
+#include "types.h"
+
+#if SINO_SERIAL_LOG && defined(SINO_SHELL_BRIDGE)
+#error COM1 cannot carry raw diagnostics and ShellBridge frames together
+#endif
+
+namespace serial_log {
+#if SINO_SERIAL_LOG
+void init();
+void queueMode();
+void write(const u8*,u32);
+void poll();
+void emergency();
+#else
+inline void init() {}
+inline void queueMode() {}
+inline void write(const u8*,u32) {}
+inline void poll() {}
+inline void emergency() {}
+#endif
+}

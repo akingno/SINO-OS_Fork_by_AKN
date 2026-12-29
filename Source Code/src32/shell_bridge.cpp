@@ -1,5 +1,6 @@
 #if defined(SINO_SHELL_BRIDGE) || defined(SELFTEST)
 #include "kernel.h"
+#include "uart.h"
 #include "task/kernel_wait.h"
 #include "klog.h"
 #include "panic.h"
@@ -319,7 +320,7 @@ static int execute(char* text, Sink* out, int) {
   Context c{out}; return command(&c,argc,argv);
 }
 #ifdef SINO_SHELL_BRIDGE
-#define BRIDGE_UART 0x3f8
+static constexpr u16 BRIDGE_UART = uart::base;
 static u8* bridge_request; /* Two pages, only in explicit command-channel builds. */
 static u8* bridge_rx;
 static volatile u32 bridge_rx_head, bridge_rx_tail, bridge_rx_overflow;
@@ -353,7 +354,7 @@ bool shellbridge::hasWork(u32 now) {
   }
   // 回复未完成时只推进 TX；不能因积压 RX 而等待尚未就绪的 TX 忙转。
   if (bridge_size) {
-    const u8 status = inb(BRIDGE_UART + 5);
+    const u8 status = uart::status();
     if (status & 0x1e) {
       // LSR 读取会清除错误位，不能让空闲检查吞掉原 IRQ 路径应报告的错误。
       bridge_rx_overflow = 1;
@@ -379,13 +380,7 @@ void shell_bridge_init(void) {
   bridge_rx_head = bridge_rx_tail = bridge_rx_overflow = 0;
   run_bridge_init();
   if (task::startKernel(command_thread) < 0) { panic("Shell worker allocation failed", 0, 0); }
-  outb(BRIDGE_UART + 1, 0);
-  outb(BRIDGE_UART + 3, 0x80);
-  outb(BRIDGE_UART, 1); /* 115200 baud, 8N1. */
-  outb(BRIDGE_UART + 1, 0);
-  outb(BRIDGE_UART + 3, 3);
-  outb(BRIDGE_UART + 2, 7);
-  outb(BRIDGE_UART + 4, 11); /* DTR/RTS/OUT2 routes the UART IRQ. */
+  uart::init(true);
   bridge_received = bridge_sent = bridge_size = 0;
   bridge_needed = 12;
   outb(0x21, inb(0x21) & (u8)~16u);
@@ -396,7 +391,7 @@ void shell_bridge_init(void) {
 void shell_bridge_irq(void) {
   if (!bridge_rx) return;
   for (u32 budget = 0; budget < 16; budget++) {
-    u8 status = inb(BRIDGE_UART + 5);
+    u8 status = uart::status();
     if (status & 0x1e) bridge_rx_overflow = 1;
     if (!(status & 1)) break;
     u8 byte = inb(BRIDGE_UART);
@@ -441,7 +436,7 @@ void shell_bridge_poll(void) {
   /* Never wait for the peer to receive output. */
   if (bridge_size) {
     for (u32 budget = 0; budget < 128 && bridge_sent < bridge_size;) {
-      if (!(inb(BRIDGE_UART + 5) & 0x20))
+      if (!(uart::status() & 0x20))
         return;
       /* FCR enables the 16550's 16-byte TX FIFO. THRE means it is empty;
          fill one bounded burst instead of waiting one timer tick per byte. */
@@ -450,7 +445,7 @@ void shell_bridge_poll(void) {
         u8 byte = offset < sizeof(bridge_reply)
                       ? ((u8*)bridge_reply)[offset]
                       : bridge_output[offset - sizeof(bridge_reply)];
-        outb(BRIDGE_UART, byte);
+        uart::send(byte);
       }
     }
     if (bridge_sent == bridge_size)

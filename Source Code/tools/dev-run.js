@@ -76,13 +76,14 @@ function record(directory) {
     const manifest = readJSON(path.join(sourceRoot,'build32','manifest-normal.json'));
     if (manifest.sha256 !== sha(bootDisk)) throw Error('Boot-image manifest mismatch.');
 
+    if (manifest.serialLog !== prepared.serialLog) throw Error('SerialLog build mismatch.');
     if (manifest.debugLog !== prepared.debugLog) throw Error('DebugLog build mismatch.');
     const header = fs.readFileSync(path.join(sourceRoot,'build32','build-id.h'),'ascii');
     if (!header.includes(`"${prepared.buildId}"`)) throw Error('Build ID header mismatch.');
     if (!bootDisk.subarray(1048576).equals(fs.readFileSync(path.join(sourceRoot,'build32','system-normal.ext2'))))
         throw Error('Boot system partition mismatch');
     const build = {
-        buildId:prepared.buildId,debugLog:manifest.debugLog,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
+        buildId:prepared.buildId,serialLog:manifest.serialLog,debugLog:manifest.debugLog,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
         bootDisk:path.join(directory,'SINO.img'),bootImageSha256:sha(bootDisk),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
@@ -116,6 +117,12 @@ function record(directory) {
         const bytes = fs.readFileSync(path.join(sourceRoot,'build32',source));
         fs.writeFileSync(path.join(directory,name),bytes);
         build.ext2Images[name] = {bytes:bytes.length,sha256:sha(bytes)};
+    }
+    if (build.serialLog) {
+        const exe=path.join(directory,'kernel-normal.exe');
+        fs.copyFileSync(path.join(sourceRoot,'build32','kernel-normal.exe'),exe);
+        build.kernelSymbolsSha256=sha(fs.readFileSync(exe));
+        build.userSymbolsSha256=Object.fromEntries(fs.readdirSync(symbols).map(name=>[name,sha(fs.readFileSync(path.join(symbols,name)))]));
     }
     writeJSON(path.join(directory,'boot-manifest.json'),manifest);
     writeJSON(path.join(directory,'build.json'),build);
@@ -162,6 +169,7 @@ async function run(directory) {
     const args = ['-L',firmware,'-name',name,'-machine','pc','-accel','tcg',...vm.args(),'-vga','std','-nic','none',
         ...volumes.args(volumeMap, directory),'-rtc','base=localtime',
         '-display','gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off',
+        ...(build.serialLog ? ['-serial','file:serial.bin'] : []),
         '-debugcon','file:kernel.log','-global','isa-debugcon.iobase=0xe9','-qmp',`tcp:127.0.0.1:${port},server=on,wait=off`];
     const logFile = path.join(directory,'kernel.log');
     const stderr = fs.openSync(path.join(directory,'startup.log'),'w');
@@ -220,7 +228,7 @@ if (require.main === module) (async()=>{
         fs.mkdirSync(directory,{recursive:true});
         let commit='unknown';
         try {commit=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',windowsHide:true}).trim();} catch {}
-        writeJSON(path.join(directory,'prepare.json'),{buildId,debugLog:(process.argv[5]||'').toLowerCase()==='true',sourceCommit:commit,source:sources()});
+        writeJSON(path.join(directory,'prepare.json'),{buildId,serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',sourceCommit:commit,source:sources()});
         console.log('Build directory: '+directory);
     } else if (command==='record') {
         console.log(JSON.stringify(record(directory),null,2));

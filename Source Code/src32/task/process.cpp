@@ -1,4 +1,5 @@
 #include "../klog.h"
+#include "../serial_log.h"
 /* Preemption only at user boundaries. Kernel remains non-preemptible. */
 #include "internal.h"
 #include "../identifiers.h"
@@ -247,6 +248,7 @@ namespace task {
   alignas(16) static u8 doubleFaultStack[PAGE_SIZE];
   extern "C" void task_double_fault_entry();
   extern "C" void task_double_fault() {
+    serial_log::emergency();
     pr_debug("TASK double fault pid="); pr_debug_hex(current ? current->pid : 0);
     const Thread* thread = current && currentThread >= 0 ? threads[currentThread] : nullptr;
     pr_debug(" tid="); pr_debug_hex(thread ? thread->tid : 0);

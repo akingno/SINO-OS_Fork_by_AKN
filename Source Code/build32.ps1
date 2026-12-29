@@ -1,6 +1,7 @@
-param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog)
 $ErrorActionPreference = 'Stop'
 if ($BuildId -and $BuildId -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'BuildId must contain 1-64 ASCII letters, digits, dots, underscores or hyphens.' }
+if ($SerialLog -and $ShellBridge) { throw 'COM1 is reserved by ShellBridge.' }
 $taskRoot = $PSScriptRoot
 $ext2Uuid = ($env:SINO_EXT2_UUID -replace '-', '').ToLowerInvariant()
 if ($ext2Uuid -and ($ext2Uuid -notmatch '^[0-9a-f]{32}$' -or $ext2Uuid -eq ('0' * 32))) { throw 'SINO_EXT2_UUID must be a nonzero UUID.' }
@@ -27,7 +28,7 @@ if ($BuildId) {
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
-$debugDefine = '-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent
+$debugDefine = @(('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent))
 $bootDefines += $debugDefine
 $bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
@@ -35,19 +36,20 @@ foreach ($source in $bootSources) {
     if ($LASTEXITCODE -ne 0) { throw "Assembly failed: $source" }
 }
 # COFF relocations are resolved by the linker below.
-& $nasmPath $debugDefine -f win32 -Wall -Werror -w-reloc-abs-dword -w-reloc-rel-dword (Join-Path $sourcePath 'entry.asm') -o (Join-Path $buildPath 'entry.o')
+& $nasmPath @debugDefine -f win32 -Wall -Werror -w-reloc-abs-dword -w-reloc-rel-dword (Join-Path $sourcePath 'entry.asm') -o (Join-Path $buildPath 'entry.o')
 if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
 & node (Join-Path $taskRoot 'tools/build-user.js') $ShellBridge.IsPresent
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }
-$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/page_cache','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','net','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/cached_read','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
+$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/page_cache','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','serial_log','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','net','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/cached_read','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
 foreach ($variant in $variants) {
     # The kernel owns its mapped stack; Windows stack-guard probing is inapplicable.
     # Emit per-function stack reports beside objects for entry-stack audits.
     $stackFlags = @('-fstack-usage','-fcallgraph-info=su','-Wframe-larger-than=1024')
     $cflags = @('-m32','-march=i386','-std=c++17','-Os','-ffreestanding','-fno-builtin','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics','-fno-pic','-fno-pie','-fno-stack-protector','-fno-asynchronous-unwind-tables','-mno-stack-arg-probe','-mno-sse','-mno-mmx','-msoft-float','-mpreferred-stack-boundary=2','-mincoming-stack-boundary=2','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-register','-Wno-missing-field-initializers')
     $cflags += $debugDefine
+    if ($SerialLog) { $cflags += @('-g1','-fno-omit-frame-pointer','-fno-optimize-sibling-calls') }
     if ($ext2Uuid) {
         $uuidHeader = Join-Path $buildPath 'ext2-config.h'
         Set-Content -LiteralPath $uuidHeader -Encoding ASCII -Value ('#define SINO_EXT2_UUID "' + $ext2Uuid + '"')
@@ -74,6 +76,6 @@ foreach ($variant in $variants) {
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
     & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")
     if ($LASTEXITCODE -ne 0) { throw 'Flat kernel extraction failed' }
-    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent
+    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent
     if ($LASTEXITCODE -ne 0) { throw '32-bit hard disk image creation failed' }
 }

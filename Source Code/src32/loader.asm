@@ -5,6 +5,21 @@ org 0
 %if BOOT_KERNEL_LIMIT + 0x11000 > 0x70000
     %error "Kernel exceeds bounce buffer boundary"
 %endif
+%macro serial_mark 1
+%if SINO_SERIAL_LOG
+    pushf
+    pushad
+    push ds
+    push cs
+    pop ds
+    cld
+    mov si, %1
+    call serial_print
+    pop ds
+    popad
+    popf
+%endif
+%endmacro
 start:
     cli
     mov ax, cs
@@ -15,6 +30,32 @@ start:
     sti
     cld
     mov [drive], dl
+%if SINO_SERIAL_LOG
+    mov dx, 0x3fb
+    mov al, 3
+    out dx, al
+    mov dx, 0x3f9
+    xor al, al
+    out dx, al
+    mov dx, 0x3fb
+    mov al, 0x83
+    out dx, al
+    mov dx, 0x3f8
+    mov al, 1
+    out dx, al
+    inc dx
+    xor al, al
+    out dx, al
+    inc dx
+    mov al, 7
+    out dx, al
+    inc dx
+    mov al, 3
+    out dx, al
+    inc dx
+    out dx, al
+    serial_mark serial_enter
+%endif
     mov si, message
     call print
     ; Collect up to 32 E820 entries in low memory.
@@ -43,6 +84,7 @@ start:
 .map_done:
     cmp word [es:0x4f00], 0
     je failure
+    serial_mark serial_map
     ; Read the build parameters from the unmodified MBR.
     xor ax, ax
     mov es, ax
@@ -156,6 +198,7 @@ start:
     mov ebx, [es:PARAM+8]
     call load
 .ready:
+    serial_mark serial_load
     ; The native console uses standard 80x25 VGA text, with US keyboard input.
     mov ax, 0x0003
     int 0x10
@@ -165,6 +208,7 @@ start:
     or al, 2
     and al, 0xfe
     out 0x92, al
+    serial_mark serial_jump
     lgdt [gdt_pointer]
     mov eax, cr0
     or eax, 1
@@ -353,6 +397,7 @@ failure:
     pop ds
     mov si, failed
 stop_boot:
+    serial_mark si
     call print
     cli
 .halt:
@@ -369,6 +414,45 @@ print:
     jmp print
 .done:
     ret
+%if SINO_SERIAL_LOG
+serial_enter db 10,'LDR ENTER',10,0
+serial_map db 'LDR MAP',10,0
+serial_load db 'LDR LOAD',10,0
+serial_jump db 'LDR JUMP',10,0
+serial_disabled db 0
+serial_print:
+    cmp byte [serial_disabled], 0
+    jne .done
+.next:
+    lodsb
+    mov bl, al
+    mov bh, 0x20
+    test bl, bl
+    jnz .wait
+    mov bh, 0x40             ; drain before resetting the FIFO in C++
+.wait:
+    mov dx, 0x3fd
+    mov cx, 0xffff
+.poll:
+    in al, dx
+    cmp al, 0xff
+    je .disable
+    test al, bh
+    jnz .ready
+    loop .poll
+.disable:
+    mov byte [serial_disabled], 1
+    ret
+.ready:
+    test bl, bl
+    jz .done
+    mov dx, 0x3f8
+    mov al, bl
+    out dx, al
+    jmp .next
+.done:
+    ret
+%endif
 align 8
 gdt:
     dq 0

@@ -1,5 +1,5 @@
-param([switch]$BuildOnly,[switch]$VerifyOnly,[switch]$DebugLog)
-if ($VerifyOnly -and $DebugLog) { throw "DebugLog requires a development build." }
+param([switch]$BuildOnly,[switch]$VerifyOnly,[switch]$DebugLog,[switch]$SerialLog)
+if ($VerifyOnly -and ($DebugLog -or $SerialLog)) { throw "Diagnostic logging requires a development build." }
 $ErrorActionPreference = 'Stop'
 if ($BuildOnly -and $VerifyOnly) { throw 'Choose either BuildOnly or VerifyOnly.' }
 if ($VerifyOnly) {
@@ -19,9 +19,9 @@ try {
     }
     $buildId = 'dev-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
     $runRoot = Join-Path $devRoot ('runs\' + $buildId)
-    & node $helper prepare $runRoot $buildId $DebugLog.IsPresent
+    & node $helper prepare $runRoot $buildId $DebugLog.IsPresent $SerialLog.IsPresent
     if ($LASTEXITCODE -ne 0) { throw 'Build preparation failed.' }
-    & (Join-Path $PSScriptRoot 'Source Code\build-release.ps1') -OutputDirectory $runRoot -BuildId $buildId -DebugLog:$DebugLog
+    & (Join-Path $PSScriptRoot 'Source Code\build-release.ps1') -OutputDirectory $runRoot -BuildId $buildId -DebugLog:$DebugLog -SerialLog:$SerialLog
     if ($LASTEXITCODE -ne 0) { throw 'Build failed. No VM was started.' }
     if ($BuildOnly) {
         & node $helper record $runRoot

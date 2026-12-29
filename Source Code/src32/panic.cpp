@@ -1,4 +1,5 @@
 #include "panic.h"
+#include "serial_log.h"
 #include "console.h"
 #include "crash.h"
 #include "task/task.h"
@@ -10,6 +11,7 @@ static void beginReport() {
   static bool reporting;
   if (reporting) { for (;;) halt(); }
   reporting=true;
+  serial_log::emergency();
 }
 
 [[noreturn]] static void finish(const char* message,u32 vector,u32 error,const Frame& frame) {

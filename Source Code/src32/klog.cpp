@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "klog.h"
+#include "serial_log.h"
 #include "lib/kstring.h"
 #include "sync/irq.h"
 
@@ -22,6 +23,7 @@ void klog_write_bytes(const void* data, u32 length) {
       if (retained>KLOG_CAPACITY) retained=KLOG_CAPACITY;
     }
     for (u32 i=0;i<count;++i) outb(0xe9,p[i]);
+    serial_log::write(p,count);
     p+=count;
     length-=count;
   }

@@ -12,7 +12,7 @@ Only three severities are defined. A warning indicates continued operation with 
 
 Use `KLOG_WARNING`, `KLOG_ERROR` or `KLOG_PANIC` with short literal module, event and field names and an observed u32 value. The event may contain spaces. Keep records below 128 bytes including the newline. One ring insertion holds the header. The following raw crash detail retains its original layout. A software panic reports the return address of its caller, not a saved CPU exception PC.
 
-The default build keeps incidents. `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -DebugLog` adds the current initialization phase to the header. `KLOG_PHASE` takes a static literal, emits no text and does not evaluate its argument when disabled. The phase describes global boot progress, not the current thread or the cause of a crash. Both prepare.json and build.json record debugLog. Physical serial capture is not implemented here.
+The default build keeps incidents. `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -DebugLog` adds the current initialization phase to the header. `KLOG_PHASE` takes a static literal, emits no text and does not evaluate its argument when disabled. The phase describes global boot progress, not the current thread or the cause of a crash. Both prepare.json and build.json record debugLog. The separate `-SerialLog` switch enables COM1 capture.
 
 ### Reading the evidence
 
@@ -25,6 +25,28 @@ Keep the original bytes, identify the build, find the first failure and inspect 
 | panic.cpp, task/process.cpp | test-kernel-stack.js checks the double fault context, trace and halt |
 | disk.cpp, fs/ext2/startup.cpp | disk wait and ext2 tests match the channel-stop text and root status |
 | SYS_LOG, probes, self-checks | test-dmesg.js and the bridge use raw byte counts, exact markers and ring wrap |
+
+## Serial capture
+
+Run these commands from the repository root. Replace <build> with the printed build directory. Close other terminals on the port and wait for Listening before powering on the target.
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -SerialLog -DebugLog
+powershell -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirectory '<build>' -Port COM3 -Reconnect
+~~~
+
+The target uses COM1 (0x3F8), 115200 8N1 without flow control. The Windows port defaults to COM3. Changing -Baud only changes the receiver. Ctrl+C stops capture. With -Reconnect, read failures mark gaps and initiate retries. Disconnecting the RS232 end may only produce silence. UART ready cannot establish delivery. This build excludes ShellBridge.
+
+Each run has a new directory under Build Output/hardware. Keep serial.bin, events.jsonl (batch offsets and host elapsed milliseconds), manifest.json and the saved symbols together. Review serial.txt and analysis.json. To regenerate them after interruption, run the first command below. The second imports a raw capture into a fresh directory with replay times.
+
+~~~powershell
+node 'Source Code/tools/hardware/capture.js' analyze '<capture>'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirectory '<build>' -Replay '<raw-file>'
+~~~
+
+LDR ENTER starts a new boot. MAP, LOAD, JUMP and KERNEL ENTER precede the build identifier. An unknown build, a missing trace or a symbol hash mismatch prevents automatic decoding. The first exception PC is used directly. Return addresses, including the first software panic address, are adjusted back one byte only for source lookup. The original addresses remain in the trace. EBP walking stops at invalid frames or 16 PCs. Software panic preserves two arguments and a caller trace. CPU exceptions also carry register state and the fault address for a page fault. A missing frame, overwritten stack or immediate reset can limit diagnosis.
+
+The MBR retains screen diagnostics. Loader and kernel startup use bounded polling. Kernel startup has 8 Mi status reads, emergency output has 4 Mi, each byte allows at most 65536. A timeout or 0xFF disables that output. Runtime drains at most 64 bytes per poll from a separate 4096-byte FIFO. Overflow can truncate a line. The producer skips through a newline and reports lost bytes after recovery. Panic bypasses pending data and starts with !SINO EMERGENCY. The local ring and port 0xE9 remain independent.
 
 ## Legacy byte stream
 
