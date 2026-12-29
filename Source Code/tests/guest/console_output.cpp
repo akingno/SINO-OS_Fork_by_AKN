@@ -7,6 +7,11 @@ int main() {
   if (info.argc==2 && TerminalCurrent()>0) {
     static u8 bytes[4096];
     const char* mode=argv[1];
+    if (streq(mode,"notify")) {
+      // Leave time for the PS/2 driver to place the caret inside a draft.
+      Yield(350);
+      return StreamWriteAll(info.out,"utf8:\xe4\xbd\xa0!\n",10)<0 ? 1 : 0;
+    }
     if (streq(mode,"negative")) return -7;
     if (streq(mode,"cancelcode")) return 130;
     if (streq(mode,"stopcode")) return 148;

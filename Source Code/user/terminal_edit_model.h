@@ -6,10 +6,13 @@
 extern "C" {
 #endif
 typedef struct {
-  u32 active, line, column, used, wrapped, max_rows, caret_line, caret_column;
+  u32 active, redraw, line, column, used, wrapped, max_rows, caret_line, caret_column;
   u32 pending, minimum, need;
-  u32 saved[TERMINAL_COLUMNS];
+  TerminalCell saved[TERMINAL_COLUMNS];
 } TerminalEditView;
+static TerminalCursor terminal_edit_cursor(const TerminalModel* m,const TerminalEditView* v) {
+  return v->active ? TerminalCursor{v->caret_line,v->caret_column} : terminal_model_cursor(m);
+}
 static void terminal_edit_restore(TerminalModel* m, const TerminalEditView* v) {
   m->line = v->line;
   m->column = v->column > m->columns ? m->columns : v->column;
@@ -22,8 +25,18 @@ static void terminal_edit_restore(TerminalModel* m, const TerminalEditView* v) {
   for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
     m->cells[m->line][i] = v->saved[i];
 }
+// Withdraw the preview once for the entire batch of drained output.
+static void terminal_edit_write(TerminalModel* m,TerminalEditView* v,const u8* bytes,u32 count) {
+  if (v->active && count) {
+    terminal_edit_restore(m,v);
+    v->active=0;
+    v->redraw=1;
+  }
+  terminal_model_write(m,bytes,count);
+}
 static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
                                 const TerminalEdit *e) {
+  v->redraw=0;
   u32 browsing = m->scroll;
   if (e->action == 2) {
     terminal_model_init(m, m->columns, m->rows);
@@ -65,6 +78,13 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
     u32 maximum = m->used > m->rows ? m->used - m->rows : 0;
     m->scroll = browsing > maximum ? maximum : browsing;
   }
+}
+// Only a newly received frame may clear history or commit a line.
+static bool terminal_edit_flush(TerminalModel* m,TerminalEditView* v,TerminalEdit* frame,bool received) {
+  if (!received && !v->redraw) return false;
+  if (!received) frame->action=0;
+  terminal_edit_apply(m,v,frame);
+  return true;
 }
 #ifdef __cplusplus
 }

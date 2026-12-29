@@ -61,7 +61,7 @@
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
 | `test-gsh.js` | 2 | 宿主词法、延迟展开、列表及重定向语法 |
-| `test-console.js --lists` | 4 | 状态、取消与暂停、清屏和退出、带引号的目标补全与历史重放 |
+| `test-console.js --lists` | 4 | 状态、后台通知穿插与 VGA 替代、取消与暂停、清屏和退出、带引号的目标补全与历史重放 |
 | `test-shell-redirect.js` | 9 | 单段文件流、合流、cat/grep/wc 多文件与跨块过滤、stat 元数据与身份、uniq/sort 字节分组与预算、tee 双路写入与冲突、打开顺序、head/tail 与提前关闭、自追加与写入及提交故障 |
 | `test-tee-commit.js` | 1 | tee 发布后提交故障与非零状态 |
 | `test-shell-chain.js` | 5 | 连接符与中断、展示内建、kill 参数及执行限制、多段绑定、回滚与复用、句柄峰值和退出故障 |

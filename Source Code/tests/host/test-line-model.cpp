@@ -2,8 +2,69 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../user/terminal_edit_model.h"
+#include "../../user/line_edit.h"
 static TerminalModel m;static TerminalEditView v;
-int main(void){terminal_model_init(&m,8,3);TerminalEdit f={0};
+static void background_output() {
+  terminal_model_init(&m,80,25);
+  TerminalEdit f{};
+  terminal_edit_write(&m,&v,(const u8*)"one\ntwo\n",8);
+  assert(!terminal_edit_flush(&m,&v,&f,false) && m.used==3 && m.column==0);
+  LineEditor editor{};
+  line_set(&editor,"cat no");
+  line_key(&editor,331); line_key(&editor,331);
+  auto preview=[&]() {
+    memcpy(f.text,"$ ",2); memcpy(f.text+2,editor.text,editor.length);
+    f.bytes=2+editor.length; f.cursor=2+editor.cursor;
+    assert(terminal_edit_flush(&m,&v,&f,true));
+  };
+  preview();
+  terminal_edit_write(&m,&v,(const u8*)"[1] ",4);
+  terminal_edit_write(&m,&v,(const u8*)"done\n",5);
+  assert(!v.active && m.column==0 && m.line==3);
+  assert(terminal_edit_flush(&m,&v,&f,false));
+  assert(!terminal_edit_flush(&m,&v,&f,false));
+  const auto caret=terminal_edit_cursor(&m,&v);
+  assert(caret.line==3 && caret.column==6 && m.cells[3][6].codepoint=='n');
+  assert(!strcmp(editor.text,"cat no") && line_insert(&editor,"x",1)==1);
+  preview();
+  assert(!strcmp(editor.text,"cat xno") && m.used==4);
+  const char* rows[]={"one","two","[1] done","$ cat xno"};
+  for (u32 y=0;y<4;y++) for (u32 x=0;x<m.columns;x++)
+    assert(m.cells[y][x].codepoint==(u32)(x<strlen(rows[y]) ? rows[y][x] : ' '));
+  v={};
+}
+static void restore_cells() {
+  static_assert(sizeof(m.cells)==120*1024 && sizeof(v.saved)==960);
+  static_assert(sizeof(m)==123044 && sizeof(v)==1008);
+  terminal_model_init(&m,80,25);
+  for (u32 i=0;i<135;i++) terminal_model_write(&m,(const u8*)"x\n",2);
+  terminal_model_write(&m,(const u8*)"\xe4\xbd",2);
+  terminal_model_write(&m,(const u8*)"\xa0\r",2);
+  terminal_model_scroll(&m,23);
+  const u32 top=terminal_model_row(&m,0);
+  auto& row=m.cells[m.line];
+  assert(row[0].codepoint==0x4f60 && !row[0].attributes);
+  for (int i=1;i<3;i++)
+    assert(!row[i].codepoint && row[i].attributes==TERMINAL_CELL_CONTINUATION);
+  for (const auto& c:row) assert(c.foreground==7 && !c.background);
+  row[0].foreground=2; row[1].background=4; // distinct data to catch partial copies
+  TerminalCell original[TERMINAL_COLUMNS];
+  memcpy(original,row,sizeof(row));
+  TerminalEdit f{};
+  f.bytes=f.cursor=1; f.text[0]='A';
+  terminal_edit_apply(&m,&v,&f);
+  assert(row[0].codepoint=='A' && row[1].codepoint==' ' && row[2].codepoint==' ');
+  for (int i=0;i<3;i++) assert(row[i].foreground==7 && !row[i].background && !row[i].attributes);
+  terminal_edit_restore(&m,&v);
+  assert(!memcmp(original,row,sizeof(row)) && top==terminal_model_row(&m,0));
+  v={};
+  terminal_model_write(&m,(const u8*)"\xf0\x9f",2);
+  terminal_edit_apply(&m,&v,&f);
+  terminal_edit_write(&m,&v,(const u8*)"\x98\x80",2);
+  assert(row[0].codepoint==0x1f600 && !m.need && m.column==3);
+  v={};
+}
+int main(void){background_output();restore_cells();terminal_model_init(&m,8,3);TerminalEdit f={0};
  memcpy(f.text,"$ ab你cd",9);f.bytes=9;f.cursor=4;
  terminal_edit_apply(&m,&v,&f);assert(v.active&&v.caret_line==0&&v.caret_column==4);assert(m.line==1);
  memcpy(f.text,"$ a",3);f.bytes=f.cursor=3;terminal_edit_apply(&m,&v,&f);assert(m.line==0&&m.column==3&&m.used==1);

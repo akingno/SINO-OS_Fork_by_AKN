@@ -234,6 +234,19 @@ async function main(arg) {
                     await command('jobs >slots; wc slots','\n0 0 0\n');
                     await command('cat snapshot','');
                     assert.match(await screen(),/cat snapshot\n[1-9]\d* [1-9]\d* [1-9]\d*\ngsh:~ \$$/);
+                    await command('echo intact >xno','');
+                    await command('a notify &','[1] running a notify &');
+                    await type('cat no'); await key('left'); await key('left');
+                    const draft='gsh:~ $ cat no', notice='[1] done a notify &';
+                    const editing=await screen();
+                    assert(editing.endsWith(draft) && !editing.includes('utf8:'),'editing before output');
+                    await until(async()=> (await screen()).endsWith('utf8:?  !\n'+notice+'\n'+draft),
+                        'notice then restored draft');
+                    const restored=await screen();
+                    for(const text of [notice,draft]) assert.equal(restored.split(text).length-1,1,text);
+                    await type('x\n');
+                    await until(async()=> (await screen()).endsWith('gsh:~ $ cat xno\nintact\ngsh:~ $'),
+                        'caret retained before n');
                 });
                 await check(cases[1],async()=>{
                     await type('a linger|echo last; a mark\n');

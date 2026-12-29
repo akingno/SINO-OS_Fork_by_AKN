@@ -7,20 +7,36 @@ extern "C" {
 #define TERMINAL_COLUMNS 120u
 #define TERMINAL_ROWS 35u
 #define TERMINAL_HISTORY 128u
-#define TERMINAL_CONTINUATION 0x110000u
+enum { TERMINAL_CELL_CONTINUATION = 1 };
+typedef struct {
+  u32 codepoint;
+  u8 foreground, background;
+  u16 attributes;
+} TerminalCell;
+static_assert(sizeof(TerminalCell)==8,"logical text cell");
+static TerminalCell terminal_cell(u32 cp) {
+  return {cp,7,0,0};
+}
+static bool terminal_continuation(const TerminalCell& cell) {
+  return (cell.attributes & TERMINAL_CELL_CONTINUATION)!=0;
+}
 
 /* Frontend-owned history and streaming UTF-8 decoder. Non-ASCII occupies
- * three model cells; the VGA frontend renders unsupported characters as ?. */
+ * three model cells. Only the leading cell carries a scalar. */
 typedef struct {
-  u32 cells[TERMINAL_HISTORY][TERMINAL_COLUMNS];
+  TerminalCell cells[TERMINAL_HISTORY][TERMINAL_COLUMNS];
   u8 wrapped[TERMINAL_HISTORY];
   u32 columns, rows, line, column, used, scroll;
   u32 pending, minimum, need;
 } TerminalModel;
+typedef struct { u32 line, column; } TerminalCursor;
+static TerminalCursor terminal_model_cursor(const TerminalModel* m) {
+  return {m->line,m->column};
+}
 
 static void terminal_model_blank(TerminalModel *m, u32 row) {
   for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
-    m->cells[row][i] = ' ';
+    m->cells[row][i] = terminal_cell(' ');
 }
 static void terminal_model_resize(TerminalModel *m, u32 columns, u32 rows) {
   if (columns < 4)
@@ -61,12 +77,12 @@ static void terminal_model_newline(TerminalModel *m, int wrapped) {
   m->wrapped[m->line] = (u8)wrapped;
 }
 static void terminal_model_erase(TerminalModel *m, u32 column) {
-  u32 *row = m->cells[m->line];
-  while (column && row[column] == TERMINAL_CONTINUATION)
+  TerminalCell *row = m->cells[m->line];
+  while (column && terminal_continuation(row[column]))
     column--;
-  u32 width = row[column] >= 128 ? 3 : 1;
-  for (u32 i = column; i < column + width && i < TERMINAL_COLUMNS; i++)
-    row[i] = ' ';
+  do {
+    row[column++] = terminal_cell(' ');
+  } while (column < TERMINAL_COLUMNS && terminal_continuation(row[column]));
 }
 static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
   if (cp == '\r') {
@@ -85,7 +101,7 @@ static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
     }
     if (m->column) {
       m->column--;
-      while (m->column && m->cells[m->line][m->column] == TERMINAL_CONTINUATION)
+      while (m->column && terminal_continuation(m->cells[m->line][m->column]))
         m->column--;
       terminal_model_erase(m, m->column);
     }
@@ -97,16 +113,16 @@ static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
       terminal_model_codepoint(m, ' ');
     return;
   }
-  if (cp < 32 || cp == 127)
+  if (cp < 32 || cp == 127 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
     cp = '?';
   u32 width = cp >= 128 ? 3 : 1;
   if (m->column + width > m->columns)
     terminal_model_newline(m, 1);
   for (u32 i = 0; i < width; i++)
     terminal_model_erase(m, m->column + i);
-  m->cells[m->line][m->column++] = cp;
+  m->cells[m->line][m->column++] = terminal_cell(cp);
   for (u32 i = 1; i < width; i++)
-    m->cells[m->line][m->column++] = TERMINAL_CONTINUATION;
+    m->cells[m->line][m->column++] = {0,7,0,TERMINAL_CELL_CONTINUATION};
 }
 static void terminal_model_byte(TerminalModel *m, u8 byte) {
   if (m->need) {
@@ -114,7 +130,7 @@ static void terminal_model_byte(TerminalModel *m, u8 byte) {
       m->pending = (m->pending << 6) | (byte & 63);
       if (!--m->need) {
         u32 cp = m->pending;
-        if (cp < m->minimum || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+        if (cp < m->minimum)
           cp = '?';
         terminal_model_codepoint(m, cp);
       }
@@ -161,6 +177,20 @@ static u32 terminal_model_row(const TerminalModel *m, u32 visible) {
   u32 shown = m->used < m->rows ? m->used : m->rows;
   return (m->line + TERMINAL_HISTORY + 1 - shown - m->scroll + visible) %
          TERMINAL_HISTORY;
+}
+// A borrowed row is valid until the next model mutation. During scrollback
+// the last row follows the live caret, even for a wrapped preview.
+struct TerminalVisibleRow {
+  const TerminalCell* cells;
+  u32 cursor; // TERMINAL_COLUMNS when hidden
+};
+static TerminalVisibleRow terminal_model_visible(const TerminalModel* m,TerminalCursor caret,u32 y) {
+  if (y>=m->rows || y>=m->used) return {nullptr,TERMINAL_COLUMNS};
+  const bool pinned=m->scroll && y==m->rows-1;
+  const u32 row=pinned ? caret.line : terminal_model_row(m,y);
+  if (row>=TERMINAL_HISTORY) return {nullptr,TERMINAL_COLUMNS};
+  const bool show=(pinned || (!m->scroll && row==caret.line)) && caret.column<m->columns;
+  return {m->cells[row],show ? caret.column : TERMINAL_COLUMNS};
 }
 #ifdef __cplusplus
 }

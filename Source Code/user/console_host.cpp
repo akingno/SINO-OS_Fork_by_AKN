@@ -1,6 +1,7 @@
 /* Trusted text device owner. Shell commands still run as strict Ring 3 jobs. */
 #include "sdk.h"
 #include "console_view.h"
+#include "terminal_edit_model.h"
 #include "../src32/keyboard.h"
 static TerminalModel model;
 static TerminalEditView view;
@@ -17,7 +18,7 @@ static int startShell() {
 }
 
 static int present(void) {
-  console_view_frame(&model, &view, &frame);
+  console_view_frame(&model, terminal_edit_cursor(&model,&view), &frame);
   return ConsolePresent(&frame);
 }
 static void cleanup(void) {
@@ -103,23 +104,15 @@ int main(void) {
         if (status < 0) { cleanup(); return 1; }
         pending = 0;
       }
-      bool redraw = false;
       u8 bytes[256];
       for (int i = 0; i < 16; i++) {
         int n = TerminalDrain(control, bytes, sizeof(bytes));
         if (n <= 0) break;
-        if (view.active) {
-          terminal_edit_restore(&model,&view);
-          view.active=0;
-          redraw=true;
-        }
-        terminal_model_write(&model, bytes, (u32)n); dirty = 1;
+        terminal_edit_write(&model,&view,bytes,(u32)n);
+        dirty = 1;
       }
       const bool edited = TerminalCall(TERM_EDIT_VIEW, control, &edit, sizeof(edit), 0, 0) == S_OK;
-      if (edited || redraw) {
-        if (!edited) edit.action=0;
-        terminal_edit_apply(&model, &view, &edit); dirty = 1;
-      }
+      if (terminal_edit_flush(&model,&view,&edit,edited)) dirty = 1;
       if (dirty && !edited && !inputChanged &&
           presentedAt == (u32)api(SYS_TICKS, 0, 0, 0)) {
         Yield(1); continue;
