@@ -88,6 +88,9 @@ static bool keyboard_command(u8 cmd) {
   if (irq == 4)
     shell_bridge_irq();
 #endif
+#if SINO_REMOTE
+  if (irq == 4) serial_log::interrupt();
+#endif
   if (irq == 1) {
     u8 s = inb(0x64);
     if (s & 1) {

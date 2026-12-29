@@ -29,6 +29,7 @@ function create(cwd,name) {
     tool('qemu-io',['-f','qcow2','-c','write -s mbr 0 512','-c','write -P 71 1048576 512',
         '-c','write -s data 1073741824 '+fs.statSync(file).size,'private.qcow2']);
 }
+exports.create=create;
 exports.tests=({run,root,image})=>Object.fromEntries(exports.names.map(name=>[name,async()=>{
     const fault=name.endsWith('-error');
     const writable=name==='workspace', raw=name==='raw', absent=name==='absent';

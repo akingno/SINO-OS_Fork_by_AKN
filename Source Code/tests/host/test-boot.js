@@ -28,7 +28,7 @@ async function boot(executable, directory, buildId, options = {}) {
         child = spawn(executable, [
             '-L', firmware, '-machine', 'pc', '-accel', 'tcg', ...vm.args(options.memory,true),
             '-vga', 'std', '-nic', 'none', '-display', 'none', '-monitor', 'none',
-            '-serial', options.serial ? 'file:serial.bin' : 'none', '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
+            '-serial', options.endpoint || (options.serial ? 'file:serial.bin' : 'none'), '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
             ...(options.transport || require('../../tools/vm-volumes').bootArgs('SINO.img')),
             ...(options.drives || ['-drive', 'file=data.img,format=raw,if=ide,index=0']),
             '-debugcon', 'file:kernel.log', '-global', 'isa-debugcon.iobase=0xe9'
@@ -91,6 +91,7 @@ async function boot(executable, directory, buildId, options = {}) {
 }
 
 async function main(args) {
+    if (args[0] === '--remote') return require('./boot-disk')(args.slice(1),boot,false,true,false,true,true);
     if (args[0] === '--hp') return require('./boot-disk')(args.slice(1),boot,false,true,false,true);
     if (args[0] === '--probe') return require('./boot-disk')(args.slice(1),boot,false,true,true);
     if (args[0] === '--ram') return require('./boot-disk')(args.slice(1),boot,false,true);

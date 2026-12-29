@@ -8,6 +8,9 @@ static TerminalEditView view;
 static TerminalEdit edit;
 static ConsoleFrame frame;
 static int control, directory, shell;
+#if SINO_REMOTE
+#include "remote.h"
+#endif
 static int startShell() {
   const char arguments[] = "shell-write-color"; const u32 offset = 0; u32 pid = 0;
   ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
@@ -78,6 +81,9 @@ int main(void) {
   int announced = 0;
   for (;;) {
     if (start()) { cleanup(); Log("CONSOLE SHELL start failed\n"); return 1; }
+    #if SINO_REMOTE
+    if(sino::thread::create(remote::worker)<0) { cleanup(); return 1; }
+    #endif
     int pending = 0, dirty = 0;
     u32 pendingEpoch = 0;
     u32 presentedAt = (u32)api(SYS_TICKS, 0, 0, 0) - 1;

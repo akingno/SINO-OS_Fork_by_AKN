@@ -7,6 +7,11 @@
 
 namespace serial_log {
 #if SINO_SERIAL_LOG
+#if SINO_REMOTE
+void interrupt();
+int receive(u8*,u32);
+int transmit(const u8*,u32);
+#endif
 void init();
 void queueMode();
 #if SINO_HP

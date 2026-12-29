@@ -1,6 +1,9 @@
 #include "serial_log.h"
 #if SINO_SERIAL_LOG
 #include "uart.h"
+#if SINO_REMOTE
+#include "remote_wire.h"
+#endif
 #include "sync/irq.h"
 
 namespace serial_log {
@@ -41,6 +44,9 @@ void reportLoss() {
 }
 }
 
+#if SINO_REMOTE
+#include "remote_uart.inc"
+#endif
 void init() {
   if (uart::status()==0xff) return;
   uart::init(false);
@@ -53,6 +59,13 @@ void init() {
 
 void queueMode() {
   if (mode==Mode::Early) mode=Mode::Queued;
+#if SINO_REMOTE
+  if(mode==Mode::Queued) {
+    outb(uart::base+4,11);
+    outb(uart::base+1,1);
+    outb(0x21,inb(0x21)&~16u);
+  }
+#endif
 }
 
 #if SINO_HP
@@ -62,6 +75,10 @@ void finish() {
   if (mode!=Mode::Queued) return;
   budget=4u*1024*1024;
   mode=Mode::Early;
+  #if SINO_REMOTE
+  outb(uart::base+1,0);
+  if(sent<queued) direct(tx+sent,queued-sent);
+  #endif
   while (size && mode!=Mode::Off) {
     direct(buffer+head,1);
     head=(head+1)%capacity;
@@ -77,6 +94,10 @@ void emergency() {
   if (mode==Mode::Off || mode==Mode::Panic) return;
   mode=Mode::Panic;
   budget=4u*1024*1024;
+  #if SINO_REMOTE
+  outb(uart::base+1,0);
+  if(linked) direct((const u8*)"~~",2);
+  #endif
   constexpr u8 marker[]="\n!SINO EMERGENCY\n";
   direct(marker,sizeof(marker)-1);
 }
@@ -101,6 +122,11 @@ void write(const u8* data,u32 length) {
 // Producers never overwrite a byte until the consumer releases its slot.
 void poll() {
   if (mode!=Mode::Queued) return;
+#if SINO_REMOTE
+  { sync::IrqGuard guard;
+    if(linked) { if(size<capacity/2) reportLoss(); logBurst(); return; }
+  }
+#endif
   u32 room=0;
   for (u32 i=0;i<64;++i) {
     u8 byte;

@@ -63,7 +63,7 @@ void hpCheck(u8* bytes) {
     pr_debug("HP rejected identity or layout\n"); return;
   }
   if (bytes[1080]!=0x53 || bytes[1081]!=0xef) {
-    if (!hpRaw(bytes)) {
+    if (SINO_REMOTE || !hpRaw(bytes)) {
       if (hpAllowed) hpFault=true;
       pr_debug("HP RAW not prepared or incomplete\n");
     }

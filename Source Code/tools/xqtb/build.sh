@@ -18,6 +18,7 @@ link=(-m elf_i386 -T user/elf/linker.ld --fatal-warnings)
 while IFS=$'\t' read -ra row; do
     name=${row[0]}
     defines=()
+    if [[ $1 == remote ]]; then defines+=(-DSINO_REMOTE=1); fi
     if [[ $name == gsh-bridge || ( ( $name == gcmd || $name == edit ) && $1 == bridge ) ]]; then defines+=(-DSINO_SHELL_BRIDGE); fi
     objects=()
     for src in "${row[@]:1}"; do

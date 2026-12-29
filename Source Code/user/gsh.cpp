@@ -25,6 +25,9 @@ static sino::file_v2::NativeTransport transport;
 static sino::file_v2::Client<sino::file_v2::NativeTransport> files(transport);
 static int raw_path(const char* base,const char* input,char* out) {return sino::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
 static CliInfo cli;
+#if SINO_REMOTE
+static bool batch;
+#endif
 static ShellWords words,targets;
 static ShellPlan parsed;
 static const char* args[SHELL_WORDS+2];
@@ -346,6 +349,11 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   }
   const ShellCommand *entry = shell_command(words.bytes);
   const char *command = entry ? entry->name : words.bytes;
+#if SINO_REMOTE
+  if(batch && (streq(command,"edit") || streq(command,"fg") || streq(command,"bg"))) {
+    status(2,PROCESS_EXITED,S_DENIED);return;
+  }
+#endif
   if (entry && !entry->kind) {
     if (background || pipeline) {
       put("Shell builtins cannot run in pipelines or background\n"); status(2,PROCESS_EXITED,0); return;
@@ -643,6 +651,11 @@ static void executeLine(void) {
     put(" at byte "); integer(parsed.error+1); put("\n");
     status(2,PROCESS_EXITED,0); return;
   }
+#if SINO_REMOTE
+  if(batch) for(u32 i=0;i<parsed.count;i++) if(parsed.pipes[i].next==ShellOp::Background) {
+    status(2,PROCESS_EXITED,S_INVALID);return;
+  }
+#endif
   // Only an executed pipeline changes the condition. A skipped pipeline
   // still contributes its connector to the next left-associative decision.
   for (u32 i=0;i<parsed.count;++i) {
@@ -812,6 +825,10 @@ int main(int argc,char** argv) {
   shellMode=startup ? (argc==1?argv[0]:"") : (cli.argc==1?cli.bytes:"");
   colorConsole=streq(shellMode,"shell-write-color");
   writable = colorConsole || streq(shellMode,"shell-write");
+#if SINO_REMOTE
+  batch=startup && argc==2 && streq(argv[0],"remote-once");
+  if(batch) writable=true;
+#endif
   FileStatV2 workspace{};
 #ifdef SINO_SHELL_BRIDGE
   writable = writable || streq(shellMode, "shell-commit-test") || streq(shellMode,"shell-chain-test");
@@ -821,6 +838,15 @@ int main(int argc,char** argv) {
 
   writable=writable&&!workspace.readonly;
   shade::update("reload",true);
+#if SINO_REMOTE
+  if(batch) {
+    length=strlen(argv[1]);
+    if(!length || length>=sizeof(line)) return 2;
+    memcpy(line,argv[1],length+1);
+    execute();
+    return last_code;
+  }
+#endif
   if (columns >= 56)
     for (u32 row = 0; row < BANNER_ROWS; row++) {
       put(banner[row][0]);

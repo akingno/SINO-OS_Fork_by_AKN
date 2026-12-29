@@ -1,3 +1,4 @@
+#include "../serial_log.h"
 #include "../klog.h"
 #include "../serial_log.h"
 /* Preemption only at user boundaries. Kernel remains non-preemptible. */
@@ -1315,7 +1316,7 @@ namespace task {
       const u32 prospective = ((processIds.slots[reserved].generation.value + 1) << 7) | (reserved + 1);
       const u32 group=run->joinGroup ? run->joinGroup : parent ? parent->group_id : prospective;
       int bound = terminal_bind_interactive(run->session ? run->session : run->childTerminal, p->handles, prospective,
-        group, &run->cli, run->session != nullptr, run->session ? 7u : run->terminalRoles, run->directJob);
+        group, &run->cli, run->session != nullptr, run->session && !(SINO_REMOTE && run->cli.in) ? 7u : run->terminalRoles, run->directJob);
       if (bound < 0) { abortBuild(*p); return bound; }
       if (run->session) { p->consoleCompletion = terminal::controlIdentity(run->session); }
       if (run->session || terminal::isForeground(run->childTerminal, group)) {
@@ -1611,7 +1612,11 @@ namespace task {
     }
     const u32 streams[] = {spec.in, spec.out, spec.err};
     for (u32 i = 0; !status && i < 3; ++i) {
+      #if SINO_REMOTE
+      if (spec.control && streams[i] && !(current->workspace_frontend && spec.in && spec.out && spec.err)) { status = S_INVALID; }
+#else
       if (spec.control && streams[i]) { status = S_INVALID; }
+#endif
       else if (streams[i] && !(data->terminalRoles & (1u << i))) {
         status = data->streams[i].acquire(current->handles, streams[i], i);
       }
@@ -2099,6 +2104,15 @@ namespace task {
         if (!current->workspace_frontend) {
           return S_DENIED;
         }
+#if SINO_REMOTE
+        if (a==100 || a==101) {
+          if (!c || c>2102) return S_INVALID;
+          UACCESS_TRY(uaccess_prepare(user_pd,b,c,a==100?UserAccess::WRITE:UserAccess::READ));
+          return a==100 ? serial_log::receive((u8*)b,c) : serial_log::transmit((const u8*)b,c);
+        }
+        if (a==102 && c==sizeof(SINO_BUILD_ID)) return copy_to_user(user_pd,b,SINO_BUILD_ID,c);
+        if (a==103) return sizeof(SINO_BUILD_ID);
+#endif
 #if SINO_HP
         if (a == (u32)ConsoleOp::StopOnExit) return (b || c) ? S_INVALID : 1;
 #endif

@@ -85,7 +85,7 @@ function record(directory) {
     if (!bootDisk.subarray(1048576).equals(fs.readFileSync(path.join(sourceRoot,'build32','system-normal.ext2'))))
         throw Error('Boot system partition mismatch');
     const build = {
-        buildId:prepared.buildId,serialLog:manifest.serialLog,debugLog:manifest.debugLog,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
+        remote:!!manifest.remote,buildId:prepared.buildId,serialLog:manifest.serialLog,debugLog:manifest.debugLog,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
         storagePolicy,imageBytes:bootDisk.length,systemUuid:manifest.systemUuid,bootDisk:path.join(directory,manifest.filename),bootImageSha256:sha(bootDisk),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,

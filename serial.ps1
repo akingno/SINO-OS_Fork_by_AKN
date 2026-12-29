@@ -16,6 +16,12 @@ $RunDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromP
 & node $tool prepare $BuildDirectory $RunDirectory
 if ($LASTEXITCODE) { throw 'Capture preparation failed.' }
 Write-Host "Capture: $RunDirectory"
+if (!$Replay -and (Get-Content -LiteralPath (Join-Path $BuildDirectory 'build.json') -Raw | ConvertFrom-Json).remote) {
+    if ($Baud -ne 115200) { throw 'Remote requires 115200 baud' }
+    & node (Join-Path $PSScriptRoot 'Source Code\tools\hardware\collector.js') $RunDirectory $Port $Reconnect.IsPresent
+    if ($LASTEXITCODE) { throw 'Remote collector stopped' }
+    return
+}
 $clock=[Diagnostics.Stopwatch]::StartNew()
 $offset=0L
 $inputStream=$null

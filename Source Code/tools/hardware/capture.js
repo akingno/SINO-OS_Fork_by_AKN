@@ -72,6 +72,9 @@ function analyze(dir) {
     }
     function line(text){
         const id=text.match(/^SINO BUILD ID: ([\w.-]{1,64})$/);
+        // HP firmware can send an ANSI setup line before the first loader marker.
+        if(meta.protocol===1 && !boot && /^(?:\\x1b\[[0-9;=]*[A-Za-z])+$/.test(text))
+            return fs.writeSync(out,'['+ms+'ms firmware] '+text+'\n');
         if(!boot && !text)return fs.writeSync(out,'['+ms+'ms unknown]\n');
         if(!boot || text==='LDR ENTER' || (id && boot.buildId))begin();
         if(id) {

@@ -1,4 +1,5 @@
-param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog,[switch]$RamOnly,[switch]$ProbeReadOnly,[switch]$HpWorkspace)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog,[switch]$RamOnly,[switch]$ProbeReadOnly,[switch]$HpWorkspace,[switch]$Remote)
+if ($Remote -and !$HpWorkspace) { throw "Remote requires -HpWorkspace" }
 $ErrorActionPreference = 'Stop'
 if ($BuildId -and $BuildId -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'BuildId must contain 1-64 ASCII letters, digits, dots, underscores or hyphens.' }
 if ($SerialLog -and $ShellBridge) { throw 'COM1 is reserved by ShellBridge.' }
@@ -36,7 +37,7 @@ if ($BuildId) {
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
-$debugDefine = @(('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DSINO_RAM_ONLY=' + [int]($RamOnly -or $ProbeReadOnly -or $HpWorkspace)), ('-DSINO_HP=' + [int]$HpWorkspace.IsPresent), ('-DSINO_PROBE=' + [int]$ProbeReadOnly.IsPresent))
+$debugDefine = @(('-DSINO_REMOTE=' + [int]$Remote.IsPresent),('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DSINO_RAM_ONLY=' + [int]($RamOnly -or $ProbeReadOnly -or $HpWorkspace)), ('-DSINO_HP=' + [int]$HpWorkspace.IsPresent), ('-DSINO_PROBE=' + [int]$ProbeReadOnly.IsPresent))
 $bootDefines += $debugDefine
 $bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
@@ -46,7 +47,7 @@ foreach ($source in $bootSources) {
 # COFF relocations are resolved by the linker below.
 & $nasmPath @debugDefine -f win32 -Wall -Werror -w-reloc-abs-dword -w-reloc-rel-dword (Join-Path $sourcePath 'entry.asm') -o (Join-Path $buildPath 'entry.o')
 if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
-& node (Join-Path $taskRoot 'tools/build-user.js') $ShellBridge.IsPresent
+& node (Join-Path $taskRoot 'tools/build-user.js') $ShellBridge.IsPresent $Remote.IsPresent
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }
@@ -85,6 +86,6 @@ foreach ($variant in $variants) {
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
     & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")
     if ($LASTEXITCODE -ne 0) { throw 'Flat kernel extraction failed' }
-    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent $RamOnly.IsPresent $ProbeReadOnly.IsPresent $HpWorkspace.IsPresent
+    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent $RamOnly.IsPresent $ProbeReadOnly.IsPresent $HpWorkspace.IsPresent $Remote.IsPresent
     if ($LASTEXITCODE -ne 0) { throw '32-bit hard disk image creation failed' }
 }
