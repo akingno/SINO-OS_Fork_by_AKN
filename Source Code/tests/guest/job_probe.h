@@ -167,7 +167,9 @@ static int run(const char* mode) {
     }
     require(TerminalMode(t,TERM_PROCESSED)==S_OK,"processed raw bytes");
     if(streq(kind,"linger")) {
-      require(TerminalMode(t,TERM_ECHO)==S_OK,"leader leaves raw mode");
+      TerminalInfo info{};
+      require(!TerminalGetInfo(t,&info) && !TerminalCall(TERM_FOREGROUND_MODE,t,nullptr,0,
+          TERM_PROCESSED|TERM_ORDERED|TERM_CAPTURE,info.input_epoch),"leader captures controls");
       child("/j17-read"); return 17;
     }
     if(streq(kind,"storage")) {
@@ -237,7 +239,7 @@ static int run(const char* mode) {
     TerminalInfo term{};
     while (true) {
       require(TerminalGetInfo(control,&term)==S_OK && term.foreground && term.foreground!=pidOf(root),"unfinished descendant retains foreground");
-      if (term.mode==(TERM_ECHO|TERM_PROCESSED)) break;
+      if (term.mode==(TERM_ORDERED|TERM_PROCESSED)) break;
       require(ticks()-begin<500,"leader exit restores processed bit"); Yield(1);
     }
   }

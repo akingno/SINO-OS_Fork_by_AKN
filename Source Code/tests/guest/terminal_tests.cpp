@@ -401,6 +401,19 @@ int main(void){
   for (u32 op=12; op<=16; ++op)
     check(call(op,t,nullptr,0,0,0)==S_INVALID,"retired broker operation");
   const char* mode=cli.bytes+cli.offsets[0];
+  if (streq(mode,"capture")) {
+    TerminalInfo info{};
+    check(!TerminalGetInfo(t,&info) && TerminalCall(TERM_FOREGROUND_MODE,t,nullptr,0,TERM_CAPTURE,info.input_epoch)==S_INVALID,"reject standalone capture");
+    while (!(StreamReady(t)&STREAM_EOF)) { Yield(1); }
+    sino::terminal::Screen s;
+    check(!s.enter(cli.in,cli.out,true),"capture prefeed");
+    for (u32 i=0;i<3;i++) {
+      sino::terminal::Event e{};
+      check(!s.next(e) && e.value==(i<2?'a'+i:4u),"prefeed order");
+    }
+    check(call(TERM_WRITE,t,"!",1,0,0)==1,"prefeed ready");
+    for (;;) { Yield(1); }
+  }
   if (streq(mode,"output-full") || streq(mode,"output-order")) {
     return screen_tests::outputRoot(t,cli.out,streq(mode,"output-full"));
   }
@@ -469,7 +482,7 @@ int main(void){
  check(call(5,a,info,32,0,0)==0&&info[4]==7&&!info[5],"fault restores mode");call(9,a,bytes,256,0,0);
  fresh_session(a); p=start("spin",a);check(p>0,"bound cancel target");
  begin=StreamTicks();while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5,"raw special key checkpoint");
- for(int i=0;i<8;i++)check(call(4,a,0,0,2,32u+(u32)i)==0,"bounded key events");
+ for(int i=0;i<64;i++)check(call(4,a,0,0,2,32u+(u32)i)==0,"bounded key events");
  check(call(4,a,0,0,2,9)==S_AGAIN&&call(4,a,0,0,6,(120u<<16)|40)==S_AGAIN&&call(5,a,info,32,0,0)==0&&info[2]==100,"event backpressure preserves size");
  check(call(4,a,0,0,5,0)==0,"session Ctrl C authority");done(p,PROCESS_CANCELED);
  check(call(5,a,info,32,0,0)==0&&!info[5]&&info[4]==7,"cancel resets session");
@@ -488,6 +501,18 @@ int main(void){
  uaccess_terminal_test();
  screen_tests::exercise();
  screen_tests::live();
+ a=TerminalCreate(80,25);
+ p=start("capture",a);
+ check(p>0 && !TerminalFeed(a,TERM_TEXT,"ab",2,0) && !TerminalFeed(a,TERM_EOF,nullptr,0,0),"feed before capture");
+ begin=StreamTicks();
+ do {
+   n=TerminalDrain(a,bytes,256);
+   if (n>0 && bytes[n-1]=='!') { break; }
+   check(StreamTicks()-begin<300,"capture timeout"); Yield(1);
+ } while (true);
+ check(!TerminalFeed(a,TERM_CANCEL,nullptr,0,0),"explicit cancel");
+ done(p,PROCESS_CANCELED);
+ check(!Close(a),"close capture");
  screen_tests::boundaries();
  Log("TERMINAL SUITE PASS\n");return 0;
 }

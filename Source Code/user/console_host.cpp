@@ -97,6 +97,10 @@ int main(void) {
         }
         if (model.scroll) { model.scroll = 0; dirty = 1; }
         int status = input(classify_input(pending));
+        if (status==S_AGAIN && (state.mode&TERM_ORDERED)) {
+          pending=0;
+          continue;
+        }
         if (status == S_AGAIN) { pendingEpoch = state.input_epoch; break; }
         if (status == S_CLOSED) { pending = 0; break; }
         if (status == S_NOMEM) { Log("CONSOLE input rejected: not enough memory\n"); pending = 0; continue; }

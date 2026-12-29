@@ -1,6 +1,7 @@
 #ifndef SINO_FILE_COMMANDS_H
 #define SINO_FILE_COMMANDS_H
 #include "fs_client.h"
+#include "replacement.h"
 #include "path_args.h"
 // Strict command worker: all authority arrives through explicit startup handles.
 struct CommandView { u32 argc, out; char** argv; };
@@ -58,12 +59,12 @@ inline int destination(int root,const char* source,const char* dest) {
 }
 inline int replace(int root,const char* path,int source) {
   // Both observations remain pinned through stage creation and publication.
-  Handle old(OpenAtV2(root,path,FS_READ));FileStatV2 previous{},version{};
-  if(old.value<0&&old.value!=S_NOTFOUND){return old.value;}
-  int s=old.value>0?FileGetStatV2(old.value,&previous):S_OK;if(s<0){return s;}
+  Handle old(0); FileStatV2 previous{},version{};
+  int s=sino::replacement::observe(root,path,old.value,previous);
+  if (s<0) { return s; }
   s=FileGetStatV2(source,&version);if(s<0){return s;}
     if(old.value>0&&sino::file_v2::same_file(version,previous)){return S_INVALID;}
-  Handle stage(FileStageV2(root,path,old.value>0?old.value:0,previous.change,old.value>0?0:FILE_STAGE_EXPECT_ABSENT));
+  Handle stage(sino::replacement::stage(root,path,old.value,previous));
   if(stage.value<0){return stage.value;}
   s=transfer(source,stage.value,version);
   if(s<0){return s;}

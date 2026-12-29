@@ -94,6 +94,7 @@ int keyboard_decode(unsigned char scan) {
     return (shift && (code == 73 || code == 81) ? 0x300 : 0x100) | (int)code;
   }
   char c = plain[code];
+  if (alt && c) { return 0x400 | (unsigned char)c; }
   if (control && c == ' ')
     return 0x220;
   if (control && c >= 'a' && c <= 'z')

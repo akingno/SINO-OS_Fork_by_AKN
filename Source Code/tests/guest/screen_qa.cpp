@@ -4,13 +4,15 @@ int main() {
   const auto* args=StartupVector();
   if (!args) { return 2; }
   sino::terminal::Screen screen;
-  int rc=screen.enter(args->in,args->out);
+  const bool capture=getenv("CAPTURE")!=nullptr;
+  int rc=screen.enter(args->in,args->out,capture);
   if (rc<0) {
     const char message[]="screen: foreground terminal input and output required\n";
     StreamWriteAll(args->err,message,sizeof(message)-1);
     return 1;
   }
   using sino::terminal::Key;
+  if (capture) { screen.pushScreen(); }
   u32 row=1, column=1, count=0;
   char trace[24]{};
   for (;;) {
@@ -33,8 +35,14 @@ int main() {
       return 0;
     }
     if (rc<0 || event.key==Key::Eof || (event.key==Key::Text && event.value=='q')) break;
+    if (capture && event.key==Key::Text && event.value=='s') {
+      screen.move(24,0); screen.text("STUCK"); screen.move(0,1); screen.flush();
+      for (;;) { __asm__ volatile("pause"); }
+    }
     char mark='?';
     switch (event.key) {
+      case Key::Ctrl: mark=(char)('A'+event.value-1); break;
+      case Key::Alt: mark=(char)(event.value&255); break;
       case Key::Resume: mark='+'; break;
       case Key::Left: if (column) --column; mark='L'; break;
       case Key::Right: if (column+1<screen.width()) ++column; mark='R'; break;

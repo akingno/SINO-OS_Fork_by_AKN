@@ -230,6 +230,18 @@ static int ext2_shell(const char* mode="ext2-shell") {
       TerminalInfo state{};
       require(TerminalGetInfo(control,&state)==S_OK,"inspect command foreground");
       child=state.foreground && state.foreground!=initial.foreground;
+      if (child && streq(mode,"edit-commit") && (state.mode&TERM_CAPTURE)) {
+        if (!writes && includes(shell_output,"^G Help")) {
+          require(!TerminalFeed(control,TERM_TEXT,"x",1,0) &&
+                  !TerminalFeed(control,TERM_KEY,nullptr,0,24) &&
+                  !TerminalFeed(control,TERM_TEXT,"y",1,0),"edit exit yes");
+          writes=1;
+        } else if (writes==1 && includes(shell_output,"* Published, disk commit not confirmed")) {
+          require(!TerminalFeed(control,TERM_KEY,nullptr,0,24) &&
+                  !TerminalFeed(control,TERM_TEXT,"n",1,0),"editor still accepts discard");
+          writes=2;
+        }
+      }
       // Foreground ownership can precede cp's initial stat. Keep changing the
       // source during the copy instead of racing the time spent typing.
       if(child && streq(mode,"ext2-cp-change") && (!writes || StreamTicks()-lastWrite>=10)){
@@ -303,6 +315,11 @@ static int ext2_shell(const char* mode="ext2-shell") {
   if(streq(mode,"chain")) checkChain(command,directory);
   else if(streq(mode,"chain-save")) checkExitCommit(command);
   else if(streq(mode,"redirect")) checkRedirects(command,directory);
+  else if(streq(mode,"edit-commit")) {
+    command("export SINO_TEST_EDIT_COMMIT=1\n",nullptr);
+    command("edit saved\n","* Published, disk commit not confirmed",false,true);
+    Log("EDIT COMMIT PASS\n");
+  }
   else if(streq(mode,"tee-commit")) {
     command("export SINO_TEST_TEE_COMMIT=1\n",nullptr);
     command("echo abc | tee saved\n","tee: commit error");

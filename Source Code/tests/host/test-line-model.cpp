@@ -90,7 +90,21 @@ static void handoff() {
   terminal_edit_handoff(&m,&v);
   assert(!m.need && !v.need);
 }
-int main(void){handoff();background_output();restore_cells();terminal_model_init(&m,8,3);TerminalEdit f={0};
+static void positions() {
+  for (unsigned i=0;i<5;i++) {
+    terminal_model_init(&m,80,25);
+    if (i<=2) {
+      const unsigned row=i==0?0:i==1?24:3;
+      m.below=row; m.used=row+1;
+      m.cells[row][4]=terminal_cell(&m,'X');
+    } else if (i==3) { terminal_model_codepoint(&m,'A'); }
+    terminal_edit_handoff(&m,&v);
+    assert(m.line==(i==0?1u:i==1?25u:i==2?4u:0u));
+    if (i<3) { assert(m.cells[m.line-1][4].codepoint=='X'); }
+    assert(m.column==(i==3?1u:0u));
+  }
+}
+int main(void){positions();handoff();background_output();restore_cells();terminal_model_init(&m,8,3);TerminalEdit f={0};
  memcpy(f.text,"$ ab你cd",9);f.bytes=9;f.cursor=4;
  terminal_edit_apply(&m,&v,&f);assert(v.active&&v.caret_line==0&&v.caret_column==4);assert(m.line==1);
  memcpy(f.text,"$ a",3);f.bytes=f.cursor=3;terminal_edit_apply(&m,&v,&f);assert(m.line==0&&m.column==3&&m.used==1);

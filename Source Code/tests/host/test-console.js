@@ -22,10 +22,11 @@ const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
 const chainExit=process.argv.includes('--chain-exit');
 const lists=process.argv.includes('--lists');
+const editor=process.argv.includes('--edit')?require('./editor-console'):null;
 const sdk=process.argv.includes('--sdk');
 const escapeFile=Buffer.from('log\x1b[2J\x1b[31mDATA\n');
 const pipeline=chainExit || lists || process.argv.includes('--pipeline');
-const cases = sdk ? ['input','ownership','handoff','boundary','resume'].map(n=>'console.sdk.'+n)
+const cases = editor ? editor.cases : sdk ? ['input','ownership','handoff','boundary','resume','capture','stuck'].map(n=>'console.sdk.'+n)
     : lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
     : chainExit ? ['console.pipeline.exit-save']
     : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
@@ -85,7 +86,7 @@ async function main(arg) {
         {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.xqtb'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.XQTB']=bytes;}bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,changed);}
     }
     fs.writeFileSync(path.join(directory,'SINO.img'), bootDisk);
-    {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:64*1024*1024,entries:namespace?[{path:'/user/existing',data:Buffer.from('old contents\n')}]:roots?[
+    {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:(editor?24:64)*1024*1024,entries:editor?editor.entries():namespace?[{path:'/user/existing',data:Buffer.from('old contents\n')}]:roots?[
         {path:'/user/program.xqtb',mode:0o755,data:rootProbe},
         {path:'/user/box/local',data:Buffer.from('local')}
     ]:[...(lists?[{path:'/user/esc',data:escapeFile}]:[]),
@@ -129,7 +130,7 @@ async function main(arg) {
         return bytes;
     }
     async function screen(){const b=await guestMemory(0xb8000,4000,'vga.bin');
-        if(!sdk) assert(Array.from({length:2000},(_,i)=>b[i*2+1]).every(a=>a===7),'monochrome VGA');return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
+        if(!sdk && !editor) assert(Array.from({length:2000},(_,i)=>b[i*2+1]).every(a=>a===7),'monochrome VGA');return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
     async function confirmIdle() {
         const begin=(await guestMemory(ticksAddress,4,'ticks.bin')).readUInt32LE();
         const before=await guestMemory(scheduleStats,68,'schedule.bin');
@@ -145,7 +146,7 @@ async function main(arg) {
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
     async function type(text) {
         const codes={' ':'spc','\n':'ret','\t':'tab','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash','=':'equal'};
-        const shifted={'|':'backslash','&':'7','~':'grave_accent','>':'dot','<':'comma','"':'apostrophe','$':'4','?':'slash','_':'minus'};
+        const shifted={'|':'backslash','&':'7','~':'grave_accent','>':'dot','<':'comma','"':'apostrophe','$':'4','?':'slash','+':'equal','_':'minus'};
         for(const c of text) {
             if(shifted[c] || /[A-Z]/.test(c)) await key('shift',shifted[c] || c.toLowerCase());
             else await key(codes[c] || c);
@@ -209,6 +210,9 @@ async function main(arg) {
                 await command('echo writable >>back','');
                 await command('cat back','\nconfirmed\nwritable\n');
             });
+        } else if(editor) {
+            await editor.run({check,key,type,screen,until,command,report,guestMemory,reboot,
+                snapshot:()=>require('../support/ext2-snapshot')(path.join(directory,'data.img'))});
         } else if(sdk) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
             await until(async()=> (await screen()).endsWith('gsh:~ $'),'initial prompt');
@@ -306,6 +310,32 @@ async function main(arg) {
                 await until(async()=> (await screen()).includes('ended reason='),'stopped job ended');
                 await command('fg','no such job',prompt);
                 await command('jobs','jobs\n'+prompt,prompt);
+            });
+            await check(cases[5],async()=>{
+                await command('export CAPTURE=1','',prompt);
+                await run();
+                for(const trace of ['CDu','CDu+CDu']) {
+                    await key('ctrl','c'); await key('ctrl','d'); await key('alt','u');
+                    await until(async()=> (await screen()).startsWith('SDK ready '+trace+'\n'),'capture '+trace);
+                    if(trace==='CDu') {
+                        await key('ctrl','z'); await returned('[1] stopped screenqa');
+                        await type('fg\n');
+                        await until(async()=> (await screen()).startsWith('SDK ready CDu+'),'resume capture');
+                    }
+                }
+                await key('q'); await returned('SDK done');
+            });
+            await check(cases[6],async()=>{
+                await command('echo scrollmark','\nscrollmark\n',prompt);
+                await run(); await type('s');
+                await until(async()=> (await screen()).endsWith('STUCK'),'wedged');
+                await type('a'.repeat(80)); await key('ctrl','z');
+                await returned('STUCK\n[1] stopped screenqa');
+                await key('shift','pgup');
+                await until(async()=> (await screen()).includes('scrollmark'),'prior screen retained');
+                await key('shift','pgdn');
+                await command('kill '+pids('screenqa').at(-1),'',prompt);
+                await until(async()=> (await screen()).includes('ended reason='),'kill wedged');
             });
         } else if(pipeline) {
             async function command(text,expected) {

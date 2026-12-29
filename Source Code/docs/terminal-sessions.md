@@ -36,7 +36,7 @@ The last client-object reference closes that process binding. A live job retains
 There are at most two live sessions, one metadata page each. An attached
 client is a small kernel heap object that shares slab pages. Sessions use the
 common process, object and handle limits. A session has 4096-byte input and output buffers, a
-256-byte uncommitted canonical line (including the newline), and eight typed
+1024-byte uncommitted canonical line (including the newline), and 64 typed
 events. Dimensions are 1..240 columns and 1..100 rows. Default mode is LINE|ECHO|PROCESSED.
 
 TEXT feeds accept <=256 bytes atomically. In LINE mode, data is withheld until
@@ -62,7 +62,7 @@ get S_CLOSED, distinct from EOF=0. Event polling can likewise return S_CLOSED on
 queued events are consumed. Controller drain returns 0 when closed and empty.
 Client zero-byte I/O validates ownership then returns 0 without probing closure.
 
-The frontend reports Ctrl+C as TERM_KEY/value3. PROCESSED mode cancels the entire foreground group; raw mode queues the key for the program. TERM_CANCEL is an equivalent control-side input alias and obeys the same mode. EOF remains separate. See [job control](job-control.md).
+The frontend reports Ctrl+C as TERM_KEY/value3. PROCESSED normally cancels the foreground group. With CAPTURE it delivers Ctrl+C and Ctrl+D as KEY 3 and 4. Explicit TERM_CANCEL still cancels a processed group. Ctrl+Z still suspends it. When the leader exits with members remaining, CAPTURE is removed and PROCESSED is restored. See [job control](job-control.md).
 
 ## Wire ABI
 
@@ -102,10 +102,12 @@ keeps its existing error contract. See [memory waits](mm-access.md#对象等待�
 
 The [screen SDK](terminal-sdk.md) uses 23 and 24 to reject background
 access immediately (S_DENIED). A stale epoch returns S_CHANGED. Operation 24
-also accepts PROCESSED | ORDERED (4 | 8). It refuses entry with pending line
-or byte input or EOF (S_BUSY). ORDERED delivers each text byte only as an
-event, sharing the eight slots with keys, resize and EOF. FEED returns S_AGAIN
-if space is temporarily insufficient and S_LIMIT for text longer than eight
+also accepts PROCESSED | ORDERED (4 | 8) with optional CAPTURE (16).
+No other combination with CAPTURE is legal. Pending committed bytes and the
+unfinished line become text events before queued events, including EOF
+(KEY 4 under CAPTURE). Keep the first 64 events. ORDERED delivers each
+text byte only as an event. FEED returns S_AGAIN if space is temporarily
+insufficient and S_LIMIT for text longer than 64
 bytes in this mode. Ordinary MODE keeps its original flag set.
 
 ### Display handoff
@@ -122,7 +124,7 @@ share a marker. Each session starts with an empty set.
 
 ### Input events
 
-Event types: TEXT=1, KEY=2, EOF=3, HANGUP=4, CANCEL=5, RESIZE=6. RESUME=7 is generated only by the kernel when an ordered-input job regains foreground. Its value is the new input epoch and its dimensions describe the resumed terminal. FEED rejects this type. KEY uses extra
+Event types: TEXT=1, KEY=2, EOF=3, HANGUP=4, CANCEL=5, RESIZE=6. RESUME=7 is generated only by the kernel when an ordered-input job regains foreground. Its value is the new input epoch and its dimensions describe the resumed terminal. FEED rejects this type. Alt with a printable US key uses 0x400 OR the unshifted ASCII byte, independent of Shift and Caps Lock. KEY uses extra
 as its opaque key value; RESIZE uses (width<<16)|height. Others require extra=0.
 Modes: LINE=1, ECHO=2, PROCESSED=4; zero is raw without echo. TerminalInfo: size=32, version=1,
 width, height, mode, foreground group ID, closed, input_epoch. TerminalEvent: type,

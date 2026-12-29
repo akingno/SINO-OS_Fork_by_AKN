@@ -30,7 +30,7 @@ try {
   const boot=bootDisk;
   assert.equal(hash(boot),manifest.sha256,'stale build manifest');
   const xqtb=manifest.files.filter(f=>f.path.startsWith("/boot/")).map(f=>f.name).filter(name=>name.endsWith('.XQTB'));
-  if(!xqtb.includes('PROBE.XQTB'))assert.deepEqual(xqtb,['CONHOST.XQTB','GSH.XQTB','GCMD.XQTB']);
+  if(!xqtb.includes('PROBE.XQTB'))assert.deepEqual(xqtb,['CONHOST.XQTB','GSH.XQTB','GCMD.XQTB','EDIT.XQTB']);
   else assert(xqtb.includes('HELLO-FIXTURE.XQTB'));
   const entries=[{path:'/apps',directory:true},{path:'/home/user',directory:true},...manifest.files.map(f=>{
     const data=Buffer.from(f.payload,'base64');

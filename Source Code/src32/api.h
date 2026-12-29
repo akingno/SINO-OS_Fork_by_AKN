@@ -226,6 +226,8 @@ enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22, TERM_FOREGROUND_INFO=23, TERM_FOREGROUND_MODE=24 };
 // Only the epoch-checked mode operation accepts this opt-in with TERM_PROCESSED.
 #define TERM_ORDERED 8u
+#define TERM_CAPTURE 16u
+#define TERM_EVENT_LIMIT 64u
 typedef struct { u32 size,version,bytes,cursor,action,serial; char text[1152]; } TerminalEditV2;
 typedef TerminalEditV2 TerminalEdit;
 #define TERMINAL_LINE_BYTES 1024u

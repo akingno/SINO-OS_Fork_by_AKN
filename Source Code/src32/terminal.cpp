@@ -59,7 +59,7 @@ struct Terminal {
     return n;
   }
   u8 line[TERMINAL_LINE_BYTES];
-  TerminalEvent event[8];
+  TerminalEvent event[TERM_EVENT_LIMIT];
   u32 shell, manager, identity, inputEpoch;
   ClientIdentity shell_client;
   u32 beforeEdit; // Undrained bytes already queued when the edit was posted.
@@ -191,7 +191,7 @@ u32 terminal::processFinished(u32 session, u32 group, const ProcessCompletion& r
     if (!job->started) job->broken = true;
     if (result.pid == group) { job->leaderDone = true; }
     if (--job->members) {
-      if (job->leaderDone && t->foreground == group) { t->mode |= TERM_PROCESSED; }
+      if (job->leaderDone && t->foreground == group) { t->mode = (t->mode | TERM_PROCESSED) & ~TERM_CAPTURE; }
       continue;
     }
     const u32 record = job->record;
@@ -467,7 +467,7 @@ static int pop(u8* from, u32* size, void* out, u32 bytes) {
   return (int)bytes;
 }
 static int event(Terminal* t, u32 type, u32 value, u32 w, u32 h) {
-  if (t->events == 8)
+  if (t->events == TERM_EVENT_LIMIT)
     return S_AGAIN;
   t->event[t->events++] = (TerminalEvent){type, value, w, h};
   return 0;
@@ -479,12 +479,15 @@ static int feed_status(const Terminal& t, u32 type, u32 bytes, u32 value = 0) {
   if (t.closed) {
     return S_CLOSED;
   }
+  if ((t.mode&TERM_CAPTURE) && (type==TERM_EOF || (type==TERM_KEY && value==3))) {
+    return t.events==TERM_EVENT_LIMIT ? S_AGAIN : S_OK;
+  }
   if (type == TERM_KEY && value == 26 && t.foreground) {
-    return t.foreground == t.shell || (t.mode & TERM_PROCESSED) || t.events < 8 ? S_OK : S_AGAIN;
+    return t.foreground == t.shell || (t.mode & TERM_PROCESSED) || t.events < TERM_EVENT_LIMIT ? S_OK : S_AGAIN;
   }
   if (type == TERM_CANCEL || (type == TERM_KEY && value == 3)) {
     if (!t.foreground) { return S_AGAIN; }
-    return (t.mode & TERM_PROCESSED) || t.editing || t.events < 8 ? S_OK : S_AGAIN;
+    return (t.mode & TERM_PROCESSED) || t.editing || t.events < TERM_EVENT_LIMIT ? S_OK : S_AGAIN;
   }
   if (type == TERM_HANGUP || type == TERM_RESIZE) {
     return S_OK;
@@ -493,17 +496,17 @@ static int feed_status(const Terminal& t, u32 type, u32 bytes, u32 value = 0) {
     return S_AGAIN;
   }
   if (type == TERM_KEY) {
-    return (t.mode & TERM_LINE) ? S_INVALID : t.events == 8 ? S_AGAIN : S_OK;
+    return (t.mode & TERM_LINE) ? S_INVALID : t.events == TERM_EVENT_LIMIT ? S_AGAIN : S_OK;
   }
   if (type == TERM_EOF) {
-    return !t.eof && (t.events == 8 || t.line_size > BufferBytes - t.input_size)
+    return !t.eof && (t.events == TERM_EVENT_LIMIT || t.line_size > BufferBytes - t.input_size)
       ? S_AGAIN : S_OK;
   }
   if (t.eof) {
     return S_CLOSED;
   }
-  if ((t.mode&TERM_ORDERED) && bytes>8) return S_LIMIT;
-  return event_input(t) && bytes > 8 - t.events ? S_AGAIN : S_OK;
+  if ((t.mode&TERM_ORDERED) && bytes>TERM_EVENT_LIMIT) return S_LIMIT;
+  return event_input(t) && bytes > TERM_EVENT_LIMIT - t.events ? S_AGAIN : S_OK;
 }
 struct TextInput {
   // Pending text follows the committed prefix in the same bounded buffer.
@@ -593,7 +596,7 @@ void terminal::consoleSelfTest() {
   t->shell = t->foreground = shell;
   const Object control{1, 1, ObjType::TERM_CONTROL, (int)t};
   ConsoleWaitRequest request{0, CONSOLE_INPUT_RETRY, 0, 0, TERM_EOF, 0};
-  t->events = 8;
+  t->events = TERM_EVENT_LIMIT;
   t->input_size = BufferBytes;
   t->line_size = 1;
   const int full = consoleReady(control, request, shell, 0);
@@ -628,6 +631,11 @@ static int feed(Terminal* t, const TerminalRequest* r) {
   const int status = feed_status(*t, r->value, r->bytes, r->extra);
   if (status) {
     return status;
+  }
+  if ((t->mode&TERM_CAPTURE) && (r->value==TERM_EOF || (r->value==TERM_KEY && r->extra==3))) {
+    event(t,TERM_KEY,r->value==TERM_EOF ? 4 : 3,0,0);
+    wake_events(t);
+    return S_OK;
   }
   if (r->value == TERM_KEY && r->extra == 26) {
     if (t->foreground == t->shell) return S_OK;
@@ -890,10 +898,30 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     if (!c || c->group!=t->foreground) return S_DENIED;
     if (t->closed) return S_CLOSED;
     if (r->op==TERM_FOREGROUND_MODE) {
-      if (r->buffer || r->bytes || ((r->value & ~(TERM_LINE|TERM_ECHO|TERM_PROCESSED)) && r->value!=(TERM_PROCESSED|TERM_ORDERED)))
+      const bool ordered=(r->value&~TERM_CAPTURE)==(TERM_PROCESSED|TERM_ORDERED);
+      if (r->buffer || r->bytes || (!ordered && (r->value & ~(TERM_LINE|TERM_ECHO|TERM_PROCESSED)))) {
         return S_INVALID;
-      if (r->extra!=t->inputEpoch) return S_CHANGED;
-      if (t->line_size || ((r->value&TERM_ORDERED) && (t->input_size || t->eof))) return S_BUSY;
+      }
+      if (r->extra!=t->inputEpoch) { return S_CHANGED; }
+      if (ordered && !(t->mode&TERM_ORDERED)) {
+        // Canonical bytes precede EOF. Keep the oldest prefix that fits.
+        const u32 bytes=t->input_size+t->line_size;
+        const u32 prefix=bytes<TERM_EVENT_LIMIT ? bytes : TERM_EVENT_LIMIT;
+        u32 kept=t->events;
+        if (kept>TERM_EVENT_LIMIT-prefix) { kept=TERM_EVENT_LIMIT-prefix; }
+        for (u32 i=kept;i>0;--i) {
+          auto e=t->event[i-1];
+          if (e.type==TERM_EOF && (r->value&TERM_CAPTURE)) { e={TERM_KEY,4,0,0}; }
+          t->event[prefix+i-1]=e;
+        }
+        for (u32 i=0;i<prefix;i++) {
+          const u8 ch=i<t->input_size ? t->input[i] : t->line[i-t->input_size];
+          t->event[i]={TERM_TEXT,ch,0,0};
+        }
+        t->events=prefix+kept;
+        t->input_size=t->line_size=t->eof=0;
+        wake_events(t);
+      } else if (t->line_size) { return S_BUSY; }
       t->mode=r->value;
       wake_console(*t);
       return S_OK;

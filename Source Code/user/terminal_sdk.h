@@ -19,7 +19,7 @@ struct Native {
   static int wait(int h) { return TerminalWaitInput(h,0); }
 };
 
-enum class Key : u8 { Text, Left, Right, Up, Down, Backspace, Enter, Eof, Resize, Other, Closed, Resume };
+enum class Key : u8 { Text, Left, Right, Up, Down, Backspace, Enter, Eof, Resize, Other, Closed, Resume, Home, End, PageUp, PageDown, Delete, Ctrl, Alt };
 struct Event { Key key; u32 value, width, height; };
 
 template<class Device=Native>
@@ -28,7 +28,8 @@ class Session {
   TerminalInfo saved{};
   u32 w=0, h=0;
   bool active=false, eof=false;
-  u8 storage[1024];
+  u32 requested=0;
+  u8 storage[4096];
   Output batch;
 
   int owner(TerminalInfo& now) const {
@@ -58,7 +59,7 @@ public:
   Session& operator=(const Session&)=delete;
   u32 width() const { return w; }
   u32 height() const { return h; }
-  int enter(int input,int output) {
+  int enter(int input,int output,bool capture=false) {
     if (active) { return S_BUSY; }
     terminal=Device::current();
     if (terminal<=0) { return terminal ? terminal : S_BADHANDLE; }
@@ -73,7 +74,8 @@ public:
     if (rc<0) { return rc; }
     if (saved.closed) { return S_CLOSED; }
     if (!saved.foreground || !saved.width || !saved.height) { return S_INVALID; }
-    rc=Device::mode(terminal,TERM_PROCESSED|TERM_ORDERED,saved.input_epoch);
+    requested=TERM_PROCESSED|TERM_ORDERED|(capture ? TERM_CAPTURE : 0);
+    rc=Device::mode(terminal,requested,saved.input_epoch);
     if (rc<0) { return rc; }
     active=true; eof=false; w=saved.width; h=saved.height; out=output;
     batch.bind(out,storage,sizeof(storage),Device::send);
@@ -113,6 +115,12 @@ public:
   }
   int cursor(bool show) { return append(show ? "\033[?25h" : "\033[?25l",6); }
   int clear() { return append("\033[2J",4); }
+  int pushScreen() {
+    if (!active) { return S_CLOSED; }
+    int rc=move(h-1,0);
+    for (u32 i=0;i<h && rc>=0;i++) { rc=append("\n",1); }
+    return rc<0 ? rc : move(0,0);
+  }
   int clearLine() { return append("\033[2K",4); }
   int reset() { return append("\033[0m",4); }
   // Indices are the OS palette, not ANSI parameter numbers.
@@ -161,6 +169,15 @@ public:
           break;
         case TERM_KEY:
           switch(e.value) {
+            case 327: result.key=Key::Home; break;
+            case 335: result.key=Key::End; break;
+            case 329: result.key=Key::PageUp; break;
+            case 337: result.key=Key::PageDown; break;
+            case 339: result.key=Key::Delete; break;
+            default:
+              if ((e.value&0xff00)==0x400) { result.key=Key::Alt; }
+              else if (e.value>=1 && e.value<=26) { result.key=Key::Ctrl; }
+              break;
             case 331: result.key=Key::Left; break;
             case 333: result.key=Key::Right; break;
             case 328: result.key=Key::Up; break;
@@ -173,7 +190,7 @@ public:
           rc=Device::info(terminal,now);
           if (rc<0) { return rc; }
           if (now.foreground!=saved.foreground || now.input_epoch!=e.value ||
-              now.mode!=(TERM_PROCESSED|TERM_ORDERED)) { return S_CHANGED; }
+              now.mode!=requested) { return S_CHANGED; }
           saved.input_epoch=e.value;
           batch.bind(out,storage,sizeof(storage),Device::send);
           w=e.width; h=e.height;

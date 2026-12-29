@@ -60,7 +60,10 @@
 
 | 入口（tests/host/） | 用例数 | 范围 |
 | --- | ---: | --- |
-| `test-console.js --sdk` | 5 | 稳定私盘探针 screen_qa.cpp，按键次序、重定向和后台拒绝、故障与取消交还、连续命令、暂停恢复 |
+| `test-editor.js` | 18 | 正文、折行、查找、撤销、剪贴板、容量与分配失败 |
+| `test-console.js --edit` | 11 | 查看、拒绝、交接、修改、保存、冷启动、冲突与空间不足 |
+| `test-edit-commit.js` | 1 | ShellBridge 下编辑器发布后磁盘未确认 |
+| `test-console.js --sdk` | 7 | 稳定私盘探针 screen_qa.cpp，按键次序、重定向和后台拒绝、故障与取消交还、连续命令、暂停恢复 |
 | `test-gsh.js` | 2 | 宿主词法、延迟展开、列表及重定向语法 |
 | `test-console.js --lists` | 4 | 状态、后台通知穿插、VGA 替代、定位与颜色、ESC 文件隔离、取消与暂停、清屏和退出、带引号的目标补全与历史重放 |
 | `test-shell-redirect.js` | 9 | 单段文件流、合流、cat/grep/wc 多文件与跨块过滤、stat 元数据与身份、uniq/sort 字节分组与预算、tee 双路写入与冲突、打开顺序、head/tail 与提前关闭、自追加与写入及提交故障 |

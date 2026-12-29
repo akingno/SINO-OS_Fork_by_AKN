@@ -74,7 +74,7 @@ node 'Source Code/tests/host/test-console.js' --list
 node 'Source Code/tests/host/test-console.js' 'Build Output/dev/runs/<普通构建编号>'
 ```
 
-追加 `--sdk`（先 `--list --sdk`）运行 5 项前台应用检查。私有盘加入 screenqa，核对正常退出、故障、强制取消、跨命令解析边界及暂停后自动重绘。
+追加 `--sdk`（先 `--list --sdk`）运行 7 项前台应用检查。私有盘加入 screenqa，核对正常退出、故障、强制取消、跨命令解析边界、暂停后自动重绘、按键接管与输入拥塞。ORDERED 队列满时 conhost 丢弃新到普通键，继续取键以便 Ctrl+Z 仍能暂停。交还后光标右边或下方有内容时，将提示符移到最后一行正文下方。
 
 追加 `--persistence`（预览为 `--list --persistence`）运行 3 项：console.persist-create、console.persist-update、console.persist-delete。专项不发送 sync，在创建/追加/改名/删除后直接停止 QEMU，再使用同一私有盘启动，核对字节、路径及删除结果。
 

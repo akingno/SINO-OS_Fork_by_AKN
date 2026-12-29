@@ -36,6 +36,14 @@ static inline void terminal_edit_handoff(TerminalModel* m,TerminalEditView* v) {
   v->need=v->minimum=v->pending=0;
   m->colors=terminal_default;
   m->hidden=false;
+  u32 advance=0;
+  for (u32 y=0;y<=m->below;y++) {
+    const auto* row=m->cells[(m->line+y)%TERMINAL_HISTORY];
+    for (u32 x=y ? 0 : m->column;x<m->columns;x++) {
+      if (row[x].codepoint!=' ') { advance=y+1; break; }
+    }
+  }
+  while (advance) { terminal_model_newline(m,0); --advance; }
   // Browsing belongs to the user. The edit layer pins the new prompt.
 }
 // Withdraw the preview once for the entire batch of drained output.

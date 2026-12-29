@@ -193,9 +193,9 @@ static int writable_session(void) {
 #include "shell_jobs.h"
 void ShellDisplay::catalog() {
   put("Commands: help NAME for purpose, parameters and options.\n");
-  const u32 kinds[] = {0, 1, 2, 5};
+  const u32 kinds[] = {0, 1, 2, 5, 6};
   const char *labels[] = {"Shell", "Text/system", "Read files",
-      "Workspace (write session)"};
+      "Workspace (write session)", "Applications"};
   for (u32 group = 0; group < sizeof(kinds) / sizeof(*kinds); group++) {
     put(labels[group]);
     put(":\n  ");
@@ -318,7 +318,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       put("echo: unsupported escape\n"); status(2,PROCESS_EXITED,0); return;
     }
   }
-  if (!entry) {
+  if (!entry || entry->kind==6) {
     static char image[SHELL_PATH_BYTES];
     const char* spelling=expand_home(command);
     if (!spelling || strlen(spelling)>=sizeof(image)) { start_error(S_NAMETOOLONG); return; }
@@ -663,7 +663,7 @@ static void complete_input(void) {
             char c=e.name[i];
             if(!(c>='a'&&c<='z') && !(c>='0'&&c<='9') && c!='-' && c!='_') return S_OK;
           }
-          add(e.name);
+          if (!streq(e.name,"edit.xqtb")) { add(e.name); }
         }
         return S_OK;
       });

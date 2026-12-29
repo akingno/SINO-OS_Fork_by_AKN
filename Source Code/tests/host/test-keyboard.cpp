@@ -20,5 +20,8 @@ int main(void){
  keyboard_decode(54);assert(key(74)=='-');assert(key(78)=='+');assert(key(55)=='*');assert(key(71)==0x147);keyboard_decode(182);
  key(69);assert(key(71)==0x147);key(69);assert(key(71)=='7');
  unsigned char pause[]={0xe1,0x1d,0x45,0xe1,0x9d,0xc5};for(unsigned i=0;i<sizeof(pause);i++)assert(keyboard_decode(pause[i])==0);assert(key(30)=='a');
+ keyboard_decode(56);assert(key(22)==(0x400|'u'));assert(key(7)==(0x400|'6'));
+ keyboard_decode(42);assert(key(43)==(0x400|'\\'));keyboard_decode(170);
+ key(58);assert(key(22)==(0x400|'u'));key(58);keyboard_decode(184);assert(key(22)=='u');
  puts("PASS keyboard: US symbols, held dual modifiers, fake shifts, locks, keypad, extended Enter/navigation, Pause isolation");return 0;
 }

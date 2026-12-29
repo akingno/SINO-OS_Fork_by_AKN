@@ -41,7 +41,7 @@ int main() {
 Use the attached terminal's standard input and output. Entry checks stream
 directions, foreground access and dimensions before saving the mode and
 requesting processed, ordered input. Redirected streams fail with S_DENIED.
-A pending line, byte input or EOF can cause S_BUSY. Report the failure on
+Pending input converts to events on entry, up to 64. Report any failure on
 stderr. A failed initial write triggers best-effort cleanup and returns the
 original error. A repeated enter on an active object returns S_BUSY.
 
@@ -59,12 +59,17 @@ destructor or crash cleanup in this library.
   0–15 and 0–7 respectively. `reset()` restores default attributes.
   Invalid coordinates and colors return S_INVALID.
 - `text(p,n)` replaces C0 bytes and DEL with '?'. Use positioning for
-  line breaks. `flush()` submits pending bytes from a 1024-byte buffer,
+  line breaks. `flush()` submits pending bytes from a 4096-byte buffer,
   continuing after short writes. Check each return value.
 - `next(event)` flushes and waits. Text carries one byte. Arrows, Backspace,
   Enter, Resize and Eof have separate keys. Resize updates the dimensions.
   After Eof, another read returns S_CLOSED. Unknown keys produce Other.
-  The kernel handles Ctrl+C and Ctrl+Z.
+  Home, End, PageUp, PageDown and Delete have distinct keys. Ctrl and Alt
+  expose the raw value. Alt is 0x400 OR the unshifted ASCII byte.
+  By default Ctrl+C cancels the job and Ctrl+D delivers EOF.
+  Use `enter(in,out,true)` to receive both as Ctrl events (3 and 4).
+  Ctrl+Z remains a system action. `pushScreen()` advances the visible
+  screen into scrollback before drawing a new page.
   When fg continues a suspended ordered-input program, next returns
   Key::Resume with updated dimensions before new keystrokes. It validates
   the foreground group and new epoch and discards unsubmitted drawing.

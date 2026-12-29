@@ -11,6 +11,17 @@ typedef struct {
   const char *details;
 } ShellCommand;
 static const ShellCommand shell_commands[] = {
+{"edit",6,"edit [+line] [--] FILE",
+ "Edit one file, up to 8 MiB. Long lines wrap.\n"
+ "Backspace deletes before cursor   Del or Ctrl+D deletes after\n"
+ "Ctrl+K cut line   Alt+6 copy line   Ctrl+U paste\n"
+ "Alt+U undo   Alt+E redo\n"
+ "Ctrl+S save   Ctrl+O save as (Ctrl+U clears name)\n"
+ "Arrows move   Home/End line ends   PgUp/PgDn page\n"
+ "Alt+\\ first   Alt+/ last   Alt+G go to line (-1 is last)\n"
+ "Ctrl+W search   Alt+W next   Alt+Q previous\n"
+ "Ctrl+G help   Ctrl+L redraw   Ctrl+C cancel prompt\n"
+ "Ctrl+Z suspend (fg to resume)   Ctrl+X exit"},
 {"export", 0, "export NAME=value", "Set an environment variable for this Shell and future children."},
 {"unset", 0, "unset NAME", "Remove an exported variable."},
 {"env", 0, "env", "Print the exported environment. Expand $NAME or ${NAME} outside single quotes."},

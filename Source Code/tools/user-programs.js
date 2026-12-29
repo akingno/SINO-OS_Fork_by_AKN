@@ -5,6 +5,7 @@ const system = [
  ['conhost', 'user/console_host.cpp', 0],
  ['gsh', 'user/gsh.cpp', 0],
  ['gcmd', 'user/gcmd.cpp', 0],
+ ['edit', 'user/edit.cpp', 0],
 ];
 const fixtures = [
  ['rootqa', 'tests/guest/root_qa.cpp', 0],

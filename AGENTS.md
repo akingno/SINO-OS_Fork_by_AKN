@@ -131,7 +131,8 @@ SINO.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、发
 | 根 Shell 直接创建 | src32/api.h、task/process.cpp、terminal.cpp；tests/guest/interactive_tests.cpp | `regression.ps1 -Suite interactive`；契约 docs/interactive-runs.md |
 | Shell | user/gsh.cpp、gsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
 | Shell 作业、列表和重定向 | user/shell_jobs.h、gsh.cpp、shell_redirect.h、output.h | ShellBridge 下 test-jobs.js 5、test-shell-chain.js 5、test-shell-redirect.js 9，按模块选择，普通控制台 --jobs 4、--pipeline 5，先 --list |
-| 前台终端 SDK | user/terminal_sdk.h、output.h、src32/terminal.cpp；docs/terminal-sdk.md | terminal 1，普通 test-console.js --sdk 5（先 --list --sdk），等待及前台改动按 TESTING.md 追加 |
+| edit 编辑器 | user/edit.cpp、editor_document.h、editor_history.h、replacement.h，契约 docs/editor.md | test-editor.js 18、普通 test-console.js --edit 11；保存故障 test-edit-commit.js 1，均先 --list，组合见 TESTING.md |
+| 前台终端 SDK | user/terminal_sdk.h、output.h、src32/terminal.cpp；docs/terminal-sdk.md | terminal 1，普通 test-console.js --sdk 7（先 --list --sdk），等待及前台改动按 TESTING.md 追加 |
 | 常用命令与欢迎文本 | user/gsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（2 项，真实 gsh/gcmd）；契约 docs/shell-tools.md |
 | 行编辑与文本模型 | user/gsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
 | 文件持久化 | src32/filesys.cpp → vfs/io.cpp → fs/ext2/write* → block_device.cpp | files 2 / persistence 4，真实双卷和冷启动 |
@@ -214,7 +215,7 @@ task 子系统契约见 [task-subsystem.md](Source Code/docs/task-subsystem.md)�
 通用创建 CreateProcess/ProcessCreateSpec（92 字节 v1，兼容 72/76/80 字节前缀，startup_flags 支持 STARTUP_VECTOR=1 与 INHERIT_FS=2），request_id 必须为零，job=PROCESS_NEW_JOB 仅限根 Shell。完成记录 72 字节 v2、CliInfo 3168 字节 v2，仅旧布局 argv 3072/16。SDK CreateProcessVector 默认传当前导出环境，普通镜像私有 hello 用 test-console.js --startup 1 项。ManageProcess 按完整 PID 核对父进程和会话管理者，完成对象仅 WAIT。FS_EXECUTE=256，工作区默认不带执行权。独立 test-process.js management 9 / create 4 及分步选测见 TESTING.md。契约见 docs/process-management.md。旧 Spawn/Kill/Cancel/Processes/Run 系列、TERM_DESKTOP_RUN 和终端操作 12–16 退役。
 
 文件流重定向通过 Shell 打开并委派，`>` 原地截断，`>>` 追加，echo 与其他命令一致。user/output.h 提供借用缓冲、短写续传和等待输入前刷新。展示内建可作为前台管道首段，写满 64 KiB 时撤销，不阻塞停放中的读端。契约见 Source Code/docs/user-shell.md。
-前台组收尾期间重复取消不结束 conhost。全屏应用使用 sino::terminal::Screen，TERM_FOREGROUND_INFO/MODE=23/24，按 input_epoch 校验，ORDERED 只与 PROCESSED 联用，fg 后收到 Key::Resume 并由应用重绘。conhost 用 TERM_DISPLAY 在排完旧输出后处理 S_CHANGED 交接标记。绘制由 conhost 的 64 位逻辑单元转换到 VGA，应用不访问设备。
+前台组收尾期间重复取消不结束 conhost。全屏应用使用 sino::terminal::Screen，TERM_FOREGROUND_INFO/MODE=23/24，按 input_epoch 校验，ORDERED 只与 PROCESSED 联用，可加 CAPTURE=16 接管 Ctrl+C/D，队列 64 项，fg 后收到 Key::Resume 并由应用重绘。conhost 用 TERM_DISPLAY 在排完旧输出后处理 S_CHANGED 交接标记。绘制由 conhost 的 64 位逻辑单元转换到 VGA，应用不访问设备。
 
 作业控制契约见Source Code/docs/job-control.md；TERM_PROCESSED=4，原始Ctrl+C为TERM_KEY/value3。gsh 用 ContinueJob 放行、WaitJob 等整组清理，ConsoleWait 只监听设备、终端与根 Shell 完成；test-jobs.js5及按修改范围选择的组合，见TESTING.md。
 

@@ -17,13 +17,17 @@ struct Target {
     FileStatV2 st{};
     // Pin the observed object for conditional replacement. For append, check
     // the actual writable handle before deriving a stream (no truncation).
-    if (append) file.value=OpenAtV2(root,path,FS_READ|FS_WRITE,OPEN_CREATE);
-    else old.value=OpenAtV2(root,path,FS_READ);
+    if (append) {
+      file.value=OpenAtV2(root,path,FS_READ|FS_WRITE,OPEN_CREATE);
+      if (file.value<0) { return file.value; }
+      int rc=FileGetStatV2(file.value,&st);
+      if (rc<0) { return rc; }
+    } else {
+      int rc=sino::replacement::observe(root,path,old.value,st);
+      if (rc<0) { return rc; }
+    }
     int h=append ? file.value : old.value;
-    if (h<0 && (append || h!=S_NOTFOUND)) return h;
     if (h>0) {
-      int rc=FileGetStatV2(h,&st);
-      if (rc<0) return rc;
       conflict=matches(in,st.mount_id,st.object_key) || matches(out,st.mount_id,st.object_key);
       if (conflict) return S_INVALID;
     }
@@ -31,7 +35,7 @@ struct Target {
       stream.value=FileStream(h,STREAM_MODE_APPEND);
       return stream.value<0 ? stream.value : S_OK;
     }
-    file.value=FileStageV2(root,path,h>0?h:0,st.change,h>0?0:FILE_STAGE_EXPECT_ABSENT);
+    file.value=sino::replacement::stage(root,path,h,st);
     return file.value<0 ? file.value : S_OK;
   }
 
