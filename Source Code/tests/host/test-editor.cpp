@@ -6,7 +6,7 @@
 static bool denied;
 static void* testAlloc(size_t n) { return denied?nullptr:malloc(n); }
 #define malloc testAlloc
-#include "../../user/editor_history.h"
+#include "../../user/editor/editor_history.h"
 #undef malloc
 using namespace editor;
 static u8 buffer[Limit];

@@ -1,8 +1,8 @@
-#include "terminal_sdk.h"
-#include "replacement.h"
+#include "../terminal_sdk.h"
+#include "../replacement.h"
 #include "editor_history.h"
-#include "line_edit.h"
-#include "shell_commands.h"
+#include "../line_edit.h"
+#include "../shell_commands.h"
 
 namespace editor {
 using namespace sino::terminal;

@@ -1,5 +1,5 @@
 #pragma once
-#include "../src32/types.h"
+#include "../../src32/types.h"
 
 namespace editor {
 constexpr u32 Limit=8u<<20, Columns=80, Rows=24;
