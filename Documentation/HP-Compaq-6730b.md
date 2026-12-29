@@ -154,4 +154,4 @@ IDE 的两个通道处于兼容模式。主通道 1F0/3F6、IRQ14 的主设备�
 
 探针 `probe-20261229-181035-afe93747` 的证据在 `Build Output/hardware/20261229-181239-82305156/`。一次 BIOS 切换启动和两次关机后启动均通过。改分区前 FNV-1a 32 位摘要分别为 LBA 0–1 `9AC2CE2A`、2048 `4D7705C5`、0FFFFFFF–10000000（十六进制）`2226476E`、末 128 扇区 `D96C3801`。Debian 安装盘 BusyBox 在 SSD 未挂载、swap 未启用时独立计算，四组全部一致。
 
-**分区已变更，勿重复初装。** 经机主确认，P3-512 已替换 MBR，原 Debian 分区和 swap 记录已移除。P1 为活动 0x83，LBA [2048,2097152)，未部署引导和系统。P2 为 0x83，LBA [2097152,4194304)，只供 PAVONIS 工作区使用。其余未分配。P1 改表前后全区 SHA-256 均为 `54f3ba8c19bed98c89d38a46c2496839c1785ff6fe615f1b9fb3871496c7dffd`。MBR SHA-256 为 `a64860eccdf6cce0b114fb956b59aa28f9f4e1419434b908cad0cc6e0d1b1ee8`。两只 U 盘均显示 Kingston DataTraveler 3.0，必须重新核对序列号，不能仅看型号、容量或盘符。
+**分区已变更，勿重复初装。** 经机主确认，P3-512 已替换 MBR，原 Debian 分区和 swap 记录已移除。P1 为活动 0x83，LBA [2048,2097152)，已在 [14.8](HP-SSD-Install.md) 安装 PAVO-SYSTEM，现可从 SSD 独立启动。P2 为 0x83，LBA [2097152,4194304)，卷标已改为 PAVO，只供 PAVONIS 工作区使用。其余未分配。P1 改表前后全区 SHA-256 均为 `54f3ba8c19bed98c89d38a46c2496839c1785ff6fe615f1b9fb3871496c7dffd`。14.5.5 部署前的 MBR SHA-256 为 `a64860eccdf6cce0b114fb956b59aa28f9f4e1419434b908cad0cc6e0d1b1ee8`。两只 U 盘均显示 Kingston DataTraveler 3.0，必须重新核对序列号，不能仅看型号、容量或盘符。

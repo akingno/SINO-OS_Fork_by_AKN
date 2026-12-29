@@ -4,20 +4,20 @@
 
 ## 先确认现场
 
-本文按 [Stage 14.6 实测与交接](Stage-14.md#146-实测与交接) 编写。上次收工时 HP 已安全关机，Windows 采集已停止。换会话后先核对现场，不能把历史记录当成当前连接。
+当前基线为 [14.8 SSD 独立安装](HP-SSD-Install.md)。串口协议见 [14.6 实测与交接](Stage-14.md#146-实测与交接)。换会话后先核对现场，不能把历史记录当成当前连接。
 
 | 需要确认 | 已验证的配置 |
 | --- | --- |
 | 目标机 | [HP Compaq 6730b 整机配置](HP-Compaq-6730b.md#整机配置)，Core 2 Duo P8600、4 GB RAM、KingSpec P3-512 SSD |
 | 固件 | F.13，Legacy BIOS，USB Legacy Support 和 Serial port 开启。[原始 BIOS 照片整理](HP-Compaq-6730b.md#bios-设置快照)中 SATA 为 AHCI，**后来已改为 IDE，保持 IDE**，详见 [SATA 实测差异](HP-Compaq-6730b.md#1455-sata-实测差异) |
-| 启动与数据 | 从实验 Kingston U 盘启动。内置 SSD 的 P1 预留，P2 已有 ext2 工作区，挂在 /home。不要重复分区、格式化或放裸写标记。保留 `/home/user/hp1455/b` 和 `/home/user/hp146.bin` |
+| 启动与数据 | 默认拔掉两只 U 盘从内置 SSD 启动。P1 为 PAVO-SYSTEM，P2 为 PAVO，挂在 /home。不要重复分区、格式化或放裸写标记。保留 `/home/user/hp1455/b` 和 `/home/user/hp146.bin` |
 | 连接 | [HP COM1 → DB9 → USB 转 RS-232 → Windows COM3](HP-Compaq-6730b.md#串口实测)，115200、8N1、无流控。换 USB 口后重新确认 COM 编号 |
 | 分工 | AI 在 Windows 采集日志、运行非交互命令、比对结果、传文件。机主负责插拔、用 balenaEtcher 刷盘、开关机、BIOS 和本地键盘或屏幕检查 |
 
 **按当前状态选择入口。**
 
 1. **已有采集器且 HP 在 pvsh**：找到该进程打印的 `Capture:` 目录，直接做[只读连通检查](#只读连通检查)。不要启动第二个采集器。只有旧日志目录时，先确认采集进程是否还活着。
-2. **已有刷好的远程开发盘**：找到与盘上镜像匹配的构建目录，按下文启动采集。HP 已经开机也可接入，但无法补采之前的启动日志。上次通过验收的构建为 `Build Output\dev\runs\hp-20261229-191346-863f3e8b`。只有确认仍用这版时才用这个目录。此盘仍显示 `gsh`，镜像为 `SINO-hp.img`。14.7.5 起新构建显示 `pvsh`。
+2. **从内置 SSD 启动**：使用 `Build Output\dev\runs\hp-20261229-214256-896f3126` 启动采集，确认 Build ID 和数据 UUID 匹配。开机后也可连接，但无法补采之前的启动记录。旧 14.6 USB 镜像只识别 SINO 数据卷标，改名后可能回退只读，不要重新初始化数据卷。
 3. **需要测试新代码或缺少匹配的镜像**：按下文构建、核对介质并请机主刷盘。仅执行已有系统命令时，无需例行重刷。
 
 仅限可信的直连 RS-232 线。收到命令的一方会按普通 pvsh 权限运行命令，命令本身可以修改工作区。随机会话号和 CRC 用于识别陈旧或损坏的数据，不能验证对方身份。不要把端口转发到网络。普通、只采集和 ShellBridge 镜像不开启此服务。
@@ -35,7 +35,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -Hp
 **核对构建和端口**。将 `$build` 换成实际路径。下面的哈希检查只验证 Windows 上的镜像文件，不代表已经验证 U 盘内容。
 
 ~~~powershell
-$build = 'Build Output\dev\runs\hp-替换为实际编号'
+$build = 'Build Output\dev\runs\hp-20261229-214256-896f3126'
 $meta = Get-Content -LiteralPath (Join-Path $build 'build.json') -Raw | ConvertFrom-Json
 if (!$meta.remote -or !$meta.serialLog -or $meta.storagePolicy -ne 'HpWorkspace') { throw 'Wrong build' }
 $image = Join-Path $build 'PAVONIS-hp.img'
@@ -59,7 +59,7 @@ Get-Disk | Where-Object BusType -eq 'USB' |
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirectory $build -Port COM3 -Reconnect
 ~~~
 
-看到 `Listening` 后再请机主把实验盘安全弹出并插到关机的 HP。下一步请机主开机，连续轻按 Esc，按 F9 选择 USB Hard Drive 或 Kingston。等到 `pvsh:~ $`，确认工作区显示 `read-write`。如果是 `read-only`，可继续只读诊断，暂停写入。
+看到 `Listening` 后，默认请机主拔掉两只 U 盘，直接从内置 SSD 开机。仅在测试单独刷好的实验镜像时，才请机主安全弹出实验盘并插到关机的 HP，开机轻按 Esc，按 F9 选择 USB Hard Drive 或 Kingston。等到 `pvsh:~ $`，确认工作区显示 `read-write`。如果是 `read-only`，可继续只读诊断，暂停写入。
 
 ## 只读连通检查
 
@@ -109,7 +109,7 @@ Get-FileHash .\sample.bin, .\returned.bin
 | 工作区只读 | 核对 SATA 为 IDE，查看启动日志中的 P2 识别与 ext2 报错。保留现场，不自动修复、清盘或重新初始化 |
 | 超时、拔线或崩溃 | 记录最后的请求、启动代次和日志。恢复连接后先运行只读检查。写入结果未知时先回读核对，不能盲目重发。若有 Panic，保留日志和对应构建符号 |
 
-**停机顺序**：等当前操作结束，请机主在 HP 本地输入 `exit`。看到 `HP SAFE TO POWER OFF` 后才能长按电源关机。若显示 `HP STOP FAILED` 或没有安全提示，保留现场，先查日志。需要冷启动时保持采集器运行，重新从 USB 启动并核对新一代记录。全部结束后在采集窗口按 Ctrl+C。
+**停机顺序**：等当前操作结束，请机主在 HP 本地输入 `exit`。看到 `HP SAFE TO POWER OFF` 后才能长按电源关机。若显示 `HP STOP FAILED` 或没有安全提示，保留现场，先查日志。需要冷启动时保持采集器运行，从同一介质重新启动并核对新一代记录。全部结束后在采集窗口按 Ctrl+C。
 
 交接时记录构建 ID、采集目录、实际执行的命令与结果、写入的文件和哈希、HP 电源状态及采集器是否仍在运行。没有实测的项目单独注明。以下固定验收流程只在需要复现实验时使用。
 
