@@ -105,6 +105,9 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
       auto& cell=m->cells[m->line][x];
       if (cell.codepoint!=' ') { break; }
       cell.background=m->editBackground;
+      // The VGA underline inherits the blank cell's foreground. A previous
+      // colored newline (e.g. canceled) may have filled this row in red.
+      cell.foreground=cell.background==terminal_default.foreground ? 0 : terminal_default.foreground;
     }
   }
   m->colors=colors;

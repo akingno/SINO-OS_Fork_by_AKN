@@ -54,6 +54,12 @@ exports.tests=({run,read,image,dir,root,report,build})=>{
                 'EXT2 system uuid='+build.systemUuid,'EXT2 data discovery disabled','SINO CLI ready','CONSOLE SHELL ready'])
                 assert(log.includes(marker),marker);
             assert.doesNotMatch(log,/ATA demand|readonly-workspace/);
+            assert.match(log,/PAGE E820 entries=0x[0-9A-F]{8}/);
+            assert.match(log,/TIMER masks=0x0000FFF8 divisor=0x00002E9B IF=0x00000001/);
+            assert.doesNotMatch(log,/\[WARNING\] ps2/);
+            const samples=[...log.matchAll(/ ticks=(0x[0-9A-F]{8}) irq1=(0x[0-9A-F]{8})/g)];
+            assert(samples.length>=3 && Number(samples.at(-1)[1])>Number(samples[0][1]) &&
+                Number(samples.at(-1)[2])>Number(samples[0][2]),'clock and PS/2 counters advance');
         },
         async clone(){
             await run('clone','usb3',[[0,image],[1,read('empty-data.ext2')]],'(read-only)',null,image,{

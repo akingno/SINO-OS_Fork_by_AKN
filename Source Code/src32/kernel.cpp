@@ -48,30 +48,32 @@ typedef struct PACKED {
 } TablePointer;
 static Gate idt[256];
 extern "C" void* isr_table[256];
-static void wait_input(void) {
+static bool ps2_write(u16 port, u8 value) {
   for (u32 n = 0; n < 100000; n++)
-    if (!(inb(0x64) & 2))
-      return;
-}
-static void controller(u8 v) {
-  wait_input();
-  outb(0x64, v);
-}
-static void data(u8 v) {
-  wait_input();
-  outb(0x60, v);
-}
-static int keyboard_command(u8 cmd) {
-  data(cmd);
-  for (u32 n = 0; n < 200000; n++) {
-    u8 s = inb(0x64);
-    if (s & 1) {
-      u8 v = inb(0x60);
-      if (!(s & 0x20))
-        return v == 0xfa;
+    if (!(inb(0x64) & 2)) {
+      outb(port, value);
+      return true;
     }
+  KLOG_WARNING("ps2","input-timeout","port",port);
+  return false;
+}
+static bool keyboard_command(u8 cmd) {
+  for (unsigned attempt = 0; attempt < 3; ++attempt) {
+    if (!ps2_write(0x60, cmd)) return false;
+    bool resend = false;
+    for (u32 n = 0; n < 200000; n++) {
+      const u8 status = inb(0x64);
+      if (!(status & 1)) continue;
+      const u8 reply = inb(0x60);
+      if (status & 0x20) continue; // AUX cannot acknowledge a keyboard command.
+      if (status & 0xc0) return false;
+      if (reply == 0xfa) return true;
+      resend = reply == 0xfe;
+      break;
+    }
+    if (!resend) return false;
   }
-  return 0;
+  return false;
 }
 [[gnu::noinline]] static void dispatch_device_irq(Frame* f) {
   u32 irq = f->vector - 32;
@@ -176,14 +178,12 @@ void arch_init(void) {
   outb(0x40, (u8)(1193182 / pit::Hz));
   outb(0x40, (u8)((1193182 / pit::Hz) >> 8));
   KLOG_PHASE("ps2.init");
-  controller(0xad);
-  controller(0xa7);
+  const bool disabled = ps2_write(0x64, 0xad) && ps2_write(0x64, 0xa7);
   for (u32 i = 0; i < 64 && (inb(0x64) & 1); i++)
     (void)inb(0x60);
-  controller(0x60);
-  data(0x61); // Translate keyboard scan codes, enable IRQ1, keep AUX disabled.
-  controller(0xae);
-  if (!keyboard_command(0xf4))
+  // Translate scan codes, enable IRQ1, keep AUX disabled.
+  if (disabled && ps2_write(0x64, 0x60) && ps2_write(0x60, 0x61) &&
+      ps2_write(0x64, 0xae) && !keyboard_command(0xf4))
     KLOG_WARNING("ps2","ack-unavailable","command",0xf4);
   outb(0x21, 0xf8);
   outb(0xa1, 0xff);
@@ -320,6 +320,15 @@ extern "C" void kmain(void) {
   while (ticks - begin < 3)
     halt();
   pr_debug("TIMER IRQ0 delivered in protected mode\n");
+#if SINO_RAM_ONLY && SINO_SERIAL_LOG
+  pr_debug("TIMER masks=");
+  pr_debug_hex(((u32)inb(0xa1) << 8) | inb(0x21));
+  pr_debug(" divisor=");
+  pr_debug_hex(1193182 / pit::Hz);
+  pr_debug(" IF=");
+  pr_debug_hex((sync::readState() & sync::InterruptEnabled) != 0);
+  pr_debug("\n");
+#endif
   KLOG_PHASE("task.start");
   if (task::startKernel(init_thread) < 0) panic("Kernel init allocation failed", 0, 0);
   // 每轮推进一次有界后台工作、至多派发一个线程，然后依据当前状态决定空闲。

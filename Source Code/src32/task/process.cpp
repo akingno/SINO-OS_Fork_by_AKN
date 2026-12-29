@@ -1392,6 +1392,13 @@ namespace task {
       pr_debug_hex(p->pid);
       pr_debug(" id=");
       pr_debug_hex(p->group_id);
+#if SINO_RAM_ONLY && SINO_SERIAL_LOG
+      // Sample in thread context. No logging from the timer or keyboard IRQ.
+      pr_debug(" ticks=");
+      pr_debug_hex(ticks);
+      pr_debug(" irq1=");
+      pr_debug_hex(keyboard_irqs);
+#endif
       pr_debug("\n");
     }
     return (int)p->pid;

@@ -116,6 +116,12 @@ static void read_boot_memory_map() {
   if (!count || count > E820Max) {
     panic("Invalid E820 memory map", count, 0);
   }
+#if SINO_RAM_ONLY && SINO_SERIAL_LOG
+  // Loader rejects an unfinished map. Count raw records before non-PAE clipping.
+  pr_debug("PAGE E820 entries=");
+  pr_debug_hex(count);
+  pr_debug("\n");
+#endif
   for (u32 i = 0; i < count; ++i) {
     BootRange range;
     if (e820_range(&map[i], &range)) {

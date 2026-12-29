@@ -108,7 +108,9 @@ Windows 主机 COM3（当时为 VCP0）经 USB 转 RS-232 DB9 母头线接 HP CO
 
 Linux 以传统 BIOS 方式启动。内置盘当时为 `sda`，MBR，含 ext4 主分区、扩展分区及逻辑 swap。另见 `sdb`，DataTraveler 3.0，61,920,509,952 字节，报告列出 ISO9660、VFAT、exFAT。仅凭该记录不能认定哪只 U 盘是恢复盘。
 
-报告列出 25 条 BIOS E820 记录。下表只摘录 usable 范围，两端均包含。其余区域含固件、ACPI、MMIO 等保留空间。每次启动以当次 E820 为准。
+Linux 报告列出 25 条 BIOS E820 记录。下表只摘录 usable 范围，两端均包含。其余区域含固件、ACPI、MMIO 等保留空间。每次启动以当次 E820 为准。
+
+14.5 第二次 USB 冷启动时，SINO Loader 交给内核 28 条记录（上限 32），两轮可管理页数均为 758,294，合 3,033,176 KiB，与下表按页裁剪并扣除固定占用后的结果相符。串口只记录了条目数与页统计，无法据此定位具体差异。不要将 25 或 28 写成启动条件。详见 [14.5 实测](Stage-14.md#145-打通本地交互)。
 
 | 起始物理地址 | 结束物理地址 |
 | --- | --- |
@@ -131,5 +133,5 @@ Linux 以传统 BIOS 方式启动。内置盘当时为 `sda`，MBR，含 ext4 �
 | 系统卷 | [Loader](../Source%20Code/src32/loader.asm) 在 Auto 下比对传统 ATA 设备的 MBR。无匹配或多重匹配时使用 BIOS 将 ext2 系统卷复制到内存。唯一相同的 IDE 克隆盘可能被选中。可通过 [启动代码](../Source%20Code/src32/fs/ext2/startup.cpp) 的 `EXT2 BIOS memory root` 或 `EXT2 ATA demand root slot=` 区分。 |
 | 持久化 | BIOS 从 USB 读入系统卷不代表内核可读写 U 盘。14.4 实机所用 RamOnly 已禁用 ATA 探测和数据卷选择。现有 [ATA 驱动](../Source%20Code/src32/disk.cpp) 使用 0x1F0/0x170。AHCI 下不能据此访问 SSD。切换 IDE 后的端口和 IRQ 尚未测量。 |
 | 串口 | [内核日志](../Source%20Code/src32/klog.cpp) 向 0xE9 输出。14.4 已通过 COM1 → COM3 收到 Loader 到 Shell 的启动记录。[ShellBridge](../Source%20Code/src32/shell_bridge.cpp) 在测试构建使用 COM1。若共用 UART，需区分日志和协议数据，避免破坏命令响应。 |
-| 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。传统 PIC 和 PIT 端口有登记。14.4 已收到 IRQ0，仍需实测 [内核](../Source%20Code/src32/kernel.cpp) 的 IRQ0 计时与 IRQ1 唤醒，端口登记本身不能证明中断路由可用。 |
-| 控制台 | i8042 使用 0x60/0x64，键盘 IRQ1，辅助设备 IRQ12。只需键盘。按 [文字控制台契约](../Source%20Code/docs/text-console.md) 检查内屏 80×25、颜色、光标及按键。Linux 的 i915 显示结果不能代替实测。 |
+| 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。14.5 已实测 SINO 传统 PIC/PIT 路径，IRQ0 以 100 Hz 推进，长时间空闲后 IRQ1 键盘输入可唤醒 Shell。 |
+| 控制台 | i8042 使用 0x60/0x64，键盘 IRQ1，辅助设备 IRQ12。14.5 已验证内置键盘、80×25 文字、颜色、光标、滚屏、编辑器暂停和恢复。LCD 字形偏宽但可读，未测原生图形模式或触摸板。 |
