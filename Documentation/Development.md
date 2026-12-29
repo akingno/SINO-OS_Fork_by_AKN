@@ -8,13 +8,30 @@ From the repository root, open the development launcher or run:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1
 ```
 
-This builds a boot disk image and opens a QEMU window at the SINO text Shell. Save any pending guest changes and close the previous development VM before starting another run.
+This builds a boot disk image and opens a QEMU window at PavoShell. Save any pending guest changes and close the previous development VM before starting another run.
 
 | Command | Purpose |
 | --- | --- |
 | `.\dev.ps1 -BuildOnly` | Build an ordinary boot disk image without starting a VM |
 | `.\dev.ps1 -VerifyOnly` | Run the eight process checks in a headless VM with a private disk |
 | `.\test.ps1 -Command 'uptime'` | Send one command to a private ShellBridge VM |
+
+## HP 6730b builds
+
+Run these commands at the repository root in Windows PowerShell. Use the exact directory printed by the build.
+
+~~~powershell
+# Ordinary QEMU build, no COM1 diagnostics or remote service
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly
+# Auto storage with diagnostic serial output
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -SerialLog -DebugLog
+# USB recovery, BIOS memory root and no SSD driver
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog
+# HP development build, writable P2 and direct serial commands
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote
+~~~
+
+See [acceptance evidence](HP-Acceptance.md) for image names, hashes and coverage. Use [the serial guide](Serial-Remote.md) to match the running build, open COM3, check the handshake and stop capture. Keep each build's symbols with its logs. Use the clean RamOnly image for recovery. Never write the entire USB image to the installed SSD. Follow the [preserve-data procedure](HP-SSD-Install.md).
 
 ## Tools and storage
 

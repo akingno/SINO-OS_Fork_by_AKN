@@ -138,6 +138,10 @@ Linux 报告列出 25 条 BIOS E820 记录。下表只摘录 usable 范围，两
 | 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。14.5 已实测 PAVONIS 传统 PIC/PIT 路径，IRQ0 以 100 Hz 推进，长时间空闲后 IRQ1 键盘输入可唤醒 Shell。 |
 | 控制台 | i8042 使用 0x60/0x64，键盘 IRQ1，辅助设备 IRQ12。14.5 已验证内置键盘、80×25 文字、颜色、光标、滚屏、编辑器暂停和恢复。LCD 字形偏宽但可读，未测原生图形模式或触摸板。 |
 
+## 14.9 当前启动状态
+
+机主保留 [SSD 远程开发版](HP-Acceptance.md)，SATA 仍为 IDE，无需 U 盘。实验 Kingston 已恢复为 RamOnly 救援盘，另一只仍为 Debian 12 安装盘。F.13 设置原始照片中的 AHCI 是最初采集值。
+
 ## 14.5.5 SATA 实测差异
 
 2026-12-29 在 System Configuration → Device Configurations 将 SATA Device Mode 从出厂采集时的 AHCI 改为 IDE。保留 IDE 运行传统 PIO 驱动。切回 AHCI 后，当前 HP 开发镜像会跳过 PIO。其他 BIOS 设置未要求改变。

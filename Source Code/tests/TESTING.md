@@ -1,5 +1,7 @@
 # 按模块选择测试
 
+14.9 硬件交接见[实测矩阵与报告](../../Documentation/HP-Acceptance.md)。按需选择普通 test-boot.js 1 项、--ram 8 项、--serial 7 项和 --remote 6 项，分别使用匹配开关的独立构建。--ram uuid 使用无磁盘驱动的测试副本，禁止修改基线或将故障副本用于安装。真机结果与 QEMU 结果分开登记。仅改说明无需重跑。
+
 14.7 保留数据部署演练用 `node "Source Code/tests/host/test-boot.js" --rehearse --list`，18 项依序共用基线。用同一份源码执行两次 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote`，将 --list 替换为第二次构建目录和第一次构建目录（部署、救援）。仅在支持稀疏文件的 Windows 本地工作区运行，依赖 fsutil、WSL Debian 的 e2fsprogs。只创建 QEMU 私盘，不能传入目标设备。报告为 boot-rehearsal-report.json。选卷、持久化另选 selection 4、persistence 4。
 
 14.6 远程开发镜像在下方 HP 构建命令追加 `-Remote`。执行 `node "Source Code/tests/host/test-boot.js" --remote --list`，用本轮构建目录替换 `--list`。共 6 项（编解码、只读、命令、文件、故障、上限），可选 `--case=files`，仅用 QEMU 私盘。实机另按 Documentation/Stage-14.md 验收。固定的两次启动、15 请求实机记录用 `node "Source Code/tools/hardware/verify-remote.js" --list` 预览，将 --list 替换为采集目录，离线复核 4 项，摘要用该目录下的 remote-report.json。
