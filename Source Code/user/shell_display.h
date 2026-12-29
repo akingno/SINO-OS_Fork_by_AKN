@@ -10,7 +10,7 @@ struct ShellDisplay {
   char buffer[4096];
   ShellDisplay(u32 data,u32 diagnostic):out(data),err(diagnostic) {}
   int flush() {
-    if (!error && used) error=StreamWriteAll(out,buffer,used);
+    if (!error && used) error=shell_write(out,buffer,used);
     used=0;
     return error;
   }
@@ -18,7 +18,7 @@ struct ShellDisplay {
     if (error) return;
     u32 n=strlen(text);
     if (n>sizeof(buffer)-used && flush()<0) return;
-    if (n>=sizeof(buffer)) { error=StreamWriteAll(out,text,n); return; }
+    if (n>=sizeof(buffer)) { error=shell_write(out,text,n); return; }
     memcpy(buffer+used,text,n);
     used+=n;
   }
@@ -30,7 +30,7 @@ struct ShellDisplay {
   }
   int fail(int code,const char* message) {
     flush();
-    if (StreamWriteAll(err,message,strlen(message))<0) return 1;
+    if (shell_write(err,message,strlen(message))<0) return 1;
     return code;
   }
   void job(const ShellJob& j);

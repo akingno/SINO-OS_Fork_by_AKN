@@ -34,8 +34,20 @@ static void background_output() {
   v={};
 }
 static void restore_cells() {
-  static_assert(sizeof(m.cells)==120*1024 && sizeof(v.saved)==960);
-  static_assert(sizeof(m)==123044 && sizeof(v)==1008);
+  terminal_model_init(&m,8,3);
+  const char partial[]="first\n\033[31msecond\nthird\033[H\033[2";
+  terminal_model_write(&m,(const u8*)partial,sizeof(partial)-1);
+  TerminalEdit overlay{};
+  memset(overlay.text,'x',19); overlay.cursor=overlay.bytes=19;
+  terminal_edit_apply(&m,&v,&overlay);
+  assert(m.cells[1][0].foreground==7);
+  terminal_edit_write(&m,&v,(const u8*)"K!",2);
+  assert(m.cells[0][0].codepoint=='!' && m.cells[0][1].codepoint==' ' &&
+         m.cells[1][0].codepoint=='s' && m.cells[2][0].codepoint=='t' && m.below==2 &&
+         m.cells[0][0].foreground==4 && m.cells[1][0].foreground==4);
+  v={};
+  static_assert(sizeof(m.cells)==120*1024 && sizeof(v.saved[0])==960);
+  static_assert(sizeof(m)<124*1024 && sizeof(v)<34*1024);
   terminal_model_init(&m,80,25);
   for (u32 i=0;i<135;i++) terminal_model_write(&m,(const u8*)"x\n",2);
   terminal_model_write(&m,(const u8*)"\xe4\xbd",2);

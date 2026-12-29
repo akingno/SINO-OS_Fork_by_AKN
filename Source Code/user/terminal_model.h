@@ -14,13 +14,17 @@ typedef struct {
   u16 attributes;
 } TerminalCell;
 static_assert(sizeof(TerminalCell)==8,"logical text cell");
-static TerminalCell terminal_cell(u32 cp) {
-  return {cp,7,0,0};
-}
+struct TerminalColors { u8 foreground, background; };
+static constexpr TerminalColors terminal_default={7,0};
 static bool terminal_continuation(const TerminalCell& cell) {
   return (cell.attributes & TERMINAL_CELL_CONTINUATION)!=0;
 }
 
+struct TerminalCSI {
+  u16 args[8];
+  u8 state, length, count;
+  bool privateMode;
+};
 /* Frontend-owned history and streaming UTF-8 decoder. Non-ASCII occupies
  * three model cells. Only the leading cell carries a scalar. */
 typedef struct {
@@ -28,7 +32,14 @@ typedef struct {
   u8 wrapped[TERMINAL_HISTORY];
   u32 columns, rows, line, column, used, scroll;
   u32 pending, minimum, need;
+  u32 below; // live rows following the write cursor, independent of scrollback
+  bool hidden;
+  TerminalColors colors;
+  TerminalCSI csi;
 } TerminalModel;
+static TerminalCell terminal_cell(const TerminalModel* m,u32 cp,u16 attributes=0) {
+  return {cp,m->colors.foreground,m->colors.background,attributes};
+}
 typedef struct { u32 line, column; } TerminalCursor;
 static TerminalCursor terminal_model_cursor(const TerminalModel* m) {
   return {m->line,m->column};
@@ -36,7 +47,7 @@ static TerminalCursor terminal_model_cursor(const TerminalModel* m) {
 
 static void terminal_model_blank(TerminalModel *m, u32 row) {
   for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
-    m->cells[row][i] = terminal_cell(' ');
+    m->cells[row][i] = terminal_cell(m,' ');
 }
 static void terminal_model_resize(TerminalModel *m, u32 columns, u32 rows) {
   if (columns < 4)
@@ -49,6 +60,10 @@ static void terminal_model_resize(TerminalModel *m, u32 columns, u32 rows) {
     rows = TERMINAL_ROWS;
   m->columns = columns;
   m->rows = rows;
+  if (m->below>=rows) {
+    m->line=(m->line+m->below-rows+1)%TERMINAL_HISTORY;
+    m->below=rows-1;
+  }
   if (m->column > columns)
     m->column = columns;
   u32 maximum = m->used > rows ? m->used - rows : 0;
@@ -59,6 +74,7 @@ static void terminal_model_init(TerminalModel *m, u32 columns, u32 rows) {
   u8 *bytes = (u8 *)m;
   for (u32 i = 0; i < sizeof(*m); i++)
     bytes[i] = 0;
+  m->colors=terminal_default;
   for (u32 i = 0; i < TERMINAL_HISTORY; i++)
     terminal_model_blank(m, i);
   m->used = 1;
@@ -67,6 +83,8 @@ static void terminal_model_init(TerminalModel *m, u32 columns, u32 rows) {
 static void terminal_model_newline(TerminalModel *m, int wrapped) {
   m->line = (m->line + 1) % TERMINAL_HISTORY;
   m->column = 0;
+  m->wrapped[m->line] = (u8)wrapped;
+  if (m->below) { --m->below; return; }
   if (m->used < TERMINAL_HISTORY)
     m->used++;
   terminal_model_blank(m, m->line);
@@ -74,14 +92,13 @@ static void terminal_model_newline(TerminalModel *m, int wrapped) {
     u32 maximum = m->used > m->rows ? m->used - m->rows : 0;
     if (m->scroll < maximum) m->scroll++;
   }
-  m->wrapped[m->line] = (u8)wrapped;
 }
 static void terminal_model_erase(TerminalModel *m, u32 column) {
   TerminalCell *row = m->cells[m->line];
   while (column && terminal_continuation(row[column]))
     column--;
   do {
-    row[column++] = terminal_cell(' ');
+    row[column++] = terminal_cell(m,' ');
   } while (column < TERMINAL_COLUMNS && terminal_continuation(row[column]));
 }
 static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
@@ -94,9 +111,10 @@ static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
     return;
   }
   if (cp == '\b') {
-    if (!m->column && m->wrapped[m->line] && m->used > 1) {
+    if (!m->column && m->wrapped[m->line] && m->below+1<m->rows && m->used>m->below+1) {
       m->line = (m->line + TERMINAL_HISTORY - 1) % TERMINAL_HISTORY;
-      m->used--;
+      if (m->below) ++m->below;
+      else --m->used;
       m->column = m->columns;
     }
     if (m->column) {
@@ -120,9 +138,9 @@ static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
     terminal_model_newline(m, 1);
   for (u32 i = 0; i < width; i++)
     terminal_model_erase(m, m->column + i);
-  m->cells[m->line][m->column++] = terminal_cell(cp);
+  m->cells[m->line][m->column++] = terminal_cell(m,cp);
   for (u32 i = 1; i < width; i++)
-    m->cells[m->line][m->column++] = {0,7,0,TERMINAL_CELL_CONTINUATION};
+    m->cells[m->line][m->column++] = terminal_cell(m,0,TERMINAL_CELL_CONTINUATION);
 }
 static void terminal_model_byte(TerminalModel *m, u8 byte) {
   if (m->need) {
@@ -156,10 +174,6 @@ static void terminal_model_byte(TerminalModel *m, u8 byte) {
   } else
     terminal_model_codepoint(m, '?');
 }
-static void terminal_model_write(TerminalModel *m, const u8 *bytes, u32 count) {
-  for (u32 i = 0; i < count; i++)
-    terminal_model_byte(m, bytes[i]);
-}
 static void terminal_model_finish(TerminalModel *m) {
   if (m->need) {
     m->need = 0;
@@ -175,7 +189,7 @@ static void terminal_model_scroll(TerminalModel *m, int amount) {
 }
 static u32 terminal_model_row(const TerminalModel *m, u32 visible) {
   u32 shown = m->used < m->rows ? m->used : m->rows;
-  return (m->line + TERMINAL_HISTORY + 1 - shown - m->scroll + visible) %
+  return (m->line + m->below + TERMINAL_HISTORY + 1 - shown - m->scroll + visible) %
          TERMINAL_HISTORY;
 }
 // A borrowed row is valid until the next model mutation. During scrollback
@@ -189,9 +203,10 @@ static TerminalVisibleRow terminal_model_visible(const TerminalModel* m,Terminal
   const bool pinned=m->scroll && y==m->rows-1;
   const u32 row=pinned ? caret.line : terminal_model_row(m,y);
   if (row>=TERMINAL_HISTORY) return {nullptr,TERMINAL_COLUMNS};
-  const bool show=(pinned || (!m->scroll && row==caret.line)) && caret.column<m->columns;
+  const bool show=!m->hidden && (pinned || (!m->scroll && row==caret.line)) && caret.column<m->columns;
   return {m->cells[row],show ? caret.column : TERMINAL_COLUMNS};
 }
+#include "terminal_control.h"
 #ifdef __cplusplus
 }
 #endif

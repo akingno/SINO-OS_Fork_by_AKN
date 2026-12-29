@@ -1,6 +1,7 @@
 #include "process_info.h"
 // Shell commands keep diagnostics separate from pipeline data.
 #include "stream.h"
+#include "shell_text.h"
 #include "clock_text.h"
 #include "system_stats.h"
 #include "gsh_parse.h"
@@ -24,7 +25,7 @@ static int sendOutput(const void* data,u32 bytes) {
 #ifdef SINO_SHELL_BRIDGE
   if (outputInfo.type==STREAM_FILE) ++fileWrites;
 #endif
-  return outputError=StreamWriteAll(cli.out,data,bytes);
+  return outputError=shell_write(cli.out,data,bytes,outputInfo.type);
 }
 static int flushOutput() {
   u32 n=used;
@@ -49,7 +50,7 @@ template<class... Parts> static void diagnostic(Parts... parts) {
   for (const char* part : fragments)
     while (*part && used<sizeof(line)-1) line[used++]=*part++;
   line[used++]='\n';
-  int rc=StreamWriteAll(errorStream,line,used);
+  int rc=shell_write(errorStream,line,used);
   if (!outputError && rc<0) outputError=rc;
 }
 #include "calc.h"
@@ -65,7 +66,7 @@ static void fileError(const char* name,int rc) {
   // A rejected operand can itself exceed the normal diagnostic buffer.
   const char* parts[]={cli.argv[0],": file error -",code,": ",*name?name:"''","\n"};
   for (const char* part:parts)
-    if (StreamWriteAll(errorStream,part,strlen(part))<0) break;
+    if (shell_write(errorStream,part,strlen(part))<0) break;
 }
 static int inputError(const char* path,int rc) {
   const char* prefix=filter_args::stdinOperand(path) ? "" : "/";

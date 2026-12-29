@@ -1,6 +1,7 @@
 #include "process_info.h"
 #include "sdk.h"
 #include "stream.h"
+#include "shell_text.h"
 #include "elf_symbols.h"
 #include "gsh_parse.h"
 #include "shell_echo.h"
@@ -37,7 +38,7 @@ static LineEditor editor;
 static int clear_next, recall = -1, rejected;
 static char draft[SHELL_LINE];
 static void put(const char *text) {
-  if (StreamWriteAll(cli.out,text,strlen(text))<0) Exit(1);
+  if (shell_write(cli.out,text,strlen(text))<0) Exit(1);
 }
 static void integer(i32 value) {
   u32 magnitude = (u32)value;
@@ -71,6 +72,8 @@ static void render_edit(u32 action) {
   copy(frame.text + strlen(frame.text), display);
   copy(frame.text + strlen(frame.text), " $ ");
   u32 prefix = strlen(frame.text);
+  for (u32 i=0;i<prefix;i++)
+    if ((u8)frame.text[i]<32 || frame.text[i]==127) frame.text[i]='?';
   copy(frame.text + prefix, line);
   frame.bytes = prefix + length;
   frame.cursor = prefix + editor.cursor;

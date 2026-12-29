@@ -4,12 +4,79 @@
 #include "../../user/console_view.h"
 #include "../../user/terminal_edit_model.h"
 static TerminalModel other_model;
+static void writeText(TerminalModel* m,const char* text) {
+  terminal_model_write(m,(const u8*)text,(u32)strlen(text));
+}
+static bool splitInput(TerminalModel* m,const char* text) {
+  auto prepare=[](TerminalModel* t) {
+    terminal_model_init(t,80,25);
+    for (int i=0;i<140;i++) writeText(t,"past\n");
+    writeText(t,"abc");
+    terminal_model_scroll(t,3);
+  };
+  prepare(&other_model);
+  writeText(&other_model,text);
+  ConsoleFrame expected,actual;
+  console_view_frame(&other_model,terminal_model_cursor(&other_model),&expected);
+  for (u32 i=0;i<=strlen(text);i++) {
+    prepare(m);
+    terminal_model_write(m,(const u8*)text,i);
+    writeText(m,text+i);
+    console_view_frame(m,terminal_model_cursor(m),&actual);
+    if (memcmp(m,&other_model,sizeof(*m)) || memcmp(&expected,&actual,sizeof(actual))) return false;
+  }
+  return true;
+}
 static int terminal_model_selftest(TerminalModel *m) {
 #define REQUIRE_MODEL(test) \
   do {                      \
     if (!(test))            \
       return __LINE__;      \
   } while (0)
+  const char* sequences[]={"\033[H","\033[2;3H","\033[A","\033[2B","\033[3C","\033[D",
+    "\033[2JZ","\033[K","\033[2K","\033[?25l","\033[?25h","\xe4\xbd\033[H!",
+    "\033[20z!","\033[12345A!","\033[1;2;3;4;5;6;7;8;9H!","\033[000000000000000000000000000000002J!"};
+  for (auto s:sequences) REQUIRE_MODEL(splitInput(m,s));
+  REQUIRE_MODEL(m->cells[m->line][0].codepoint=='a' && m->cells[m->line][3].codepoint=='!');
+  terminal_model_init(m,8,3);
+  writeText(m,"old\nabc\ndef\nghi\033[2;2H\033[2");
+  REQUIRE_MODEL(m->cells[2][1].codepoint=='e');
+  writeText(m,"JZ");
+  REQUIRE_MODEL(m->cells[0][0].codepoint=='o' && m->cells[1][0].codepoint==' ' &&
+      m->cells[2][1].codepoint=='Z' && m->cells[3][0].codepoint==' ');
+  writeText(m,"\033[999A\033[999D1234\033[2D\033[K");
+  REQUIRE_MODEL(m->line==1 && m->column==2 && m->cells[1][1].codepoint=='2' && m->cells[1][2].codepoint==' ');
+  writeText(m,"\033[2K\033[999B\033[999C!");
+  REQUIRE_MODEL(m->cells[1][0].codepoint==' ' && m->line==3 && m->column==8);
+  writeText(m,"x\033[H\033[?25l");
+  REQUIRE_MODEL(m->line==2 && m->cells[4][0].codepoint=='x' &&
+                terminal_model_visible(m,terminal_model_cursor(m),0).cursor==TERMINAL_COLUMNS);
+  writeText(m,"\033[?25h");
+  REQUIRE_MODEL(terminal_model_visible(m,terminal_model_cursor(m),0).cursor==0);
+  const u8 palette[]={0,4,2,6,1,5,3,7};
+  for (u32 i=0;i<16;i++) {
+    char seq[32];
+    snprintf(seq,sizeof(seq),"\033[%u;%umX",i<8 ? i+30 : i+82,40+i%8);
+    REQUIRE_MODEL(splitInput(m,seq));
+    const auto cell=m->cells[m->line][3];
+    REQUIRE_MODEL(cell.foreground==palette[i%8]+(i&8) && cell.background==palette[i%8]);
+    REQUIRE_MODEL(console_vga_cell(cell)==('X' | (cell.foreground<<8) | (cell.background<<12)));
+  }
+  REQUIRE_MODEL(splitInput(m,"\033[31mA\033[92mB\033[0mC"));
+  terminal_model_init(m,80,25);
+  writeText(m,"\n\033[31mA\033[92mB\033[0mC");
+  for (u32 i=0;i<24;i++) writeText(m,"\n");
+  REQUIRE_MODEL(terminal_model_row(m,0)==1 && console_vga_cell(m->cells[1][0])==0x0441 &&
+                console_vga_cell(m->cells[1][1])==0x0a42 && console_vga_cell(m->cells[1][2])==0x0743);
+  writeText(m,"\033[34;41m\xe4\xbd\xa0\033[39mD\033[49mE\033[31;38;5;32mF");
+  const auto* row=m->cells[m->line];
+  REQUIRE_MODEL(console_vga_cell(row[0])==0x413f && console_vga_cell(row[1])==0x4120 &&
+                console_vga_cell(row[3])==0x4744 && console_vga_cell(row[4])==0x0745 &&
+                console_vga_cell(row[5])==0x0746);
+  writeText(m,"\033[44m\033[2K");
+  REQUIRE_MODEL(console_vga_cell(row[0])==0x1720 && console_vga_cell(row[79])==0x1720);
+  writeText(m,"\033[42m\033[2J\033[m");
+  REQUIRE_MODEL(console_vga_cell(m->cells[1][0])==0x2720 && m->colors.background==0);
   terminal_model_init(m, 8, 3);
   terminal_model_write(m, (const u8 *)"abc\rX\tZ", 7);
   REQUIRE_MODEL(m->cells[0][0].codepoint == 'X' && m->cells[0][4].codepoint == 'Z');
@@ -65,11 +132,11 @@ static int terminal_model_selftest(TerminalModel *m) {
   console_view_frame(m,cursor,&frame);
   console_view_frame(m,cursor,&second);
   REQUIRE_MODEL(!memcmp(&frame,&second,sizeof(frame)) && !memcmp(m,&other_model,sizeof(*m)));
-  REQUIRE_MODEL(frame.cells[0]=='?' && frame.cells[1]==' ' && frame.cells[2]==' ' &&
-                frame.cells[3]=='!' && frame.cursor==24*80);
+  REQUIRE_MODEL(frame.cells[0]==(0x0700 | '?') && frame.cells[1]==(0x0700 | ' ') && frame.cells[2]==(0x0700 | ' ') &&
+                frame.cells[3]==(0x0700 | '!') && frame.cursor==24*80);
   terminal_model_scroll(m,-2);
   console_view_frame(m,cursor,&second);
-  REQUIRE_MODEL(second.cells[0]==' ');
+  REQUIRE_MODEL(second.cells[0]==(0x0700 | ' '));
   terminal_model_scroll(m,2);
   console_view_frame(m,cursor,&second);
   REQUIRE_MODEL(!memcmp(&frame,&second,sizeof(frame)) && !memcmp(m,&other_model,sizeof(*m)));
@@ -79,13 +146,13 @@ static int terminal_model_selftest(TerminalModel *m) {
   REQUIRE_MODEL(frame.cursor==1999);
   terminal_model_codepoint(m,'!');
   console_view_frame(m,terminal_model_cursor(m),&frame);
-  REQUIRE_MODEL(frame.cells[1999]=='!' && frame.cursor==2000);
+  REQUIRE_MODEL(frame.cells[1999]==(0x0700 | '!') && frame.cursor==2000);
   /* Normal layout, anchored history, pinned live input and ring eviction. */
   terminal_model_init(m, 80, 25);
   TerminalEditView v = {};
   terminal_model_write(m, (const u8 *)"hello\n$ ", 8);
   console_view_frame(m, terminal_model_cursor(m), &frame);
-  REQUIRE_MODEL(frame.cursor == 82 && frame.cells[80] == '$' && frame.cells[24 * 80] == ' ');
+  REQUIRE_MODEL(frame.cursor == 82 && frame.cells[80]==(0x0700 | '$') && frame.cells[24 * 80]==(0x0700 | ' '));
   for (u32 i = 0; i < 60; i++) {
     terminal_model_codepoint(m, 'A' + i % 26);
     terminal_model_codepoint(m, '\n');
@@ -99,8 +166,8 @@ static int terminal_model_selftest(TerminalModel *m) {
   terminal_edit_apply(m, &v, &e);
   REQUIRE_MODEL(m->scroll == offset && terminal_model_row(m, 0) == top);
   console_view_frame(m, terminal_edit_cursor(m,&v), &frame);
-  REQUIRE_MODEL(frame.cells[24 * 80] == '$' && frame.cells[24 * 80 + 2] == 'd');
-  REQUIRE_MODEL(frame.cursor == 24 * 80 + 7 && frame.cells[0] == m->cells[top][0].codepoint);
+  REQUIRE_MODEL(frame.cells[24 * 80]==(0x0700 | '$') && frame.cells[24 * 80 + 2]==(0x0700 | 'd'));
+  REQUIRE_MODEL(frame.cursor == 24 * 80 + 7 && frame.cells[0]==(0x0700 | m->cells[top][0].codepoint));
   terminal_model_scroll(m, -1000);
   REQUIRE_MODEL(m->scroll == 0);
   v.active = 0;
@@ -114,7 +181,7 @@ static int terminal_model_selftest(TerminalModel *m) {
   REQUIRE_MODEL(m->used == TERMINAL_HISTORY && m->scroll == TERMINAL_HISTORY - m->rows);
   REQUIRE_MODEL(terminal_model_row(m, 0) == (m->line + 1) % TERMINAL_HISTORY);
   console_view_frame(m, terminal_edit_cursor(m,&v), &frame);
-  REQUIRE_MODEL(frame.cursor == 24 * 80 && frame.cells[24 * 80] == ' ');
+  REQUIRE_MODEL(frame.cursor == 24 * 80 && frame.cells[24 * 80]==(0x0700 | ' '));
   /* A wrapped input pins the caret row, even when it is not the last model row. */
   m->scroll = 0; v.active = 0;
   e.bytes = 170; e.cursor = 90;
@@ -122,7 +189,7 @@ static int terminal_model_selftest(TerminalModel *m) {
   terminal_edit_apply(m, &v, &e);
   terminal_model_scroll(m, 23);
   console_view_frame(m, terminal_edit_cursor(m,&v), &frame);
-  REQUIRE_MODEL(frame.cursor == 24 * 80 + 10 && frame.cells[24 * 80] == 'b');
+  REQUIRE_MODEL(frame.cursor == 24 * 80 + 10 && frame.cells[24 * 80]==(0x0700 | 'b'));
   e.action = 2; e.bytes = e.cursor = 7;
   terminal_edit_apply(m, &v, &e);
   REQUIRE_MODEL(!m->scroll && m->used == 1);

@@ -25,8 +25,8 @@ are escaped for the shell when replacing the word at the cursor.
 
 `clear` erases the current frontend's scrollback and redraws a fresh prompt.
 Ctrl+L does the same while preserving the unfinished line/cursor. Shell command
-history remains available. There is no ANSI escape parser or arbitrary cursor
-control embedded in stdout. Other sessions are unaffected.
+history remains available. Application output supports [bounded CSI controls](text-console.md#屏幕控制和颜色).
+Shell data and edit previews cannot issue these controls. Other sessions are unaffected.
 
 ## Bounded repaint protocol
 

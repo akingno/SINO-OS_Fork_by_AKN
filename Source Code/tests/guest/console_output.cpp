@@ -7,6 +7,16 @@ int main() {
   if (info.argc==2 && TerminalCurrent()>0) {
     static u8 bytes[4096];
     const char* mode=argv[1];
+    if (streq(mode,"paint")) {
+      StreamInfo out{};
+      if (QueryStreamInfo(info.out,&out)<0 || out.type!=STREAM_TERMINAL) return 1;
+      const char first[]="\033[?25l\033[2";
+      const char rest[]="J\033[3;5H\033[31mA\033[92mB\033[0mC\033[34;41mD\033[30;40mE"
+                        "\033[0m\033[5;1H\033[?25h";
+      if (StreamWriteAll(info.out,first,sizeof(first)-1)<0) return 1;
+      Yield(10);
+      return StreamWriteAll(info.out,rest,sizeof(rest)-1)<0 ? 1 : 0;
+    }
     if (streq(mode,"notify")) {
       // Leave time for the PS/2 driver to place the caret inside a draft.
       Yield(350);

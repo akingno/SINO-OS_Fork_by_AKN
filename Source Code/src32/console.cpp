@@ -33,7 +33,7 @@ void con_init(void) {
 }
 void console_present(const u16* frame, u32 position) {
   volatile u16* video = (volatile u16*)phys_to_virt(VGA_TEXT_BASE);
-  for (u32 i = 0; i < CON_COLS * CON_ROWS; i++) video[i] = 0x0700u | (frame[i] & 0xffu);
+  for (u32 i = 0; i < CON_COLS * CON_ROWS; i++) video[i] = frame[i] & 0x7fffu;
   cursor(position < CON_COLS * CON_ROWS ? (int)position : -1);
 }
 void con_clear(void) {

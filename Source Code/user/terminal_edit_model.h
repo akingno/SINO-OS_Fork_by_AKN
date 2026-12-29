@@ -6,9 +6,10 @@
 extern "C" {
 #endif
 typedef struct {
-  u32 active, redraw, line, column, used, wrapped, max_rows, caret_line, caret_column;
+  u32 active, redraw, line, column, used, below, max_rows, caret_line, caret_column;
   u32 pending, minimum, need;
-  TerminalCell saved[TERMINAL_COLUMNS];
+  u8 wrapped[TERMINAL_ROWS];
+  TerminalCell saved[TERMINAL_ROWS][TERMINAL_COLUMNS];
 } TerminalEditView;
 static TerminalCursor terminal_edit_cursor(const TerminalModel* m,const TerminalEditView* v) {
   return v->active ? TerminalCursor{v->caret_line,v->caret_column} : terminal_model_cursor(m);
@@ -20,10 +21,13 @@ static void terminal_edit_restore(TerminalModel* m, const TerminalEditView* v) {
                     ? v->used + v->max_rows - TERMINAL_HISTORY
                     : 0;
   m->used = v->used > evicted ? v->used - evicted : 1;
-  m->wrapped[m->line] = (u8)v->wrapped;
+  m->below=v->below;
   m->pending=v->pending; m->minimum=v->minimum; m->need=v->need;
-  for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
-    m->cells[m->line][i] = v->saved[i];
+  for (u32 y=0;y<=v->below;y++) {
+    const u32 row=(m->line+y)%TERMINAL_HISTORY;
+    m->wrapped[row]=v->wrapped[y];
+    for (u32 x=0;x<TERMINAL_COLUMNS;x++) m->cells[row][x]=v->saved[y][x];
+  }
 }
 // Withdraw the preview once for the entire batch of drained output.
 static void terminal_edit_write(TerminalModel* m,TerminalEditView* v,const u8* bytes,u32 count) {
@@ -48,24 +52,30 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
     v->line = m->line;
     v->column = m->column;
     v->used = m->used;
-    v->wrapped = m->wrapped[m->line];
+    v->below=m->below;
     v->max_rows = 0;
-    for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
-      v->saved[i] = m->cells[m->line][i];
+    for (u32 y=0;y<=m->below;y++) {
+      const u32 row=(m->line+y)%TERMINAL_HISTORY;
+      v->wrapped[y]=m->wrapped[row];
+      for (u32 x=0;x<TERMINAL_COLUMNS;x++) v->saved[y][x]=m->cells[row][x];
+    }
     v->active = 1;
   }
   terminal_edit_restore(m,v);
+  const auto colors=m->colors;
+  m->colors=terminal_default;
   m->need = 0;
-  terminal_model_write(m, (const u8 *)e->text, e->cursor);
+  // Edit text is data, never a continuation of the output CSI parser.
+  for (u32 i=0;i<e->cursor;i++) terminal_model_byte(m,(u8)e->text[i]);
   terminal_model_finish(m);
   v->caret_line = m->line;
   v->caret_column = m->column;
-  terminal_model_write(m, (const u8 *)e->text + e->cursor,
-                       e->bytes - e->cursor);
+  for (u32 i=e->cursor;i<e->bytes;i++) terminal_model_byte(m,(u8)e->text[i]);
   terminal_model_finish(m);
+  m->colors=colors;
   u32 rows = (m->line + TERMINAL_HISTORY - v->line) % TERMINAL_HISTORY;
-  if (rows > v->max_rows)
-    v->max_rows = rows;
+  if (rows > v->below + v->max_rows)
+    v->max_rows = rows-v->below;
   if (e->action == 1) {
     terminal_model_codepoint(m, '\n');
     v->active = 0;

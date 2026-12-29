@@ -91,7 +91,7 @@ inline int execute(const CommandView& cli,u32 input,const StreamInfo& out) {
     // Each sink retries only its own suffix. Never replay a block to the
     // other sink, even when the failing sink accepted a partial write.
     if (output==S_OK) {
-      output=StreamWriteAll(cli.out,data,n);
+      output=shell_write(cli.out,data,n,out.type);
       if (output<0 && output!=S_CLOSED) report("stdout",output,path);
     }
     if (file==S_OK) {

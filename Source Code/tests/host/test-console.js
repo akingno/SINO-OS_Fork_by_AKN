@@ -22,6 +22,7 @@ const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
 const chainExit=process.argv.includes('--chain-exit');
 const lists=process.argv.includes('--lists');
+const escapeFile=Buffer.from('log\x1b[2J\x1b[31mDATA\n');
 const pipeline=chainExit || lists || process.argv.includes('--pipeline');
 const cases = lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
     : chainExit ? ['console.pipeline.exit-save']
@@ -84,7 +85,8 @@ async function main(arg) {
     {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:64*1024*1024,entries:namespace?[{path:'/user/existing',data:Buffer.from('old contents\n')}]:roots?[
         {path:'/user/program.xqtb',mode:0o755,data:rootProbe},
         {path:'/user/box/local',data:Buffer.from('local')}
-    ]:[{path:'/user/slow.bin',data:Buffer.alloc(4*1024*1024,0x5a)},{path:'/lost+found',directory:true,reserveBytes:12288,mode:0o700}]});}
+    ]:[...(lists?[{path:'/user/esc',data:escapeFile}]:[]),
+       {path:'/user/slow.bin',data:Buffer.alloc(4*1024*1024,0x5a)},{path:'/lost+found',directory:true,reserveBytes:12288,mode:0o700}]});}
     if(fallback){assert(build.ext2System);const disk=path.join(directory,'data.img'),bytes=fs.readFileSync(disk);bytes.writeUInt16LE(0,1082);fs.writeFileSync(disk,bytes);}
     const server = net.createServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const port = server.address().port;await new Promise(resolve=>server.close(resolve));
@@ -302,6 +304,29 @@ async function main(arg) {
                     await until(async()=> (await screen()).endsWith('gsh:~ $ '+original),'raw list recalled once');
                     await key('ret');
                     await until(async()=> (await screen()).endsWith('\nagain 127\nunknown command: bad\ngsh:~ $'),'fresh expansion');
+                    await command('cat esc','\nlog?[2J?[31mDATA\n');
+                    await command('cat esc >copy','');
+                    await command('cat esc | tee duplicate','\nlog?[2J?[31mDATA\n');
+                    const files=require('../support/ext2-snapshot')(path.join(directory,'data.img'));
+                    for(const name of ['esc','copy','duplicate'])
+                        assert.deepEqual(files.get('/home/user/'+name).data,escapeFile);
+                    await type('a paint\n');
+                    // Only this scene permits non-default attributes. Check all 2000 cells.
+                    await until(async()=>{
+                        const b=await guestMemory(0xb8000,4000,'paint.bin');
+                        const start=2*80+4, prompt=4*80;
+                        if(b[2*start]!==65 || b[2*prompt]!==103) return false;
+                        const colors=[4,10,7,0x41,0];
+                        for(let i=0;i<2000;i++) {
+                            const ch='ABCDE'[i-start] || 'gsh:~ $'[i-prompt] || ' ';
+                            assert.equal(b[2*i],ch.charCodeAt(0),'glyph '+i);
+                            assert.equal(b[2*i+1],colors[i-start] ?? 7,'attribute '+i);
+                        }
+                        return true;
+                    },'addressed VGA colors and default prompt');
+                    await key('ctrl','l');
+                    await until(async()=> (await guestMemory(0xb8000,4000,'clear.bin'))[0]===103,'clear color scene');
+                    assert.equal(await screen(),'gsh:~ $');
                 });
             } else {
                 await check(cases[0],async()=>{
