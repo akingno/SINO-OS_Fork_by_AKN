@@ -2,7 +2,7 @@
 
 本地详细计划从 `akn_learning/plan_stage14/scope.md` 进入。每个子阶段单独成文，包含代码入口、分步改动、失败处理、验收和记录表。该目录由 Git 忽略，干净克隆中以本总纲为准。
 
-14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.3 已生成并验证独立 USB 内存根镜像。14.4 及以后为设计目标。物理串口已在 Debian 12 与 Windows 间双向收发短文本，尚无 SINO 真机启动结果。
+14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.3 已生成并验证独立 USB 内存根镜像。14.4 已在 HP 上从 USB 冷启动至 gsh，14.5 及以后待验。
 
 **第一个里程碑是保持 AHCI，从独立 U 盘进入可操作的 gsh，Windows 留下从 Loader 到提示符的日志。** 最终目标是从内置 SSD 独立冷启动，保存文件后断电重启能读回，在 Windows 上执行受控的真机命令和故障定位。
 
@@ -62,7 +62,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirec
 
 内核同步跳过 `disk_init()`、ATA inventory 和数据卷自动挂载，保留只读工作区及明确原因。验证没有数据卷时仍能启动 conhost/gsh。不要仅将数据卷标成只读后继续探盘。运行时无 USB 驱动，首次启动不承诺 U 盘写入。
 
-**验收**　QEMU 的 --ram 专项 8/8。仅接 USB 和另附完全相同的 IDE 克隆盘及有效数据盘时均从 BIOS 加载。RamOnly 不链接 ATA 读写、刷新或 IRQ 入口。实机尚未运行。见[镜像契约与写盘核对](../Source%20Code/docs/boot-image.md#hp-experimental-usb-image)。
+**验收**　QEMU 的 --ram 专项 8/8。仅接 USB 和另附完全相同的 IDE 克隆盘及有效数据盘时均从 BIOS 加载。RamOnly 不链接 ATA 读写、刷新或 IRQ 入口。真机记录见 14.4。见[镜像契约与写盘核对](../Source%20Code/docs/boot-image.md#hp-experimental-usb-image)。
 
 本轮构建目录为 Build Output/dev/runs/ram-20261229-163041-226971d6/。保留 build.json、boot-manifest.json、kernel-normal.exe 和 user-symbols/。SINO-ram.img 长 1,835,008 字节，SHA-256 为 23fc989c97568b4bd27bfde8dc2a92274efa9c2eb769041a0841b5ca7e482ddb。重建后按新目录重新核对，不复用本轮摘要。
 
@@ -80,6 +80,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirec
 | 根卷就绪但无提示符 | 可信启动文件、Ring 3 故障、conhost、gsh、显示帧 |
 
 **验收**　保存至少一次可复现的真机记录。若故障，记录最后成功点、第一处缺失标记与屏幕现象，回到对应模块处理。仅取得故障日志不算首次启动成功。
+
+**14.4 首次冷启动通过。** HP 6730b 从 Kingston DataTraveler 3.0 启动，内核报告 `ram-20261229-163041-226971d6`，与 14.3 已通过 QEMU 的镜像一致。机主用 balenaEtcher 写入，重插后核对前 1,835,008 字节的 SHA-256 与镜像相符。独立 Debian 安装盘由机主确认曾多次成功使用且此后未改动，本轮未重新启动恢复盘。未要求调整 BIOS。
+
+Windows COM3 以 115200 8N1 采集。相对 LDR ENTER 的主机批次到达时间依次为 LOAD +126 ms、KERNEL ENTER +201 ms、IRQ0 +498 ms、BIOS 内存根 +576 ms、CLI ready +721 ms、CONSOLE SHELL ready +897 ms。未记录按下 Enter 的精确时间。开头 72 字节含终端控制序列，解析器单列为未知段。仅一次 LDR ENTER 和匹配 Build ID，没有第二次 SINO 启动的证据。
+
+内存根 slot 0xFFFFFFFF，基址 0x3F340000，长度 0xC0000，UUID 与构建相符。工作区只读符合 RamOnly 预期。实拍可见 SI-SHELL、80 × 25、彩色提示符和光标，字形偏宽，未见截断。尚未测量显示缩放、持续计时、键盘唤醒或第二次冷启动。
+
+本地记录在 `Build Output/hardware/20261229-164621-a6308cea/`，包含 serial.bin、serial.txt、first-boot.json、first-screen.jpg、manifest.json 和符号。首启快照为前 2432 字节，时间线与摘要见 first-boot.json。验盘证据见同级 stage14.4-20261229-163833-preflight/。本轮无代码改动，未重跑 QEMU。
 
 ## 14.5　打通本地交互
 
@@ -152,4 +160,4 @@ OPEN 和 READY 协商方向、路径与长度。DATA 每帧最多 1016 字节数
 
 独立脚本位于 `Source Code/tests/host/`。执行前说明命令、原因和数量，按入口预览。每个开发步骤自动用例合计不超过 50，每专项不超过 20。成功只查本轮摘要。新增临时验证在 `tests/development/INDEX.md` 登记，稳定入口同步更新指南。仅修改本文不运行系统回归。
 
-交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。14.1–14.3 已完成宿主或 QEMU 验证，14.4 尚未开始。
+交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。14.1–14.3 已完成宿主或 QEMU 验证，14.4 已完成一次真机冷启动，14.5 尚未开始。

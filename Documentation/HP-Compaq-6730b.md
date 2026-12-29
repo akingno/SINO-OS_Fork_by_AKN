@@ -2,7 +2,7 @@
 
 这台笔记本专用于 SINO。内置 SSD 上的 Debian 12 可以被替换。**保留可独立启动的 Linux 安装 U 盘作为恢复介质**，制作 SINO 启动盘时使用另一只 U 盘。写盘前按型号、容量和连接方式重新识别目标，盘符和设备编号可能变化。
 
-资料来自机主提供的 System Information、五张 F.13 设置照片、此前读取的 Debian 12 `sino-hardware.txt` 以及两次串口收发实测。原始报告在外置盘，整理时未重新挂载。下文记录采集时的状态，未记录的选项不推测默认值。代码对照基于 `22baf3f`。目前没有 SINO 在本机启动成功的记录。
+资料来自机主提供的 System Information、五张 F.13 设置照片、此前读取的 Debian 12 `sino-hardware.txt` 以及两次串口收发实测。原始报告在外置盘，整理时未重新挂载。下文记录采集时的状态，未记录的选项不推测默认值。代码对照基于 `22baf3f`。[14.4 实测](Stage-14.md) 已确认 SINO 从 USB 冷启动到 gsh。
 
 ## 整机配置
 
@@ -127,9 +127,9 @@ Linux 以传统 BIOS 方式启动。内置盘当时为 `sda`，MBR，含 ext4 �
 
 | 领域 | 已知条件和验证边界 |
 | --- | --- |
-| 引导 | 传统 BIOS、USB legacy 和 USB Hard Drive 选项与 [MBR 镜像](../Source%20Code/docs/boot-image.md) 匹配。仍需验证 HP BIOS 的扩展磁盘读取、内存搬移和 VGA 模式 3。 |
-| 系统卷 | [Loader](../Source%20Code/src32/loader.asm) 比对传统 ATA 设备的 MBR。无匹配或多重匹配时使用 BIOS 将 ext2 系统卷复制到内存。唯一相同的 IDE 克隆盘可能被选中。可通过 [启动代码](../Source%20Code/src32/fs/ext2/startup.cpp) 的 `EXT2 BIOS memory root` 或 `EXT2 ATA demand root slot=` 区分。 |
-| 持久化 | BIOS 从 USB 读入系统卷不代表内核可读写 U 盘。内存根路径仍有磁盘探测和数据卷选择。现有 [ATA 驱动](../Source%20Code/src32/disk.cpp) 使用 0x1F0/0x170。AHCI 下不能据此访问 SSD。切换 IDE 后的端口和 IRQ 尚未测量。 |
-| 串口 | [内核日志](../Source%20Code/src32/klog.cpp) 向 0xE9 输出。[ShellBridge](../Source%20Code/src32/shell_bridge.cpp) 在测试构建使用 COM1。若共用 UART，需区分日志和协议数据，避免破坏命令响应。 |
-| 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。传统 PIC 和 PIT 端口有登记。应实测 [内核](../Source%20Code/src32/kernel.cpp) 的 IRQ0 计时与 IRQ1 唤醒，端口登记本身不能证明中断路由可用。 |
+| 引导 | 传统 BIOS、USB legacy 和 USB Hard Drive 选项与 [MBR 镜像](../Source%20Code/docs/boot-image.md) 匹配。14.4 已实测 BIOS 读取、内存搬移及 VGA 文本显示。 |
+| 系统卷 | [Loader](../Source%20Code/src32/loader.asm) 在 Auto 下比对传统 ATA 设备的 MBR。无匹配或多重匹配时使用 BIOS 将 ext2 系统卷复制到内存。唯一相同的 IDE 克隆盘可能被选中。可通过 [启动代码](../Source%20Code/src32/fs/ext2/startup.cpp) 的 `EXT2 BIOS memory root` 或 `EXT2 ATA demand root slot=` 区分。 |
+| 持久化 | BIOS 从 USB 读入系统卷不代表内核可读写 U 盘。14.4 实机所用 RamOnly 已禁用 ATA 探测和数据卷选择。现有 [ATA 驱动](../Source%20Code/src32/disk.cpp) 使用 0x1F0/0x170。AHCI 下不能据此访问 SSD。切换 IDE 后的端口和 IRQ 尚未测量。 |
+| 串口 | [内核日志](../Source%20Code/src32/klog.cpp) 向 0xE9 输出。14.4 已通过 COM1 → COM3 收到 Loader 到 Shell 的启动记录。[ShellBridge](../Source%20Code/src32/shell_bridge.cpp) 在测试构建使用 COM1。若共用 UART，需区分日志和协议数据，避免破坏命令响应。 |
+| 中断 | Linux 使用 IO-APIC，定时器映射至输入 2，键盘至输入 1。传统 PIC 和 PIT 端口有登记。14.4 已收到 IRQ0，仍需实测 [内核](../Source%20Code/src32/kernel.cpp) 的 IRQ0 计时与 IRQ1 唤醒，端口登记本身不能证明中断路由可用。 |
 | 控制台 | i8042 使用 0x60/0x64，键盘 IRQ1，辅助设备 IRQ12。只需键盘。按 [文字控制台契约](../Source%20Code/docs/text-console.md) 检查内屏 80×25、颜色、光标及按键。Linux 的 i915 显示结果不能代替实测。 |
