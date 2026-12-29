@@ -88,6 +88,54 @@ static int child(int t,const CliInfo& cli,bool close) {
         !TerminalGetInfo(t,&after) && after.mode==before.mode,"EOF and restore");
   return 0;
 }
+// The controller deliberately does not drain until the shell and its jobs
+// have exited. This forces old and new output to coexist even on fast hosts.
+static int outputRoot(int t,int out,bool full) {
+  const char* modes[]={"fragment","bg-byte","fragment"};
+  for (u32 i=0;i<(full?1u:3u);++i) {
+    const char* arg=full?"flood":modes[i];
+    u32 offset=0,pid=0;
+    ProcessCreateSpec spec{};
+    spec.size=sizeof(spec); spec.version=1; spec.policy=PROCESS_STRICT;
+    spec.image_directory=StartDirectory(); spec.path=(u32)"boot/termtest.xqtb";
+    spec.job=PROCESS_NEW_JOB; spec.out=out;
+    spec.argc=1; spec.argv=(u32)arg; spec.argv_bytes=strlen(arg)+1; spec.offsets=(u32)&offset;
+    const int handle=CreateProcess(&spec,&pid);
+    check(handle>0,"create queued output job");
+    ProcessCompletion result{};
+    if (i!=1) { check(!ContinueJob(pid,PROCESS_FOREGROUND),"foreground output"); }
+    else { check(!ContinueJob(pid,0),"background output"); }
+    check(!WaitJob(handle,&result,300) && result.reason==PROCESS_EXITED && !result.code &&
+          !Close(handle),"finish queued job");
+    if (!full && i!=1) { check(call(TERM_WRITE,t,"ok",2,0,0)==2,"write after handoff"); }
+  }
+  return 0;
+}
+static void boundaries() {
+  for (int run=0;run<3;run++) {
+    const int control=TerminalCreate(80,25);
+    const int process=start(run==0?"output-full":"output-order",control);
+    check(control>0 && process>0,"output session");
+    done(process,PROCESS_EXITED);
+    auto drain=[&]() { return call(TERM_DRAIN,control,large,sizeof(large),TERM_DISPLAY,0); };
+    if (!run) {
+      check(drain()==(int)sizeof(large),"retain full queue");
+      for (u32 i=0;i<sizeof(large);++i) { check(large[i]==(u8)i,"full data"); }
+      check(drain()==S_CHANGED,"trailing display boundary");
+    } else if (run==1) {
+      const char* parts[]={"\033[3","okB\033[3","ok"};
+      for (u32 i=0;i<3;i++) {
+        const int n=drain();
+        check(n==(int)strlen(parts[i]),"ordered display length");
+        for (int j=0;j<n;j++) { check(large[j]==(u8)parts[i][j],"ordered display bytes"); }
+        if (i<2) { check(drain()==S_CHANGED,"separate foreground output"); }
+      }
+    } else {
+      check(TerminalDrain(control,large,sizeof(large))==11,"legacy byte drain");
+    }
+    check(drain()==S_AGAIN && !Close(control),"no stale boundary");
+  }
+}
 static void live() {
   for (int close=0;close<2;close++) {
     const int control=TerminalCreate(80,25);

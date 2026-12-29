@@ -29,6 +29,7 @@ int main() {
     if (e.key == Key::Left && column) { --column; }
     if (e.key == Key::Right && column+1 < screen.width()) { ++column; }
     if (e.key == Key::Resize) { column = 0; }
+    // Resume redraws from the retained column on the next loop iteration.
   }
   const int cleanup = screen.leave();
   return rc < 0 || cleanup < 0 ? 1 : 0;
@@ -63,7 +64,13 @@ destructor or crash cleanup in this library.
 - `next(event)` flushes and waits. Text carries one byte. Arrows, Backspace,
   Enter, Resize and Eof have separate keys. Resize updates the dimensions.
   After Eof, another read returns S_CLOSED. Unknown keys produce Other.
-  The kernel handles Ctrl+C and Ctrl+Z. Do not mix event reads with StreamRead.
+  The kernel handles Ctrl+C and Ctrl+Z.
+  When fg continues a suspended ordered-input program, next returns
+  Key::Resume with updated dimensions before new keystrokes. It validates
+  the foreground group and new epoch and discards unsubmitted drawing.
+  Redraw from the application's own state, including colors and cursor
+  visibility. The console resets display state at handoff even if the
+  program exits without leaving. Do not mix event reads with StreamRead.
   See [session operations](terminal-sessions.md).
 
 ## Buffered command output

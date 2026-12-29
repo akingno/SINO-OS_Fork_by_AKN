@@ -76,7 +76,21 @@ static void restore_cells() {
   assert(row[0].codepoint==0x1f600 && !m.need && m.column==3);
   v={};
 }
-int main(void){background_output();restore_cells();terminal_model_init(&m,8,3);TerminalEdit f={0};
+static void handoff() {
+  terminal_model_init(&m,80,25);
+  const char old[]="\033[?25l\033[31mA\033[3";
+  terminal_edit_write(&m,&v,(const u8*)old,sizeof(old)-1);
+  assert(m.hidden && m.csi.state);
+  terminal_edit_handoff(&m,&v);
+  terminal_edit_write(&m,&v,(const u8*)"ok",2);
+  assert(!m.hidden && !m.csi.state && m.cells[0][0].foreground==4);
+  assert(m.cells[0][1].codepoint=='o' && m.cells[0][1].foreground==7 &&
+         m.cells[0][2].codepoint=='k' && terminal_model_visible(&m,terminal_model_cursor(&m),0).cursor==3);
+  terminal_edit_write(&m,&v,(const u8*)"\xe4",1);
+  terminal_edit_handoff(&m,&v);
+  assert(!m.need && !v.need);
+}
+int main(void){handoff();background_output();restore_cells();terminal_model_init(&m,8,3);TerminalEdit f={0};
  memcpy(f.text,"$ ab你cd",9);f.bytes=9;f.cursor=4;
  terminal_edit_apply(&m,&v,&f);assert(v.active&&v.caret_line==0&&v.caret_column==4);assert(m.line==1);
  memcpy(f.text,"$ a",3);f.bytes=f.cursor=3;terminal_edit_apply(&m,&v,&f);assert(m.line==0&&m.column==3&&m.used==1);

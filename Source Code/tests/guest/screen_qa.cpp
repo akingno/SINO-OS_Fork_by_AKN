@@ -14,7 +14,9 @@ int main() {
   u32 row=1, column=1, count=0;
   char trace[24]{};
   for (;;) {
+    screen.reset();
     screen.clear();
+    screen.colors(12,1);
     screen.move(0,0);
     screen.text("SDK ready ");
     screen.text(trace,count);
@@ -23,9 +25,17 @@ int main() {
     screen.cursor(false);
     sino::terminal::Event event{};
     rc=screen.next(event);
+    if (rc==S_OK && event.key==Key::Text && (event.value=='f' || event.value=='n')) {
+      // Bypass leave and deliberately strand the decoder inside a CSI.
+      const char tail[]="\033[4;1H\033[3";
+      if (StreamWriteAll(args->out,tail,sizeof(tail)-1)<0) { return 2; }
+      if (event.value=='f') { __asm__ volatile("ud2"); }
+      return 0;
+    }
     if (rc<0 || event.key==Key::Eof || (event.key==Key::Text && event.value=='q')) break;
     char mark='?';
     switch (event.key) {
+      case Key::Resume: mark='+'; break;
       case Key::Left: if (column) --column; mark='L'; break;
       case Key::Right: if (column+1<screen.width()) ++column; mark='R'; break;
       case Key::Up: if (row) --row; mark='U'; break;

@@ -29,6 +29,15 @@ static void terminal_edit_restore(TerminalModel* m, const TerminalEditView* v) {
     for (u32 x=0;x<TERMINAL_COLUMNS;x++) m->cells[row][x]=v->saved[y][x];
   }
 }
+// Called only at the stream position following the previous foreground.
+static inline void terminal_edit_handoff(TerminalModel* m,TerminalEditView* v) {
+  m->csi={};
+  m->need=m->minimum=m->pending=0;
+  v->need=v->minimum=v->pending=0;
+  m->colors=terminal_default;
+  m->hidden=false;
+  // Browsing belongs to the user. The edit layer pins the new prompt.
+}
 // Withdraw the preview once for the entire batch of drained output.
 static void terminal_edit_write(TerminalModel* m,TerminalEditView* v,const u8* bytes,u32 count) {
   if (v->active && count) {

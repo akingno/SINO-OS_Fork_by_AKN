@@ -106,12 +106,17 @@ int main(void) {
       }
       u8 bytes[256];
       for (int i = 0; i < 16; i++) {
-        int n = TerminalDrain(control, bytes, sizeof(bytes));
+        int n = TerminalCall(TERM_DRAIN,control,bytes,sizeof(bytes),TERM_DISPLAY,0);
+        if (n==S_CHANGED) {
+          terminal_edit_handoff(&model,&view);
+          dirty=1;
+          continue;
+        }
         if (n <= 0) break;
         terminal_edit_write(&model,&view,bytes,(u32)n);
         dirty = 1;
       }
-      const bool edited = TerminalCall(TERM_EDIT_VIEW, control, &edit, sizeof(edit), 0, 0) == S_OK;
+      const bool edited = TerminalCall(TERM_EDIT_VIEW, control, &edit, sizeof(edit), TERM_DISPLAY, 0) == S_OK;
       if (terminal_edit_flush(&model,&view,&edit,edited)) dirty = 1;
       if (dirty && !edited && !inputChanged &&
           presentedAt == (u32)api(SYS_TICKS, 0, 0, 0)) {

@@ -25,7 +25,7 @@ const lists=process.argv.includes('--lists');
 const sdk=process.argv.includes('--sdk');
 const escapeFile=Buffer.from('log\x1b[2J\x1b[31mDATA\n');
 const pipeline=chainExit || lists || process.argv.includes('--pipeline');
-const cases = sdk ? ['console.sdk.input','console.sdk.ownership']
+const cases = sdk ? ['input','ownership','handoff','boundary','resume'].map(n=>'console.sdk.'+n)
     : lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
     : chainExit ? ['console.pipeline.exit-save']
     : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
@@ -129,7 +129,7 @@ async function main(arg) {
         return bytes;
     }
     async function screen(){const b=await guestMemory(0xb8000,4000,'vga.bin');
-        assert(Array.from({length:2000},(_,i)=>b[i*2+1]).every(a=>a===7),'monochrome VGA');return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
+        if(!sdk) assert(Array.from({length:2000},(_,i)=>b[i*2+1]).every(a=>a===7),'monochrome VGA');return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
     async function confirmIdle() {
         const begin=(await guestMemory(ticksAddress,4,'ticks.bin')).readUInt32LE();
         const before=await guestMemory(scheduleStats,68,'schedule.bin');
@@ -231,6 +231,81 @@ async function main(arg) {
                 await until(async()=> (await screen())==='SDK ready\n @','second entry');
                 await type('q');
                 await until(async()=> (await screen()).endsWith('SDK done\ngsh:~ $'),'normal exit');
+            });
+            const pids=name=>Array.from(log().matchAll(/PROCESS start (\S+) pid=(0x[0-9A-Fa-f]+)/g))
+                .filter(m=>m[1]===name).map(m=>Number(m[2]));
+            const original=pids('gsh.xqtb');
+            assert.equal(original.length,1);
+            const prompt='gsh:/boot $';
+            async function run(text='screenqa') {
+                await type(text+'\n');
+                await until(async()=> (await screen())==='SDK ready\n @','fresh app');
+                const b=await guestMemory(0xb8000,4000,'app.bin');
+                assert.equal(b[1],0x1c);
+            }
+            async function returned(contains='') {
+                await until(async()=>{
+                    const s=await screen();
+                    return s.endsWith(prompt) && s.includes(contains);
+                },'original prompt after '+contains);
+                const b=await guestMemory(0xb8000,4000,'returned.bin');
+                const pos=b.filter((_,i)=>!(i%2)).toString().lastIndexOf(prompt);
+                assert(pos>=0);
+                for(let i=pos;i<pos+prompt.length;i++) assert.equal(b[2*i+1],7);
+                assert.deepEqual(pids('gsh.xqtb'),original);
+            }
+            await check(cases[2],async()=>{
+                await command('export TAG=kept','');
+                await command('cd /boot','',prompt);
+                for(const [action,status] of [['q','0 reason=1'],['f','134 reason=2'],['cancel','130 reason=3']]) {
+                    await run();
+                    if(action==='cancel') await key('ctrl','c'); else await key(action);
+                    await returned(action==='f'?'crashed: illegal instruction':'');
+                    await command('status','status code='+status,prompt);
+                    await command('pwd','\n/boot\n',prompt);
+                    await command('echo $TAG','\nkept\n',prompt);
+                    await key('up');
+                    await until(async()=> (await screen()).endsWith(prompt+' echo $TAG'),'history');
+                    await key('down');
+                    await type('echo ox'); await key('backspace'); await type('k\n');
+                    await returned('\nok\n');
+                }
+            });
+            await check(cases[3],async()=>{
+                for(const [op,action] of [['&&','n'],['||','f']]) {
+                    await run('screenqa '+op+' echo ok');
+                    await key(action);
+                    await returned('\nok\n');
+                    const b=await guestMemory(0xb8000,4000,'boundary.bin');
+                    const pos=b.filter((_,i)=>!(i%2)).toString().lastIndexOf('ok');
+                    assert(pos>=0 && b[2*pos+1]===7 && b[2*pos+3]===7);
+                    await command('echo next','\nnext\n',prompt);
+                }
+            });
+            await check(cases[4],async()=>{
+                await run();
+                const started=pids('screenqa');
+                assert(started.length);
+                await type('x'); await key('right');
+                let trace='xR';
+                for(let i=0;i<2;i++) {
+                    await until(async()=> (await screen())==='SDK ready '+trace+'\n  @','retained position');
+                    await key('ctrl','z');
+                    await returned('[1] stopped screenqa');
+                    assert.equal((await screen()).split('[1] stopped screenqa').length,2);
+                    await command('jobs','jobs\n[1] stopped screenqa\n'+prompt,prompt);
+                    await command('echo awake','\nawake\n',prompt);
+                    await type('fg\n');
+                    trace+='+';
+                    await until(async()=> (await screen())==='SDK ready '+trace+'\n  @','automatic redraw');
+                    assert.deepEqual(pids('screenqa'),started);
+                }
+                await key('q'); await returned('SDK done');
+                await run(); await key('ctrl','z'); await returned('[1] stopped screenqa');
+                await command('kill '+pids('screenqa').at(-1),'',prompt);
+                await until(async()=> (await screen()).includes('ended reason='),'stopped job ended');
+                await command('fg','no such job',prompt);
+                await command('jobs','jobs\n'+prompt,prompt);
             });
         } else if(pipeline) {
             async function command(text,expected) {

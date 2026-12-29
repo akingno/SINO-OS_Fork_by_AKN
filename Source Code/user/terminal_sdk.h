@@ -19,7 +19,7 @@ struct Native {
   static int wait(int h) { return TerminalWaitInput(h,0); }
 };
 
-enum class Key : u8 { Text, Left, Right, Up, Down, Backspace, Enter, Eof, Resize, Other, Closed };
+enum class Key : u8 { Text, Left, Right, Up, Down, Backspace, Enter, Eof, Resize, Other, Closed, Resume };
 struct Event { Key key; u32 value, width, height; };
 
 template<class Device=Native>
@@ -139,10 +139,14 @@ public:
     result={Key::Closed,0,0,0};
     if (!active || eof) { return S_CLOSED; }
     int rc=flush();
-    if (rc<0) { return rc; }
+    // A stop can also land between drawing and next(). Only a kernel
+    // resume record may renew the epoch, never an ordinary ownership check.
+    const bool changed=rc==S_CHANGED;
+    if (rc<0 && !changed) { return rc; }
     for (;;) {
       TerminalEvent e{};
       rc=Device::event(terminal,e);
+      if (changed && (rc==S_AGAIN || (rc==S_OK && e.type!=TERM_RESUME))) { return S_CHANGED; }
       if (rc==S_AGAIN) {
         rc=Device::wait(terminal);
         if (rc<0) { return rc; }
@@ -164,6 +168,18 @@ public:
             case 8: result.key=Key::Backspace; break;
           }
           break;
+        case TERM_RESUME: {
+          TerminalInfo now{};
+          rc=Device::info(terminal,now);
+          if (rc<0) { return rc; }
+          if (now.foreground!=saved.foreground || now.input_epoch!=e.value ||
+              now.mode!=(TERM_PROCESSED|TERM_ORDERED)) { return S_CHANGED; }
+          saved.input_epoch=e.value;
+          batch.bind(out,storage,sizeof(storage),Device::send);
+          w=e.width; h=e.height;
+          result={Key::Resume,0,w,h};
+          break;
+        }
         case TERM_RESIZE:
           result={Key::Resize,0,e.width,e.height};
           w=e.width; h=e.height; break;

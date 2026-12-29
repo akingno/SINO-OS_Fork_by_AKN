@@ -32,6 +32,32 @@ struct Terminal {
   u32 foreground_object, control_object; /* Object index + 1. */
   u32 input_size, output_size, line_size, events;
   u8 *input, *output;
+  // One bit per gap, including both ends of a completely full queue.
+  // Equal positions coalesce. Byte consumers keep the original stream.
+  u32 head, boundaries[TERMINAL_IO_MAX/32+1];
+  bool boundary(u32 offset=0) const {
+    const u32 bit=(head+offset)%(TERMINAL_IO_MAX+1);
+    return (boundaries[bit/32] & (1u<<(bit%32)))!=0;
+  }
+  void markBoundary() {
+    const u32 bit=(head+output_size)%(TERMINAL_IO_MAX+1);
+    boundaries[bit/32] |= 1u<<(bit%32);
+  }
+  void clearBoundary() {
+    boundaries[head/32] &= ~(1u<<(head%32));
+  }
+  u32 drainLength(u32 limit,bool display) {
+    if (limit>output_size) { limit=output_size; }
+    u32 n=0;
+    while (n<limit) {
+      if (display && boundary()) { break; }
+      clearBoundary();
+      if (++head>TERMINAL_IO_MAX) { head=0; }
+      ++n;
+    }
+    if (!display) { clearBoundary(); }
+    return n;
+  }
   u8 line[TERMINAL_LINE_BYTES];
   TerminalEvent event[8];
   u32 shell, manager, identity, inputEpoch;
@@ -250,6 +276,11 @@ int terminal::startJob(u32 session, u32 shell, u32 group, bool foreground) {
       }
       set_foreground(t, group, object);
       t->mode = job->mode;
+      if (job->started && (t->mode & TERM_ORDERED)) {
+        // reset cleared the queue. Publish before notifying sleeping readers.
+        t->event[0]={TERM_RESUME,t->inputEpoch,t->width,t->height};
+        t->events=1;
+      }
     }
     // Wake suspended reads and mode changes even for bg. They must recheck
     // ownership before touching the input or stopping the group again.
@@ -318,6 +349,7 @@ static void remember_shell_client(Terminal* t, u32 object) {
   t->shell_client = {object, objects[object - 1].generation};
 }
 static void reset(Terminal* t) {
+  if (t->foreground && t->foreground!=t->shell) { t->markBoundary(); }
   ++t->inputEpoch;
   if (t->foreground) {
     task::terminalForeground(t->foreground, false);
@@ -531,7 +563,7 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
   const u32 interests = request.interests;
   if ((interests & completed) ||
       ((interests & CONSOLE_KEY) && key_pending()) ||
-      ((interests & CONSOLE_OUTPUT) && (t.output_size || t.edit_pending))) {
+      ((interests & CONSOLE_OUTPUT) && (t.output_size || t.boundary() || t.edit_pending))) {
     return S_OK;
   }
   if (interests & CONSOLE_INPUT_RETRY) {
@@ -806,9 +838,11 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
   if(r->op>=TERM_EDIT && r->op<=TERM_EDIT_ACK){
     if(r->op==TERM_EDIT_VIEW){
       if(!control)return S_DENIED;
-      if (r->value || r->extra || r->bytes!=sizeof(TerminalEdit)) return S_INVALID;
+      if (r->value>TERM_DISPLAY || r->extra || r->bytes!=sizeof(TerminalEdit)) { return S_INVALID; }
       UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(TerminalEdit), UserAccess::WRITE));
-      if(!t->edit_pending||t->beforeEdit)return S_AGAIN;memcpy((void*)r->buffer,&t->edit,sizeof(t->edit));return 0;
+      if (!t->edit_pending || t->beforeEdit || (r->value==TERM_DISPLAY && t->boundary())) { return S_AGAIN; }
+      memcpy((void*)r->buffer,&t->edit,sizeof(t->edit));
+      return S_OK;
     }
     if (r->op == TERM_EDIT_ACK) {
       if (!control) { return S_DENIED; }
@@ -916,7 +950,8 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     return 0;
   }
   const bool jobs = r->op == TERM_WAIT_INPUT && r->value == TERM_WAIT_JOBS;
-  if ((!jobs && r->value) || r->extra) return S_INVALID;
+  const bool display=r->op==TERM_DRAIN && r->value==TERM_DISPLAY;
+  if ((!jobs && !display && r->value) || r->extra) { return S_INVALID; }
   if (r->op == TERM_WAIT_INPUT) {
     if (jobs && c->pid != t->shell) return S_DENIED;
     if (r->buffer || r->bytes) {
@@ -976,12 +1011,17 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     return (int)n;
   }
   if (r->op == TERM_DRAIN) {
+    if (t->boundary()) {
+      t->clearBoundary();
+      if (display) { return S_CHANGED; }
+    }
     if (!t->output_size) {
       return t->closed ? 0 : S_AGAIN;
     }
     u32 limit = r->bytes;
     if (t->edit_pending && limit > t->beforeEdit) limit = t->beforeEdit;
     if (!limit) return S_AGAIN;
+    limit=t->drainLength(limit,display);
     const int drained = pop(t->output, &t->output_size, (void*)r->buffer, limit);
     if (t->edit_pending) t->beforeEdit -= drained;
     wake_writers(t);

@@ -401,6 +401,11 @@ int main(void){
   for (u32 op=12; op<=16; ++op)
     check(call(op,t,nullptr,0,0,0)==S_INVALID,"retired broker operation");
   const char* mode=cli.bytes+cli.offsets[0];
+  if (streq(mode,"output-full") || streq(mode,"output-order")) {
+    return screen_tests::outputRoot(t,cli.out,streq(mode,"output-full"));
+  }
+  if (streq(mode,"fragment")) { return call(TERM_WRITE,t,"\033[3",3,0,0)==3 ? 0 : 1; }
+  if (streq(mode,"bg-byte")) { return call(TERM_WRITE,t,"B",1,0,0)==1 ? 0 : 1; }
   if (streq(mode,"sdk-input") || streq(mode,"sdk-close"))
     return screen_tests::child(t,cli,streq(mode,"sdk-close"));
   check(call(6,t,0,0,TERM_PROCESSED,0)==0,"raw bytes with processed control keys");
@@ -483,5 +488,6 @@ int main(void){
  uaccess_terminal_test();
  screen_tests::exercise();
  screen_tests::live();
+ screen_tests::boundaries();
  Log("TERMINAL SUITE PASS\n");return 0;
 }

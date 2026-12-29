@@ -1,6 +1,6 @@
 # 当前临时测试
 
-- [终端 SDK](terminal/sdk/README.md) 仅 13.6–13.7 运行普通私有控制台 `test-console.js --sdk` 2 项，13.7 交接验收后整理。
+13.7 已将终端 SDK 探针提升为 tests/guest/screen_qa.cpp，稳定控制台 --sdk 5 项。
 
 10.2 C 将 ext2 接口与启动覆盖并入正式测试：
 

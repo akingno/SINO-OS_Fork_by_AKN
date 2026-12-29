@@ -93,7 +93,7 @@ keeps its existing error contract. See [memory waits](mm-access.md#对象等待�
 | 6 | MODE | client | 0 / 0 | mode flags / 0 |
 | 7 | READ | client | data / capacity <=4096 | 0 / 0, or TERM_READ_BLOCK / timeout ticks |
 | 8 | WRITE | client | data / length <=4096 | 0 / 0 |
-| 9 | DRAIN | control | data / capacity <=4096 | 0 / 0 |
+| 9 | DRAIN | control | data / capacity <=4096 | 0 or TERM_DISPLAY / 0 |
 | 10 | EVENT | client | TerminalEvent* / capacity >=16 | 0 / 0 |
 | 11 | READY | client | 0 / 0 | 0 / 0; returns stream readiness mask |
 | 22 | WAIT_INPUT | primary foreground client | 0 / 0 | 0 / timeout ticks |
@@ -108,7 +108,21 @@ event, sharing the eight slots with keys, resize and EOF. FEED returns S_AGAIN
 if space is temporarily insufficient and S_LIMIT for text longer than eight
 bytes in this mode. Ordinary MODE keeps its original flag set.
 
-Event types: TEXT=1, KEY=2, EOF=3, HANGUP=4, CANCEL=5, RESIZE=6. KEY uses extra
+### Display handoff
+
+DRAIN with value 0 remains a byte stream. A display controller uses
+TERM_DISPLAY (1) consistently on DRAIN and EDIT_VIEW. A positive-capacity
+read stops before the next foreground boundary. At that position it consumes
+one marker and returns S_CHANGED without copying bytes. Reset the decoder,
+attributes and cursor visibility before the next read. Keep the scrollback viewport anchored.
+Even an empty queue can carry a final marker. Console output readiness
+includes that marker. EDIT_VIEW waits for preceding bytes and the marker.
+Markers take no byte capacity. Multiple handoffs without intervening data
+share a marker. Each session starts with an empty set.
+
+### Input events
+
+Event types: TEXT=1, KEY=2, EOF=3, HANGUP=4, CANCEL=5, RESIZE=6. RESUME=7 is generated only by the kernel when an ordered-input job regains foreground. Its value is the new input epoch and its dimensions describe the resumed terminal. FEED rejects this type. KEY uses extra
 as its opaque key value; RESIZE uses (width<<16)|height. Others require extra=0.
 Modes: LINE=1, ECHO=2, PROCESSED=4; zero is raw without echo. TerminalInfo: size=32, version=1,
 width, height, mode, foreground group ID, closed, input_epoch. TerminalEvent: type,

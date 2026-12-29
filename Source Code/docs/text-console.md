@@ -74,6 +74,8 @@ node 'Source Code/tests/host/test-console.js' --list
 node 'Source Code/tests/host/test-console.js' 'Build Output/dev/runs/<普通构建编号>'
 ```
 
+追加 `--sdk`（先 `--list --sdk`）运行 5 项前台应用检查。私有盘加入 screenqa，核对正常退出、故障、强制取消、跨命令解析边界及暂停后自动重绘。
+
 追加 `--persistence`（预览为 `--list --persistence`）运行 3 项：console.persist-create、console.persist-update、console.persist-delete。专项不发送 sync，在创建/追加/改名/删除后直接停止 QEMU，再使用同一私有盘启动，核对字节、路径及删除结果。
 
 9 项固定 ID：console.autostart、console.edit-history、console.workspace、console.cancel、console.ascii-input、console.restart、console.scrollback、console.scroll-input、console.scroll-output。
@@ -93,6 +95,12 @@ conhost不解释Ctrl+C，只上报TERM_KEY/value3；终端按PROCESSED位取消�
 审计补充入口：`test-console.js <普通目录> --audit`共5项，使用hash登记的私有conaudit/outaudit替换；仅私有conhost将Ctrl+R映射为退出。`--oom`和`--oom-large-shell`各1项，1012 MiB私有VM，后一项Shell先驻留750 MiB；验证OOM提示、原会话与后续命令。预览使用`--list`加相同选项，原始启动镜像和正式数据盘不改写。
 
 10.2 C 正式：ConsoleOp::WorkspaceStatus=3 仅允许既有可信 conhost，两个参数必须为零，返回数据挂载状态。不改普通进程权限。控制台显示只读回退原因并说明文件未被擦除；输入 S_NOMEM 拒绝当前键并记录日志，保持会话存活。
+
+## 前台交还
+
+暂停或最后一个前台成员结束时，内核在当前输出尾部标记交接位置。4096 字节队列有 4097 个间隙，按循环下标使用 129 个 u32 存放标记。满队列仍能记录交接。相邻且没有字节隔开的标记合并，后台输出按写入顺序保留。
+
+conhost 用 TERM_DISPLAY 读取。遇到 S_CHANGED 时清除未完成的 CSI 与 UTF-8、恢复默认颜色和可见光标，保留已显示的单元、历史与用户滚屏位置。下一次读取才取得新输出。编辑帧等待此前的交接完成，连续命令无需等待提示符。应用退出不会重新创建 Shell。
 
 ## 后台输出与行编辑
 

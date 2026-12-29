@@ -65,9 +65,6 @@ function build(selection,{dir=path.join(root,'apps'),out=output,action='build'}=
             copy(path.join(root,f),f);
         if (plan.some(([,files])=>files.some(f=>f.startsWith('tests/')))) {
             copy(path.join(root,'tests/guest'),'tests/guest');
-            for (const [,files] of plan) for (const f of files) {
-                if (f.startsWith('tests/development/')) copy(path.join(root,f),f);
-            }
             for (const f of ['sha256.h','retired-file-wire.h'])
                 copy(path.join(root,'tests/support',f),'tests/support/'+f);
         }
