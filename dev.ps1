@@ -1,4 +1,5 @@
-param([switch]$BuildOnly,[switch]$VerifyOnly,[switch]$DebugLog,[switch]$SerialLog)
+param([switch]$BuildOnly,[switch]$VerifyOnly,[switch]$DebugLog,[switch]$SerialLog,[switch]$RamOnly)
+if ($RamOnly -and !$BuildOnly) { throw 'Use -RamOnly with -BuildOnly.' }
 if ($VerifyOnly -and ($DebugLog -or $SerialLog)) { throw "Diagnostic logging requires a development build." }
 $ErrorActionPreference = 'Stop'
 if ($BuildOnly -and $VerifyOnly) { throw 'Choose either BuildOnly or VerifyOnly.' }
@@ -17,11 +18,12 @@ try {
         & node $helper check
         if ($LASTEXITCODE -ne 0) { throw 'Close the previous development VM before launching another.' }
     }
-    $buildId = 'dev-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
+    $prefix = if ($RamOnly) { 'ram-' } else { 'dev-' }
+    $buildId = $prefix + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
     $runRoot = Join-Path $devRoot ('runs\' + $buildId)
-    & node $helper prepare $runRoot $buildId $DebugLog.IsPresent $SerialLog.IsPresent
+    & node $helper prepare $runRoot $buildId $DebugLog.IsPresent $SerialLog.IsPresent $RamOnly.IsPresent
     if ($LASTEXITCODE -ne 0) { throw 'Build preparation failed.' }
-    & (Join-Path $PSScriptRoot 'Source Code\build-release.ps1') -OutputDirectory $runRoot -BuildId $buildId -DebugLog:$DebugLog -SerialLog:$SerialLog
+    & (Join-Path $PSScriptRoot 'Source Code\build-release.ps1') -OutputDirectory $runRoot -BuildId $buildId -DebugLog:$DebugLog -SerialLog:$SerialLog -RamOnly:$RamOnly
     if ($LASTEXITCODE -ne 0) { throw 'Build failed. No VM was started.' }
     if ($BuildOnly) {
         & node $helper record $runRoot

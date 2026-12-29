@@ -1,7 +1,8 @@
-param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog,[switch]$RamOnly)
 $ErrorActionPreference = 'Stop'
 if ($BuildId -and $BuildId -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'BuildId must contain 1-64 ASCII letters, digits, dots, underscores or hyphens.' }
 if ($SerialLog -and $ShellBridge) { throw 'COM1 is reserved by ShellBridge.' }
+if ($RamOnly -and ($TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'ram-*')) { throw 'RamOnly requires a dedicated ram-* development build.' }
 $taskRoot = $PSScriptRoot
 $ext2Uuid = ($env:SINO_EXT2_UUID -replace '-', '').ToLowerInvariant()
 if ($ext2Uuid -and ($ext2Uuid -notmatch '^[0-9a-f]{32}$' -or $ext2Uuid -eq ('0' * 32))) { throw 'SINO_EXT2_UUID must be a nonzero UUID.' }
@@ -20,7 +21,8 @@ $env:SINO_TOOLCHAIN = $toolRoot
 $buildPath = Join-Path $taskRoot 'build32'
 if (!$OutputDirectory) { $OutputDirectory = $buildPath }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-$target = Join-Path $OutputDirectory 'SINO.img'
+$filename = if ($RamOnly) { 'SINO-ram.img' } else { 'SINO.img' }
+$target = Join-Path $OutputDirectory $filename
 if (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target }
 New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
 if ($BuildId) {
@@ -28,7 +30,7 @@ if ($BuildId) {
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
-$debugDefine = @(('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent))
+$debugDefine = @(('-DSINO_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DSINO_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DSINO_RAM_ONLY=' + [int]$RamOnly.IsPresent))
 $bootDefines += $debugDefine
 $bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
@@ -70,12 +72,13 @@ foreach ($variant in $variants) {
         $kernelObjects += $objectPath
         $kernelGraphs += Join-Path $buildPath "$object-$variant.ci"
     }
+    if ($RamOnly) { $kernelGraphs = @('--ram-only') + $kernelGraphs }
     & node (Join-Path $taskRoot 'tools/check-kernel-stack.js') @kernelGraphs
     if ($LASTEXITCODE -ne 0) { throw "Kernel stack budget check failed ($variant, ShellBridge=$ShellBridge)" }
     & $ld -m i386pe --image-base 0x10000 --file-alignment 0x200 --section-alignment 0x1000 --disable-reloc-section --disable-dynamicbase --no-insert-timestamp -T (Join-Path $sourcePath 'linker.ld') (Join-Path $buildPath 'entry.o') @kernelObjects -Map (Join-Path $buildPath "kernel-$variant.map") -o (Join-Path $buildPath "kernel-$variant.exe")
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
     & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")
     if ($LASTEXITCODE -ne 0) { throw 'Flat kernel extraction failed' }
-    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent
+    & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent $RamOnly.IsPresent
     if ($LASTEXITCODE -ne 0) { throw '32-bit hard disk image creation failed' }
 }

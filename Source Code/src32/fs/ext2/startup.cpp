@@ -74,6 +74,11 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
     s = check_path(program,length,NodeKind::Regular);
   }
   if (s != Status::Ok) { Status rollback = release_startup(claims,state); return rollback == Status::Ok ? s : rollback; }
+#if SINO_RAM_ONLY
+  // The immutable root already supplied /home/user. Never enumerate data media.
+  state.data_status = Status::ReadOnly;
+  return Status::Ok;
+#endif
   PathRef covered; s = resolve(ResolveMode::KernelAbsolute,nullptr,{"/home",5},covered);
   if (s == Status::Ok) { s = mount(inventory,policy,claims,state.data,&covered,&boot); }
   if (s == Status::NotFound && boot.other_label) s = Status::BadLabel;
@@ -107,6 +112,9 @@ static Status boot_volume(block::Volume& system) {
                                       boot.bytes,0x53595354454dull,device);
     return s == Status::Ok ? block::boot_system_volume(device,system) : s;
   }
+#if SINO_RAM_ONLY
+  return Status::Invalid;
+#endif
   pr_debug("EXT2 ATA demand root slot="); pr_debug_hex(boot.slot); pr_debug("\n");
   Status s = block::ata_device(boot.slot,device);
   if (s != Status::Ok) return s;
@@ -140,7 +148,22 @@ void initialize_startup() {
   for (u32 i=0;i<16;++i) { auto digit=[](char c)->u8{return (u8)(c<='9'?c-'0':c-'a'+10);};policy.expected.bytes[i]=(u8)(digit(uuid[2*i])*16+digit(uuid[2*i+1])); }
   policy.mode = volume::SelectionMode::MatchUuid;
 #endif
-  if (s == Status::Ok) { s = prepare_startup(system,volume::ata_inventory(),policy,volume::runtime_claims(),running); }
+#if SINO_RAM_ONLY
+  const volume::Inventory inventory{};
+  pr_debug("EXT2 handoff slot="); pr_debug_hex(boot_info.slot);
+  pr_debug(" base="); pr_debug_hex(boot_info.address);
+  pr_debug(" bytes="); pr_debug_hex(boot_info.bytes); pr_debug("\n");
+  pr_debug("EXT2 system uuid=");
+  for (u32 i = 0; i < 16; ++i) {
+    const char* hex = "0123456789abcdef";
+    char pair[] = {hex[boot_info.uuid[i] >> 4],hex[boot_info.uuid[i] & 15],0};
+    pr_debug(pair);
+  }
+  pr_debug("\n");
+#else
+  const auto inventory = volume::ata_inventory();
+#endif
+  s = prepare_startup(system,inventory,policy,volume::runtime_claims(),running);
   if (s != Status::Ok) { panic("EXT2 system startup",(u32)s,0); }
   PathRef boot; s = resolve(ResolveMode::KernelAbsolute,nullptr,{"/boot",5},boot);
   if (s == Status::Ok) { s = configure_system_source(boot,{"conhost.xqtb",12},trusted); }
@@ -162,8 +185,12 @@ void initialize_startup() {
     if (s != Status::Ok && s != Status::NotFound) { panic("EXT2 program identity",(u32)s,0); }
   }
   ext2_boot_status = (i32)running.data_status;
+#if SINO_RAM_ONLY
+  pr_debug("EXT2 data discovery disabled; read-only workspace\n");
+#else
   if (running.data_status != Status::Ok)
     KLOG_WARNING("ext2","readonly-workspace","status",ext2_boot_status);
+#endif
   pr_debug("EXT2 system root ready; data status=");pr_debug_hex((u32)running.data_status);pr_debug("\n");
 }
 u32 workspace_candidates() { return candidates; }

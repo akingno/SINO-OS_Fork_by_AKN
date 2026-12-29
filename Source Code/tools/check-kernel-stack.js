@@ -34,7 +34,11 @@ function readGraph(files) {
     return {nodes, edges};
 }
 
-const graph = readGraph(process.argv.slice(2));
+const ramOnly = process.argv[2] === '--ram-only';
+const graph = readGraph(process.argv.slice(ramOnly ? 3 : 2));
+const ataCallbacks = ['::ata_read(', '::ata_write(', '::ata_flush('];
+if (ramOnly && [...graph.nodes.values()].some(n => ataCallbacks.some(method => n.name.includes(method))))
+    throw Error('Unexpected ATA callback in RamOnly build');
 function find(fragment) {
     const matches = [...graph.nodes.values()].filter(item => item.name.includes(fragment));
     if (matches.length !== 1) throw Error('Expected one stack audit symbol for ' + fragment + ', found ' + matches.length);
@@ -50,7 +54,9 @@ function indirectBound(node) {
     if (name.includes('ip_output(')) return depth(find('int loop_tx(')).bytes;
     if (name === 'void net_poll()') return 0; // loopback never installs a poll callback
     if (file.includes('/fs/block_device.cpp:')) {
-        return Math.max(...['::ata_read(', '::ata_write(', '::ata_flush(', 'MemoryDevice::read_sector('].map(method => depth(find(method)).bytes));
+        const methods = ['MemoryDevice::read_sector('];
+        if (!ramOnly) methods.push(...ataCallbacks);
+        return Math.max(...methods.map(method => depth(find(method)).bytes));
     }
     // Production OpenFile payloads currently install no notice/cleanup callbacks.
     // Keep a small fixed callback allowance, separate from sleeping BackendOps.

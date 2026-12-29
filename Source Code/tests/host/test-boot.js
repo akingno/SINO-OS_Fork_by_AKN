@@ -91,6 +91,7 @@ async function boot(executable, directory, buildId, options = {}) {
 }
 
 async function main(args) {
+    if (args[0] === '--ram') return require('./boot-disk')(args.slice(1),boot,false,true);
     if (args[0] === '--serial') return require('./boot-serial')(args.slice(1),boot);
     if (args[0] === '--demand') return require('./boot-disk')(args.slice(1),boot,true);
     if (args[0] === '--disk') return require('./boot-disk')(args.slice(1),boot);

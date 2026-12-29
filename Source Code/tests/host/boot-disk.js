@@ -18,20 +18,22 @@ async function until(fn,what) {
     const stop=Date.now()+8000;
     while(!await fn()){assert(Date.now()<stop,what);await sleep(70);}
 }
-module.exports=async function(args,boot,demand=false) {
-    const group=demand?"demand":"disk";
-    const extra=require("./boot-demand");
-    const selected=(demand?extra.names:names).filter(n=>args.length===1 || args[1]==='--case='+n);
+module.exports=async function(args,boot,demand=false,ram=false) {
+    const group=ram?"ram":demand?"demand":"disk";
+    const extra=ram?require("./boot-ram"):require("./boot-demand");
+    const selected=(ram||demand?extra.names:names).filter(n=>args.length===1 || args[1]==='--case='+n);
     assert(selected.length && args.length<=2);
     if(args[0]==='--list'){console.log(selected.map(n=>'boot.'+group+'.'+n).join('\n')+'\n'+selected.length+' cases');return;}
     const dir=path.resolve(args[0]),read=name=>fs.readFileSync(path.join(dir,name));
-    const build=JSON.parse(read('build.json')),image=read('SINO.img'),system=read('system.ext2');
+    const build=JSON.parse(read('build.json')),filename=ram?'SINO-ram.img':'SINO.img',image=read(filename),system=read('system.ext2');
     assert.equal(build.sourceSha256,sources().sha256);
-    assert.equal(hash(path.join(dir,'SINO.img')),build.bootImageSha256);
+    builder.verify(image,JSON.parse(read('boot-manifest.json')),ram?'RamOnly':'Auto');
+    assert.equal(build.storagePolicy,ram?'RamOnly':'Auto');
+    assert.equal(hash(path.join(dir,filename)),build.bootImageSha256);
     const stage=read('boot.bin'),loader=read('loader.bin'),kernel=read('kernel-normal.bin');
     const root=fs.mkdtempSync(path.join(dir,'disk-boot-'));
     const report={result:'FAIL',buildId:build.buildId,cases:[]};
-    const file=path.join(root,'boot-disk-report.json');
+    const file=path.join(root,ram?'boot-ram-report.json':'boot-disk-report.json');
     async function run(label,kind='ide',extras=[],expect='',command=null,disk=image,options={}) {
         const folder=path.join(root,label);
         fs.mkdirSync(folder);
@@ -49,7 +51,7 @@ module.exports=async function(args,boot,demand=false) {
         const panic=options.panic || label==='short-system';
         const start=Date.now();
         let result;
-        await boot(qemuPath(),folder,build.buildId,{transport:options.transport||transport(kind),drives,failure,panic,memory:options.memory,async observe(q){
+        await boot(qemuPath(),folder,build.buildId,{serial:ram,transport:options.transport||transport(kind),drives,failure,panic,memory:options.memory,async observe(q){
             async function memory(addr,size,name) {
                 await q.hmp('pmemsave '+addr+' '+size+' '+name);
                 return fs.readFileSync(path.join(folder,name));
@@ -92,7 +94,7 @@ module.exports=async function(args,boot,demand=false) {
             }
             async function type(input){
                 for(const c of input+'\n'){
-                    const data=({' ':'spc','\n':'ret','.':'dot','/':'slash'})[c]||c;
+                    const data=({' ':'spc','\n':'ret','-':'minus','.':'dot','/':'slash'})[c]||c;
                     await q.call('send-key',{keys:[{type:'qcode',data}],'hold-time':15});
                     await sleep(65);
                 }
@@ -111,7 +113,7 @@ module.exports=async function(args,boot,demand=false) {
         }
         return result;
     }
-    const tests=demand?extra.tests({run,read,image,dir,root,report}):{
+    const tests=ram||demand?extra.tests({run,read,image,dir,root,report,build}):{
         layout(){
             assert.equal(stage.length,512);assert.equal(image.readUInt16LE(510),0xaa55);
             assert.equal(stage.toString('ascii',384,392),'SINOHD01');

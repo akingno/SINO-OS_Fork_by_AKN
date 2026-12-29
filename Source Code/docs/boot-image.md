@@ -6,6 +6,40 @@ For legacy BIOS USB boot, use Rufus in DD mode or dd on the whole device.
 **Writing the image destroys all data and partitions on the target drive.**
 The automated USB and SATA checks use QEMU. Native UEFI boot is unsupported.
 
+## HP experimental USB image
+
+Run from the repository root on the Windows build host.
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog
+node "Source Code/tests/host/test-boot.js" --ram --list
+node "Source Code/tests/host/test-boot.js" --ram "<printed build directory>"
+~~~
+
+The dedicated ram-* directory holds SINO-ram.img, build.json, boot-manifest.json,
+the matching kernel and user symbols, and the ext2 sidecars. Confirm storagePolicy
+is RamOnly, imageBytes is the exact raw file size, bootImageSha256 matches the
+image, and the build ID matches the saved symbols. Only the raw image goes on
+the experimental USB device. Keep the build directory for serial.ps1. This
+build skips the ordinary release launchers. BuildOnly never writes a USB device.
+
+RamOnly always reads the BIOS boot drive through EDD. The Loader omits
+the legacy IDE scan. Its final four bytes identify RAM1 or AUT1. The kernel
+requires a memory handoff, checks and reserves the complete range and
+validates the system UUID. The ATA driver is excluded, IRQ14/15 remain
+masked, and data discovery is disabled. The existing /home/user on the
+immutable root remains readable. There is no runtime USB access. The serial
+log records the slot, physical base, size and UUID. The firmware can still
+enumerate devices before entering SINO.
+
+For a physical trial, first check the independent Linux recovery stick and
+remove it. Identify a separate disposable USB device by model, capacity and
+connection. Confirm the target with the owner before overwriting it. Write
+the raw image to the whole experimental device, flush, reconnect and hash
+exactly the first imageBytes bytes against bootImageSha256. Stop on any
+mismatch. Start serial capture before choosing USB Hard Drive in the BIOS
+one-time boot menu. Leave the internal SATA mode unchanged.
+
 ## Disk layout
 
 All LBAs use 512-byte sectors. See src32/boot-layout.h and tools/boot-image.js.
@@ -26,7 +60,7 @@ from the file manifest. Its size determines the end of the image.
 
 The loader uses BIOS EDD reads of at most 32 KiB via 0x70000, with up to
 three attempts per read. A failed read stops boot with a visible error.
-The MBR remains intact at 0x7c00. The loader compares all 512 bytes with
+The MBR remains intact at 0x7c00. In Auto mode the loader compares all 512 bytes with
 sector zero of each legacy IDE position using bounded polling. The handoff
 at 0x4f20 contains the physical base, ext2 byte length, 16-byte UUID and a
 32-bit IDE index. For a unique match, the base is zero. The kernel checks
@@ -40,7 +74,7 @@ usable E820 span below the kernel stack window at 1012 MiB. Frame metadata
 and both buddy pools exclude that range while keeping the direct mapping.
 The allocator starts at 4 MiB, reclaiming 48 MiB on IDE boots.
 
-**Clone limitation.** Neither an MBR nor a UUID authenticates the contents.
+**Auto mode clone limitation.** Neither an MBR nor a UUID authenticates the contents.
 A USB boot with one identical IDE clone may use that clone. Disconnect
 clones before boot if the exact physical source matters. Multiple matches
 force the BIOS copy. QEMU exposes writable devices, so the kernel excludes

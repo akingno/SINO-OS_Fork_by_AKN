@@ -75,7 +75,9 @@ static int keyboard_command(u8 cmd) {
 }
 [[gnu::noinline]] static void dispatch_device_irq(Frame* f) {
   u32 irq = f->vector - 32;
+#if !SINO_RAM_ONLY
   if (irq == 14 || irq == 15) { disk_irq(irq); }
+#endif
   if (irq == 0) {
     pit::advance(ticks,tickHigh);
     process_tick(f);
@@ -247,8 +249,13 @@ static void init_thread() {
   { sync::Lock lock(test); if (!lock || !test.owned()) panic("Mutex selftest", 0, 0); }
   { sync::Lock lock(test); if (!lock) panic("Mutex reuse selftest", 0, 0); }
   pr_debug("TASK kernel init and mutex self-check passed\n");
+#if SINO_RAM_ONLY
+  pr_debug("SINO storage=RamOnly\n");
+#else
+  pr_debug("SINO storage=Auto\n");
   KLOG_PHASE("ata.init");
   disk_init();
+#endif
   KLOG_PHASE("vfs.reclaim");
   if (vfs::start_reclaim_worker() != vfs::Status::Ok) { panic("VFS reclaim worker allocation", 0, 0); }
 #ifdef SINO_SHELL_BRIDGE

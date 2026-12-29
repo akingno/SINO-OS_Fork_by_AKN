@@ -34,7 +34,10 @@ static int start(void) {
   directory = WorkspaceDirectory();
   if (control < 0 || directory < 0) return 1;
   int diskStatus=api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceStatus,0,0);
-  if(diskStatus<0){
+  if(diskStatus==S_READONLY){
+    const char* note="Data disk discovery disabled. Read-only workspace.\n";
+    terminal_model_write(&model,(const u8*)note,strlen(note));
+  } else if(diskStatus<0){
     const char* why=diskStatus==S_BADLABEL?"No SINO data label. Offline: e2label <ext2-device> SINO":
                     diskStatus==S_EXISTS?"Multiple SINO data volumes":diskStatus==S_UNSUPPORTED_SECTOR?"Data disk requires 512-byte logical sectors":diskStatus==S_NOTFOUND?"Data disk missing":diskStatus==S_CORRUPT?"Data disk damaged or unclean":diskStatus==S_NOTSUPPORTED?"Data disk format unsupported":diskStatus==S_IO?"Data disk I/O failed":"Data disk unavailable";
     terminal_model_write(&model,(const u8*)why,strlen(why));

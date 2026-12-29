@@ -1,3 +1,3 @@
-param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog)
+param([string]$OutputDirectory,[switch]$TestImage,[string]$BuildId,[switch]$ShellBridge,[switch]$DebugLog,[switch]$SerialLog,[switch]$RamOnly)
 $ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot 'build32.ps1') -OutputDirectory $OutputDirectory -TestImage:$TestImage -BuildId $BuildId -ShellBridge:$ShellBridge -DebugLog:$DebugLog -SerialLog:$SerialLog
+& (Join-Path $PSScriptRoot 'build32.ps1') -OutputDirectory $OutputDirectory -TestImage:$TestImage -BuildId $BuildId -ShellBridge:$ShellBridge -DebugLog:$DebugLog -SerialLog:$SerialLog -RamOnly:$RamOnly

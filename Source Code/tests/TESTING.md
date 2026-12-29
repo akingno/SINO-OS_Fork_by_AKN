@@ -22,6 +22,8 @@ ATA 多扇区 PIO 使用 `node 'Source Code/tests/host/test-ata-read.js' '<Shell
 - BSS 2 项覆盖跨页输出、缺页重试和持续 OOM。主栈 2 项覆盖递归、向量、循环回收和溢出隔离。稀疏驻留选 images，参数编码选 managed-cli。涉及主栈时按下表追加 stack-memory、thread-waits 或 crash。
 - Shell 2 项覆盖同名程序、符号回退、命令查找与补全。涉及回溯、作业或 Shell 命令时按下表选测。
 
+USB 只读实验镜像用 `.\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`。`node 'Source Code/tests/host/test-boot.js' --ram <本轮目录>` 8 项，先以 --list 替换目录。覆盖构建身份、USB、IDE 克隆与数据盘隔离、错误 UUID、截断、64 MiB、小范围和重叠 E820。共用路径改动按下方选普通启动、--disk、--demand。此组不接触实盘。
+
 真机串口日志用 `.\dev.ps1 -BuildOnly -SerialLog -DebugLog` 构建。`node "Source Code/tests/host/test-boot.js" --serial <本轮目录>` 共 7 项，以 `--list` 替换目录预览。含宿主 UART、采集回放、引导标记、无串口、Loader 错误、Panic 和符号身份。修改共用 UART 加 shell-transport 6，日志改动按下方组合选择。实物插拔另验。
 
 崩溃报告与日志（独立稳定专项，用 `--list` 替换目录预览）：

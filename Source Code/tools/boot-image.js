@@ -47,4 +47,26 @@ function publish(target,boot,loader,kernel,system) {
     } finally { fs.rmSync(temp,{force:true}); }
     return image;
 }
-module.exports={capacity,putSystem,publish};
+function policy(flag='false') {
+    if(!/^(true|false)$/i.test(flag)) throw Error('Invalid storage policy flag');
+    return flag.toLowerCase()==='true'?'RamOnly':'Auto';
+}
+function verify(image,manifest,expected) {
+    const ram=expected==='RamOnly';
+    if((!ram && expected!=='Auto') || manifest.storagePolicy!==expected ||
+       manifest.filename!==(ram?'SINO-ram.img':'SINO.img') ||
+       image.length!==manifest.imageBytes || image.length<=start*512 || image.length%512 ||
+       image.readUInt16LE(510)!==0xaa55 || image.toString('ascii',params-8,params)!=='SINOHD01' ||
+       image.readUInt32LE(params)!==1+layout.BOOT_LOADER_BYTES/512 ||
+       image.readUInt32LE(params+4)!==manifest.kernelBytes || !manifest.kernelBytes ||
+       manifest.kernelBytes>layout.BOOT_KERNEL_LIMIT ||
+       image.readUInt32LE(params+8)!==start || image.readUInt32LE(454)!==start ||
+       image.readUInt32LE(params+12)!==image.length-start*512 ||
+       image.readUInt32LE(458)*512!==image.length-start*512 ||
+       image.toString('hex',params+16,params+32)!==manifest.systemUuid ||
+       image.toString('hex',start*512+1128,start*512+1144)!==manifest.systemUuid ||
+       image.toString('ascii',512+layout.BOOT_LOADER_BYTES-4,512+layout.BOOT_LOADER_BYTES)!==(ram?'RAM1':'AUT1') ||
+       !image.subarray(512+layout.BOOT_LOADER_BYTES,start*512).includes('SINO storage='+expected+'\n'))
+        throw Error('Boot layout or storage policy mismatch');
+}
+module.exports={capacity,putSystem,publish,policy,verify};

@@ -9,7 +9,9 @@ const json=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 function prepare(source,dir) {
     const build=json(path.join(source,'build.json'));
     assert(build.serialLog && build.buildId,'Expected a -SerialLog build');
-    assert.equal(hash(path.join(source,'SINO.img')),build.bootImageSha256,'Wrong boot image');
+    const image=path.join(source,build.storagePolicy==='RamOnly'?'SINO-ram.img':'SINO.img');
+    if(build.storagePolicy)require('../boot-image').verify(fs.readFileSync(image),json(path.join(source,'boot-manifest.json')),build.storagePolicy);
+    assert.equal(hash(image),build.bootImageSha256,'Wrong boot image');
     fs.mkdirSync(path.dirname(dir),{recursive:true});
     fs.mkdirSync(dir); // No reuse, even for an empty directory.
     fs.mkdirSync(path.join(dir,'user-symbols'));
@@ -28,7 +30,7 @@ function prepare(source,dir) {
     }
     const manifest={started:new Date().toISOString(),buildId:build.buildId,sourceCommit:build.sourceCommit,
         sourceSha256:build.sourceSha256,bootImageSha256:build.bootImageSha256,kernelSha256:build.kernelSha256,
-        debugLog:build.debugLog,files,missing};
+        storagePolicy:build.storagePolicy,imageBytes:build.imageBytes,debugLog:build.debugLog,files,missing};
     fs.writeFileSync(path.join(dir,'manifest.json'),JSON.stringify(manifest,null,2));
 }
 

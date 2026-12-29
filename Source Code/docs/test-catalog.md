@@ -83,6 +83,7 @@
 | `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；多路径部分成功、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | SINO.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
+| `test-boot.js --ram <RamOnly 串口 BuildOnly 目录>` | 8 | 构建身份、USB 根与 IDE 隔离、故障、E820 选址及小内存 |
 | `test-boot.js --serial <串口 BuildOnly 目录>` | 7 | 发送、宿主采集、启动与故障、符号身份 |
 | `test-boot.js --demand <普通 BuildOnly 目录>` | 8 | 大卷按需读取、USB 预载与选盘、故障、同通道取消、单盘升级和小内存 |
 | `test-boot.js --disk <普通 BuildOnly 目录>` | 8 | MBR 布局、可重复构建、IDE/USB/SATA 启动、拔盘、卷选择和截断故障 |

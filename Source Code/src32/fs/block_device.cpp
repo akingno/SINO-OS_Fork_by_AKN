@@ -80,6 +80,9 @@ Status Volume::flush() const {
   if (!device_.ops.flush) { return Status::NotSupported; }
   return device_.ops.flush(device_.context);
 }
+#if SINO_RAM_ONLY
+Status ata_device(u32, Device&) { return Status::NotSupported; }
+#else
 namespace {
 u32 ata_slot(void* context) { return (u32)(static_cast<Disk*>(context) - disks); }
 IoResult ata_read(void* context, u64 lba, u32 count, u8* buffer) {
@@ -103,4 +106,5 @@ Status ata_device(u32 slot, Device& out) {
   out = {slot + 1ull, sectors, ata::SectorBytes, false, &disks[slot], {ata_read, ata_write, ata_flush}};
   return Status::Ok;
 }
+#endif
 }

@@ -1,7 +1,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const root=__dirname,build=path.join(root,'build32'),variant=process.argv[2]||'normal';
 const destination=path.resolve(process.argv[4]||build);
-const filename=variant==='test'?'SINO-test.img':'SINO.img';
+const storagePolicy=require('./tools/boot-image').policy(process.argv[7]);
+const filename=storagePolicy==='RamOnly'?'SINO-ram.img':variant==='test'?'SINO-test.img':'SINO.img';
 const targetImage=path.join(destination,filename);
 const boot=fs.readFileSync(path.join(build,'boot.bin')),loader=fs.readFileSync(path.join(build,'loader.bin')),kernel=fs.readFileSync(path.join(build,`kernel-${variant}.bin`));
 const map=fs.readFileSync(path.join(build,`kernel-${variant}.map`),'utf8');
@@ -61,5 +62,5 @@ for(const [name,capacityBytes,files] of [
 
 const system=fs.readFileSync(path.join(build,`system-${variant}.ext2`));
 const image=require('./tools/boot-image').publish(targetImage,boot,loader,kernel,system);
-fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
+fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({storagePolicy,imageBytes:image.length,systemUuid:system.subarray(1128,1144).toString('hex'),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'SINO',version:'0.10',bits:32,interface:'SINO CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
 console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, ext2 system image`);

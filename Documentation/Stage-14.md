@@ -2,7 +2,7 @@
 
 本地详细计划从 `akn_learning/plan_stage14/scope.md` 进入。每个子阶段单独成文，包含代码入口、分步改动、失败处理、验收和记录表。该目录由 Git 忽略，干净克隆中以本总纲为准。
 
-14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.2 之后的工具和协议均为设计目标。物理串口已在 Debian 12 与 Windows 间双向收发短文本，尚无 SINO 真机启动结果。
+14.1 已完成三类故障日志与构建开关的首轮验收，14.2 已完成 Windows 回放与 QEMU 串口验证。基线为 Stage 13.9 的 `22baf3f`。14.3 已生成并验证独立 USB 内存根镜像。14.4 及以后为设计目标。物理串口已在 Debian 12 与 Windows 间双向收发短文本，尚无 SINO 真机启动结果。
 
 **第一个里程碑是保持 AHCI，从独立 U 盘进入可操作的 gsh，Windows 留下从 Loader 到提示符的日志。** 最终目标是从内置 SSD 独立冷启动，保存文件后断电重启能读回，在 Windows 上执行受控的真机命令和故障定位。
 
@@ -58,11 +58,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirec
 
 ## 14.3　单独构建 USB 内存根镜像
 
-增加显式的实验镜像选项，保持普通 IDE 启动路径不变。Loader 跳过 `match_ata`，强制以 BIOS EDD 读取启动介质，将只读 ext2 系统卷放入 E820 可用区，沿用 slot 0xffffffff、大小和 UUID 校验。记录 handoff 和实际加载范围。
+在仓库根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`，输出 `ram-*\SINO-ram.img`。普通构建默认 Auto，保留 IDE 按需读取。Loader 跳过 `match_ata`，强制以 BIOS EDD 读取启动介质，将只读 ext2 系统卷放入 E820 可用区，沿用 slot 0xffffffff、大小和 UUID 校验。记录 handoff 和实际加载范围。
 
 内核同步跳过 `disk_init()`、ATA inventory 和数据卷自动挂载，保留只读工作区及明确原因。验证没有数据卷时仍能启动 conhost/gsh。不要仅将数据卷标成只读后继续探盘。运行时无 USB 驱动，首次启动不承诺 U 盘写入。
 
-**验收**　QEMU 下分别接空盘、含同样 MBR 的 IDE 克隆盘、无可用数据卷，均选择 BIOS 内存根。检查没有 ATA 探测、写入或 flush，保留普通镜像的按需读取行为。生成带尺寸、校验值和 Build ID 的独立镜像及写盘说明。
+**验收**　QEMU 的 --ram 专项 8/8。仅接 USB 和另附完全相同的 IDE 克隆盘及有效数据盘时均从 BIOS 加载。RamOnly 不链接 ATA 读写、刷新或 IRQ 入口。实机尚未运行。见[镜像契约与写盘核对](../Source%20Code/docs/boot-image.md#hp-experimental-usb-image)。
+
+本轮构建目录为 Build Output/dev/runs/ram-20261229-163041-226971d6/。保留 build.json、boot-manifest.json、kernel-normal.exe 和 user-symbols/。SINO-ram.img 长 1,835,008 字节，SHA-256 为 23fc989c97568b4bd27bfde8dc2a92274efa9c2eb769041a0841b5ca7e482ddb。重建后按新目录重新核对，不复用本轮摘要。
 
 ## 14.4　第一次在 HP 上开机
 
@@ -150,4 +152,4 @@ OPEN 和 READY 协商方向、路径与长度。DATA 每帧最多 1016 字节数
 
 独立脚本位于 `Source Code/tests/host/`。执行前说明命令、原因和数量，按入口预览。每个开发步骤自动用例合计不超过 50，每专项不超过 20。成功只查本轮摘要。新增临时验证在 `tests/development/INDEX.md` 登记，稳定入口同步更新指南。仅修改本文不运行系统回归。
 
-交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。目前尚无已完成步骤。
+交接记录按步骤追加，格式为「步骤 / 状态 / 提交与构建 / QEMU 摘要 / 真机日志目录 / 人工确认 / 下一处阻塞」。14.1–14.3 已完成宿主或 QEMU 验证，14.4 尚未开始。

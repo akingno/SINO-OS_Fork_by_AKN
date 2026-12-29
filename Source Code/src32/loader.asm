@@ -72,15 +72,24 @@ start:
     int 0x15
     jc .map_done
     cmp eax, 0x534d4150
-    jne .map_done
+    jne map_error
     cmp ecx, 20
-    jb .map_done
+    jb map_error
+    cmp ecx, 24
+    jae .attributes
+    mov dword [es:di+20], 1
+.attributes:
+    mov eax, [es:di+8]
+    or eax, [es:di+12]
+    jz .continue
     inc word [es:0x4f00]
     add di, 24
-    cmp word [es:0x4f00], 32
-    jae .map_done
+.continue:
     test ebx, ebx
-    jnz .e820
+    jz .map_done
+    cmp word [es:0x4f00], 32
+    jae map_error
+    jmp .e820
 .map_done:
     cmp word [es:0x4f00], 0
     je failure
@@ -127,6 +136,7 @@ start:
     mov dword [es:BOOT_HANDOFF], 0
     mov dword [es:BOOT_HANDOFF+24], -1
 
+%if !SINO_RAM_ONLY
     ; Poll only legacy ATA ports. Multiple matching clones are ambiguous.
     xor bp, bp
 .scan:
@@ -143,6 +153,7 @@ start:
     cmp dword [es:BOOT_HANDOFF+24], -1
     jne .ready
 .fallback:
+%endif
     mov dword [es:BOOT_HANDOFF+24], -1
     ; Search downwards for a page-aligned usable range, respecting
     ; overlapping reserved E820 entries even when the table is unsorted.
@@ -231,6 +242,7 @@ clipped_end:
 .done:
     ret
 
+%if !SINO_RAM_ONLY
 ; BP = IDE index. Compare all 512 bytes without changing the BIOS MBR.
 ; Use IDENTIFY before READ so ATAPI and non-512-byte media fall back.
 match_ata:
@@ -330,6 +342,7 @@ match_ata:
     clc
     ret
 
+%endif
 ; EBX = first sector, EAX = byte length, EDX = destination.
 ; Stage up to 64 sectors below 1 MiB and use the BIOS block move service.
 load:
@@ -358,12 +371,14 @@ load:
     cmp [dap+2], ax
     je .copy
 .reset:
+    mov [last_status], ah
     xor ax, ax
     mov dl, [drive]
     int 0x13
     dec byte [retries]
     jnz .retry
-    jmp failure
+    mov si, read_error
+    jmp io_error
 .copy:
     mov eax, [destination]
     mov [move_table+26], ax
@@ -377,9 +392,13 @@ load:
     shl cx, 8
     mov ax, 0x8700
     int 0x15
-    jc failure
     push cs
     pop ds
+    jnc .moved
+    mov [last_status], ah
+    mov si, copy_error
+    jmp io_error
+.moved:
     movzx eax, word [chunk]
     add [dap_lba], eax
     sub [remaining], eax
@@ -389,7 +408,49 @@ load:
     jmp .more
 .done:
     ret
+; Format a fixed-size failure record before touching the display or UART.
+hex_field:
+    mov bx, digits
+.next:
+    rol eax, 4
+    push eax
+    and al, 15
+    xlat
+    mov [di], al
+    inc di
+    pop eax
+    loop .next
+    ret
+io_error:
+    movzx eax, byte [last_status]
+    shl eax, 24
+    mov di, status_hex
+    mov cx, 2
+    call hex_field
+    mov eax, [dap_lba]
+    mov di, lba_hex
+    mov cx, 8
+    call hex_field
+    movzx eax, word [chunk]
+    shl eax, 24
+    mov di, count_hex
+    mov cx, 2
+    call hex_field
+    mov al, '3'
+    sub al, [retries]
+    mov [retry_digit], al
+    serial_mark si
+    call print
+    mov si, detail
+    jmp stop_boot
+map_error:
+    mov si, map_failed
+    jmp stop_boot
 no_memory:
+    mov eax, [es:BOOT_HANDOFF+4]
+    mov di, required_hex
+    mov cx, 8
+    call hex_field
     mov si, exhausted
     jmp stop_boot
 failure:
@@ -476,10 +537,26 @@ chunk dw 0
 remaining dd 0
 destination dd 0
 message db 'Loading SINO 0.10 32-bit kernel and SINO SH...', 13, 10, 0
-exhausted db 'SINO loader failed: insufficient direct memory for system volume.', 13, 10, 0
+digits db '0123456789ABCDEF'
+last_status db 0
+read_error db 'SINO loader failed: disk read',0
+copy_error db 'SINO loader failed: BIOS copy',0
+detail db ' AH=0x'
+status_hex db '00 LBA=0x'
+lba_hex db '00000000 sectors=0x'
+count_hex db '00 resets='
+retry_digit db '0',13,10,0
+map_failed db 'SINO loader failed: incomplete E820 map.',13,10,0
+exhausted db 'SINO loader failed: insufficient direct memory for system volume. bytes=0x'
+required_hex db '00000000',13,10,0
 failed db 'SINO loader failed: disk read or memory range error.', 13, 10, 0
 align 4
 dap db 16,0
 dw 0,0,0x7000
 dap_lba dd 0,0
-times BOOT_LOADER_BYTES-($-$$) db 0
+times BOOT_LOADER_BYTES-4-($-$$) db 0
+%if SINO_RAM_ONLY
+db 'RAM1'
+%else
+db 'AUT1'
+%endif

@@ -1,5 +1,6 @@
 /* One outstanding PIO command per channel. IRQ only acknowledges and wakes. */
 #include "disk.h"
+#if !SINO_RAM_ONLY
 #ifdef SINO_SHELL_BRIDGE
 #include "fs/block_device.h"
 #include "mm/kmalloc.h"
@@ -343,3 +344,4 @@ int disk_flush(int d) {
   if (!ok) { quarantine(d); ++disk_wait_stats[3]; } else { ++disk_wait_stats[2]; }
   return ok;
 }
+#endif

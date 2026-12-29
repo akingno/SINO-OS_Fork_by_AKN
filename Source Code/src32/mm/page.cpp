@@ -70,6 +70,9 @@ static void publish_pages(mm::BuddyZone& zone, u32 first);
 void page_init(void) {
   read_boot_memory_map();
   const auto& boot = boot_handoff();
+#if SINO_RAM_ONLY
+  if (boot.slot != 0xffffffffu) panic("RAM boot requires memory handoff",boot.slot,boot.address);
+#endif
   if (boot.slot == 0xffffffffu) {
     if (boot.address < BOOT_POOL_START || boot.address >= BOOT_DIRECT_END ||
         !boot.bytes || ((boot.address | boot.bytes) & (PAGE_SIZE - 1)) ||
@@ -979,6 +982,10 @@ void page_allocator_test(void) {
     if (page_frames[metadata_pfn + offset].state() != mm::PageState::Reserved) {
       panic("PAGE metadata reservation", metadata_pfn, offset);
     }
+  }
+  for (u32 pfn = system_first; pfn < system_end; ++pfn) {
+    if (page_frames[pfn].state() != mm::PageState::Reserved)
+      panic("PAGE BIOS root reservation", pfn, system_end);
   }
   if (kpage_free(page_frames) || page_free(0x200000u) || kpage_alloc_contiguous(0) ||
       kpage_alloc_contiguous(mm::MaxContiguousAllocPages + 1) || free_pages != before) {

@@ -26,13 +26,14 @@ function slice(file,offset,size) {
 }
 exports.tests=({run,read,image,dir,root,report})=>{
     const data=()=>read('empty-data.ext2');
+    let fixtureId=0;
     function fixture(mib,pad=0) {
         const entries=JSON.parse(read('boot-manifest.json')).files.map(f=>({
             path:f.path,data:Buffer.from(f.payload,'base64'),mode:f.name.endsWith('.XQTB')?0o755:0o644}));
         entries.push({path:'/apps',directory:true},{path:'/home/user',directory:true},{path:'/boot/hapad',data:Buffer.alloc(pad*MiB,65)},
             {path:'/boot/hbtail',data:Buffer.from('tail-marker-9387\n')},
             {path:'/boot/hello-fixture.xqtb',data:read('hello-fixture.xqtb'),mode:0o755});
-        const output=path.join(root,'payload-'+mib+'.ext2');
+        const output=path.join(root,'payload-'+mib+'-'+(++fixtureId)+'.ext2');
         generate({output,capacityBytes:mib*MiB,entries,system:true});
         const disk=Buffer.alloc((mib+1)*MiB);
         image.copy(disk,0,0,MiB);
