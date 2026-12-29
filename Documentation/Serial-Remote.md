@@ -94,6 +94,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirec
 Get-FileHash .\sample.bin, .\returned.bin
 ~~~
 
+若要直接在 HP 上创建文本文件，先确认本次会话为 read-write，且 `$run` 指向当前采集目录。下面的命令只在新目录创建成功后写入，预期输出 `hello`。若目录已存在，换一个新目录名并同步修改两处文件路径。
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Command 'mkdir demo1491 && echo hello > demo1491/note.txt && cat demo1491/note.txt'
+~~~
+
 每次请求独立启动 Ring 3 pvsh，从 /home/user 开始，stdin 立即 EOF。可以使用管道、列表和重定向。每路最多保留 65536 字节，超出继续排空，truncated 位 0、1 分别代表 stdout、stderr。命令期限 3000 个 tick，超时关闭该终端会话。不支持后台任务、交互编辑、镜像本地键盘或屏幕。仅远程子 Shell 收到远程 exit。安全停机仍在 HP 本地执行 exit 并等待 HP SAFE TO POWER OFF。
 
 上传限 /home/user，下载限 /home/user 和 /boot。路径为 UTF-8，最多 4095 字节，每段最多 255 字节，无空段或点段。文件上限 1 MiB。已有目标默认拒绝，显式 -Replace 才替换。下载先在同目录独占创建临时文件，刷新关闭后发布，默认新建需要支持硬链接的 Windows 文件系统。上传使用 Stage、Publish、Commit。publication 为 0 表示没有发布，1 表示已发布且持久性未确认，2 表示已提交。断线后 unknown 时禁止自动重试命令、上传或 FIN。先等待 15 秒或重新握手，再下载核对 SHA-256，必要时安全冷启动验证。

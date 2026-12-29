@@ -85,6 +85,10 @@
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | PAVONIS.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
 | `test-boot.js --ram <RamOnly 串口 BuildOnly 目录>` | 8 | 构建身份、USB 根与 IDE 隔离、故障、E820 选址及小内存 |
 | `test-boot.js --serial <串口 BuildOnly 目录>` | 7 | 发送、宿主采集、启动与故障、符号身份 |
+| `test-boot.js --probe <只读探测目录>` | 3 | 无盘、容量不符和扇区边界，核对全程没有写入 |
+| `test-boot.js --hp <HP 工作区目录>` | 12 | 私盘身份与布局、裸写冷读、工作区持久化、写入和刷新故障 |
+| `test-boot.js --remote <HP 远程开发版目录>` | 5 | 编解码、只读拒绝、命令、文件、故障。原来的传输上限检查并入 `--case=files`，共用一次启动 |
+| `test-boot.js --rehearse <部署目录> <救援目录>` | 18 | 在私盘上依次检查部署条件、安装、中断与恢复 |
 | `test-boot.js --demand <普通 BuildOnly 目录>` | 8 | 大卷按需读取、USB 预载与选盘、故障、同通道取消、单盘升级和小内存 |
 | `test-boot.js --disk <普通 BuildOnly 目录>` | 8 | MBR 布局、可重复构建、IDE/USB/SATA 启动、拔盘、卷选择和截断故障 |
 | `test-event-waits.js <ShellBridge 目录>` | 8 | 严格策略能力发现、旧查询兼容、预置位/手动复位、广播/阻塞、重试保留原期限、超时/参数边界、关闭/复用、重复句柄权限、取消/故障回收；支持 --list，不自动加入 core |

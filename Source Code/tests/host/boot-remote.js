@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),net=require('node:net'),fs=require('node:fs'),path=require('node:path');
 const {Link,Decoder,frame,crc,limit,T}=require('../../tools/hardware/link');
 const {create}=require('./boot-hp');
-exports.names=['codec','read-only','commands','files','faults','limit'];
+exports.names=['codec','read-only','commands','files','faults'];
 async function target({run,root,build},label,writable,fn,disk,options={}){
     let socket;
     const dir=path.join(root,label);
@@ -76,6 +76,8 @@ exports.tests=context=>{
             await assert.rejects(l.request('get','/boot/../home/user/file1'),/status -1 /);
             await l.request('put','/home/user/file1',Buffer.from('new'),true);
             assert.equal((await l.request('get','/home/user/file1')).bytes.toString(),'new');
+            await assert.rejects(l.request('put','/home/user/oversize',Buffer.alloc(limit+1)));
+            await round(l,limit);
         }),
         faults:()=>target('faults',true,async l=>{
             const write=l.write;
@@ -90,10 +92,6 @@ exports.tests=context=>{
             l.write=write;
             await assert.rejects(l.request('get','/home/user/abort'),/status -4 /);
             assert.equal((await l.request('command','pwd')).stdout.toString(),'/home/user\n');
-        }),
-        limit:()=>target('limit',true,async l=>{
-            await assert.rejects(l.request('put','/home/user/oversize',Buffer.alloc(limit+1)));
-            await round(l,limit);
         })
     };
 };

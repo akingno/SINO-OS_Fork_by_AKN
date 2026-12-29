@@ -1,0 +1,40 @@
+# 控制台、终端与键盘
+
+[开发总纲](../../AGENTS.md) · [按模块选测](../../Source%20Code/tests/TESTING.md)
+
+按物理按键、终端事件和前台应用三段定位。显示错误先区分逻辑单元、重绘和 VGA 输出。
+
+## 阅读入口
+
+相关文档按需查阅。[text-console](../../Source%20Code/docs/text-console.md)、[terminal-sessions](../../Source%20Code/docs/terminal-sessions.md)、[terminal-sdk](../../Source%20Code/docs/terminal-sdk.md)、[interactive-runs](../../Source%20Code/docs/interactive-runs.md)。
+
+下列路径相对 `Source Code/`，`../` 指向仓库根目录。
+
+- [`src32/keyboard.cpp`](../../Source%20Code/src32/keyboard.cpp)
+- [`src32/console.cpp`](../../Source%20Code/src32/console.cpp)
+- [`src32/terminal.cpp`](../../Source%20Code/src32/terminal.cpp)
+- [`user/console_host.cpp`](../../Source%20Code/user/console_host.cpp)
+- [`user/terminal_sdk.h`](../../Source%20Code/user/terminal_sdk.h)
+- [`user/terminal_model.h`](../../Source%20Code/user/terminal_model.h)
+
+## 何时查看其他模块
+
+命令行编辑转 [PavoShell 与命令工具](shell.md)。全屏应用转 [全屏编辑器](editor.md)。进程组和阻塞唤醒转 [进程、线程与调度](task.md)。
+
+## 开发约束与补充说明
+
+前台组收尾期间重复取消不结束 conhost。全屏应用使用 pavonis::terminal::Screen，TERM_FOREGROUND_INFO/MODE=23/24，按 input_epoch 校验，ORDERED 只与 PROCESSED 联用，可加 CAPTURE=16 接管 Ctrl+C/D，队列 64 项，fg 后收到 Key::Resume 并由应用重绘。conhost 用 TERM_DISPLAY 在排完旧输出后处理 S_CHANGED 交接标记。绘制由 conhost 的 64 位逻辑单元转换到 VGA，应用不访问设备。
+
+## 任务与验证
+
+按改动选择对应行，运行前查选测指南。PowerShell 命令从仓库根目录执行。
+
+| 任务 | 起读文件 / 符号 | 对应验证入口 |
+| --- | --- | --- |
+| 开机文字 Shell | user/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
+| 文本会话后端 | src32/terminal.cpp/.h、task/process.cpp:SYS_TERMINAL；tests/guest/terminal_tests.cpp | `regression.ps1 -Suite terminal`；契约 docs/terminal-sessions.md |
+| 终端阻塞读写与组合输入等待 | src32/terminal.cpp:wakeWaiter、task/process.cpp:SYS_TERMINAL / SYS_STREAM_WRITE / waitCondition；user/sdk.h:TerminalWaitInput | `.\regression.ps1 -Suite terminal-waits`（11 项）；Shell 和 SDK 调用变化按 TESTING.md 追加；契约 docs/terminal-sessions.md |
+| 根 Shell 直接创建 | src32/api.h、task/process.cpp、terminal.cpp；tests/guest/interactive_tests.cpp | `regression.ps1 -Suite interactive`；契约 docs/interactive-runs.md |
+| 前台终端 SDK | user/terminal_sdk.h、output.h、src32/terminal.cpp；docs/terminal-sdk.md | terminal 1，普通 test-console.js --sdk 7（先 --list --sdk），等待及前台改动按 TESTING.md 追加 |
+| 行编辑与文本模型 | user/pvsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
+| 键盘解码 | src32/keyboard.cpp | tests/host/test-keyboard.js（宿主逻辑） |

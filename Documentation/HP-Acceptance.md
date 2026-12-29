@@ -2,7 +2,7 @@
 
 现场为 [HP 6730b](HP-Compaq-6730b.md)，F.13，Legacy BIOS，SATA IDE，单核，COM1 直连 COM3，115200 8N1。沿用 [14.8 的 SSD 安装](HP-SSD-Install.md)。[接手机器与串口操作](Serial-Remote.md)。
 
-**交接状态**　按机主选择保留 SSD 上的远程开发版。HP 已安全关机，串口线接回，Windows 采集停止。日常使用无需连接 Windows。实验 Kingston 已恢复为正常 RamOnly 救援盘。普通版 SSD 项未测，远程只读拒绝仅在 QEMU 验证。
+**交接状态**　按机主选择保留 SSD 上的远程开发版。HP 已安全关机，串口线接回，Windows 采集停止。日常使用无需连接 Windows。实验 Kingston 已恢复为正常 RamOnly 救援盘。普通版 SSD 项未测，按 14.9.1 约定仅在明确安排发行验收时考虑换装。远程只读拒绝仅在 QEMU 验证。
 
 ## 2026-12-29 候选版本
 

@@ -2,6 +2,8 @@
 
 本目录是 Pavonis OS AKN fork 的唯一开发源码目录。基于上游 [Pavonis OS 0.10 / SysBASIC 0.3.0](https://github.com/SkysoftStudio-Felix/SINO-OS)（`bf0cad1`），主要改动集中在内核内存管理、进程隔离和用户态 Shell。
 
+开发时从[模块导航](../AGENTS.md#模块导航)查找相关文档、源码和测试。
+
 ## 目录结构
 
 ```
@@ -55,11 +57,13 @@ docs/                 技术契约文档
 
     powershell -NoProfile -ExecutionPolicy Bypass -File ..\dev.ps1 -BuildOnly
 
-用户程序使用 WSL Debian 的 Clang/LLD、NASM 和 Binutils，另需 tar、bash 和宿主 C++ 开发库，详见[应用开发指南](docs/app-dev-guide.md)。内核构建和系统运行需要 Node.js、能生成 i386 目标的 G++ / GNU Binutils、QEMU、源码中包含的 NASM 3.02。工具链不在 PATH 时设置 `PAVONIS_TOOLCHAIN` 环境变量；QEMU 不在 PATH 时设置 `PAVONIS_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
+用户程序使用 WSL Debian 的 Clang/LLD、NASM 和 Binutils，另需 tar、bash 和宿主 C++ 开发库，详见[应用开发指南](docs/app-dev-guide.md)。内核构建需要 Node.js、能生成 i386 目标的 G++ / GNU Binutils 和源码中包含的 NASM 3.02。运行虚拟机还需 QEMU。工具链不在 PATH 时设置 `PAVONIS_TOOLCHAIN` 环境变量；QEMU 不在 PATH 时设置 `PAVONIS_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
 
 构建产物输出到 `Build Output/dev/runs/<构建编号>/`。
 
 ## 当前运行方式与内存管理
+
+远程开发版已在 HP Compaq 6730b 上测试。用 USB 转 RS-232（DB9 母头）线连接 Windows 主机与 HP 的 COM1 后，可通过 PowerShell [执行 PavoShell 命令、上传和下载文件](../Documentation/Serial-Remote.md)。
 
 普通镜像自动进入 VGA 80×25 彩色文字控制台，由 Ring 3 的 conhost 和 pvsh 提供交互。Shift+PageUp / Shift+PageDown 浏览历史，浏览期间保留视口和底行输入。输入 `help` 查看命令，`help edit` 和 `help colors` 分别说明[文件编辑](docs/editor.md)与[用户配色](docs/config-files.md)。
 
