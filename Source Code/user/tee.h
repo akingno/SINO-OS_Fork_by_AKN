@@ -57,7 +57,7 @@ struct Target {
 inline void report(const char* step,int rc,const char* path) {
   char code[12];
   number(0u-(u32)rc,code);
-  diagnostic("tee: ",step," error -",code,": /",path);
+  diagnostic("tee: ",step," error -",code,": /",path," (",StatusText(rc),")");
 }
 
 inline int execute(const CommandView& cli,u32 input,const StreamInfo& out) {

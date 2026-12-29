@@ -244,6 +244,7 @@ static int run(const char* mode) {
   if(storage) {
     Yield(5); Log("JOB STORAGE CANCEL\n");
     require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"cancel sleeping job");
+    require(TerminalFeed(control,TERM_KEY,nullptr,0,3)==S_OK,"repeat interrupt during storage unwind");
     ProcessCompletion pending{};
     // Either member can own the sleeping device operation. The whole job must wait.
     require(GetProcessResult(root,&pending)==S_AGAIN,"no job publication before device unwind");

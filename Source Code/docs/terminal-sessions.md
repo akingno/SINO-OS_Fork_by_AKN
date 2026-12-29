@@ -97,11 +97,21 @@ keeps its existing error contract. See [memory waits](mm-access.md#对象等待�
 | 10 | EVENT | client | TerminalEvent* / capacity >=16 | 0 / 0 |
 | 11 | READY | client | 0 / 0 | 0 / 0; returns stream readiness mask |
 | 22 | WAIT_INPUT | primary foreground client | 0 / 0 | 0 / timeout ticks |
+| 23 | FOREGROUND_INFO | primary foreground client | TerminalInfo* / capacity >=32 | 0 / 0 |
+| 24 | FOREGROUND_MODE | primary foreground client | 0 / 0 | mode flags / expected input epoch |
+
+The [screen SDK](terminal-sdk.md) uses 23 and 24 to reject background
+access immediately (S_DENIED). A stale epoch returns S_CHANGED. Operation 24
+also accepts PROCESSED | ORDERED (4 | 8). It refuses entry with pending line
+or byte input or EOF (S_BUSY). ORDERED delivers each text byte only as an
+event, sharing the eight slots with keys, resize and EOF. FEED returns S_AGAIN
+if space is temporarily insufficient and S_LIMIT for text longer than eight
+bytes in this mode. Ordinary MODE keeps its original flag set.
 
 Event types: TEXT=1, KEY=2, EOF=3, HANGUP=4, CANCEL=5, RESIZE=6. KEY uses extra
 as its opaque key value; RESIZE uses (width<<16)|height. Others require extra=0.
 Modes: LINE=1, ECHO=2, PROCESSED=4; zero is raw without echo. TerminalInfo: size=32, version=1,
-width, height, mode, foreground group ID, closed, reserved=0. TerminalEvent: type,
+width, height, mode, foreground group ID, closed, input_epoch. TerminalEvent: type,
 value, width, height. INFO/EVENT failure leaves output unchanged; query tails
 remain untouched. Nonblocking empty reads/event/drain return S_AGAIN while live.
 

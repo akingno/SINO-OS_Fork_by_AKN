@@ -1,5 +1,7 @@
 # 当前临时测试
 
+- [终端 SDK](terminal/sdk/README.md) 仅 13.6–13.7 运行普通私有控制台 `test-console.js --sdk` 2 项，13.7 交接验收后整理。
+
 10.2 C 将 ext2 接口与启动覆盖并入正式测试：
 
 - `tests/host/ext2-system/` 持有启动、Shell、故障、恢复和性能证据；命令与数量见 [模块指南](../TESTING.md)。

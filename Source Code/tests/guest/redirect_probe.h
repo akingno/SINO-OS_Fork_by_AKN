@@ -46,11 +46,18 @@ static void checkShellStat(Command& command,int directory) {
   auto after=check(old,"stat empty\n","/home/user/empty");
   require(after.length==4 && before.mount_id==after.mount_id && before.object_key==after.object_key &&
           before.change!=after.change,"append keeps identity");
+  int appendFile=OpenAtV2(directory,"empty",FS_WRITE);
+  int appender=FileStream(appendFile,STREAM_MODE_APPEND);
+  require(appendFile>0 && appender>0,"open prior append stream");
+  Close(appendFile);
   command("echo two >empty\n",nullptr);
   int replaced=OpenAtV2(directory,"empty",FS_READ);
   auto fresh=check(replaced,"stat empty\n","/home/user/empty");
-  require(fresh.length==4 && fresh.mount_id==after.mount_id && fresh.object_key!=after.object_key,
-          "staged replacement changes identity");
+  require(fresh.length==4 && fresh.mount_id==after.mount_id && fresh.object_key==after.object_key,
+          "echo truncates the existing inode");
+  require(StreamWriteAll(appender,"later\n",6)==S_OK,"prior append after truncation");
+  Close(appender);
+  expectShellFile(directory,"empty","two\nlater\n");
   Close(replaced); Close(old);
   command(">empty\n",nullptr);
 
@@ -62,7 +69,7 @@ static void checkShellStat(Command& command,int directory) {
   Close(sparse);
   command("stat empty absent sparse >mix 2>errors\n",nullptr);
   command("status\n","status code=1 ");
-  expectShellFile(directory,"errors","stat: file error -4: /home/user/absent\n");
+  expectShellFile(directory,"errors","stat: file error -4: /home/user/absent (not found)\n");
   command("cat mix\n","/home/user/empty: type=file length=0 ");
   require(includes(shell_output,"\n/home/user/sparse: type=file length=4294967300 "),"stat continues after error");
   command("rm sparse\n",nullptr);
@@ -87,7 +94,7 @@ static void checkRedirects(Command& command,int directory) {
   contents("explicit","hello one two\n");
   command("cat absent >all 2>&1\n",nullptr);
   require(!*shell_output,"merged diagnostic not on terminal");
-  contents("all","cat: file error -4: /home/user/absent\n");
+  contents("all","cat: file error -4: /home/user/absent (not found)\n");
   command("cat absent 2>&1 >alone\n","cat: file error -4",false,true);
   contents("alone","");
   command("missing_cmd 2>err\n",nullptr);
@@ -105,11 +112,11 @@ static void checkRedirects(Command& command,int directory) {
   command("grep -- B absent -b >mix 2>errors\n",nullptr);
   command("status\n","status code=2 ");
   contents("mix","/home/user/-b:B\n");
-  contents("errors","grep: file error -4: /home/user/absent\n");
+  contents("errors","grep: file error -4: /home/user/absent (not found)\n");
   command("wc 'a b' - <./- >mix\n",nullptr);
   contents("mix","1 1 2 /home/user/a b\n1 1 2 -\n2 2 4 total\n");
   command("cat 'a b' absent ./- >mix 2>&1\n",nullptr);
-  contents("mix","A\ncat: file error -4: /home/user/absent\nC\n");
+  contents("mix","A\ncat: file error -4: /home/user/absent (not found)\nC\n");
   Log("REDIRECT BIND PASS\n");
 
   command("cat -n part1 empty part2 blanks no-lf >mix\n",nullptr);
@@ -117,7 +124,7 @@ static void checkRedirects(Command& command,int directory) {
   command("grep -c ab part1 absent part2 >mix 2>errors\n",nullptr);
   command("status\n","status code=2 ");
   contents("mix","/home/user/part1:1\n/home/user/part2:0\n");
-  contents("errors","grep: file error -4: /home/user/absent\n");
+  contents("errors","grep: file error -4: /home/user/absent (not found)\n");
   command("grep -in B no-lf lf >mix\n",nullptr);
   contents("mix","/home/user/no-lf:2:b\n/home/user/lf:2:b\n");
   command("grep -ivnc A lf >mix\n",nullptr);
@@ -130,7 +137,7 @@ static void checkRedirects(Command& command,int directory) {
   command("wc -l part1 absent part2 >mix 2>errors\n",nullptr);
   command("status\n","status code=1 ");
   contents("mix","0 /home/user/part1\n1 /home/user/part2\n1 total\n");
-  contents("errors","wc: file error -4: /home/user/absent\n");
+  contents("errors","wc: file error -4: /home/user/absent (not found)\n");
   command("wc -cw -l boundary\n","1 2 65545\n");
   command("cat -n boundary | wc -c\n","65549\n");
   command("grep -i xab boundary | wc\n","1 1 65541\n");

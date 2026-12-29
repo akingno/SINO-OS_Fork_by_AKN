@@ -150,6 +150,7 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 - [bounded-cli.md](bounded-cli.md) — 宿主管道 CLI
 - [file-objects.md](file-objects.md) — 文件对象与目录授权
 - [stream-pipes.md](stream-pipes.md) — 管道
+- [terminal-sdk.md](terminal-sdk.md) — 前台终端应用与批量输出示例
 - [terminal-sessions.md](terminal-sessions.md) — 文本会话后端
 - [interactive-runs.md](interactive-runs.md) — 交互启动
 - [user-shell.md](user-shell.md) — Shell 命令与契约

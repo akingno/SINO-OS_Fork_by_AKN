@@ -2,6 +2,8 @@
 #include "sdk.h"
 #include "stream.h"
 #include "shell_text.h"
+#include "output.h"
+#include "status_text.h"
 #include "elf_symbols.h"
 #include "gsh_parse.h"
 #include "shell_echo.h"
@@ -103,6 +105,7 @@ static void status(i32 code, u32 reason, i32 startup) {
   last_start = startup;
 }
 static void cancelLine() {
+  put("canceled\n");
   status(130,PROCESS_CANCELED,0);
   execution.stop=true;
 }
@@ -121,7 +124,7 @@ static int usage(u32 minimum, u32 maximum) {
 static void start_error(int error) {
   put(error == S_NOTFOUND ? "not found " : error == S_DENIED ? "execution denied " : "start failed ");
   integer(error);
-  put("\n");
+  put(" ("); put(StatusText(error)); put(")\n");
   status(error == S_NOTFOUND ? 127 : 126, 0, error);
 }
 // Resolve every PATH candidate through the same process root and mount policy.
@@ -188,26 +191,6 @@ static int writable_session(void) {
 #include "shell_redirect.h"
 #include "shell_display.h"
 #include "shell_jobs.h"
-static void redirect_echo(PipelineLaunch& build) {
-  static char path[SHELL_PATH_BYTES];
-  if (!words.argc || !streq(argument(0), "echo") || words.argc==SHELL_WORDS || targets.argc!=1) {
-    put("syntax error: expected echo text > path or echo text >> path\n");
-    status(2, PROCESS_EXITED, 0);
-    return;
-  }
-  if (!writable_session())
-    return;
-  if (shell_path(targets.bytes, path) || !*path) {
-    put("path outside grant or invalid output file\n");
-    status(1, PROCESS_EXITED, 0);
-    return;
-  }
-  for (u32 i=words.argc;i>1;--i) args[i]=args[i-1];
-  args[0]="echo>";
-  args[1]=path;
-  words.argc++;
-  build.launch(FS_LOOKUP | FS_READ | FS_WRITE | FS_CREATE);
-}
 void ShellDisplay::catalog() {
   put("Commands: help NAME for purpose, parameters and options.\n");
   const u32 kinds[] = {0, 1, 2, 5};
@@ -226,9 +209,9 @@ void ShellDisplay::catalog() {
     }
     put("\n");
   }
-  put("echo text > path / >> path: replace / append to a file.\n");
+  put("echo text > path / >> path: truncate / append to a file.\n");
   put("Redirect pwd, help, env, history, status or jobs with >, >>, 2> or 2>&1.\n");
-  put("Builtins run in the foreground without pipes. Try pwd >here; cat here.\n");
+  put("Display builtins can start a foreground pipeline. Try history | grep ls.\n");
   put("Connect up to eight workers with |. Try ps | wc.\n");
   put("Use ; for sequence, && on success, || on failure. $? is the last status.\n");
   put("cmd & runs a worker in background. Ctrl+Z stops the foreground job.\n");
@@ -258,7 +241,7 @@ int ShellDisplay::run(const char* command) {
   } else if (streq(command,"env")) {
     char** env=nullptr;
     if (ExportEnvironment(&env)) return fail(1,"env: not enough memory\n");
-    for (u32 i=0;env[i] && !error;++i) { put(env[i]); put("\n"); }
+    for (u32 i=0;env[i] && !output.error;++i) { put(env[i]); put("\n"); }
     free(env);
   } else if (streq(command,"jobs")) {
     for (auto& j:jobs) if (j.group) job(j);
@@ -333,15 +316,6 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   if ((pipeline || build.redirects) && entry && streq(command,"echo")) {
     if (shell_echo(args+1,words.argc-1,nullptr,STARTUP_MAX)<0) {
       put("echo: unsupported escape\n"); status(2,PROCESS_EXITED,0); return;
-    }
-    if (!pipeline) {
-      const auto& cmd=*build.redirects;
-      const auto& op=parsed.tokens[cmd.end-2];
-      if (cmd.end-cmd.first==words.argc+2 && op.op==ShellOp::Output && line[op.begin]=='>') {
-        build.redirects=nullptr;
-        redirect_echo(build);
-        return;
-      }
     }
   }
   if (!entry) {
@@ -550,6 +524,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
       }
       const auto* entry=shell_command(words.bytes);
       if (entry && !entry->kind) {
+        if (!i && !background && !build.redirects && displayCommand(entry->name)) continue;
         put("Shell builtins cannot run in pipelines\n"); status(2,PROCESS_EXITED,0); return;
       }
       build.valid=false;
@@ -574,6 +549,22 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
       build.rollback();
       put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
     }
+    if (!i && plan.count>1 && displayCommand(words.bytes)) {
+      // No reader runs until ContinueJob. A full pipe must never block gsh.
+      ShellDisplay display(build.writer,cli.err,true);
+      for (u32 k=0;k<words.argc;k++) args[k]=words.bytes+words.offsets[k];
+      display.run(words.bytes);
+      Close(build.writer);
+      build.writer=0;
+      if (display.output.error && display.output.error!=S_CLOSED) {
+        build.rollback();
+        put("builtin pipeline: "); put(StatusText(display.output.error)); put("\n");
+        status(1,PROCESS_EXITED,0);
+        return;
+      }
+      // The last stage determines pipeline status.
+      break;
+    }
     stage(build,plan.count>1,confirmed);
     if (build.count!=plan.count-i) { build.rollback(); return; }
   }
@@ -595,6 +586,7 @@ static void executeLine(void) {
     history_count++;
   pollJobs();
   const bool confirmed=exitWarning;
+  if (!confirmed) exitSaveFailed=false;
   exitWarning=false;
   if (!shell_plan(line,length,parsed)) {
     put(parsed.tooMany ? "pipeline limit (8 stages)" : "syntax error");

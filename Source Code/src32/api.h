@@ -222,7 +222,9 @@ enum { TERM_LINE=1, TERM_ECHO=2, TERM_PROCESSED=4 };
 enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 #define TERM_EDIT_BLOCK 1u /* extra, for TERM_EDIT and TERM_EDIT_STATUS */
 #define TERM_WAIT_JOBS 2u
-enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22 };
+enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22, TERM_FOREGROUND_INFO=23, TERM_FOREGROUND_MODE=24 };
+// Only the epoch-checked mode operation accepts this opt-in with TERM_PROCESSED.
+#define TERM_ORDERED 8u
 typedef struct { u32 size,version,bytes,cursor,action,serial; char text[1152]; } TerminalEditV2;
 typedef TerminalEditV2 TerminalEdit;
 #define TERMINAL_LINE_BYTES 1024u
@@ -238,7 +240,6 @@ typedef struct { u32 type, value, width, height; } TerminalEvent;
 
 #define PIPE_COUNT 64u
 #define PIPE_DEFAULT_BYTES 65536u
-#define PIPE_BYTES PIPE_DEFAULT_BYTES /* legacy SDK default, not the capacity limit */
 #define PIPE_MAX_BYTES 65536u
 #define PIPE_ATOMIC_BYTES 4096u
 #define RUN_PIPE_BYTES 4096u

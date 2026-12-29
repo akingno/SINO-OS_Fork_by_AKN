@@ -42,7 +42,7 @@ struct ShellBindings {
   }
   bool fail(const char* name,int rc) {
     char n[12]; number(0u-(u32)rc,n);
-    const char* parts[]={"redirect: ",name,": error -",n,"\n"};
+    const char* parts[]={"redirect: ",name,": error -",n," (",StatusText(rc),")\n"};
     for (const char* part:parts)
       if (shell_write(cli.err,part,strlen(part))<0) break;
     status(1,PROCESS_EXITED,0);

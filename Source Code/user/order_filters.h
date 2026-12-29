@@ -140,7 +140,7 @@ int execute(int file,u32 input,Output& out,const filter_args::Inputs& args) {
   auto* space=reinterpret_cast<u8*>(address);
   u64 offset=0;
   auto read=[&](u8* buffer,u32 bytes) {
-    if (!file) return StreamReadBlocking(input,buffer,bytes,0);
+    if (!file) return out.read(input,buffer,bytes);
     int n=FileReadAtV2(file,offset,buffer,bytes);
     if (n>0) offset+=(u32)n;
     return n;

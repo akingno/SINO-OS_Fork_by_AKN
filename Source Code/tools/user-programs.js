@@ -10,6 +10,7 @@ const fixtures = [
  ['rootqa', 'tests/guest/root_qa.cpp', 0],
  ['shlaudit', 'tests/guest/shell_audit.cpp', 0],
  ['conaudit', 'tests/guest/console_audit.cpp', 0],
+ ['screenqa', 'tests/development/terminal/sdk/screen.cpp', 0],
  ['outaudit', 'tests/guest/console_output.cpp', 0],
  ['schedload', 'tests/guest/scheduler_console.cpp', 0],
 ];

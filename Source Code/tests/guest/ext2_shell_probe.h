@@ -141,13 +141,13 @@ static void checkPathCommands(Command& command,int directory) {
   command("echo keep >batch/file\n",nullptr);
   command("mkdir -p batch/a batch/file/b batch/c 2>errors\n",nullptr);
   command("status\n","status code=1 ");
-  expectShellFile(directory,"errors","mkdir: file error -18: batch/file/b\n");
+  expectShellFile(directory,"errors","mkdir: file error -18: batch/file/b (not a directory)\n");
   exists("batch/a",true); exists("batch/c",true);
   command("mkdir -p batch/file/../escaped /../escape /boot/blocked ~/batch/end\n","batch/file/../escaped",false,true);
-  require(includes(shell_output,"/../escape\n") && includes(shell_output,"/boot/blocked\n"),"grant and readonly diagnostics");
+  require(includes(shell_output,"/../escape (permission denied)\n") && includes(shell_output,"/boot/blocked (read-only filesystem)\n"),"grant and readonly diagnostics");
   absent("batch/escaped"); exists("batch/end",true);
   command("mkdir batch/one batch/one batch/two 2>errors\n",nullptr);
-  expectShellFile(directory,"errors","mkdir: file error -10: batch/one\n");
+  expectShellFile(directory,"errors","mkdir: file error -10: batch/one (already exists)\n");
   exists("batch/one",true); exists("batch/two",true);
   command("cd batch\n",nullptr);
   command("touch first file 'space name' left last\n","touch: file error -19: left",false,true);
@@ -159,7 +159,7 @@ static void checkPathCommands(Command& command,int directory) {
   command("rm -- -p -r\n",nullptr);
   command("rm first left missing last 2>../errors\n",nullptr);
   command("status\n","status code=1 ");
-  expectShellFile(directory,"errors","rm: file error -19: left\nrm: file error -4: missing\n");
+  expectShellFile(directory,"errors","rm: file error -19: left (is a directory)\nrm: file error -4: missing (not found)\n");
   absent("batch/first"); absent("batch/last"); exists("batch/left",true);
   command("rmdir one left two\n","rmdir: file error -20: left",false,true);
   absent("batch/one"); absent("batch/two"); exists("batch/left/deep",true);
@@ -352,7 +352,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
     command("ls -S broken 2>issues\n","a\nz\npipe\n");
     require(streq(shell_output,"a\nz\npipe\n"),"ls missing metadata last");
     command("status\n","status code=1 ");
-    expectShellFile(directory,"issues","ls: metadata error -15: pipe\n");
+    expectShellFile(directory,"issues","ls: metadata error -15: pipe (not supported)\n");
     command("ls -S -r broken 2>issues\n","z\na\npipe\n");
     require(streq(shell_output,"z\na\npipe\n"),"ls reverse keeps failed entry last");
     command("export SINO_TEST_LS_SMALL=1\n",nullptr);

@@ -41,7 +41,7 @@ static void showJob(ShellJob& j) {
 static void notices() {
   for (auto& j : jobs) if (j.notice) showJob(j);
 }
-static bool pendingSave;
+static bool pendingSave, exitSaveFailed;
 static int saveWorkspace() {
 #ifdef SINO_SHELL_BRIDGE
   if (streq(shellMode,"shell-commit-test")) { Log("EXT2 COMMIT ARM\n"); Yield(100); }
@@ -120,7 +120,12 @@ static void requestExit(int code,bool confirmed) {
     int rc=pendingSave && writable ? saveWorkspace() : S_OK;
     if (rc>=0) Exit(code);
     saveFailure(rc);
-    put("exit: retry to save changes\n");
+    if (confirmed && exitSaveFailed) {
+      put("exit: leaving with unconfirmed changes\n");
+      Exit(code);
+    }
+    exitSaveFailed=true;
+    put("exit: retry to save changes, repeat exit to leave if saving fails\n");
     notices();
   }
   exitWarning=true;
@@ -313,7 +318,7 @@ struct PipelineLaunch {
     j.save=save;
     j.redirected=dirty;
     dirty=false;
-    j.pipeline=count>1;
+    j.pipeline=plan.count>1;
     j.saveError=0;
     j.stopped=false;
     const auto& last=parsed.stages[plan.first+plan.count-1];

@@ -1,0 +1,46 @@
+#include "terminal_sdk.h"
+
+int main() {
+  const auto* args=StartupVector();
+  if (!args) { return 2; }
+  sino::terminal::Screen screen;
+  int rc=screen.enter(args->in,args->out);
+  if (rc<0) {
+    const char message[]="screen: foreground terminal input and output required\n";
+    StreamWriteAll(args->err,message,sizeof(message)-1);
+    return 1;
+  }
+  using sino::terminal::Key;
+  u32 row=1, column=1, count=0;
+  char trace[24]{};
+  for (;;) {
+    screen.clear();
+    screen.move(0,0);
+    screen.text("SDK ready ");
+    screen.text(trace,count);
+    screen.move(row,column);
+    screen.text("@");
+    screen.cursor(false);
+    sino::terminal::Event event{};
+    rc=screen.next(event);
+    if (rc<0 || event.key==Key::Eof || (event.key==Key::Text && event.value=='q')) break;
+    char mark='?';
+    switch (event.key) {
+      case Key::Left: if (column) --column; mark='L'; break;
+      case Key::Right: if (column+1<screen.width()) ++column; mark='R'; break;
+      case Key::Up: if (row) --row; mark='U'; break;
+      case Key::Down: if (row+1<screen.height()) ++row; mark='D'; break;
+      case Key::Backspace: mark='B'; break;
+      case Key::Text: mark=(char)event.value; break;
+      case Key::Resize: row=column=0; mark='S'; break;
+      default: break;
+    }
+    if (count<sizeof(trace)) trace[count++]=mark;
+  }
+  screen.move(3,0);
+  screen.text("SDK done");
+  screen.move(4,0);
+  const int sent=screen.flush();
+  const int leave=screen.leave();
+  return rc<0 || sent<0 || leave<0 || screen.leave()!=S_OK ? 1 : 0;
+}

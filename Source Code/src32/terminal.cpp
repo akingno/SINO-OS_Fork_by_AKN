@@ -440,8 +440,8 @@ static int event(Terminal* t, u32 type, u32 value, u32 w, u32 h) {
   t->event[t->events++] = (TerminalEvent){type, value, w, h};
   return 0;
 }
-static bool editing_input(const Terminal& t) {
-  return t.editing && t.foreground == t.shell && !t.mode;
+static bool event_input(const Terminal& t) {
+  return (t.mode & TERM_ORDERED) || (t.editing && t.foreground == t.shell && !t.mode);
 }
 static int feed_status(const Terminal& t, u32 type, u32 bytes, u32 value = 0) {
   if (t.closed) {
@@ -470,7 +470,8 @@ static int feed_status(const Terminal& t, u32 type, u32 bytes, u32 value = 0) {
   if (t.eof) {
     return S_CLOSED;
   }
-  return editing_input(t) && bytes > 8 - t.events ? S_AGAIN : S_OK;
+  if ((t.mode&TERM_ORDERED) && bytes>8) return S_LIMIT;
+  return event_input(t) && bytes > 8 - t.events ? S_AGAIN : S_OK;
 }
 struct TextInput {
   // Pending text follows the committed prefix in the same bounded buffer.
@@ -536,7 +537,7 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
   if (interests & CONSOLE_INPUT_RETRY) {
     const bool text = request.input_type == TERM_TEXT;
     int status = feed_status(t, request.input_type, text ? 1u : 0u, request.input_value);
-    if (status == S_OK && text && !editing_input(t)) {
+    if (status == S_OK && text && !event_input(t)) {
       const u8 byte = (u8)request.input_value;
       const bool backspace=byte==8||byte==127;
       const u32 committed=(t.mode&TERM_LINE)?(byte=='\n'?t.line_size+1:0):1;
@@ -612,14 +613,11 @@ static int feed(Terminal* t, const TerminalRequest* r) {
   }
   if (r->value == TERM_CANCEL || (r->value == TERM_KEY && r->extra == 3)) {
     if (t->mode & TERM_PROCESSED) {
-      int rc = task::cancelGroup(t->identity, t->foreground, true);
-      if (rc == S_OK) {
-        if (auto* job = t->job(t->foreground)) {
-          job->broken = true;
-          job->inputCanceled = true;
-        }
-      }
-      return rc;
+      // The job remains foreground until the last member finishes cleanup.
+      auto* job=t->job(t->foreground);
+      if (job) { job->broken=true; job->inputCanceled=true; }
+      const int rc=task::cancelGroup(t->identity,t->foreground,true);
+      return job && rc==S_NOTFOUND ? S_OK : rc;
     }
     if (t->editing) { t->events = 0; t->input_size = t->line_size = t->eof = 0; }
     event(t, TERM_KEY, 3, 0, 0); wake_events(t); wake_console(*t); return S_OK;
@@ -666,7 +664,7 @@ static int feed(Terminal* t, const TerminalRequest* r) {
     return S_OK;
   }
   const auto* text = reinterpret_cast<const u8*>(r->buffer);
-  if (editing_input(*t)) {
+  if (event_input(*t)) {
     for (u32 i = 0; i < r->bytes; i++) {
       event(t, TERM_TEXT, text[i], 0, 0);
     }
@@ -760,7 +758,7 @@ void terminal::created(void* session, u32 pid) {
 
 int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
                   u32* user_pd, bool blockingRead) {
-  if (r->op < TERM_CREATE || r->op > TERM_WAIT_INPUT || r->op == TERM_RETIRED_FOREGROUND ||
+  if (r->op < TERM_CREATE || r->op > TERM_FOREGROUND_MODE || r->op == TERM_RETIRED_FOREGROUND ||
       (r->op >= 12 && r->op < TERM_EDIT))
     return S_INVALID;
   if (r->op == TERM_CREATE) {
@@ -787,7 +785,7 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
 
     case TERM_EDIT: prepareAccess = UserAccess::READ; [[fallthrough]];
     case TERM_EDIT_VIEW: prepareBytes = sizeof(TerminalEdit); break;
-    case TERM_INFO: prepareBytes = sizeof(TerminalInfo); break;
+    case TERM_FOREGROUND_INFO: case TERM_INFO: prepareBytes = sizeof(TerminalInfo); break;
     case TERM_EVENT: prepareBytes = sizeof(TerminalEvent); break;
     case TERM_FEED: case TERM_WRITE: prepareAccess = UserAccess::READ; [[fallthrough]];
     case TERM_READ: case TERM_DRAIN: prepareBytes = r->bytes <= BufferBytes ? r->bytes : 0; break;
@@ -854,7 +852,20 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
       return S_INVALID;
     return feed(t, r);
   }
-  if (r->op == TERM_INFO) {
+  if (r->op==TERM_FOREGROUND_INFO || r->op==TERM_FOREGROUND_MODE) {
+    if (!c || c->group!=t->foreground) return S_DENIED;
+    if (t->closed) return S_CLOSED;
+    if (r->op==TERM_FOREGROUND_MODE) {
+      if (r->buffer || r->bytes || ((r->value & ~(TERM_LINE|TERM_ECHO|TERM_PROCESSED)) && r->value!=(TERM_PROCESSED|TERM_ORDERED)))
+        return S_INVALID;
+      if (r->extra!=t->inputEpoch) return S_CHANGED;
+      if (t->line_size || ((r->value&TERM_ORDERED) && (t->input_size || t->eof))) return S_BUSY;
+      t->mode=r->value;
+      wake_console(*t);
+      return S_OK;
+    }
+  }
+  if (r->op == TERM_INFO || r->op==TERM_FOREGROUND_INFO) {
     if (r->value || r->extra || r->bytes < sizeof(TerminalInfo)) return S_INVALID;
     UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(TerminalInfo), UserAccess::WRITE));
     TerminalInfo info = {sizeof(info),  1,         t->width, t->height, t->mode,

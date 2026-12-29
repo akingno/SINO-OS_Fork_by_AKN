@@ -2,6 +2,8 @@
 // Shell commands keep diagnostics separate from pipeline data.
 #include "stream.h"
 #include "shell_text.h"
+#include "output.h"
+#include "status_text.h"
 #include "clock_text.h"
 #include "system_stats.h"
 #include "gsh_parse.h"
@@ -11,36 +13,25 @@ static int put(const char*);
 static CommandView cli;
 static u32 errorStream;
 static StreamInfo outputInfo;
-static int outputError;
+static sino::Output output;
+static int& outputError=output.error;
 static u8 pending[STREAM_IO_MAX];
-static u32 used;
-static bool buffered;
+
 #ifdef SINO_SHELL_BRIDGE
 static u32 fileWrites;
 #endif
 // Never replay a confirmed prefix after an error. Pipes and terminals go
 // straight to the blocking SDK writer, even for small fragments.
-static int sendOutput(const void* data,u32 bytes) {
+static int sendOutput(int handle,const void* data,u32 bytes) {
   if (outputError) return outputError;
 #ifdef SINO_SHELL_BRIDGE
   if (outputInfo.type==STREAM_FILE) ++fileWrites;
 #endif
-  return outputError=shell_write(cli.out,data,bytes,outputInfo.type);
+  int rc=shell_write(handle,data,bytes,outputInfo.type);
+  return rc<0 ? rc : (int)bytes;
 }
-static int flushOutput() {
-  u32 n=used;
-  used=0;
-  return n ? sendOutput(pending,n) : outputError;
-}
-static int writeOutput(const void* data,u32 bytes) {
-  if (outputError) return outputError;
-  if (!buffered) return sendOutput(data,bytes);
-  if (bytes>sizeof(pending)-used && flushOutput()<0) return outputError;
-  if (bytes>=sizeof(pending)) return sendOutput(data,bytes);
-  memcpy(pending+used,data,bytes);
-  used+=bytes;
-  return S_OK;
-}
+static int flushOutput() { return output.flush(); }
+static int writeOutput(const void* data,u32 bytes) { return output.write(data,bytes); }
 // Each diagnostic fits in one short write, including its trailing newline.
 template<class... Parts> static void diagnostic(Parts... parts) {
   flushOutput();
@@ -60,11 +51,11 @@ template<class... Parts> static void diagnostic(Parts... parts) {
 static void fileError(const char* name,int rc) {
   char code[12]; number(0u-(u32)rc,code);
   if (streq(cli.argv[0],"ls")) {
-    diagnostic("ls: metadata error -",code,": ",name);
+    diagnostic("ls: metadata error -",code,": ",name," (",StatusText(rc),")");
     return;
   }
   // A rejected operand can itself exceed the normal diagnostic buffer.
-  const char* parts[]={cli.argv[0],": file error -",code,": ",*name?name:"''","\n"};
+  const char* parts[]={cli.argv[0],": file error -",code,": ",*name?name:"''"," (",StatusText(rc),")\n"};
   for (const char* part:parts)
     if (shell_write(errorStream,part,strlen(part))<0) break;
 }
@@ -80,7 +71,7 @@ static int inputError(const char* path,int rc) {
     diagnostic(cli.argv[0],": input and output are the same file: ",prefix,path);
   } else {
     char code[12]; number(0u-(u32)rc,code);
-    diagnostic(cli.argv[0],": file error -",code,": ",prefix,path);
+    diagnostic(cli.argv[0],": file error -",code,": ",prefix,path," (",StatusText(rc),")");
   }
   return outputError;
 }
@@ -145,10 +136,11 @@ static int run(int argc,char** argv) {
       )
     return 2;
   if (QueryStreamInfo(cli.out,&outputInfo)<0) return 1;
-  buffered=outputInfo.type==STREAM_FILE;
+  bool buffered=outputInfo.type==STREAM_FILE;
 #ifdef SINO_SHELL_BRIDGE
   if (buffered && getenv("SINO_TEST_DIRECT")) buffered=false;
 #endif
+  output.bind(cli.out,pending,buffered ? sizeof(pending) : 0,sendOutput);
   const char *command = cli.argv[0];
   if (streq(command,"uptime") || streq(command,"free"))
     return systemCommand(command,streq(command,"uptime"));
@@ -164,7 +156,7 @@ static int run(int argc,char** argv) {
   const auto kind=filter_args::kind(command);
   if (kind==filter_args::Kind::Tee) return tee_command::execute(cli,input,outputInfo);
   const bool filter=kind!=filter_args::Kind::Other;
-  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError) : file_commands::execute(cli,fileError);
+  int fileStatus=filter ? stream_commands::execute(cli,input,writeOutput,&outputInfo,inputError,&output) : file_commands::execute(cli,fileError);
   if (!filter && fileStatus==listing::Full) {
     diagnostic("ls: sorting budget exceeded");
     return 1;
@@ -183,7 +175,7 @@ static int run(int argc,char** argv) {
   if (fileStatus==S_CLOSED) return 1;
   if (fileStatus<0) {
     char text[12]; number(0u-(u32)fileStatus,text);
-    diagnostic(command,": file error -",text);
+    diagnostic(command,": file error -",text," (",StatusText(fileStatus),")");
     return 1;
   }
   if (fileStatus!=file_commands::NotAFileCommand) return 0;
@@ -232,7 +224,7 @@ int main(int argc,char** argv) {
   if (flushOutput()<0 && (!result || grep)) {
     if (outputError!=S_CLOSED) {
       char n[12]; number(0u-(u32)outputError,n);
-      diagnostic(cli.argv[0],": output error -",n);
+      diagnostic(cli.argv[0],": output error -",n," (",StatusText(outputError),")");
     }
     result=grep ? 2 : 1;
   }

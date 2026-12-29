@@ -4,24 +4,21 @@ struct ShellJob;
 // A display builtin owns only this invocation's output buffer. Diagnostics
 // flush earlier data first, including when both roles share one stream.
 struct ShellDisplay {
-  u32 out,err;
-  int error=0;
-  u32 used=0;
-  char buffer[4096];
-  ShellDisplay(u32 data,u32 diagnostic):out(data),err(diagnostic) {}
-  int flush() {
-    if (!error && used) error=shell_write(out,buffer,used);
-    used=0;
-    return error;
+  u32 err;
+  sino::Output output;
+  u8 buffer[4096];
+  static int send(int handle,const void* bytes,u32 n) {
+    int rc=shell_write(handle,bytes,n);
+    return rc<0 ? rc : (int)n;
   }
-  void put(const char* text) {
-    if (error) return;
-    u32 n=strlen(text);
-    if (n>sizeof(buffer)-used && flush()<0) return;
-    if (n>=sizeof(buffer)) { error=shell_write(out,text,n); return; }
-    memcpy(buffer+used,text,n);
-    used+=n;
+  static int parked(int handle,const void* bytes,u32 n) {
+    return StreamWrite(handle,bytes,n);
   }
+  ShellDisplay(u32 data,u32 diagnostic,bool pipeline=false):err(diagnostic) {
+    output.bind(data,buffer,sizeof(buffer),pipeline ? parked : send);
+  }
+  int flush() { return output.flush(); }
+  void put(const char* text) { output.write(text,strlen(text)); }
   void integer(i32 value) {
     if (value<0) put("-");
     char text[12];

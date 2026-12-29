@@ -56,17 +56,16 @@ inline int destination(int root,const char* source,const char* dest) {
   if(directory.value!=S_NOTFOUND&&directory.value!=S_NOTDIR){return directory.value;}
   memcpy(target,dest,bytes+1);return S_OK;
 }
-inline int replace(int root,const char* path,int source,const char* text,u32 bytes) {
+inline int replace(int root,const char* path,int source) {
   // Both observations remain pinned through stage creation and publication.
   Handle old(OpenAtV2(root,path,FS_READ));FileStatV2 previous{},version{};
   if(old.value<0&&old.value!=S_NOTFOUND){return old.value;}
   int s=old.value>0?FileGetStatV2(old.value,&previous):S_OK;if(s<0){return s;}
-  if(source>0){s=FileGetStatV2(source,&version);if(s<0){return s;}
-    if(old.value>0&&sino::file_v2::same_file(version,previous)){return S_INVALID;}}
+  s=FileGetStatV2(source,&version);if(s<0){return s;}
+    if(old.value>0&&sino::file_v2::same_file(version,previous)){return S_INVALID;}
   Handle stage(FileStageV2(root,path,old.value>0?old.value:0,previous.change,old.value>0?0:FILE_STAGE_EXPECT_ABSENT));
   if(stage.value<0){return stage.value;}
-  if(source>0){s=transfer(source,stage.value,version);}
-  else {u32 at=0;while(at<bytes){int n=FileWriteAtV2(stage.value,at,text+at,bytes-at>65536?65536:bytes-at);if(n<=0){return n<0?n:S_IO;}at+=(u32)n;}}
+  s=transfer(source,stage.value,version);
   if(s<0){return s;}
   CommitInfoV2 result{};return FilePublishV2(stage.value,&result);
 }
@@ -134,26 +133,18 @@ inline int changePaths(const CommandView& cli,int root,path_args::Kind op,Report
 inline int execute(const CommandView& cli,Report report=nullptr) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
   bool cp=streq(cmd,"cp"),mv=streq(cmd,"mv");
-  bool echo=streq(cmd,"echo>");
   const auto op=path_args::kind(cmd);
-  bool recognized=cp||mv||echo||streq(cmd,"ls")||op!=path_args::Kind::Other;
+  bool recognized=cp||mv||streq(cmd,"ls")||op!=path_args::Kind::Other;
   if(!recognized){return NotAFileCommand;}
   if(root<=0){return root<0?root:S_BADHANDLE;}
   if(op!=path_args::Kind::Other) return changePaths(cli,root,op,report);
   if(streq(cmd,"ls")){return listing::list(cli,root,report);}
-  if((echo&&cli.argc<2)||(!echo&&cli.argc!=(cp||mv?3u:2u))){return S_INVALID;}
+  if(cli.argc!=3) return S_INVALID;
   const char* path=arg(cli,1);
-  if(cp||mv) {
-    int s=destination(root,path,arg(cli,2));if(s<0){return s;}
-    if(mv){return RenameAt(root,path,root,target);}
-    Handle source(OpenAtV2(root,path,FS_READ));
-    return source.value<0?source.value:replace(root,target,source.value,nullptr,0);
-  }
-  if(echo) {
-    EchoText output{};int bytes=output.render(cli.argv+2,cli.argc-2);char* text=output.data;if(bytes<0){return bytes;}
-    return replace(root,path,0,text,(u32)bytes);
-  }
-  return S_INVALID;
+  int s=destination(root,path,arg(cli,2));if(s<0) return s;
+  if(mv) return RenameAt(root,path,root,target);
+  Handle source(OpenAtV2(root,path,FS_READ));
+  return source.value<0?source.value:replace(root,target,source.value);
 }
 }
 #endif

@@ -46,7 +46,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `jobs` | List active jobs by slot, state and original command |
 | `kill PID` | Request cancellation of one process by its decimal PID from `ps` |
 | `fg [id]`, `bg [id]` | Bring a job to the foreground or resume it in the background |
-| `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. |
+| `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. After a failed save, consecutive exit retries the save and warns before leaving if it fails again. Job cleanup must still succeed. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
 | `uptime`, `free` | [Show elapsed kernel time or managed memory in KiB](shell-tools.md#uptime-and-memory) |
 | `date` | [Print one RTC calendar sample](shell-tools.md#reading-the-calendar) |
@@ -119,7 +119,10 @@ command or appear between arguments. They are removed from argv.
 In a single foreground stage, `pwd`, `help`, `history`, `env`, `status` and
 `jobs` accept output redirects and `2>&1`. Input redirects are rejected
 before opening any target. Other Shell builtins reject all redirects.
-Shell builtins cannot run in pipelines or background jobs.
+An unredirected display builtin can start a foreground pipeline, for example
+`history | grep ls`. The Shell writes to the parked reader without blocking.
+If the output exceeds pipe capacity the Shell rolls back the job. The last
+stage sets the result. Other builtin positions and background builtins are rejected.
 
 | Role | Display builtin behavior |
 | --- | --- |
@@ -140,8 +143,7 @@ After binding, startup diagnostics use the selected stderr (127 or 126).
 
 An ordinary output open creates or truncates immediately. For example,
 `cat >out <missing` can leave an empty out even when no child starts.
-Simple trailing `echo text >path` retains staged replacement. Append,
-numbered and combined echo redirects use ordinary streams. The Shell
+All echo redirects use ordinary streams. Truncation keeps existing append handles connected. Write failure can leave an empty or partial file. The Shell
 validates echo escapes before opening targets. Direct feedback into a
 nonempty input file is rejected by cat, grep, uniq and sort, and by head and tail when
 selecting lines. With one input wc finishes
@@ -158,7 +160,7 @@ status. Background jobs report save errors in their completion notices.
 ## Pipelines
 
 Use up to eight stages, for example `ls | grep txt | wc` or `ps | wc &`.
-Quote or escape literal operators. Builtins still require a single stage.
+Quote or escape literal operators. Only display builtins may start a foreground pipeline.
 Each stage accepts file redirects. For example, `cat <in | grep key 2>err | wc >out`
 sends the count to out and grep diagnostics to err. The Shell validates
 arguments, target spellings and command restrictions before construction, creates

@@ -8,7 +8,7 @@ grants. External programs inherit the root and a cwd snapshot. Standard
 streams remain explicit.
 Applications call CommitWorkspace after their own successful mutations.
 
-Simple trailing `echo text >path` and cp use private staging inodes and replacement publication. `echo >>` appends to the existing inode. Other [redirects](user-shell.md#single-command-redirection) use sequential file streams. Successful mutation commands commit the data volume before reporting success. Failed publication preserves the old target. A failed commit after publication reports unconfirmed durability. Cancellation releases the private inode through the normal fenced cleanup path.
+cp uses private staging and replacement publication. echo > truncates in place before writing. `echo >>` appends to the existing inode. Other [redirects](user-shell.md#single-command-redirection) use sequential file streams. Successful mutation commands commit the data volume before reporting success. Failed publication preserves the old target. A failed commit after publication reports unconfirmed durability. Cancellation releases the private inode through the normal fenced cleanup path.
 
 If data selection or writable admission fails, the system still starts with a read-only workspace and reports the cause. System-volume failure stops startup. There is no RAM filesystem or old snapshot fallback.
 

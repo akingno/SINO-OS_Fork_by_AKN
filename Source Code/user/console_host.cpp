@@ -100,7 +100,7 @@ int main(void) {
         if (status == S_AGAIN) { pendingEpoch = state.input_epoch; break; }
         if (status == S_CLOSED) { pending = 0; break; }
         if (status == S_NOMEM) { Log("CONSOLE input rejected: not enough memory\n"); pending = 0; continue; }
-        if (status == S_INVALID || status == S_LIMIT) { pending = 0; continue; }
+        if (status == S_NOTFOUND || status == S_INVALID || status == S_LIMIT) { pending = 0; continue; }
         if (status < 0) { cleanup(); return 1; }
         pending = 0;
       }

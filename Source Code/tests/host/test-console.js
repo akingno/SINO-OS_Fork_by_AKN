@@ -22,9 +22,11 @@ const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
 const chainExit=process.argv.includes('--chain-exit');
 const lists=process.argv.includes('--lists');
+const sdk=process.argv.includes('--sdk');
 const escapeFile=Buffer.from('log\x1b[2J\x1b[31mDATA\n');
 const pipeline=chainExit || lists || process.argv.includes('--pipeline');
-const cases = lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
+const cases = sdk ? ['console.sdk.input','console.sdk.ownership']
+    : lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
     : chainExit ? ['console.pipeline.exit-save']
     : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
     : jobOOM ? ['console.jobs.oom']
@@ -63,13 +65,14 @@ async function main(arg) {
     if (roots) {
         assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
         bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.XQTB':rootProbe,'GSH.XQTB':rootProbe});
-    } else if (background || jobs || jobOOM || pipeline) {
+    } else if (background || jobs || jobOOM || pipeline || sdk) {
         const fixture=name=>{
             const bytes=fs.readFileSync(path.join(buildDir,name+'.xqtb'));
             assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);
             return bytes;
         };
-        if (!background) bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},null,{a:fixture('outaudit')});
+        if (sdk) bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},null,{screenqa:fixture('screenqa')});
+        else if (!background) bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{},null,{a:fixture('outaudit')});
         else bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'GSH.XQTB':fixture('shlaudit')},null,{'bg.xqtb':fixture('outaudit')});
     } else if (startup || namespace) {
         const hello=fs.readFileSync(path.join(buildDir,'hello-fixture.xqtb'));
@@ -206,6 +209,29 @@ async function main(arg) {
                 await command('echo writable >>back','');
                 await command('cat back','\nconfirmed\nwritable\n');
             });
+        } else if(sdk) {
+            await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
+            await until(async()=> (await screen()).endsWith('gsh:~ $'),'initial prompt');
+            await check(cases[0],async()=>{
+                await type('screenqa\n');
+                await until(async()=> (await screen())==='SDK ready\n @','SDK first frame');
+                await type('x'); await key('right'); await key('down'); await key('backspace');
+                await until(async()=> (await screen())==='SDK ready xRDB\n\n  @','one action per key');
+                await key('ctrl','d');
+                await until(async()=> (await screen()).endsWith('SDK done\ngsh:~ $'),'EOF returns prompt');
+                await command('echo resumed','\nresumed\n');
+            });
+            await check(cases[1],async()=>{
+                await command('screenqa >out 2>err || cat err','screen: foreground terminal input and output required');
+                await command('wc out','\n0 0 0\n');
+                await command('screenqa <out || echo input','\ninput\n');
+                await command('screenqa &','exit 1 screenqa &');
+                await command('jobs','jobs\ngsh:~ $');
+                await type('screenqa\n');
+                await until(async()=> (await screen())==='SDK ready\n @','second entry');
+                await type('q');
+                await until(async()=> (await screen()).endsWith('SDK done\ngsh:~ $'),'normal exit');
+            });
         } else if(pipeline) {
             async function command(text,expected) {
                 const draft='gsh:~ $ '+text;
@@ -334,7 +360,7 @@ async function main(arg) {
                     await command('a mark; echo "bad','syntax error');
                     await command('echo "$?"|cat','\n2\n');
                     await command('echo alpha beta|grep beta|wc','\n1 2 11\n');
-                    await command('cat nofile|wc','\ncat: file error -4: /home/user/nofile\n0 0 0\n');
+                    await command('cat nofile|wc','\ncat: file error -4: /home/user/nofile (not found)\n0 0 0\n');
                     await command('echo x|wc > out','');
                     assert((await screen()).endsWith('echo x|wc > out\ngsh:~ $'));
                     await command('cat out','\n1 1 2\n');
@@ -650,8 +676,21 @@ async function main(arg) {
             await command('cat console.txt','\nsaved\n');
             await command("echo -e '" + 'row\\n'.repeat(24) + "last' > page.txt",'');
             await command('cat page.txt','\nlast\n');});
-        await check(cases[3],async()=>{await type('cp slow.bin canceled.bin\n');await sleep(300);await key('ctrl','c');
+        await check(cases[3],async()=>{
+            const starts=()=>log().match(/PROCESS start (gsh|conhost)\.xqtb /g).length;
+            const before=starts();
+            await type('cp slow.bin canceled.bin\n');await sleep(300);
+            await key('ctrl','c');await key('ctrl','c');
             await until(async()=>(await screen()).endsWith('gsh:~ $'),'cancel');await command('echo resumed','\nresumed\n');
+            assert.equal(starts(),before,'repeat cancel keeps the same console and shell');
+            const offset=log().length;
+            await type('cat >partial\n');
+            await until(()=>log().slice(offset).includes('PROCESS start gcmd.xqtb'),'worker launched');
+            await sleep(250); await type('alpha\nbeta\n');
+            await until(async()=> (await screen()).includes('\nalpha\nbeta'),'two lines accepted');
+            await sleep(250); await key('ctrl','c');
+            await until(async()=> (await screen()).endsWith('gsh:~ $'),'cancel interactive cat');
+            await command('cat partial','cat partial\nalpha\nbeta\ngsh:~ $');
             await command('clear',''); await key('ctrl','c'); await command('status','status code=130');
             await command('clear',''); await type('echo unwanted'); await key('ctrl','c');
             await until(async()=>(await screen()).endsWith('gsh:~ $'),'draft canceled');

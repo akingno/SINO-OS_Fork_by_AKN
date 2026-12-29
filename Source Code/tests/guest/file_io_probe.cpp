@@ -99,6 +99,15 @@ int file_io_probe() {
   if (argc==1 && strlen(argv[0])>=9 && same(argv[0],"c-stream-",9)) return stream_probe(argv[0]+9);
   if(streq(argv[0],"fixture")){
     const CommandView args{cli.argc-1,cli.out,argv+1};
+    if (args.argc>=2 && (streq(argv[1],"write-text") || streq(argv[1],"append-text"))) {
+      const bool append=streq(argv[1],"append-text");
+      const int bytes=shell_echo(argv+3,args.argc-2,(char*)data,sizeof(data));
+      if (bytes<0) return 1;
+      file_commands::Handle file(OpenAtV2(root,argv[2],FS_WRITE,OPEN_CREATE|(append?0:OPEN_TRUNCATE)));
+      if (file.value<0) return 1;
+      file_commands::Handle stream(FileStream(file.value,append?STREAM_MODE_APPEND:STREAM_MODE_WRITE));
+      return stream.value>0 && StreamWriteAll(stream.value,data,(u32)bytes)==S_OK ? 0 : 1;
+    }
     const bool sync=args.argc && streq(argv[1],"sync");
     int result=sync ? S_OK : args.argc && streq(argv[1],"cat") ?
       stream_commands::execute(args,cli.in) : file_commands::execute(args);

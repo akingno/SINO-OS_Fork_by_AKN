@@ -28,6 +28,7 @@
 | 文件与 IPC | [fs-client.md](fs-client.md) | 工作区路径/目录/补全助手、原名与显示分离、Shell 调用点及容量的成组迁移 |
 | 文件与 IPC | [bounded-cli.md](bounded-cli.md) | 宿主 CLI、实时管道与运行协议 |
 | 文件与 IPC | [stream-pipes.md](stream-pipes.md) | 管道端点、标准流和阻塞传输 |
+| 应用开发 | [terminal-sdk.md](terminal-sdk.md) | 前台应用绘制、按键与批量输出 |
 | 文件与 IPC | [terminal-sessions.md](terminal-sessions.md) | 文本会话、前后台及等待 |
 | 文件与 IPC | [interactive-runs.md](interactive-runs.md) | Shell 直接创建前台作业与启动时序图 |
 | 文件与 IPC | [network.md](network.md) | 回环网络、DNS 与 HTTP 客户端边界 |

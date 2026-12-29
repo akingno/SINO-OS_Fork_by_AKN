@@ -1,5 +1,6 @@
 #pragma once
 #include "filter_args.h"
+#include "output.h"
 #include "line_filters.h"
 #include "order_filters.h"
 // gcmd filters share the file worker buffer. Pipe output is binary transparent.
@@ -27,6 +28,10 @@ struct Output {
   u32 handle;
   Writer writer;
   bool terminal;
+  sino::Output* pending;
+  int read(int input,void* data,u32 bytes) {
+    return pending ? pending->read(input,data,bytes) : StreamReadBlocking(input,data,bytes,0);
+  }
   int error=0;
   int send(const void* data,u32 bytes) {
     if (error<0) return error;
@@ -194,7 +199,7 @@ static int consume(Output& out,u32 input,const StreamInfo& outputInfo,
   for (;;) {
     constexpr u32 capacity=sizeof(file_commands::buffer);
     int n=fromFile ? FileReadAtV2(file.value,counts.bytes,data,capacity) :
-                     StreamReadBlocking(input,data,capacity,0);
+                     out.read(input,data,capacity);
     if (n<0) return n;
     counts.bytes+=(u32)n;
     if (!count && !grep) {
@@ -250,7 +255,7 @@ static int consume(Output& out,u32 input,const StreamInfo& outputInfo,
 }
 using Report=int (*)(const char*,int);
 static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const StreamInfo* info=nullptr,
-                   Report report=nullptr) {
+                   Report report=nullptr,sino::Output* pending=nullptr) {
   filter_args::Inputs inputs{};
   if (!filter_args::parse(cli.argc,cli.argv,inputs) || inputs.command==filter_args::Kind::Tee) return Usage;
   StreamInfo queried{};
@@ -259,7 +264,7 @@ static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const S
     if (rc<0) return rc;
     info=&queried;
   }
-  Output out{cli.out,write,info->type==STREAM_TERMINAL};
+  Output out{cli.out,write,info->type==STREAM_TERMINAL,pending};
   Result result{};
   bool failed=false;
   u32 i=inputs.first;

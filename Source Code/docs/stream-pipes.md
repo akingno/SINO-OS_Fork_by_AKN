@@ -27,8 +27,7 @@ pages at creation. The ring wraps at the requested capacity, including within
 the last page. The 64 largest rings together use 4 MiB plus metadata.
 The Shell default (PIPE_DEFAULT_BYTES) is 65536 bytes. Seven rings in an
 eight-stage pipeline occupy 112 low-memory data pages (448 KiB). At the
-global limit of 64 pipes, ring data occupies at most 4 MiB. The legacy PIPE_BYTES
-names the default. Host Run transport (RUN_PIPE_BYTES) stays at 4096 bytes.
+global limit of 64 pipes, ring data occupies at most 4 MiB. Host Run transport (RUN_PIPE_BYTES) stays at 4096 bytes.
 The 4096-byte atomic write limit is independent of the default capacity.
 Closing only one endpoint does not free a pipe held by its other endpoint.
 

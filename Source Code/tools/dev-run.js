@@ -105,7 +105,7 @@ function record(directory) {
     fs.writeFileSync(path.join(directory,'schedload.xqtb'),fixture);
     build.schedulerFixtureSha256 = sha(fixture);
     build.consoleFixtures = {};
-    for (const name of ['conaudit','outaudit','shlaudit','hello-fixture','rootqa']) {
+    for (const name of ['screenqa','conaudit','outaudit','shlaudit','hello-fixture','rootqa']) {
         const bytes = fs.readFileSync(path.join(sourceRoot,'build32/user/all/'+name+'.xqtb'));
         fs.writeFileSync(path.join(directory,name+'.xqtb'),bytes);
         build.consoleFixtures[name] = sha(bytes);

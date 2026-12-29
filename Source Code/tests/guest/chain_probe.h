@@ -25,7 +25,7 @@ static void checkChain(Command& command,int directory) {
   command("cat <missing || echo $?\n","\n1\n");
   command("export PATH=/missing; hello-fixture || echo $?; export PATH=/boot:/apps\n","127\n");
   command("clear; >blocked; echo unexpected\n",nullptr);
-  require(!*shell_output && OpenAtV2(directory,"blocked",FS_READ)==S_NOTFOUND,"interrupt prevented side effects");
+  require(streq(shell_output,"canceled\n") && OpenAtV2(directory,"blocked",FS_READ)==S_NOTFOUND,"interrupt prevented side effects");
   command("status\n","status code=130 reason=3");
   Log("CHAIN LISTS PASS\n");
 
@@ -45,7 +45,16 @@ static void checkChain(Command& command,int directory) {
   command("pwd >reject <src\n","output redirection only");
   command("cd / >reject\n","builtin redirection unavailable");
   command("pwd >reject &\n","builtins cannot run");
-  command("help | cat >reject\n","builtins cannot run");
+  command("help pwd | grep workspace\n","workspace directory");
+  command("echo history-marker\n","history-marker");
+  command("history | grep history-marker | wc -l\n","2\n");
+  command("pwd | cat <src\n","key x\n");
+  command("export HUGE=0123456789abcdef\n",nullptr);
+  for (int i=0;i<12;i++) command("export HUGE=$HUGE$HUGE\n",nullptr);
+  command("env | cat || echo $?\n","builtin pipeline: would block");
+  command("unset HUGE; pwd | wc -l\n","1\n");
+  command("pwd | help >reject\n","builtins cannot run");
+  command("cat <absent\n","error -4 (not found)");
   command("help kill\n","kill PID");
   const char* invalidKills[]={"kill\n","kill ''\n","kill 0\n","kill +1\n","kill -1\n",
         "kill %1\n","kill 1x\n","kill -9 1\n","kill 1 2\n","kill 4294967296\n","kill 18446744073709551617\n"};
@@ -66,16 +75,16 @@ static void checkChain(Command& command,int directory) {
   command("grep -i HELLO input && echo $?\n","hello\n0\n");
   command("grep missing input || echo $?\n","1\n");
   command("grep hello absent input 2>errors || echo $?\n","/home/user/input:hello\n2\n");
-  contents("errors","grep: file error -4: /home/user/absent\n");
+  contents("errors","grep: file error -4: /home/user/absent (not found)\n");
   Log("CHAIN BUILTINS PASS\n");
 
   command("cat <src | grep key 2>err | wc >out\n",nullptr);
   require(!*shell_output,"no pipeline data on terminal");
   contents("out","1 2 6\n"); contents("err","");
-  command("cat missing 2>&1 | wc\n","1 5 39\n");
+  command("cat missing 2>&1 | wc\n","1 7 51\n");
   command("cat missing >all 2>&1 | wc\n","0 0 0\n");
-  contents("all","cat: file error -4: /home/user/missing\n");
-  command("cat missing 2>&1 >alone | wc\n","1 5 39\n");
+  contents("all","cat: file error -4: /home/user/missing (not found)\n");
+  command("cat missing 2>&1 >alone | wc\n","1 7 51\n");
   contents("alone","");
   command("echo unused | cat <src | wc\n","2 3 11\n");
   command("echo value >file | wc\n","0 0 0\n");

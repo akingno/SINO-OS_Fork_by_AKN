@@ -10,7 +10,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | uniq, sort | Group adjacent lines or sort all lines by unsigned byte value. |
 | stat | Report file or directory metadata, one record per successful path. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
-| echo | Text output, -n/-e, staged replacement for a single trailing `>` and ordinary file streams for append and combined redirects. |
+| echo | Text output, -n/-e, in-place truncation for > and append for >>. |
 | touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files and rmdir removes empty directories. |
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
@@ -288,8 +288,7 @@ last stage's status, so a successful head or wc cannot confirm a save.
 
 ## File output
 
-Except for tee, which writes each block directly to both sinks, gcmd batches file stdout in a separate 64 KiB buffer. A full-size input
-chunk can go directly to the writer. Terminal and pipe output bypass the
+Except for tee, which writes each block directly to both sinks, gcmd batches file stdout in a separate 64 KiB buffer. The [SDK output buffer](terminal-sdk.md) flushes before waiting for more input. Terminal and pipe output bypass the
 buffer. Before reporting a diagnostic or returning, gcmd flushes pending
 bytes and retains the first error. A failed flush makes a successful
 command fail. The SDK retries only the remaining suffix of a short write.

@@ -11,7 +11,7 @@ module.exports=async function fileFixtureCommand(channel,text){
  const command=tokens[0];let args;
  const redir=tokens.findIndex(t=>t==='>'||t==='>>');
  const relative=p=>p.startsWith('/')?p.slice(1):'home/user/'+p;
- if(command==='echo'&&redir>0){assert.equal(tokens.length,redir+2);args=['echo'+tokens[redir],relative(tokens[redir+1]),...tokens.slice(1,redir)];}
+ if(command==='echo'&&redir>0){assert.equal(tokens.length,redir+2);args=[tokens[redir]==='>>'?'append-text':'write-text',relative(tokens[redir+1]),...tokens.slice(1,redir)];}
  else if(['cp','mv','rm','rmdir','mkdir','touch','cat','ls','sync'].includes(command)){args=tokens.map((t,i)=>i===0||t.startsWith('-')?t:relative(t));if(command==='ls'&&args.length===1)args.push('home/user');}
  else return null;
  const session=new RunSession(channel);await session.hello();const r=await session.run('/boot/fstest.xqtb',['fixture',...args],Buffer.alloc(0),{timeoutTicks:60000});

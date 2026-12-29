@@ -32,6 +32,7 @@ static void fresh_session(int& control) {
   control=TerminalCreate(100,30); check(control>0,"new root session");
 }
 static void done(int h,u32 reason){ProcessCompletion r;check(ProcessWaitFor(h,&r,600)==0&&r.reason==reason&&!r.code,"typed child result");check(Close(h)==0,"close observer");}
+#include "terminal_sdk_tests.h"
 static void uaccess_terminal_test(void) {
   memset(bytes, 0, sizeof(bytes)); // Earlier cases leave their output here.
   const u32 base = AnonMap(4096);
@@ -399,9 +400,11 @@ int main(void){
   check(t>0,"explicit terminal attachment");
   for (u32 op=12; op<=16; ++op)
     check(call(op,t,nullptr,0,0,0)==S_INVALID,"retired broker operation");
+  const char* mode=cli.bytes+cli.offsets[0];
+  if (streq(mode,"sdk-input") || streq(mode,"sdk-close"))
+    return screen_tests::child(t,cli,streq(mode,"sdk-close"));
   check(call(6,t,0,0,TERM_PROCESSED,0)==0,"raw bytes with processed control keys");
   check(call(1,0,0,0,80,25)==S_DENIED&&call(6,t,0,0,8,0)==S_INVALID,"client cannot acquire control or invalid mode");
-  const char* mode=cli.bytes+cli.offsets[0];
   if(streq(mode,"b:foreground") || streq(mode,"w:foreground") || streq(mode,"background")) {
     check(sino::thread::create(submit_replacement,nullptr,ThreadCreateFlags::Detached)>0,"replacement submitter");
   }
@@ -478,5 +481,7 @@ int main(void){
  p=start("lost-controller",b);check(p>0,"bound controller loss target");
  begin=StreamTicks();while((n=call(9,b,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5&&Close(b)==0,"last controller close");done(p,PROCESS_CANCELED);
  uaccess_terminal_test();
+ screen_tests::exercise();
+ screen_tests::live();
  Log("TERMINAL SUITE PASS\n");return 0;
 }
