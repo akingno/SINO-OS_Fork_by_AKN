@@ -14,6 +14,11 @@
 #include "line_edit.h"
 #include "fs_client.h"
 #include "shell_completion.h"
+#include "shell_highlight.h"
+namespace shade=sino::colors;
+static shade::Palette palette;
+static bool colorConsole;
+static shade::Role messageRole=shade::Text;
 #define SHELL_PATH_BYTES FILE_V2_PATH_BYTES
 static sino::fs_client::Session filesystem;
 static sino::file_v2::NativeTransport transport;
@@ -39,8 +44,21 @@ static LineEditor editor;
 #define length editor.length
 static int clear_next, recall = -1, rejected;
 static char draft[SHELL_LINE];
-static void put(const char *text) {
-  if (shell_write(cli.out,text,strlen(text))<0) Exit(1);
+static int paint(u32 handle,const void* data,u32 size,u8 fg,u8 bg=palette.index[shade::Background]) {
+  if (!colorConsole || (handle!=cli.out && handle!=cli.err) || (fg==7 && bg==0)) {
+    return shell_write(handle,data,size);
+  }
+  static constexpr u8 ansi[]={0,4,2,6,1,5,3,7};
+  char seq[]="\033[30;40m";
+  if (fg>=8) { seq[2]='9'; }
+  seq[3]+=(char)ansi[fg%8]; seq[6]+=(char)ansi[bg];
+  int rc=StreamWriteAll(handle,seq,sizeof(seq)-1);
+  if (rc>=0) { rc=shell_write(handle,data,size); }
+  int reset=StreamWriteAll(handle,"\033[0m",4);
+  return rc<0 ? rc : reset;
+}
+static void put(const char *text,shade::Role role=messageRole) {
+  if (paint(cli.out,text,strlen(text),palette.index[role])<0) { Exit(1); }
 }
 static void integer(i32 value) {
   u32 magnitude = (u32)value;
@@ -80,6 +98,7 @@ static void render_edit(u32 action) {
   frame.bytes = prefix + length;
   frame.cursor = prefix + editor.cursor;
   frame.action = action;
+  if (colorConsole) { shade::highlight(frame,prefix,palette); }
   int s = TerminalEditSend(terminal, &frame);
   if (s < 0)
     edit_failure("SHELL EDIT SEND ", s);
@@ -188,6 +207,7 @@ static int writable_session(void) {
   status(1, PROCESS_EXITED, 0);
   return 0;
 }
+#include "shell_color_io.h"
 #include "shell_redirect.h"
 #include "shell_display.h"
 #include "shell_jobs.h"
@@ -210,7 +230,7 @@ void ShellDisplay::catalog() {
     put("\n");
   }
   put("echo text > path / >> path: truncate / append to a file.\n");
-  put("Redirect pwd, help, env, history, status or jobs with >, >>, 2> or 2>&1.\n");
+  put("Redirect pwd, help, env, history, status, jobs or colors with >, >>, 2> or 2>&1.\n");
   put("Display builtins can start a foreground pipeline. Try history | grep ls.\n");
   put("Connect up to eight workers with |. Try ps | wc.\n");
   put("Use ; for sequence, && on success, || on failure. $? is the last status.\n");
@@ -220,12 +240,17 @@ void ShellDisplay::catalog() {
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
 }
 static bool displayCommand(const char* cmd) {
-  return streq(cmd,"pwd") || streq(cmd,"help") || streq(cmd,"history") ||
+  return (streq(cmd,"colors") && words.argc==1) || streq(cmd,"pwd") || streq(cmd,"help") || streq(cmd,"history") ||
          streq(cmd,"env") || streq(cmd,"status") || streq(cmd,"jobs");
 }
 int ShellDisplay::run(const char* command) {
   if (words.argc>(streq(command,"help")?2u:1u)) return fail(2,"usage error\n");
-  if (streq(command,"pwd")) {
+  if (streq(command,"colors")) {
+    for (u32 i=0;i<shade::Count;++i) {
+      put(shade::keys[i]); put("="); put(shade::names[palette.index[i]]); put("\n");
+    }
+    samples();
+  } else if (streq(command,"pwd")) {
     put("/"); put(cwd); put("\n");
   } else if (streq(command,"help")) {
     if (words.argc==1) catalog();
@@ -233,6 +258,7 @@ int ShellDisplay::run(const char* command) {
       const ShellCommand* item=shell_command(argument(1));
       if (!item) return fail(1,"help: unavailable command\n");
       put(item->usage); put("\n"); put(item->details); put("\n");
+      if (streq(item->name,"colors")) { samples(); }
     }
   } else if (streq(command,"history")) {
     for (u32 i=history_total-history_count;i!=history_total;++i) {
@@ -256,6 +282,22 @@ int ShellDisplay::run(const char* command) {
     put("\n");
   }
   return flush()<0?1:0;
+}
+void ShellDisplay::samples() {
+  put("Foreground 0-15, background 0-7:\n");
+  for (u32 i=0;i<16;++i) {
+    // Give swatches their own backing. Even the current background has a readable label.
+    if (colorConsole && (output.handle==(int)cli.out || output.handle==(int)cli.err)) {
+      if (flush()<0) { return; }
+      output.error=paint(output.handle,"##",2,(u8)i,i<7?7:0);
+      put(" ");
+    }
+    put(shade::names[i]);
+    if (i%4==3) { put("\n"); }
+    else {
+      for (u32 n=strlen(shade::names[i]);n<14;++n) { put(" "); }
+    }
+  }
 }
 static void displayBuiltin(PipelineLaunch& build,const char* command) {
   ShellBindings streams;
@@ -360,6 +402,10 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       return;
     }
     requestExit(code,confirmed);
+    return;
+  }
+  if (streq(command,"colors")) {
+    status(shade::update(words.argc==2?argument(1):""),PROCESS_EXITED,0);
     return;
   }
   if (streq(command, "clear")) {
@@ -576,6 +622,10 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
   build.start(plan);
 }
 static void executeLine(void) {
+  struct Diagnostics {
+    Diagnostics() { messageRole=shade::Error; }
+    ~Diagnostics() { messageRole=shade::Text; }
+  } diagnostics;
   if (!length)
     return;
   if (history_total == 0xffffffffu)
@@ -759,15 +809,9 @@ int main(int argc,char** argv) {
     columns = display.width;
     rows = display.height;
   }
-  if (columns >= 56)
-    for (u32 row = 0; row < BANNER_ROWS; row++) {
-      put(banner[row][0]);
-      put("    ");
-      put(banner[row][1]);
-      put("\n");
-    }
   shellMode=startup ? (argc==1?argv[0]:"") : (cli.argc==1?cli.bytes:"");
-  writable = streq(shellMode,"shell-write");
+  colorConsole=streq(shellMode,"shell-write-color");
+  writable = colorConsole || streq(shellMode,"shell-write");
   FileStatV2 workspace{};
 #ifdef SINO_SHELL_BRIDGE
   writable = writable || streq(shellMode, "shell-commit-test") || streq(shellMode,"shell-chain-test");
@@ -776,6 +820,14 @@ int main(int argc,char** argv) {
   if(homeDirectory<0 || FileGetStatV2(homeDirectory,&workspace)<0){return 1;}
 
   writable=writable&&!workspace.readonly;
+  shade::update("reload",true);
+  if (columns >= 56)
+    for (u32 row = 0; row < BANNER_ROWS; row++) {
+      put(banner[row][0]);
+      put("    ");
+      put(banner[row][1]);
+      put("\n");
+    }
   put("SINO user Shell\nSINO 0.10 | ");
   integer((i32)columns);
   put(" x ");

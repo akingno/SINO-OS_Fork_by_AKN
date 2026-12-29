@@ -16,6 +16,7 @@ async function run({check,key,type,screen,until,command,report,guestMemory,snaps
     await prompt();
     await check(cases[0],async()=>{
         await command('help edit','Ctrl+W search');
+        assert((await screen()).includes('Y save, N discard, Ctrl+C stay'));
         await type('edi\t');await until(async()=> (await screen()).endsWith('edit'),'complete once');
         await key('ctrl','c');await prompt();
         async function stat(){

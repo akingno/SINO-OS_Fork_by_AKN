@@ -1,6 +1,6 @@
 # SINO OS Fork by Akingno
 
-SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态 CLI，启动后直接进入单色文字 Shell。
+SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态 CLI，启动后直接进入支持 16 色的文字 Shell。
 
 > Fork 于 [SkysoftStudio-Felix/SINO-OS](https://github.com/SkysoftStudio-Felix/SINO-OS) (`bf0cad1`) 的独立衍生版本。本 fork 独立维护内核与用户态 CLI。
 
@@ -51,9 +51,22 @@ SINO 是一个 32 位 x86 操作系统，专注内核、内存管理和用户态
 - 退出和取消会通过有界后台回收释放磁盘资源
 - 保留支持范围内的 Linux 所有者、权限、扩展属性和 ACL 元数据；因为本系统无其他用户，所以并不使用 Unix 的身份判权
 
-## SI-SHELL
+## Shell 快速上手
 
-可用命令包括 `cd`、`pwd`、`ls`、`cat`、`touch`、`mkdir`、`rm`、`rmdir`、`cp`、`mv`、`echo`、`ps`、`history`、`help`、`clear`、`status`、`exit`、`grep`、`wc`、`jobs`、`fg`、`bg`、`export`、`unset`、`env`、`dmesg`、`calc`。用 `|` 连接最多 8 级命令，用行尾 `&` 在后台运行。
+输入 `help` 按类别列出命令，用 `help 命令名` 查看参数和选项，例如 `help grep`、`help edit` 或 `help colors`。别名也可查询，例如 `help dir`。
+
+| 用途 | 命令 |
+| --- | --- |
+| Shell 与环境 | `help`、`pwd`、`cd`、`history`、`clear`、`colors`、`env`、`export`、`unset`、`status`、`exit` |
+| 文件与目录 | `ls`、`stat`、`touch`、`mkdir`、`rm`、`rmdir`、`cp`、`mv`、`edit` |
+| 文本与管道 | `echo`、`cat`、`head`、`tail`、`grep`、`sort`、`uniq`、`tee`、`wc` |
+| 系统与计算 | `date`、`uptime`、`free`、`ps`、`dmesg`、`calc` |
+| 作业控制 | `jobs`、`fg`、`bg`、`kill` |
+
+用 `|` 连接最多 8 级命令，例如 `cat log | grep -in "warn" >hits`。行尾加 `&` 可让外部命令在后台运行。详见[命令参考](Source%20Code/docs/shell-tools.md)。
+
+- 用 `edit notes.txt` 打开或新建文件。Ctrl+S 保存，Ctrl+X 退出，Ctrl+G 查看[编辑器快捷键](Source%20Code/docs/editor.md)。
+- 首次设置配色先执行 `colors init`，再用 `edit ~/config/colors.conf` 修改原有的 `prompt=lightgreen` 为 `prompt=yellow`。保存退出后执行 `colors reload`。详见[配色与 .conf 约定](Source%20Code/docs/config-files.md)。
 
 ## 当前限制
 

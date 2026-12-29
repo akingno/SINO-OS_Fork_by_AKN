@@ -1,5 +1,7 @@
 # 开机文字 Shell
 
+普通 conhost 以 `shell-write-color` 启动 gsh。配置仅由 gsh 读取，详见[用户配置](config-files.md)。[TerminalEditV3](shell-editing.md) 按原文字节区间绘制，编辑层单独保存空白区背景，前台交接恢复默认属性。暂停程序已有的屏幕内容仍可随输出滚入历史。
+
 普通镜像使用 BIOS VGA mode 3（80×25），内核启动唯一受信任的 `conhost.xqtb`。
 conhost 创建文本会话、取得 `/` 根目录授权并启动 PROCESS_STRICT、caps=0 的 `gsh.xqtb`。
 gsh 在 `/home/user` 启动，直接创建 gcmd 或显式路径、PATH 搜索选出的程序。整组成员清理完成后内核恢复 Shell 前台。
@@ -82,7 +84,7 @@ node 'Source Code/tests/host/test-console.js' 'Build Output/dev/runs/<普通构�
 专项使用独立无窗口 VM 和空白私有盘，通过 QMP 发送 PS/2 按键、读取 0xb8000 的文字字节。
 报告及日志在构建目录 console-* 下。该专项独立于统一注册表。
 
-## 键盘滚屏与单色显示
+## 键盘滚屏与彩色显示
 
 Shift+PageUp / Shift+PageDown 每次移动 23 行（历史区域为 24 行，保留一行重叠），最多保留 128 行。
 普通 PageUp/PageDown 继续传给前台程序。浏览时新输出保持原视口；最早历史被覆盖时夹紧到仍保留的内容。

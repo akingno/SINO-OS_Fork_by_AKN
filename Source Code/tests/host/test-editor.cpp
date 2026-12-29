@@ -33,10 +33,12 @@ int main(int argc,char** argv) {
     assert(d.next(0)==80 && d.next(80)==81 && d.back(80,1)==0);
     d.load(buffer,81); assert(d.back(81,0)==80);
     buffer[80]='\n'; d.load(buffer,81); assert(d.back(81,1)==80);
-  } else if (test("tab") || test("control")) {
-    memset(buffer,'a',79); buffer[79]=test("tab")?9:0; d.load(buffer,80);
-    assert(d.next(0)==(test("tab")?80u:79u));
-    assert(d.back(80,1)==0);
+    // At the final column a tab fits, but the two-cell NUL moves to the next row.
+    for (u8 last : {9,0}) {
+      buffer[79]=last;
+      d.load(buffer,80);
+      assert(d.next(0)==(last?80u:79u) && d.back(80,1)==0);
+    }
   } else if (test("wrap")) {
     std::mt19937 random(77);
     for (u32 i=0;i<30000;++i) { buffer[i]=(u8)random(); }

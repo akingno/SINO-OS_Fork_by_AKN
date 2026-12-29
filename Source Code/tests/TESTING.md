@@ -152,7 +152,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 定向文件流、位置共享、追加和交付 | `node 'Source Code/tests/host/test-file-streams.js' '<ShellBridge 构建目录>'` 7 项，先 `--list` | 私有 ext2 夹具，覆盖输出页改权、共享读者、阻塞 OOM、取消、ATA 前缀、回收、文件与管道连通及 Run 双路排空。绑定/分发改动加 files,policy,pipes,process 13、create 4、VFS prepare 和 cleanup 各 3、test-cleanup 4、disk-waits 4、普通 boot 1，共 39。公共 deferMemory 条件变化另按独立步骤选 memory-waits 13 |
 | 管道容量对照 | `node 'Source Code/tests/host/test-pipe-capacity.js' '<ShellBridge 构建目录>'` 3 项，先 `--list` | 独占运行，双端、慢读、八段链各比较 3 种容量和 2 种请求，每格 3 次。查看构建目录 pipe-capacity-measurements.md 和同名 JSON。计时不设通过门槛。通用流入口配 terminal,terminal-waits,pipes,pipe-waits,shell-waits 共 26 项 |
 | 管道 IPC、标准流；`pipe / transfer_pipe` | `.\regression.ps1 -Suite pipes`；1 项 | 阻塞、关闭、超时或等待缓冲区变化加 `pipe-waits`；9 项 |
-| edit 编辑器 | `node 'Source Code/tests/host/test-editor.js'` 18 项、普通 test-console.js --edit 11 项，先 --list | 保存加 ShellBridge test-edit-commit.js 1、test-tee-commit.js 1（先 --list）、shell-commands 2、files 2、persistence 4。镜像接入加 image 8、boot 1、shell-commands 2、test-gsh.js 2、--namespace 4 |
+| edit 编辑器 | `node 'Source Code/tests/host/test-editor.js'` 16 项、普通 test-console.js --edit 11 项，先 --list | 编辑器保存加 ShellBridge test-edit-commit.js 1，共享发布或故障驱动变化另加 test-tee-commit.js 1（先 --list）、shell-commands 2、files 2、persistence 4。镜像接入加 image 8、boot 1、shell-commands 2、test-gsh.js 2、--namespace 4 |
 | 全屏终端 SDK、前台交接，user/terminal_sdk.h | terminal 1 项含故障注入与真实会话，普通 BuildOnly 后 `node 'Source Code/tests/host/test-console.js' <构建目录> --sdk` 7 项，先 `--list --sdk` | 私盘探针 tests/guest/screen_qa.cpp，等待变化按下两行追加，交接加 test-jobs.js 5、普通 --jobs 4、--lists 4 |
 | 终端 IPC / 字节会话后端 | `.\regression.ps1 -Suite terminal`；1 项 | 阻塞读取、控制者关闭或唤醒变化加 `terminal-waits`；11 项 |
 | 终端组合输入和阻塞输出；`TERM_WAIT_INPUT / TerminalWaitInput / StreamWriteBlocking` | `.\regression.ps1 -Suite terminal-waits`；11 项 | Shell/SDK 调用变化加 `shell-waits` 4 项，涉及键盘、前台或分页加普通控制台 9 项。共享等待变化按受影响对象选测 |
@@ -274,6 +274,10 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 gsh 的 `kill PID` 内建选 shell-commands 2、test-shell-chain.js 5（参数、条件链与拒绝副作用）、test-shell-redirect.js 9、test-jobs.js 5、普通启动 1 和普通 test-console.js --jobs 4（实际 PID、授权、暂停、组长先退、通知及槽位复用），共 26 项。
 
 Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 42 项。
+
+普通控制台 `test-console.js <普通目录> --colors` 5 项，覆盖初始化、刷新、输入、回滚和重启。只读另选 --fallback 1 项，均先 --list。
+
+Shell 配色与编辑帧合用 `test-gsh.js --colors` 4 项（映射、配置、词法、布局），先追加 --list。命令帮助改动用常规 `test-gsh.js` 2 项检查目录及语法，按内容选普通控制台 --colors 5 或 --edit 11。
 
 Shell 词法与整行检查用 `node 'Source Code/tests/host/test-gsh.js'` 2 项（先 --list），路径及补全加 `test-vfs.js client` 3 项。接入 gsh 时加 shell-commands 2 项和 `test-console.js <普通目录> --pipeline` 5 项（先 --list --pipeline），共 12 项。mkdir -p 与多路径修改选这 12 项，追加 files 2、persistence 4、普通 test-console.js --persistence 3，共 21 项。shell-commands 含逐路径错误、授权、补全与删除边界，普通控制台核对部分成功后的冷启动目录树。
 

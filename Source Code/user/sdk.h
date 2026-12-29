@@ -167,7 +167,7 @@ static inline int TerminalCall(u32 op,int handle,void* buffer,u32 bytes,u32 valu
 }
 static inline int TerminalEditSend(int t, const TerminalEdit* edit) {
   if(!edit){return S_INVALID;}
-  TerminalEditV2 snapshot=*edit;snapshot.size=sizeof(snapshot);snapshot.version=2;
+  TerminalEdit snapshot=*edit;snapshot.size=sizeof(snapshot);snapshot.version=3;
   return TerminalCall(TERM_EDIT,t,&snapshot,sizeof(snapshot),0,TERM_EDIT_BLOCK);
 }
 static inline int TerminalEditWait(int t) {

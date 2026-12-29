@@ -867,10 +867,7 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
     UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(TerminalEdit), UserAccess::READ));
     if(t->edit_pending)return S_AGAIN;
     const TerminalEdit *e=(const TerminalEdit*)r->buffer;
-    if(e->size!=sizeof(TerminalEditV2)||e->version!=2){return S_INVALID;}
-    if(e->bytes>sizeof(e->text)||e->cursor>e->bytes||e->action>2||e->serial)return S_INVALID;
-    for(u32 i=0;i<e->bytes;i++)if((u8)e->text[i]<32||e->text[i]==127)return S_INVALID;
-    if(e->cursor<e->bytes&&((u8)e->text[e->cursor]&0xc0)==0x80)return S_INVALID;
+    if (!terminal_edit_valid(e)) { return S_INVALID; }
     const u32 serial = t->edit.serial + 1;
     memcpy(&t->edit, e, sizeof(t->edit));
     t->edit.serial = serial ? serial : 1;

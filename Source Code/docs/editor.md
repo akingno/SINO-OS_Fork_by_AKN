@@ -18,6 +18,14 @@
 | 暂停与继续 | Ctrl+Z 回到原 Shell，再用 fg 继续。卡死时可暂停后用 kill PID 结束 |
 | 退出 | Ctrl+X。有改动时 Y 保存后退出，N 放弃，Ctrl+C 继续编辑 |
 
+## 第一次编辑和保存
+
+1. 在 Shell 中输入 `edit notes.txt`，键入两行文字。文件名旁的 `*` 表示尚有改动。
+2. 按 Ctrl+S，确认底行出现 `Wrote` 且星号消失。按 Ctrl+X 回到 Shell，用 `cat notes.txt` 核对内容。
+3. 再次打开后按 Ctrl+W，输入要找的文字并回车。Alt+W 跳到下一处。按 Ctrl+G 查看内置帮助，也可在 Shell 中用 `help edit` 查询。
+
+编辑 [Shell 配色](config-files.md) 时，先在 Shell 执行一次 `colors init`。已有配置可直接用 `edit ~/config/colors.conf` 打开。保存退出后在 Shell 执行 `colors reload`，编辑器本身保持原配色。
+
 ## 文件与保存
 
 上限 8 MiB。Tab 补到 4 的倍数列。CRLF 和有效 UTF-8 字符各作为一个移动和删除单位。VGA 上每个非 ASCII 字符显示一个问号，非法字节逐个显示问号，其他控制字符显示为两格。显示替代不改变原始字节。Enter 沿用首个换行的格式，默认 LF。新文件或原本有末尾换行的文件保存时会补齐缺少的末尾换行，且可以撤销。原来没有末尾换行的文件不强加换行。

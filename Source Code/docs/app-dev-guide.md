@@ -40,7 +40,7 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 
 ## 文字控制台
 
-普通镜像由受信任的 `conhost.xqtb` 持有 SYS_CONSOLE 设备权限，使用 VGA 80×25 单色文字帧。
+普通镜像由受信任的 `conhost.xqtb` 持有 SYS_CONSOLE 设备权限，使用 VGA 80×25 文字帧，支持 16 色前景和 8 色背景。全屏应用使用[终端 SDK](terminal-sdk.md)，自行选择颜色。
 应用通过文本会话和标准流收发数据，不直接访问显存或键盘。Shift+PageUp/PageDown 由 conhost 处理，历史浏览时输入光标所在行固定在底部。
 
 ## 权限策略

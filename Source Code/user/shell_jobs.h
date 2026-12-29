@@ -19,6 +19,9 @@ static bool hasJobs() {
   return false;
 }
 void ShellDisplay::job(const ShellJob& j) {
+  flush();
+  fg=palette.index[j.stopped ? shade::Warning : j.handle ? shade::Text :
+      !j.saveError && j.result.reason==PROCESS_EXITED && !j.result.code ? shade::Success : shade::Error];
   put("["); integer(1 + (&j-jobs)); put("] ");
   if (j.stopped) put(j.result.detail==STOP_BACKGROUND_INPUT ? "stopped (input)" : "stopped");
   else if (j.handle) put("running");
@@ -191,7 +194,7 @@ static void resumeJob(bool foreground) {
   if (!selected) { put("no such job\n"); status(1,PROCESS_EXITED,0); return; }
   ShellJob& j=*selected;
   // Once foreground changes the Shell can no longer print.
-  if (foreground) { put(j.command); put("\n"); }
+  if (foreground) { put(j.command,shade::Text); put("\n",shade::Text); }
   int rc=ContinueJob(j.group,foreground ? PROCESS_FOREGROUND : 0);
   if (rc==S_INTERRUPTED) { cancelLine(); return; }
   if (rc<0) {

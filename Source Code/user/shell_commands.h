@@ -13,6 +13,8 @@ typedef struct {
 static const ShellCommand shell_commands[] = {
 {"edit",6,"edit [+line] [--] FILE",
  "Edit one file, up to 8 MiB. Long lines wrap.\n"
+ "Example: edit +12 notes.txt   Start at line 12. Use -- before +names.\n"
+ "A new file is created on save. Exit prompt: Y save, N discard, Ctrl+C stay.\n"
  "Backspace deletes before cursor   Del or Ctrl+D deletes after\n"
  "Ctrl+K cut line   Alt+6 copy line   Ctrl+U paste\n"
  "Alt+U undo   Alt+E redo\n"
@@ -31,6 +33,15 @@ static const ShellCommand shell_commands[] = {
 {"dmesg", 1, "dmesg [lines]", "Print recent kernel log lines (default 20, 16 KiB retained)."},
 {"calc", 1, "calc 'expression'", "Evaluate + - * / ^, parentheses, pi and scientific notation. Quote *.\n  sqrt sin cos tan asin acos atan atan2 exp exp2 log ln log2 log10 pow. Angles in radians."},
 {"ps", 1, "ps", "List processes in this session, including CPU time and resident memory."},
+{"colors", 0, "colors [init|reload|reset]",
+     "colors lists active settings and samples. Only the Shell uses these colors.\n"
+     "  1. colors init                Create the file once. Never overwrites it.\n"
+     "  2. edit ~/config/colors.conf  Change a line, e.g. prompt=yellow\n"
+     "     Use lowercase key=value. # starts a comment. File limit: 4096 bytes.\n"
+     "     Press Ctrl+S to save, then Ctrl+X to exit.\n"
+     "  3. colors reload              Apply and clear. Errors keep current colors.\n"
+     "  colors reset restores defaults and clears for this session only.\n"
+     "  The next Shell reads the saved file automatically."},
 {"clear", 0, "clear",
      "Clear the display history and redraw the prompt.\n  No arguments. Shortcut: Ctrl+L."},
 {"touch", 5, "touch [--] path [path ...]",

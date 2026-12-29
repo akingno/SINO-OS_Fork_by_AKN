@@ -44,7 +44,7 @@ struct ShellBindings {
     char n[12]; number(0u-(u32)rc,n);
     const char* parts[]={"redirect: ",name,": error -",n," (",StatusText(rc),")\n"};
     for (const char* part:parts)
-      if (shell_write(cli.err,part,strlen(part))<0) break;
+      if (paint(cli.err,part,strlen(part),palette.index[shade::Error])<0) break;
     status(1,PROCESS_EXITED,0);
     return false;
   }
@@ -89,9 +89,13 @@ struct ShellBindings {
     const char* prefix=missing?"unknown command: ":rc==S_NOTFOUND?"not found -":
                        rc==S_DENIED?"execution denied -":"start failed -";
     const char* detail=missing?missing:n;
-    if (shell_write(err,prefix,strlen(prefix))<0 ||
-        shell_write(err,detail,strlen(detail))<0 || shell_write(err,"\n",1)<0)
-      put("cannot write launch diagnostic\n");
+    const char* parts[]={prefix,detail,"\n"};
+    for (const char* part:parts) {
+      if (paint(err,part,strlen(part),palette.index[shade::Error])<0) {
+        put("cannot write launch diagnostic\n");
+        break;
+      }
+    }
     status(rc==S_NOTFOUND?127:126,0,rc);
   }
 };

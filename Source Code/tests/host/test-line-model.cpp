@@ -114,7 +114,7 @@ int main(void){positions();handoff();background_output();restore_cells();termina
  for(int i=0;i<150;i++)terminal_model_codepoint(&m,'\n');
  f.action=0;f.bytes=f.cursor=30;memset(f.text,'x',30);terminal_edit_apply(&m,&v,&f);
  f.bytes=f.cursor=1;terminal_edit_apply(&m,&v,&f);assert(m.used<=128&&v.active);
- static_assert(sizeof(TerminalEditV2)==1176,"versioned edit ABI");
+ static_assert(sizeof(TerminalEditV3)==1436,"versioned edit ABI");
  f.bytes=f.cursor=1151;memset(f.text,'x',f.bytes);terminal_edit_apply(&m,&v,&f);
  assert(m.used<=128&&v.active);
  puts("LINE MODEL PASS");return 0;}

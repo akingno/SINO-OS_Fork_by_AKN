@@ -1,9 +1,13 @@
 # Shell commands
 
-The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is the shared help, alias and completion catalog. All command workers are strict caps=0 processes with explicitly attenuated directory grants; gcmd handles the retained external commands.
+Run `help` to list commands by category. Use `help NAME` for the syntax and options of a command or alias, such as `help grep`, `help dir`, `help edit` or `help colors`.
+
+The production image contains conhost, gsh, gcmd and edit. `user/shell_commands.h` is the shared help, alias and completion catalog. All command workers are strict caps=0 processes with explicitly attenuated directory grants; gcmd handles the retained external commands.
 
 | Commands | Behavior |
 | --- | --- |
+| `edit [+line] [--] FILE` | Open one file in the foreground. Ctrl+G shows help, Ctrl+S saves and Ctrl+X exits. See the [editor guide](editor.md). |
+| `colors [init\|reload\|reset]` | Show the current palette and samples. Run `colors init` once, then `edit ~/config/colors.conf`. Change an existing setting, save and exit. Run `colors reload`. Successful reload and session-only reset clear the screen. Only the no-argument form supports output redirection or a foreground pipeline. See [configuration](config-files.md). |
 | cat, grep, wc | Read inputs in order. cat copies bytes, grep selects lines by literal substring and wc prints newline, word and byte counts per input. cat and grep replace control bytes on terminal output only, preserving tab and newline. |
 | head, tail | Print the first or last N lines of one file or stdin. N defaults to 10. |
 | tee | Copy stdin to stdout and one file. Use -a to append. |
@@ -22,7 +26,7 @@ The production image contains conhost, gsh and gcmd. `user/shell_commands.h` is 
 | calc | Evaluate a quoted expression with 15 significant digits. See [floating-point SDK and examples](floating-point.md). |
 | kill PID | Request cancellation of one process. See [job control](user-shell.md#job-control). |
 | jobs, fg, bg | List, foreground or resume a whole [pipeline](user-shell.md#pipelines). |
-| help, pwd, history, env, status, jobs | Display builtins support [foreground output redirection](user-shell.md#single-command-redirection). |
+| help, pwd, history, env, status, jobs, colors (no arguments) | Display builtins support [foreground output redirection](user-shell.md#single-command-redirection). |
 | cd, export, unset, clear, exit | Change Shell state. cd defaults to /home/user (~). / is the namespace root. Exiting restarts the console Shell. |
 
 Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.

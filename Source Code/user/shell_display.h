@@ -5,10 +5,12 @@ struct ShellJob;
 // flush earlier data first, including when both roles share one stream.
 struct ShellDisplay {
   u32 err;
+  u8 fg=palette.index[shade::Text];
+  void samples();
   sino::Output output;
   u8 buffer[4096];
   static int send(int handle,const void* bytes,u32 n) {
-    int rc=shell_write(handle,bytes,n);
+    int rc=paint(handle,bytes,n,palette.index[shade::Text]);
     return rc<0 ? rc : (int)n;
   }
   static int parked(int handle,const void* bytes,u32 n) {
@@ -17,7 +19,13 @@ struct ShellDisplay {
   ShellDisplay(u32 data,u32 diagnostic,bool pipeline=false):err(diagnostic) {
     output.bind(data,buffer,sizeof(buffer),pipeline ? parked : send);
   }
-  int flush() { return output.flush(); }
+  int flush() {
+    if (output.sink==send && !output.error && output.used) {
+      output.error=paint(output.handle,buffer,output.used,fg);
+      output.used=0;
+    }
+    return output.flush();
+  }
   void put(const char* text) { output.write(text,strlen(text)); }
   void integer(i32 value) {
     if (value<0) put("-");
@@ -27,7 +35,7 @@ struct ShellDisplay {
   }
   int fail(int code,const char* message) {
     flush();
-    if (shell_write(err,message,strlen(message))<0) return 1;
+    if (paint(err,message,strlen(message),palette.index[shade::Error])<0) return 1;
     return code;
   }
   void job(const ShellJob& j);

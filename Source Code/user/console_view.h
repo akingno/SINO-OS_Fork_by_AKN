@@ -17,7 +17,7 @@ static void console_view_frame(const TerminalModel *m, TerminalCursor cursor,
     const auto row=terminal_model_visible(m,cursor,y);
     for (u32 x = 0; x < CONSOLE_COLUMNS; x++) {
       frame->cells[y * CONSOLE_COLUMNS + x] =
-          row.cells && x<m->columns ? console_vga_cell(row.cells[x]) : 0x0720;
+          row.cells && x<m->columns ? console_vga_cell(row.cells[x]) : (u16)(0x0720 | (m->editBackground<<12));
     }
     if (row.cursor<CONSOLE_COLUMNS)
       frame->cursor = y * CONSOLE_COLUMNS + row.cursor;

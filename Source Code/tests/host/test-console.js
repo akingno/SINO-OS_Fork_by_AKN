@@ -21,12 +21,13 @@ const roots=process.argv.includes('--root');
 const namespace=process.argv.includes('--namespace');
 const background=process.argv.includes('--background');
 const chainExit=process.argv.includes('--chain-exit');
+const colorTest=process.argv.includes('--colors');
 const lists=process.argv.includes('--lists');
 const editor=process.argv.includes('--edit')?require('./editor-console'):null;
 const sdk=process.argv.includes('--sdk');
 const escapeFile=Buffer.from('log\x1b[2J\x1b[31mDATA\n');
 const pipeline=chainExit || lists || process.argv.includes('--pipeline');
-const cases = editor ? editor.cases : sdk ? ['input','ownership','handoff','boundary','resume','capture','stuck'].map(n=>'console.sdk.'+n)
+const cases = colorTest ? ['init','reload','input','rollback','restart'].map(n=>'console.colors.'+n) : editor ? editor.cases : sdk ? ['input','ownership','handoff','boundary','resume','capture','stuck'].map(n=>'console.sdk.'+n)
     : lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
     : chainExit ? ['console.pipeline.exit-save']
     : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
@@ -130,7 +131,10 @@ async function main(arg) {
         return bytes;
     }
     async function screen(){const b=await guestMemory(0xb8000,4000,'vga.bin');
-        if(!sdk && !editor) assert(Array.from({length:2000},(_,i)=>b[i*2+1]).every(a=>a===7),'monochrome VGA');return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
+        if(!sdk && !editor && !colorTest) {
+            for(let i=1;i<b.length;i+=2) assert(b[i]<16,'black background at '+(i>>1));
+        }
+        return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
     async function confirmIdle() {
         const begin=(await guestMemory(ticksAddress,4,'ticks.bin')).readUInt32LE();
         const before=await guestMemory(scheduleStats,68,'schedule.bin');
@@ -210,6 +214,80 @@ async function main(arg) {
                 await command('echo writable >>back','');
                 await command('cat back','\nconfirmed\nwritable\n');
             });
+        } else if(colorTest) {
+            const prompt='gsh:~ $';
+            async function attrs(text,expected) {
+                await until(async()=>{
+                    const b=await guestMemory(0xb8000,4000,'colors.bin');
+                    const at=b.filter((_,i)=>!(i%2)).toString().lastIndexOf(text);
+                    return at>=0 && expected.every((a,i)=>b[2*(at+i)+1]===a);
+                },'VGA '+text);
+            }
+            const reset=async()=>until(async()=>await screen()===prompt,'cleared display');
+            await check(cases[0],async()=>{
+                await until(async()=>(await screen()).endsWith(prompt),'boot');
+                await command('colors reload','not found');
+                await command('colors init','Created');
+                await command('colors init','already exists');
+                await command('colors reload',''); await reset();
+                await command('help colors','edit ~/config/colors.conf');
+                assert((await screen()).includes('Ctrl+S to save, then Ctrl+X'));
+                await command('colors','## black');
+                await attrs('## black',[112,112,7,7]);
+                await command('colors >copy','');
+                const files=require('../support/ext2-snapshot')(path.join(directory,'data.img'));
+                const conf=files.get('/home/user/config/colors.conf').data.toString();
+                assert(conf.includes('# 8-15: darkgray lightblue') && conf.includes('prompt=lightgreen'));
+                const raw=files.get('/home/user/copy').data.toString();
+                assert(raw.startsWith('text=lightgray\n') && !raw.includes('\x1b'));
+            });
+            await check(cases[1],async()=>{
+                await command('echo background=blue >config/colors.conf','');
+                await command('echo text=blue >>config/colors.conf','');
+                await command('colors reload',''); await reset();
+                await attrs(prompt,[26,26,26,26,27,26,26]);
+                await command('pwd','/home/user'); await attrs('/home/user',[17]);
+                await command('colors reset',''); await reset();
+                await attrs(prompt,[10,10,10,10,11]);
+                await command('colors reload',''); await reset();
+            });
+            await check(cases[2],async()=>{
+                await type('gre\t-i "xy');
+                await until(async()=>(await screen()).endsWith('grep -i "xy'),'completion');
+                await key('left'); await type('a'); await key('backspace');
+                await attrs('grep -i "xy',[26,26,26,26,17,27,27,17,30,30,30]);
+                await key('ctrl','c');
+                await type('echo '+'a'.repeat(68)+'bc');
+                await key('left'); await key('left'); await type('x'); await key('ret');
+                await until(async()=>(await screen()).endsWith('\n'+'a'.repeat(68)+'xbc\ngsh:~ $'),'wrapped insertion');
+                await command('echo hello | grep -i "HEL" >hits','');
+                await key('up');
+                await until(async()=>(await screen()).endsWith('echo hello | grep -i "HEL" >hits'),'plain history');
+                await key('ctrl','c');
+                await command('cat hits','\nhello\n');
+                await attrs('hello',[7,7,7,7,7]);
+            });
+            await check(cases[3],async()=>{
+                await command('echo bad=blue >>config/colors.conf','');
+                await command('colors reload','colors.conf:3: unknown key');
+                await attrs('unknown key',[28]);
+                await command('bad','unknown command: bad');
+                await attrs('unknown command: bad',Array(20).fill(28));
+                await command('bad >errors 2>&1','');
+                const files=require('../support/ext2-snapshot')(path.join(directory,'data.img'));
+                assert.equal(files.get('/home/user/errors').data.toString(),'unknown command: bad\n');
+                await attrs(prompt,[26]);
+                await command('echo prompt=yellow >config/colors.conf','');
+            });
+            await check(cases[4],async()=>{
+                await reboot();
+                await attrs(prompt,[14,14,14,14,11]);
+                await command('colors | grep prompt','\nprompt=yellow\n');
+                await command('echo bad >config/colors.conf','');
+                await reboot();
+                assert((await screen()).includes('colors.conf:1: expected'));
+                await attrs(prompt,[10]);
+            });
         } else if(editor) {
             await editor.run({check,key,type,screen,until,command,report,guestMemory,reboot,
                 snapshot:()=>require('../support/ext2-snapshot')(path.join(directory,'data.img'))});
@@ -255,7 +333,7 @@ async function main(arg) {
                 const b=await guestMemory(0xb8000,4000,'returned.bin');
                 const pos=b.filter((_,i)=>!(i%2)).toString().lastIndexOf(prompt);
                 assert(pos>=0);
-                for(let i=pos;i<pos+prompt.length;i++) assert.equal(b[2*i+1],7);
+                for(let i=0;i<prompt.length;i++) assert.equal(b[2*(pos+i)+1],i>=4 && i<prompt.length-2?11:10);
                 assert.deepEqual(pids('gsh.xqtb'),original);
             }
             await check(cases[2],async()=>{
@@ -369,16 +447,17 @@ async function main(arg) {
                     assert.match(await screen(),/cat snapshot\n[1-9]\d* [1-9]\d* [1-9]\d*\ngsh:~ \$$/);
                     await command('echo intact >xno','');
                     await command('a notify &','[1] running a notify &');
-                    await type('cat no'); await key('left'); await key('left');
-                    const draft='gsh:~ $ cat no', notice='[1] done a notify &';
+                    await type('cat "no'); await key('left'); await key('left');
+                    await type('x'); await key('backspace');
+                    const draft='gsh:~ $ cat "no', notice='[1] done a notify &';
                     const editing=await screen();
                     assert(editing.endsWith(draft) && !editing.includes('utf8:'),'editing before output');
                     await until(async()=> (await screen()).endsWith('utf8:?  !\n'+notice+'\n'+draft),
                         'notice then restored draft');
                     const restored=await screen();
                     for(const text of [notice,draft]) assert.equal(restored.split(text).length-1,1,text);
-                    await type('x\n');
-                    await until(async()=> (await screen()).endsWith('gsh:~ $ cat xno\nintact\ngsh:~ $'),
+                    await type('x'); await key('end'); await type('"\n');
+                    await until(async()=> (await screen()).endsWith('gsh:~ $ cat "xno"\nintact\ngsh:~ $'),
                         'caret retained before n');
                 });
                 await check(cases[1],async()=>{
@@ -442,7 +521,7 @@ async function main(arg) {
                     for(const name of ['esc','copy','duplicate'])
                         assert.deepEqual(files.get('/home/user/'+name).data,escapeFile);
                     await type('a paint\n');
-                    // Only this scene permits non-default attributes. Check all 2000 cells.
+                    // Check application and prompt attributes across all 2000 cells.
                     await until(async()=>{
                         const b=await guestMemory(0xb8000,4000,'paint.bin');
                         const start=2*80+4, prompt=4*80;
@@ -451,7 +530,7 @@ async function main(arg) {
                         for(let i=0;i<2000;i++) {
                             const ch='ABCDE'[i-start] || 'gsh:~ $'[i-prompt] || ' ';
                             assert.equal(b[2*i],ch.charCodeAt(0),'glyph '+i);
-                            assert.equal(b[2*i+1],colors[i-start] ?? 7,'attribute '+i);
+                            assert.equal(b[2*i+1],colors[i-start] ?? [10,10,10,10,11,10,10,10][i-prompt] ?? 7,'attribute '+i);
                         }
                         return true;
                     },'addressed VGA colors and default prompt');
@@ -681,7 +760,7 @@ async function main(arg) {
                 await command('hello-fixture.xqtb one two','\nhello one two\n');
                 await command('status','status code=42 ');
             });
-        } else if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('~ = /home/user (read-only)')&&s.endsWith('gsh:~ $');},'visible fallback reason');await command('pwd','/');});
+        } else if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('~ = /home/user (read-only)')&&s.endsWith('gsh:~ $');},'visible fallback reason');await command('pwd','/');await command('colors init','read-only filesystem');});
         }else if (oom) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
             await until(async()=>(await screen()).endsWith('gsh:~ $'),'initial prompt');

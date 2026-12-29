@@ -34,7 +34,8 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 
 | Command | Behavior |
 | --- | --- |
-| `help` | List builtins and tools |
+| `colors` | Show the [Shell palette](config-files.md). Use `colors init`, `colors reload` or `colors reset` to manage it. |
+| `help [name]` | List commands or show usage and options for a command or alias. See `help edit` for the [editor](editor.md). |
 | `export NAME=value` | Set a variable for this Shell and future children |
 | `unset NAME` | Remove a variable |
 | `env` | Print the current exported environment |
@@ -116,7 +117,7 @@ stdout, and `2>` for stderr. Double the output operator to append. Only an
 unquoted, adjacent numeric word selects a role. Targets may precede the
 command or appear between arguments. They are removed from argv.
 
-In a single foreground stage, `pwd`, `help`, `history`, `env`, `status` and
+In a single foreground stage, bare `colors`, `pwd`, `help`, `history`, `env`, `status` and
 `jobs` accept output redirects and `2>&1`. Input redirects are rejected
 before opening any target. Other Shell builtins reject all redirects.
 An unredirected display builtin can start a foreground pipeline, for example

@@ -66,7 +66,9 @@ async function main(arg) {
         return bytes;
     }
     async function screen(){const b=await guestMemory(0xb8000,4000,'vga.bin');
-        assert(Array.from({length:2000},(_,i)=>b[i*2+1]).every(a=>a===7),'monochrome VGA');return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
+        // This fixture uses the default gsh palette and an unstyled load worker.
+        for(let i=1;i<b.length;i+=2) assert([7,10,11,12,14].includes(b[i]),'unexpected VGA attribute');
+        return Array.from({length:25},(_,y)=>Array.from({length:80},(_,x)=>String.fromCharCode(b[(y*80+x)*2])).join('').trimEnd()).join('\n').trimEnd();}
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
     async function type(text){const codes={' ':'spc','\n':'ret','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash'};
         for(const c of text){if(c==='>')await key('shift','dot');else await key(codes[c]||c);}}

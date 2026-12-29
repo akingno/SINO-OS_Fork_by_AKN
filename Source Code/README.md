@@ -61,7 +61,7 @@ docs/                 技术契约文档
 
 ## 当前运行方式与内存管理
 
-普通镜像自动进入 VGA 80×25 单色文字控制台，由 Ring 3 的 conhost 和 gsh 提供交互。Shift+PageUp / Shift+PageDown 浏览历史，浏览期间保留视口和底行输入。
+普通镜像自动进入 VGA 80×25 彩色文字控制台，由 Ring 3 的 conhost 和 gsh 提供交互。Shift+PageUp / Shift+PageDown 浏览历史，浏览期间保留视口和底行输入。输入 `help` 查看命令，`help edit` 和 `help colors` 分别说明[文件编辑](docs/editor.md)与[用户配色](docs/config-files.md)。
 
 内存子系统通过 E820 解析、动态页状态元数据、分阶段页发布和 kmap 管理 4 GiB 地址范围内的可用物理页。内核直接映射上限为 1 GiB，用户页优先从高页分配；每进程独立页表、栈保护页和用户复制校验提供隔离。匿名区按需分配零页，SDK malloc/free 使用匿名映射；XQTB 使用参数页下方的 1 GiB 映像窗口。
 

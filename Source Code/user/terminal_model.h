@@ -35,6 +35,7 @@ typedef struct {
   u32 below; // live rows following the write cursor, independent of scrollback
   bool hidden;
   TerminalColors colors;
+  u8 editBackground;
   TerminalCSI csi;
 } TerminalModel;
 static TerminalCell terminal_cell(const TerminalModel* m,u32 cp,u16 attributes=0) {
@@ -75,6 +76,7 @@ static void terminal_model_init(TerminalModel *m, u32 columns, u32 rows) {
   for (u32 i = 0; i < sizeof(*m); i++)
     bytes[i] = 0;
   m->colors=terminal_default;
+  m->editBackground=0;
   for (u32 i = 0; i < TERMINAL_HISTORY; i++)
     terminal_model_blank(m, i);
   m->used = 1;

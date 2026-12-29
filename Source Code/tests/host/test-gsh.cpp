@@ -12,12 +12,85 @@ static char* lookup(const char* name) {
   static char value[]="x | y; z";
   return strcmp(name,"MSG")?nullptr:value;
 }
+#include "../../user/shell_highlight.h"
 int main(int argc,char** argv) {
+  using namespace sino::colors;
+  Palette palette;
+  if (argc==2 && (!strcmp(argv[1],"layout") || !strcmp(argv[1],"highlight"))) {
+    TerminalEdit frame{};
+    auto make=[&](std::string cmd) {
+      const std::string raw="gsh:~ $ "+cmd;
+      frame.size=sizeof(frame); frame.version=3; frame.bytes=raw.size(); frame.cursor=8;
+      memcpy(frame.text,raw.data(),raw.size());
+      highlight(frame,8,palette);
+      assert(!memcmp(frame.text,raw.data(),raw.size()) && terminal_edit_valid(&frame));
+    };
+    make("cat a | grep -i \"x$HOME\" >f");
+    if (!strcmp(argv[1],"layout")) {
+      assert(sizeof(frame)==1436);
+      auto valid=[&](){return terminal_edit_valid(&frame);};
+      frame.version=2; assert(!valid()); frame.version=3;
+      frame.styles[0].background=8; assert(!valid()); frame.styles[0].background=0;
+      frame.styles[1].end=4; assert(!valid());
+      make("a"); frame.runs=65; assert(!valid());
+      make("a"); frame.styles[frame.runs-1].end++; assert(!valid());
+      make("a"); frame.styles[0].foreground=16; assert(!valid());
+      make("\xc3\xa9"); frame.styles[frame.runs-2].end=9; assert(!valid());
+      return 0;
+    }
+    auto fg=[&](int i) {
+      for (u32 r=0;r<frame.runs;r++) {
+        if (i+8<frame.styles[r].end) { return (int)frame.styles[r].foreground; }
+      }
+      return -1;
+    };
+    assert(fg(-8)==10 && fg(-4)==11 && fg(0)==10 && fg(4)==7 && fg(6)==15);
+    assert(fg(8)==10 && fg(13)==11 && fg(16)==14 && fg(18)==13 && fg(25)==15);
+    make("unknown -- -a 'open $x"); assert(fg(0)==7 && fg(11)==7 && fg(20)==14);
+    make("DIR|"); assert(fg(0)==10 && fg(3)==15);
+    std::string many;
+    for (int i=0;i<100;i++) { many+="ls;"; }
+    make(many); assert(frame.runs==1 && fg(0)==7);
+    return 0;
+  }
+  auto read=[&](const std::string& s){ return load(s.data(),s.size(),palette); };
+  if (argc==2 && !strcmp(argv[1],"palette")) {
+    const u8 expected[]={7,0,10,11,10,7,11,14,13,15,12,14,10};
+    assert(!memcmp(expected,palette.index,Count));
+    std::string all;
+    for (int i=0;i<16;i++) {
+      all+=std::string(names[i])+" ";
+      assert(!read(std::string("text=")+names[i]).error && palette.index[Text]==i);
+      assert(bool(read(std::string("background=")+names[i]).error)==(i>=8));
+    }
+    assert(all=="black blue green cyan red magenta brown lightgray darkgray lightblue lightgreen lightcyan lightred lightmagenta yellow white ");
+    assert(!read("text=blue\nbackground=blue").error && palette.index[Text]==palette.index[Background]);
+    return 0;
+  }
+  if (argc==2 && !strcmp(argv[1],"config")) {
+    assert(!read("# bad=x=y; exit\r\n \t\nprompt\t = red # ==\npath=cyan").error);
+    assert(palette.index[Prompt]==4 && palette.index[Path]==3);
+    for (auto bad:{"x","=black","text=","prompt=red","Text=black","path=Red","path=a=b","path='$a'"}) {
+      assert(read(std::string("prompt=white\r\n# ignored\n\n")+bad).row==4);
+      assert(palette.index[Prompt]==4);
+    }
+    assert(!read("").error && palette.index[Prompt]==10);
+    assert(!read(std::string(4096,'#')).error && read(std::string(4097,'#')).error);
+    return 0;
+  }
   if (argc==2) {
     using Op=ShellOp;
     ShellPlan p{};
     auto parse=[&](const char* text){return shell_plan(text,strlen(text),p);};
     if (!strcmp(argv[1],"quotes")) {
+      // help NAME must resolve exactly one catalog entry with a matching usage line.
+      for (const auto& item:shell_commands) {
+        assert(*item.name && shell_command(item.name)==&item);
+        const size_t n=strlen(item.name);
+        assert(item.usage && !strncmp(item.usage,item.name,n));
+        assert(!item.usage[n] || item.usage[n]==' ');
+        assert(item.details && *item.details);
+      }
       path_args::Options pathOptions{};
       const char* operands[]={"mkdir","-p","--","-one","two"};
       auto mkdirKind=path_args::kind(shell_command("md")->name);

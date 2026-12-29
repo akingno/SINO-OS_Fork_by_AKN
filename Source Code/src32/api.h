@@ -228,8 +228,33 @@ enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22, TERM_FOREGROUND_INFO=23, TERM_FO
 #define TERM_ORDERED 8u
 #define TERM_CAPTURE 16u
 #define TERM_EVENT_LIMIT 64u
-typedef struct { u32 size,version,bytes,cursor,action,serial; char text[1152]; } TerminalEditV2;
-typedef TerminalEditV2 TerminalEdit;
+#define TERM_EDIT_RUNS 64u
+typedef struct { u16 end; u8 foreground,background; } TerminalEditRun;
+typedef struct {
+  u32 size,version,bytes,cursor,action,serial;
+  char text[1152];
+  u32 runs; // Contiguous byte ranges with exclusive ends. Zero selects default text.
+  TerminalEditRun styles[TERM_EDIT_RUNS];
+} TerminalEditV3;
+typedef TerminalEditV3 TerminalEdit;
+#ifdef __cplusplus
+static inline bool terminal_edit_valid(const TerminalEdit* e) {
+  if (e->size!=sizeof(*e) || e->version!=3 || e->runs>TERM_EDIT_RUNS ||
+      e->bytes>sizeof(e->text) || e->cursor>e->bytes || e->action>2 || e->serial) { return false; }
+  for (u32 i=0;i<e->bytes;++i) {
+    if ((u8)e->text[i]<32 || e->text[i]==127) { return false; }
+  }
+  if (e->cursor<e->bytes && ((u8)e->text[e->cursor]&0xc0)==0x80) { return false; }
+  u32 start=0;
+  for (u32 i=0;i<e->runs;++i) {
+    const auto& r=e->styles[i];
+    if (r.end<=start || r.end>e->bytes || r.foreground>15 || r.background>7 ||
+        (r.end<e->bytes && ((u8)e->text[r.end]&0xc0)==0x80)) { return false; }
+    start=r.end;
+  }
+  return !e->runs || start==e->bytes;
+}
+#endif
 #define TERMINAL_LINE_BYTES 1024u
 #define TERMINAL_IO_MAX 4096u
 typedef struct { u32 op, handle, buffer, bytes, value, extra; } TerminalRequest;

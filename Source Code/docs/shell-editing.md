@@ -31,8 +31,13 @@ Shell data and edit previews cannot issue these controls. Other sessions are una
 ## Bounded repaint protocol
 
 SYS_TERMINAL uses EDIT=17, EDIT_VIEW=18, EDIT_STATUS=19 and EDIT_ACK=20.
-The 1176-byte TerminalEditV2 contains six u32 fields (size, version, bytes, cursor, action and
-serial) followed by 1152 text bytes. bytes<=1152, cursor<=bytes, action0 redraw/1 commit
+The 1436-byte TerminalEditV3 contains six u32 fields (size, version, bytes, cursor, action and
+serial) followed by 1152 text bytes, a u32 run count and 64 four-byte runs.
+Each run stores an exclusive u16 byte end followed by u8 foreground (0–15) and background (0–7).
+Runs begin at zero, advance strictly on character boundaries and cover exactly the text.
+Zero runs use terminal defaults. The kernel rejects invalid frames before assigning a serial.
+The [Shell palette](config-files.md) drives an editing-only lexer pass. Overflow falls back to one
+plain text run. Conhost uses the same ranges on asynchronous redraw and restores stream attributes. bytes<=1152, cursor<=bytes, action0 redraw/1 commit
 line/2 clear history and redraw. Client sends serial0; the backend assigns a
 nonzero sequence. Embedded controls/NUL and cursors inside UTF-8 continuations
 are rejected. Only the foreground interactive root's primary client can submit
@@ -69,4 +74,4 @@ automatic session restart and scrollback.
 
 ## Current editor protocol
 
-All builds use a 1023-byte line and TerminalEditV2: size/version (2), bytes/cursor/action/serial and 1152 text bytes (1176 bytes total). The old short request is rejected. The prompt abbreviates long cwd display while preserving the complete operation path. History uses session-owned anonymous memory. No candidate build switch remains.
+All builds use a 1023-byte line and TerminalEditV3 (version 3, 1436 bytes). The old short request is rejected. The prompt abbreviates long cwd display while preserving the complete operation path. History uses session-owned anonymous memory. No candidate build switch remains.

@@ -4,6 +4,7 @@
 
 | 类别 | 文档 | 内容 |
 | --- | --- | --- |
+| 用户配置 | [config-files.md](config-files.md) | .conf v1 语法、Shell 配色、刷新和应用隔离 |
 | 总览与开发 | [architecture.md](architecture.md) | 架构、模块与硬边界 |
 | 总览与开发 | [app-dev-guide.md](app-dev-guide.md) | Ring 3 应用构建、SDK 与入口 |
 | 构建与验证 | [testing.md](testing.md) | 环境、构建、执行和读取结果 |

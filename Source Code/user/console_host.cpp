@@ -9,7 +9,7 @@ static TerminalEdit edit;
 static ConsoleFrame frame;
 static int control, directory, shell;
 static int startShell() {
-  const char arguments[] = "shell-write"; const u32 offset = 0; u32 pid = 0;
+  const char arguments[] = "shell-write-color"; const u32 offset = 0; u32 pid = 0;
   ProcessCreateSpec spec{}; spec.size = sizeof(spec); spec.version = 1; spec.policy = PROCESS_STRICT;
   spec.image_directory = directory; spec.path = (u32)"boot/gsh.xqtb"; spec.control = control;
   spec.directory = directory; spec.directory_rights = FS_RIGHTS;

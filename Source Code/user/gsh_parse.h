@@ -54,18 +54,21 @@ struct ShellExpansion {
     return true;
   }
 };
+enum class ShellMark : u8 { Plain,Quoted,Variable };
 // A null sink checks spelling without consulting the environment. Completion
 // decodes a literal prefix and tolerates an open quote at the cursor.
 inline int shell_word(const char* s,u32 size,u32& at,ShellExpansion* sink=nullptr,
-                      bool editing=false,u32 cursor=SHELL_LINE) {
+                      bool editing=false,u32 cursor=SHELL_LINE,ShellMark* marks=nullptr) {
   char quote=0;
   while(at<size) {
     char c=s[at];
     if (!quote && (shell_space(c) || shell_operator(c))) break;
     if ((u8)c<32 && c!='\t') return -1;
     u32 source=at++;
+    if (marks && quote) { marks[source]=ShellMark::Quoted; }
     if (c=='\\' && quote!='\'') {
       if (at==size || (u8)s[at]<32 || (editing && at==cursor)) return -1;
+      if (marks && quote) { marks[at]=ShellMark::Quoted; }
       c=s[at++];
       // Escaping the dollar quotes the entire status spelling, including '?'.
       if (c=='$' && at<size && s[at]=='?') {
@@ -74,7 +77,10 @@ inline int shell_word(const char* s,u32 size,u32& at,ShellExpansion* sink=nullpt
         c=s[at++];
       }
     } else if (c=='\'' || c=='"') {
-      if (!quote) { quote=c; continue; }
+      if (!quote) {
+        if (marks) { marks[source]=ShellMark::Quoted; }
+        quote=c; continue;
+      }
       if (quote==c) { quote=0; continue; }
     } else if (c=='$' && quote!='\'') {
       if (sink && !sink->lookup) return -1;
@@ -95,6 +101,9 @@ inline int shell_word(const char* s,u32 size,u32& at,ShellExpansion* sink=nullpt
           for(auto* v=sink->lookup(name);v && *v;++v) if (!sink->put(*v)) return -2;
         }
       }
+      if (marks) {
+        for (u32 i=source;i<at;++i) { marks[i]=ShellMark::Variable; }
+      }
       continue;
     } else if (!quote && (c=='\x60' || c=='*' || c=='?')) {
       at=source; return -1;
@@ -104,7 +113,7 @@ inline int shell_word(const char* s,u32 size,u32& at,ShellExpansion* sink=nullpt
   if (quote && !editing) return -1;
   return sink && !sink->put(0) ? -2 : 0;
 }
-inline bool shell_lex(const char* s,u32 size,u32& at,ShellToken& t,bool editing=false) {
+inline bool shell_lex(const char* s,u32 size,u32& at,ShellToken& t,bool editing=false,ShellMark* marks=nullptr) {
   using Op=ShellOp;
   const u32 begin=at;
   auto finish=[&](Op op) { t={(u16)begin,(u16)at,op}; return true; };
@@ -129,7 +138,7 @@ inline bool shell_lex(const char* s,u32 size,u32& at,ShellToken& t,bool editing=
     bool append=take('>');
     return finish(fd=='2' ? (append?Op::ErrorAppend:Op::Error) : (append?Op::Append:Op::Output));
   }
-  return !shell_word(s,size,at,nullptr,editing) && finish(Op::Word);
+  return !shell_word(s,size,at,nullptr,editing,SHELL_LINE,marks) && finish(Op::Word);
 }
 inline bool shell_plan(const char* s,u32 size,ShellPlan& p) {
   using Op=ShellOp;
