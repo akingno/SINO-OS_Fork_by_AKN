@@ -78,6 +78,7 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 ## 系统地图（路径相对 Source Code/）
 
 真机适配先读 [HP Compaq 6730b 硬件与 BIOS 基线](Documentation/HP-Compaq-6730b.md)，含实测串口、启动介质、内存地图和仍待验证的硬件条件。
+从 Windows 协助操作真机上的 SINO OS 时，先读 [真机操作与交接指南](Documentation/Serial-Remote.md)，按现场状态接入串口、运行命令、传输文件并安全停机。
 Stage 14 的实施顺序、日志开关、真机验收和交接见 [真机启动与双机调试计划](Documentation/Stage-14.md)。
 
 32 位 x86 BIOS，单体内核，纯文字控制台。退役 GUI 调用、旧线程调用和 SYS_LEASE 保留编号，两种策略下均返回 `S_INVALID`。普通镜像通过 VGA 80×25 文字控制台自动进入 Ring 3 gsh；gsh 直接创建 gcmd 或从可执行挂载点启动程序（显式路径或 PATH 查找，默认 /boot:/apps），conhost 只启动并监督根 Shell。ShellBridge 镜像提供独立测试通道，并打包无界面 Shell / 会话探针 brokerqa。普通镜像自动启动 conhost.xqtb 和 gsh.xqtb，日志依次确认 `SINO CLI ready` 与 `CONSOLE SHELL ready`；US 键盘直接输入，文字屏幕仅显示 ASCII，UTF-8 文件数据保留。主循环依次推进 RTC、ShellBridge（启用时）、网络、用户线程。SYS_CONSOLE=0x150 仅授予内核启动的 conhost；普通或严格启动的相同程序也不能取得设备权限。

@@ -3,34 +3,39 @@ const assert=require('node:assert/strict'),net=require('node:net'),fs=require('n
 const {Link,Decoder,frame,crc,limit,T}=require('../../tools/hardware/link');
 const {create}=require('./boot-hp');
 exports.names=['codec','read-only','commands','files','faults','limit'];
-exports.tests=({run,root,build,report})=>{
-    async function target(label,writable,fn){
-        let socket;
-        const dir=path.join(root,label);
-        const server=net.createServer(s=>{
-            socket=s;s.setNoDelay(true);
-            s.on('data',b=>{fs.appendFileSync(path.join(dir,'wire.bin'),b);link.decoder.push(b);});
-            s.on('error',err=>link.abort(err.message));
+async function target({run,root,build},label,writable,fn,disk,options={}){
+    let socket;
+    const dir=path.join(root,label);
+    const server=net.createServer(s=>{
+        socket=s;s.setNoDelay(true);
+        s.on('data',b=>{fs.appendFileSync(path.join(dir,'wire.bin'),b);link.decoder.push(b);});
+        s.on('error',err=>link.abort(err.message));
+    });
+    const link=new Link(build.buildId,b=>socket.write(b),
+        b=>fs.appendFileSync(path.join(dir,'serial.bin'),b),
+        (direction,p)=>fs.appendFileSync(path.join(dir,'trace'),[direction,p.type,p.id,p.seq,p.body?.length].join(' ')+'\n'));
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    try{
+        await run(label,options.kind||'usb',[],writable?'read-write':'read-only',null,disk,{
+            buildId:build.buildId,
+            endpoint:'tcp:127.0.0.1:'+server.address().port,
+            prepare(folder){if(writable)create(folder,'workspace');},
+            drives:writable?['-drive','file=private.qcow2,format=qcow2,if=none,id=fixture',
+                '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial=SINO-PRIVATE-TEST']:[],
+            ...options,
+            async observe({execute,type,log,screen,until,q}){
+                await fn(link,{log,q});
+                await execute('pwd','/home/user');
+                await type('exit');
+                await until(async()=>log().includes('HP SAFE TO POWER OFF')&&(await screen()).includes('HP SAFE TO POWER OFF'),'halt');
+            }
         });
-        const link=new Link(build.buildId,b=>socket.write(b),
-            b=>fs.appendFileSync(path.join(dir,'serial.bin'),b),
-            (direction,p)=>fs.appendFileSync(path.join(dir,'trace'),[direction,p.type,p.id,p.seq,p.body?.length].join(' ')+'\n'));
-        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-        try{
-            await run(label,'usb',[],writable?'read-write':'read-only',null,undefined,{
-                endpoint:'tcp:127.0.0.1:'+server.address().port,
-                prepare(folder){if(writable)create(folder,'workspace');},
-                drives:writable?['-drive','file=private.qcow2,format=qcow2,if=none,id=fixture',
-                    '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial=SINO-PRIVATE-TEST']:[],
-                async observe({execute,type,log,screen,until}){
-                    await fn(link);
-                    await execute('pwd','/home/user');
-                    await type('exit');
-                    await until(async()=>log().includes('HP SAFE TO POWER OFF')&&(await screen()).includes('HP SAFE TO POWER OFF'),'halt');
-                }
-            });
-        }finally{socket?.destroy();server.close();}
-    }
+    }finally{socket?.destroy();server.close();}
+}
+exports.target=target;
+exports.tests=context=>{
+    const {report}=context;
+    const target=(...args)=>exports.target(context,...args);
     async function round(link,n){
         const bytes=Buffer.alloc(n);
         for(let i=0;i<n;i++)bytes[i]=i;

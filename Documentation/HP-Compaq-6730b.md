@@ -1,5 +1,7 @@
 # SINO 真机参考机 · HP Compaq 6730b
 
+**操作真机请先看[Windows 双机操作指南](Serial-Remote.md)。** 下文 BIOS 表记录最初拍照时的设置。14.5.5 已将 SATA 改为 IDE，内置盘已重新分区，详见[当前磁盘布局和 SATA 实测](#1455-sata-实测差异)。
+
 这台笔记本专用于 SINO。内置 SSD 上的 Debian 12 可以被替换。**保留可独立启动的 Linux 安装 U 盘作为恢复介质**，制作 SINO 启动盘时使用另一只 U 盘。写盘前按型号、容量和连接方式重新识别目标，盘符和设备编号可能变化。
 
 资料来自机主提供的 System Information、五张 F.13 设置照片、此前读取的 Debian 12 `sino-hardware.txt` 以及两次串口收发实测。原始报告在外置盘，整理时未重新挂载。下文记录采集时的状态，未记录的选项不推测默认值。代码对照基于 `22baf3f`。[14.4 实测](Stage-14.md) 已确认 SINO 从 USB 冷启动到 gsh。

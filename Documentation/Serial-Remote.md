@@ -1,21 +1,90 @@
-# SINO 14.6 双机开发
+# 从 Windows 协助操作真机上的 SINO OS
+
+> 给接手的 AI：先读本文和[这台 HP 的整机配置、BIOS 设置与串口实测](HP-Compaq-6730b.md)，按当前任务操作。Windows 上能完成的检查和测试由你执行。需要机主操作时，每次只给一个明确步骤，说明预期画面，等机主反馈再继续。
+
+## 先确认现场
+
+本文按 [Stage 14.6 实测与交接](Stage-14.md#146-实测与交接) 编写。上次收工时 HP 已安全关机，Windows 采集已停止。换会话后先核对现场，不能把历史记录当成当前连接。
+
+| 需要确认 | 已验证的配置 |
+| --- | --- |
+| 目标机 | [HP Compaq 6730b 整机配置](HP-Compaq-6730b.md#整机配置)，Core 2 Duo P8600、4 GB RAM、KingSpec P3-512 SSD |
+| 固件 | F.13，Legacy BIOS，USB Legacy Support 和 Serial port 开启。[原始 BIOS 照片整理](HP-Compaq-6730b.md#bios-设置快照)中 SATA 为 AHCI，**后来已改为 IDE，保持 IDE**，详见 [SATA 实测差异](HP-Compaq-6730b.md#1455-sata-实测差异) |
+| 启动与数据 | 从实验 Kingston U 盘启动。内置 SSD 的 P1 预留，P2 已有 ext2 工作区，挂在 /home。不要重复分区、格式化或放裸写标记。保留 `/home/user/hp1455/b` 和 `/home/user/hp146.bin` |
+| 连接 | [HP COM1 → DB9 → USB 转 RS-232 → Windows COM3](HP-Compaq-6730b.md#串口实测)，115200、8N1、无流控。换 USB 口后重新确认 COM 编号 |
+| 分工 | AI 在 Windows 采集日志、运行非交互命令、比对结果、传文件。机主负责插拔、用 balenaEtcher 刷盘、开关机、BIOS 和本地键盘或屏幕检查 |
+
+**按当前状态选择入口。**
+
+1. **已有采集器且 HP 在 gsh**：找到该进程打印的 `Capture:` 目录，直接做[只读连通检查](#只读连通检查)。不要启动第二个采集器。只有旧日志目录时，先确认采集进程是否还活着。
+2. **已有刷好的远程开发盘**：找到与盘上镜像匹配的构建目录，按下文启动采集。HP 已经开机也可接入，但无法补采之前的启动日志。上次通过验收的构建为 `Build Output\dev\runs\hp-20261229-191346-863f3e8b`。只有确认仍用这版时才用这个目录。
+3. **需要测试新代码或缺少匹配的镜像**：按下文构建、核对介质并请机主刷盘。仅执行已有系统命令时，无需例行重刷。
 
 仅限可信的直连 RS-232 线。收到命令的一方会按普通 gsh 权限运行命令，命令本身可以修改工作区。随机会话号和 CRC 用于识别陈旧或损坏的数据，不能验证对方身份。不要把端口转发到网络。普通、只采集和 ShellBridge 镜像不开启此服务。
 
-## Windows 10
+## 在 Windows 10 启动采集
 
-在仓库根目录执行下列命令。每行只给当前 PowerShell 进程指定执行策略。需要 Windows PowerShell 5.1、Node 和项目构建环境。HP 保持 IDE，使用 [14.5.5 已准备的 P2](Stage-14.md#1455-实施与交接)。禁止重复准备裸写标记。
+在仓库根目录打开 PowerShell。采集和远程操作需要 Windows PowerShell 5.1 和 Node.js，重新构建才需要项目工具链。以下命令只给单个 PowerShell 进程指定执行策略，不改系统策略。
+
+**仅在需要新镜像时**执行构建，记下输出的完整 Build directory。
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote
-$build = 'Build Output\dev\runs\hp-替换为本轮编号'
+~~~
+
+**核对构建和端口**。将 `$build` 换成实际路径。下面的哈希检查只验证 Windows 上的镜像文件，不代表已经验证 U 盘内容。
+
+~~~powershell
+$build = 'Build Output\dev\runs\hp-替换为实际编号'
+$meta = Get-Content -LiteralPath (Join-Path $build 'build.json') -Raw | ConvertFrom-Json
+if (!$meta.remote -or !$meta.serialLog -or $meta.storagePolicy -ne 'HpWorkspace') { throw 'Wrong build' }
+$image = Join-Path $build 'SINO-hp.img'
+if ((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -ne $meta.bootImageSha256) { throw 'Image mismatch' }
+$meta.buildId
+(Resolve-Path -LiteralPath $image).Path
+[IO.Ports.SerialPort]::GetPortNames()
+~~~
+
+**需要刷盘时**，请机主把 Debian 恢复盘单独放好，只插入 SINO 实验盘。用下列只读命令核对设备。两只盘都可能显示 Kingston DataTraveler 3.0，不能只认 E 盘、容量或型号。对照本机历史记录 `Build Output\hardware\stage14.4-20261229-163833-preflight\before.json` 中实验盘的序列号。无法唯一确认时先停下，让机主辨认。确认后把镜像绝对路径和目标设备发给机主，等 balenaEtcher 显示 Flash Complete 并通过校验。取消 Windows 格式化提示。
+
+~~~powershell
+Get-Disk | Where-Object BusType -eq 'USB' |
+    Format-Table Number,FriendlyName,SerialNumber,Size,IsBoot,IsSystem
+~~~
+
+**启动监听**。以下以 COM3 为例。让[采集脚本](../serial.ps1)持续运行，保留这个窗口或终端会话，记下 `Capture:` 路径。不要在这里等脚本退出。
+
+~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirectory $build -Port COM3 -Reconnect
 ~~~
 
-将对应的 SINO-hp.img 写到实验 U 盘。看到 Listening 后再从 USB 启动 HP。另开窗口，填写采集器打印的 Capture 路径。一个端口只开一个采集器，使用当前用户的命名管道，一次处理一个请求。
+看到 `Listening` 后再请机主把实验盘安全弹出并插到关机的 HP。下一步请机主开机，连续轻按 Esc，按 F9 选择 USB Hard Drive 或 Kingston。等到 `gsh:~ $`，确认工作区显示 `read-write`。如果是 `read-only`，可继续只读诊断，暂停写入。
+
+## 只读连通检查
+
+在同一 Windows 用户的第二个 PowerShell 窗口回到仓库根目录。把 `$run` 换成采集器实际打印的目录，注意它和 `$build` 用途不同。若 AI 每次调用都会启动新终端，需在每次调用中重新设置变量。
 
 ~~~powershell
 $run = 'Build Output\hardware\替换为采集编号'
+$manifest = Get-Content -LiteralPath (Join-Path $run 'manifest.json') -Raw | ConvertFrom-Json
+$raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Command 'pwd' -Json
+$rc = $LASTEXITCODE
+if (!$raw) { throw 'No response from collector' }
+$r = $raw | ConvertFrom-Json
+if ($rc -ne 0 -or $r.error -or $r.build -ne $manifest.buildId -or $r.truncated) { throw $raw }
+$stdout = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.stdout))
+$stderr = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.stderr))
+if ($stdout.TrimEnd() -ne '/home/user' -or $stderr) { throw $raw }
+$r | Select-Object build,generation,volume,exit,ms
+~~~
+
+正常时 `exit` 为 0。可写卷的 `volume` 应为 `36801d74b8454b93a92f39c96308216a`。只读状态为 `readonly`。只有确认目标、卷和本次任务的写入范围后才上传或运行会改文件的命令。
+
+## 执行命令与传文件
+
+使用[宿主客户端](../hardware.ps1)，一次一个请求。先执行管道，预期只输出一行 `alpha`，退出码为 0。后面三行文件操作仅在需要传输时执行，先准备本地样本并选用未占用的目标名。
+
+~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Command 'echo alpha | grep alpha'
 $LASTEXITCODE
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Upload .\sample.bin -To /home/user/sample.bin
@@ -29,6 +98,19 @@ Get-FileHash .\sample.bin, .\returned.bin
 上传限 /home/user，下载限 /home/user 和 /boot。路径为 UTF-8，最多 4095 字节，每段最多 255 字节，无空段或点段。文件上限 1 MiB。已有目标默认拒绝，显式 -Replace 才替换。下载先在同目录独占创建临时文件，刷新关闭后发布，默认新建需要支持硬链接的 Windows 文件系统。上传使用 Stage、Publish、Commit。publication 为 0 表示没有发布，1 表示已发布且持久性未确认，2 表示已提交。断线后 unknown 时禁止自动重试命令、上传或 FIN。先等待 15 秒或重新握手，再下载核对 SHA-256，必要时安全冷启动验证。
 
 加 -Json 获取机器可读结果，其中 stdout 和 stderr 为 Base64。采集目录下 wire.bin 保存接收字节，serial.bin 只保存分离出的日志，events.jsonl 记录偏移，frames.jsonl 记录双向帧元数据，requests.jsonl 和会话号命名的输出保存请求证据。按 Ctrl+C 结束采集后查看 serial.txt、analysis.json。采集资料可能包含私有文件和完整命令，勿提交。
+
+## 故障处理与收尾
+
+| 现场 | 操作 |
+| --- | --- |
+| COM 忙或命名管道连不上 | 检查端口编号、采集进程、Windows 用户和 Capture 目录。关闭自己重复打开的串口工具，勿结束来源不明的进程 |
+| 有日志但握手失败 | 检查 `build.json` 的 `remote`、实际启动的镜像、DB9 和 `CONSOLE SHELL ready`。只采集版也能输出日志。不要向串口直接写 Shell 文本 |
+| 工作区只读 | 核对 SATA 为 IDE，查看启动日志中的 P2 识别与 ext2 报错。保留现场，不自动修复、清盘或重新初始化 |
+| 超时、拔线或崩溃 | 记录最后的请求、启动代次和日志。恢复连接后先运行只读检查。写入结果未知时先回读核对，不能盲目重发。若有 Panic，保留日志和对应构建符号 |
+
+**停机顺序**：等当前操作结束，请机主在 HP 本地输入 `exit`。看到 `HP SAFE TO POWER OFF` 后才能长按电源关机。若显示 `HP STOP FAILED` 或没有安全提示，保留现场，先查日志。需要冷启动时保持采集器运行，重新从 USB 启动并核对新一代记录。全部结束后在采集窗口按 Ctrl+C。
+
+交接时记录构建 ID、采集目录、实际执行的命令与结果、写入的文件和哈希、HP 电源状态及采集器是否仍在运行。没有实测的项目单独注明。以下固定验收流程只在需要复现实验时使用。
 
 ## 两次启动的实机记录
 

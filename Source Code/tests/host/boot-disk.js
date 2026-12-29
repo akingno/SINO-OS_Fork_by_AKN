@@ -18,12 +18,13 @@ async function until(fn,what) {
     const stop=Date.now()+8000;
     while(!await fn()){assert(Date.now()<stop,what);await sleep(70);}
 }
-module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=false,remote=false) {
-    const group=remote?"remote":hp?"hp":probe?"probe":ram?"ram":demand?"demand":"disk";
-    const extra=remote?require("./boot-remote"):hp?require("./boot-hp"):probe?require("./boot-probe"):ram?require("./boot-ram"):require("./boot-demand");
-    const selected=(ram||demand?extra.names:names).filter(n=>args.length===1 || args[1]==='--case='+n);
+module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=false,remote=false,rehearse=false) {
+    const group=rehearse?"rehearsal":remote?"remote":hp?"hp":probe?"probe":ram?"ram":demand?"demand":"disk";
+    const extra=rehearse?require("./boot-rehearsal"):remote?require("./boot-remote"):hp?require("./boot-hp"):probe?require("./boot-probe"):ram?require("./boot-ram"):require("./boot-demand");
+    const selected=(ram||demand?extra.names:names).filter(n=>rehearse || args.length===1 || args[1]==='--case='+n);
     assert(selected.length && args.length<=2);
     if(args[0]==='--list'){console.log(selected.map(n=>'boot.'+group+'.'+n).join('\n')+'\n'+selected.length+' cases');return;}
+    if(rehearse)assert(args.length===2,'Expected deployment and rescue build directories');
     const dir=path.resolve(args[0]),read=name=>fs.readFileSync(path.join(dir,name));
     const build=JSON.parse(read('build.json')),mode=hp?'HpWorkspace':probe?'ProbeReadOnly':ram?'RamOnly':'Auto',filename=builder.filename(mode),image=read(filename),system=read('system.ext2');
     assert.equal(!!build.remote,remote);
@@ -34,7 +35,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
     const stage=read('boot.bin'),loader=read('loader.bin'),kernel=read('kernel-normal.bin');
     const root=fs.mkdtempSync(path.join(dir,'disk-boot-'));
     const report={result:'FAIL',buildId:build.buildId,cases:[]};
-    const file=path.join(root,remote?'boot-remote-report.json':hp?'boot-hp-report.json':probe?'boot-probe-report.json':ram?'boot-ram-report.json':'boot-disk-report.json');
+    const file=path.join(root,rehearse?'boot-rehearsal-report.json':remote?'boot-remote-report.json':hp?'boot-hp-report.json':probe?'boot-probe-report.json':ram?'boot-ram-report.json':'boot-disk-report.json');
     async function run(label,kind='ide',extras=[],expect='',command=null,disk=image,options={}) {
         const folder=path.join(root,label);
         fs.mkdirSync(folder);
@@ -52,7 +53,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
         const panic=options.panic || label==='short-system';
         const start=Date.now();
         let result;
-        await boot(qemuPath(),folder,build.buildId,{endpoint:options.endpoint,serial:ram,transport:options.transport||transport(kind),drives,failure,panic,memory:options.memory,async observe(q){
+        await boot(qemuPath(),folder,options.buildId||build.buildId,{endpoint:options.endpoint,serial:ram,transport:options.transport||transport(kind),drives,failure,panic,memory:options.memory,async observe(q){
             async function memory(addr,size,name) {
                 await q.hmp('pmemsave '+addr+' '+size+' '+name);
                 return fs.readFileSync(path.join(folder,name));
@@ -114,7 +115,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
         }
         return result;
     }
-    const tests=ram||demand?extra.tests({run,read,image,dir,root,report,build}):{
+    const tests=ram||demand?extra.tests({run,read,image,dir,root,report,build,rescue:args[1]}):{
         layout(){
             assert.equal(stage.length,512);assert.equal(image.readUInt16LE(510),0xaa55);
             assert.equal(stage.toString('ascii',384,392),'SINOHD01');
