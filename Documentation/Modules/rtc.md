@@ -13,7 +13,7 @@
 - [`src32/rtc.cpp`](../../Source%20Code/src32/rtc.cpp)
 - [`src32/kernel.cpp`](../../Source%20Code/src32/kernel.cpp)
 - [`src32/task/process.cpp`](../../Source%20Code/src32/task/process.cpp)
-- [`user/gcmd.cpp`](../../Source%20Code/user/gcmd.cpp)
+- [`user/commands/gcmd.cpp`](../../Source%20Code/user/commands/gcmd.cpp)
 
 ## 何时查看其他模块
 

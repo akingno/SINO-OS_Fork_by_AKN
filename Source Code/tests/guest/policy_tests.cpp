@@ -1,7 +1,7 @@
 #include "file_fixture.h"
 #include "process_create.h"
 /* Fixed wire contracts deliberately independent of the new SDK wrappers. */
-#include "sdk.h"
+#include "../../user/platform/services/conhost/device.h"
 #include "thread_probe.h"
 #include "system_stats.h"
 static_assert(SYS_EXIT == 0x100, "ABI 1 syscall number");

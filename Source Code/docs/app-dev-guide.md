@@ -1,5 +1,7 @@
 # 用户态应用开发指南
 
+应用直接包含 `sdk.h`，按需包含 `stream.h`、`file_v2.h` 或 `terminal_sdk.h`。见[用户态平台边界](user-platform.md)了解独立构建所需材料和受限接口。
+
 用户态应用是独立运行在 Ring 3 的程序，包括 Shell、控制台宿主、文件工具等，并非 Shell 的专用名称。
 
 ## Pavonis ELF 构建
@@ -26,7 +28,7 @@ Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 
 
 系统程序放在 /boot，示例和自建应用放在 /apps。输入 hello、hello.xqtb 或 /apps/hello.xqtb 都可看到 Hello, Pavonis!。含斜杠的路径按原样查找。裸命令按 PATH 目录顺序查原名，无扩展名时在同一目录再试 .xqtb。数据卷禁止执行。
 
-XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量。入口文件见 user/elf/entry.asm，脚本见 user/elf/linker.ld。标准 PT_NOTE 中 namesz=8，名称含结尾 NUL，descsz=4，描述为小端 ABI 版本。加载器只映射 PT_LOAD，按 p_filesz 复制并把末页剩余字节清零，整页 BSS 在首次访问时分配。程序必须装入 [0x40000000, 0x80000000)，实际容量受可用内存约束。旧程序须重编译。交付文件保留 .symtab 和 .strtab，Shell 仅在能确认故障函数时显示原始符号名。[崩溃报告与日志](crash-reports.md) 说明如何使用同一构建的调试文件定位源代码。
+XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量。入口文件见 user/platform/runtime/elf/entry.asm，脚本见 user/platform/runtime/elf/linker.ld。标准 PT_NOTE 中 namesz=8，名称含结尾 NUL，descsz=4，描述为小端 ABI 版本。加载器只映射 PT_LOAD，按 p_filesz 复制并把末页剩余字节清零，整页 BSS 在首次访问时分配。程序必须装入 [0x40000000, 0x80000000)，实际容量受可用内存约束。旧程序须重编译。交付文件保留 .symtab 和 .strtab，Shell 仅在能确认故障函数时显示原始符号名。[崩溃报告与日志](crash-reports.md) 说明如何使用同一构建的调试文件定位源代码。
 
 ## ABI 限制
 
@@ -129,7 +131,7 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 
 ## 用户态运行库
 
-`user/stream.h` 提供有截止时间的等待辅助函数：
+`user/platform/include/stream.h` 提供有截止时间的等待辅助函数：
 
 - 用 `StreamWriteAll` 持续写出正常数据到 stdout，错误和用法提示写入 stderr。下游暂停时等待，不设置三秒期限。
 - `StreamReadFor` / `StreamWriteFor` / `StreamWriteAllFor`：带超时的流操作
@@ -140,9 +142,9 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 ## 示例应用
 
 - [apps/hello.cpp](../apps/hello.cpp) 使用启动向量获取标准输出，运行时输入 `hello`。
-- `user/console_host.cpp`：受信任的文字控制台宿主
-- `user/pvsh.cpp`：严格 Ring 3 Shell
-- `user/file_commands.h`、`user/gcmd.cpp`：读取和写入文件的工具
+- `user/platform/services/conhost/console_host.cpp`：受信任的文字控制台宿主
+- `user/shell/pvsh.cpp`：严格 Ring 3 Shell
+- `user/commands/file_commands.h`、`user/commands/gcmd.cpp`：读取和写入文件的工具
 
 ## 详细契约文档
 

@@ -1,7 +1,7 @@
 #include "sdk-support.h"
-#include "../../../user/fs_client.h"
-#include "../../../user/pvsh_parse.h"
-#include "../../../user/shell_completion.h"
+#include "../../../user/platform/include/fs_client.h"
+#include "../../../user/shell/pvsh_parse.h"
+#include "../../../user/shell/shell_completion.h"
 namespace client = pavonis::fs_client;
 struct ClientHarness : Harness {
   ClientHarness() { base.backend.ops.iterate = iterate; }

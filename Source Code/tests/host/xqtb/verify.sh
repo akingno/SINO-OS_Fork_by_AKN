@@ -9,7 +9,7 @@ for fixture in minimal pure-bss linux; do
         linux) define=-DLINUX ;;
     esac
     nasm -f elf32 "$define" tests/host/xqtb/minimal.asm -o fixture.o
-    ld.lld -m elf_i386 -T user/elf/linker.ld fixture.o -o "$fixture.elf"
+    ld.lld -m elf_i386 -T user/platform/runtime/elf/linker.ld fixture.o -o "$fixture.elf"
 done
 clang++ -std=c++17 -O2 -fuse-ld=lld tests/host/xqtb/format.cpp -o format
 ./format | tee out/verified.txt

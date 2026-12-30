@@ -1,6 +1,6 @@
 // Private boot image only: Shell has more resident memory than its OOM command.
 #define main realShellMain
-#include "../../user/pvsh.cpp"
+#include "../../user/shell/pvsh.cpp"
 #undef main
 int main(int argc,char** argv) {
   int fixture=Open("/apps/bg.xqtb",FS_READ);

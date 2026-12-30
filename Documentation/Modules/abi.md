@@ -15,7 +15,7 @@ ABI 1 的 0x117–0x122 已退役。沿用 retiredCall，先于策略与参数�
 - [`src32/api.h`](../../Source%20Code/src32/api.h)
 - [`src32/task/process.cpp`](../../Source%20Code/src32/task/process.cpp)
 - [`src32/object.cpp`](../../Source%20Code/src32/object.cpp)
-- [`user/sdk.h`](../../Source%20Code/user/sdk.h)
+- [`user/platform/include/sdk.h`](../../Source%20Code/user/platform/include/sdk.h)
 
 ## 何时查看其他模块
 
@@ -35,4 +35,4 @@ ABI 1 的 0x117–0x122 已退役。沿用 retiredCall，先于策略与参数�
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
-| 系统调用与权限 | src32/api.h → src32/task/process.cpp:dispatchSyscall → src32/object.cpp；同步 user/sdk.h | `regression.ps1 -Suite policy`；契约 docs/os-interface.md |
+| 系统调用与权限 | src32/api.h → src32/task/process.cpp:dispatchSyscall → src32/object.cpp；同步 user/platform/include/sdk.h | `regression.ps1 -Suite policy`；契约 docs/os-interface.md |

@@ -1,22 +1,22 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../user/pvsh_parse.h"
-#include "../../user/filter_args.h"
-#include "../../user/ls_options.h"
-#include "../../user/path_args.h"
+#include "../../user/shell/pvsh_parse.h"
+#include "../../user/commands/filter_args.h"
+#include "../../user/commands/ls_options.h"
+#include "../../user/commands/path_args.h"
 #include <string>
 #include <stdlib.h>
-#include "../../user/shell_alias_load.h"
+#include "../../user/shell/shell_alias_load.h"
 namespace nick=pavonis::aliases;
-#include "../../user/pavofetch.h"
+#include "../../user/commands/pavofetch.h"
 static int lookups;
 static char* lookup(const char* name) {
   ++lookups;
   static char value[]="x | y; z";
   return strcmp(name,"MSG")?nullptr:value;
 }
-#include "../../user/shell_highlight.h"
+#include "../../user/shell/shell_highlight.h"
 int main(int argc,char** argv) {
   using namespace pavonis::colors;
   Palette palette;

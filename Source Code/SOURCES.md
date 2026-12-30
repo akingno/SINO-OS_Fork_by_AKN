@@ -8,7 +8,7 @@ Pavonis OS is a downstream fork of [SkysoftStudio-Felix/SINO-OS](https://github.
 | Kernel and memory management | `src32/kernel.cpp`, `src32/mm/`, `src32/task/` |
 | Files and ext2 storage | `src32/fs/ext2/`, `src32/filesys.cpp`, `src32/vfs/` |
 | Backend-independent VFS core | `src32/vfs/vfs.h`, `backend.h`, `authority.h`, `mount.cpp`, `node.cpp`, `path.cpp`, `observation.cpp`, `io.cpp`, `authority.cpp` |
-| Text console and Shell | `src32/console.cpp`, `user/console_host.cpp`, `user/pvsh.cpp` |
+| Text console and Shell | `src32/console.cpp`, `user/platform/services/conhost/console_host.cpp`, `user/shell/pvsh.cpp` |
 
 ## Contributions
 

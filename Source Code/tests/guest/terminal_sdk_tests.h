@@ -1,6 +1,6 @@
 #pragma once
-#include "terminal_sdk.h"
-#include "terminal_model.h"
+#include "../../user/platform/include/terminal_sdk.h"
+#include "../../user/platform/services/conhost/terminal_model.h"
 namespace screen_tests {
 using namespace pavonis::terminal;
 struct Sink : Native {

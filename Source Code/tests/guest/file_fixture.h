@@ -1,6 +1,6 @@
 #ifndef PAVONIS_TEST_FILE_FIXTURE_H
 #define PAVONIS_TEST_FILE_FIXTURE_H
-#include "sdk.h"
+#include "../../user/platform/include/sdk.h"
 // Test fixture operations, not a public SDK or a kernel compatibility path.
 // The candidate exclusively uses explicit directory grants and v2 wire layouts.
 using TestFileStat=FileStatV2;

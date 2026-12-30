@@ -14,7 +14,7 @@ ShellBridge 测试镜像不自动启动 conhost/pvsh，保持原有进程槽、�
 
 ## 逻辑屏幕和设备帧
 
-`user/terminal_model.h` 按流解码 UTF-8，维护折行、滚动和光标。每个 TerminalCell
+`user/platform/services/conhost/terminal_model.h` 按流解码 UTF-8，维护折行、滚动和光标。每个 TerminalCell
 由 u32 码点、两个 u8 颜色索引（默认前景 7、背景 0）和 u16 属性组成。
 非 ASCII 标量仍占三格，后两格码点为 0、属性位 0 为 1，其余属性位为 0。
 128×120 个单元占 120 KiB。模型和单行编辑备份都在 conhost 的静态存储区。

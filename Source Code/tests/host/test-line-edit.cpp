@@ -1,8 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../user/line_edit.h"
-#include "../../user/pvsh_parse.h"
+#include "../../user/platform/include/line_edit.h"
+#include "../../user/shell/pvsh_parse.h"
 int main(void){LineEditor e={0};
  static_assert(LINE_EDIT_BYTES==1024 && SHELL_LINE==1024,"B line capacity is an explicit contract");
  char boundary[1025];memset(boundary,'x',1024);boundary[1024]=0;

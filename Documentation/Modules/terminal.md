@@ -17,9 +17,9 @@ SGR 100–107 亮背景经 terminal_control.h、console_view.h 和 src32/console
 - [`src32/keyboard.cpp`](../../Source%20Code/src32/keyboard.cpp)
 - [`src32/console.cpp`](../../Source%20Code/src32/console.cpp)
 - [`src32/terminal.cpp`](../../Source%20Code/src32/terminal.cpp)
-- [`user/console_host.cpp`](../../Source%20Code/user/console_host.cpp)
-- [`user/terminal_sdk.h`](../../Source%20Code/user/terminal_sdk.h)
-- [`user/terminal_model.h`](../../Source%20Code/user/terminal_model.h)
+- [`user/platform/services/conhost/console_host.cpp`](../../Source%20Code/user/platform/services/conhost/console_host.cpp)
+- [`user/platform/include/terminal_sdk.h`](../../Source%20Code/user/platform/include/terminal_sdk.h)
+- [`user/platform/services/conhost/terminal_model.h`](../../Source%20Code/user/platform/services/conhost/terminal_model.h)
 
 ## 何时查看其他模块
 
@@ -35,10 +35,10 @@ SGR 100–107 亮背景经 terminal_control.h、console_view.h 和 src32/console
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
-| 开机文字 Shell | user/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
+| 开机文字 Shell | user/platform/services/conhost/console_host.cpp、src32/console.cpp、task/process.cpp:SYS_CONSOLE、loader.asm | `node 'Source Code/tests/host/test-console.js' <普通 BuildOnly 目录>`；9 项，含阻塞空闲与键盘唤醒；追加 `--persistence` 为 3 项跨重启自动保存检查；契约 docs/text-console.md |
 | 文本会话后端 | src32/terminal.cpp/.h、task/process.cpp:SYS_TERMINAL；tests/guest/terminal_tests.cpp | `regression.ps1 -Suite terminal`；契约 docs/terminal-sessions.md |
-| 终端阻塞读写与组合输入等待 | src32/terminal.cpp:wakeWaiter、task/process.cpp:SYS_TERMINAL / SYS_STREAM_WRITE / waitCondition；user/sdk.h:TerminalWaitInput | `.\regression.ps1 -Suite terminal-waits`（11 项）；Shell 和 SDK 调用变化按 TESTING.md 追加；契约 docs/terminal-sessions.md |
+| 终端阻塞读写与组合输入等待 | src32/terminal.cpp:wakeWaiter、task/process.cpp:SYS_TERMINAL / SYS_STREAM_WRITE / waitCondition；user/platform/include/sdk.h:TerminalWaitInput | `.\regression.ps1 -Suite terminal-waits`（11 项）；Shell 和 SDK 调用变化按 TESTING.md 追加；契约 docs/terminal-sessions.md |
 | 根 Shell 直接创建 | src32/api.h、task/process.cpp、terminal.cpp；tests/guest/interactive_tests.cpp | `regression.ps1 -Suite interactive`；契约 docs/interactive-runs.md |
-| 前台终端 SDK | user/terminal_sdk.h、output.h、src32/terminal.cpp；docs/terminal-sdk.md | terminal 1，普通 test-console.js --sdk 7（先 --list --sdk），等待及前台改动按 TESTING.md 追加 |
-| 行编辑与文本模型 | user/pvsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
+| 前台终端 SDK | user/platform/include/terminal_sdk.h、output.h、src32/terminal.cpp；docs/terminal-sdk.md | terminal 1，普通 test-console.js --sdk 7（先 --list --sdk），等待及前台改动按 TESTING.md 追加 |
+| 行编辑与文本模型 | user/shell/pvsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
 | 键盘解码 | src32/keyboard.cpp | tests/host/test-keyboard.js（宿主逻辑） |

@@ -19,7 +19,7 @@ function discover(dir) {
     for (const [name,source] of builtins) apps.set(name,[source,...(extra[name]||[])]);
     // Keep the old /boot/hello test fixture distinct from the new example app.
     apps.set('hello-fixture',['tests/guest/hello.cpp']);
-    apps.set('pvsh-bridge',['user/pvsh.cpp']);
+    apps.set('pvsh-bridge',apps.get('pvsh'));
     for (const file of fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))) {
         if (file.isFile() && !/\.cpp$/i.test(file.name)) continue;
         const name = file.isDirectory() ? file.name : path.basename(file.name,'.cpp');
@@ -61,7 +61,13 @@ function build(selection,{dir=path.join(root,'apps'),out,action='build'}={}) {
         const input = path.join(temp,'input'), result = path.join(temp,'result');
         fs.mkdirSync(input); fs.mkdirSync(result);
         const copy = (source,target)=>fs.cpSync(source,path.join(input,target),{recursive:true});
-        for (const f of ['user','src32','tools/xqtb','tools/build-xqtb.js','tools/user-programs.js'])
+        // A standalone application must build without command, service or kernel implementations.
+        const appOnly = !batch && plan[0][1][0].startsWith('apps/');
+        const sources = appOnly
+            ? ['user/platform/include','user/platform/runtime','src32/api.h','src32/types.h',
+               'src32/calendar_day.h','src32/task/xqtb.h']
+            : ['user','src32'];
+        for (const f of [...sources,'tools/xqtb','tools/build-xqtb.js','tools/user-programs.js'])
             copy(path.join(root,f),f);
         if (plan.some(([,files])=>files.some(f=>f.startsWith('tests/')))) {
             copy(path.join(root,'tests/guest'),'tests/guest');

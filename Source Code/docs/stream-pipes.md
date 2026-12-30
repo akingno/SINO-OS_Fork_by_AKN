@@ -146,7 +146,7 @@ Call boundaries matter for pipe atomicity. A large write-all does not guarantee
 record boundaries between writers. The gcmd filters reuse their 64 KiB file
 buffer for standard input and continue after every positive short read.
 
-`user/stream.h` supplies bounded helpers for pipe and terminal transfers
+`user/platform/include/stream.h` supplies bounded helpers for pipe and terminal transfers
 and for completion records. The caller suspends when a transfer is blocked.
 
 - StreamReady(handle) queries readiness flags immediately.

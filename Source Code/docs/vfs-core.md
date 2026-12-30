@@ -229,7 +229,7 @@ release_open_file_step 直接接收原清理 job 的 u32 cursor 和共享 Mainte
 
 内部key、大小、偏移、cookie和token均为u64。挂载容量、链表查找和后端细节属于内部实现；独立核心不提供旧RAM/FAT适配器。io、authority、request和OpenFile分别承担范围/修改、授权、准备执行和分批释放职责。
 
-用户态工作区路径、目录扫描、补全和原子行替换共用 `user/fs_client.h`，见 [文件客户端契约](fs-client.md)。
+用户态工作区路径、目录扫描、补全和原子行替换共用 `user/platform/include/fs_client.h`，见 [文件客户端契约](fs-client.md)。
 
 引用/路径/范围、authority/prepare/cleanup、dirabi/sdk/client及block/selection统一使用稳定 [VFS宿主专项](../tests/host/vfs/README.md)，11组43项直接编译正式实现。另有 [私有VM隔离](volume-isolation.md)4项，使用仅ShellBridge编译的固定后端/失败脚本，验证真实卷读取、旧提交/冷恢复与预算释放；普通镜像无该夹具。脚本失败不代表真实页表OOM或ext2格式检查。按 [模块选测指南](../tests/TESTING.md)选择，不自动执行全部组。
 

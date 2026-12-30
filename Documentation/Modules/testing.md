@@ -69,4 +69,4 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 全量基础回归 | `powershell -NoProfile -ExecutionPolicy Bypass -File .\regression.ps1 -Suite core -Full` | 按功能组合的回归，仅按需全量运行 |
 | 查看回归结果 | `.\test-summary.ps1 -RunDirectory 'Build Output/dev/runs/<编号>'` | 不重跑，正常通过不展开；独立报告用 `-ReportFile` |
 | 运行独立 CLI | `.\run.ps1 -Program /boot/clitest.xqtb -Arguments echo` | 严格进程，独立 stdout/stderr |
-| 找接口 | `rg -n 'SYS_READ' 'Source Code/src32/task/process.cpp' 'Source Code/user/sdk.h'` | 替换符号和文件 |
+| 找接口 | `rg -n 'SYS_READ' 'Source Code/src32/task/process.cpp' 'Source Code/user/platform/include/sdk.h'` | 替换符号和文件 |

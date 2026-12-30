@@ -4,7 +4,7 @@
 #include "request-reclaim-support.h"
 #include "../../../src32/vfs/abi.h"
 #include "../../../src32/vfs/open_file.h"
-#include "../../../user/file_v2.h"
+#include "../../../user/platform/include/file_v2.h"
 namespace sdk = pavonis::file_v2;
 #define STATUS(expr, wanted) expect((Status)(expr), (Status)(wanted), __LINE__)
 struct Harness {

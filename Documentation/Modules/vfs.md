@@ -19,7 +19,7 @@
 - [`src32/vfs/request.cpp`](../../Source%20Code/src32/vfs/request.cpp)
 - [`src32/vfs/io.cpp`](../../Source%20Code/src32/vfs/io.cpp)
 - [`src32/filesys.cpp`](../../Source%20Code/src32/filesys.cpp)
-- [`user/fs_client.h`](../../Source%20Code/user/fs_client.h)
+- [`user/platform/include/fs_client.h`](../../Source%20Code/user/platform/include/fs_client.h)
 
 ## 何时查看其他模块
 
@@ -50,6 +50,6 @@ VFS 路径只核对沿途目录移动版本，核心最多 8 次重查；挂载�
 | 新 VFS 请求准备与执行 | src32/vfs/request.h/cpp、PreparedRequest、RequestAdapter | `node 'Source Code/tests/host/test-vfs.js' prepare`，3 项，先 --list；新增单元做 BuildOnly；真实 Object/syscall/uaccess 接入才按 TESTING 追加；不把宿主故障注入当作页表 OOM 验收 |
 | 新 VFS 打开状态与两段释放 | src32/vfs/open_file.h/cpp、close_open_file / release_open_file_step | `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 --list；新增单元做 BuildOnly；只有实际原 Object/filesys/完成发布变化才追加系统清理/进程，按 TESTING 选测 |
 | 新 VFS 回收 fence、Object 等待与工作线程 | src32/vfs/reclaim.h/cpp、OpenFile、object.cpp | `test-vfs.js reclaim` 5 项；引用迁移组合 47 项，工作线程/开机组合 38 项，见 TESTING.md。真实 Object 等待由 process 开机自检覆盖；该 5 项为通用回收基础；实际 ext2 磁盘回收由 test-ext2.js write/write-faults 覆盖 |
-| 新 VFS 目录 v2 | src32/vfs/directory.h/cpp、BackendOps.iterate、user/directory_v2.h、DirPageV2/DirEntryV2 | `node 'Source Code/tests/host/test-vfs.js' dirabi`，3 项，先 --list，含 i386 布局/SDK 编译；后端、请求、打开适配变化分别按 TESTING 加 reference/prepare/cleanup；不验证真实 ext2 |
-| 新 VFS 文件 v2 与 SDK | src32/vfs/abi.h/cpp、BackendStat/CommitResult、user/file_v2.h、sdk.h | `node 'Source Code/tests/host/test-vfs.js' sdk`，5 项，先 --list，含真实 SDK 的 i386 编译；元数据/范围/准备/路径变化按 TESTING 加 reference/range/prepare/path；不代替真实syscall/uaccess/磁盘集成 |
-| 新 VFS 用户态路径/目录/补全助手 | user/fs_client.h；契约 docs/fs-client.md | `node 'Source Code/tests/host/test-vfs.js' client`，3 项，先 --list；SDK/共享夹具变化加 sdk 5，目录格式变化加 dirabi 3；原始路径不先归一，完整匹配前缀及预算显式；普通Shell使用现行文件入口 |
+| 新 VFS 目录 v2 | src32/vfs/directory.h/cpp、BackendOps.iterate、user/platform/include/directory_v2.h、DirPageV2/DirEntryV2 | `node 'Source Code/tests/host/test-vfs.js' dirabi`，3 项，先 --list，含 i386 布局/SDK 编译；后端、请求、打开适配变化分别按 TESTING 加 reference/prepare/cleanup；不验证真实 ext2 |
+| 新 VFS 文件 v2 与 SDK | src32/vfs/abi.h/cpp、BackendStat/CommitResult、user/platform/include/file_v2.h、sdk.h | `node 'Source Code/tests/host/test-vfs.js' sdk`，5 项，先 --list，含真实 SDK 的 i386 编译；元数据/范围/准备/路径变化按 TESTING 加 reference/range/prepare/path；不代替真实syscall/uaccess/磁盘集成 |
+| 新 VFS 用户态路径/目录/补全助手 | user/platform/include/fs_client.h；契约 docs/fs-client.md | `node 'Source Code/tests/host/test-vfs.js' client`，3 项，先 --list；SDK/共享夹具变化加 sdk 5，目录格式变化加 dirabi 3；原始路径不先归一，完整匹配前缀及预算显式；普通Shell使用现行文件入口 |

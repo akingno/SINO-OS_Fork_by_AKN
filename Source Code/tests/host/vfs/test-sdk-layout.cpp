@@ -1,4 +1,4 @@
-#include "../../../user/sdk.h"
+#include "../../../user/platform/include/sdk.h"
 #include "../../support/retired-file-wire.h"
 static_assert(sizeof(void*) == 4, "SDK probe is i386");
 static_assert(sizeof(FileIo) == 12 && sizeof(FileStat) == 32 && sizeof(StageSpec) == 8 && sizeof(CommitInfo) == 32, "v1 retained");

@@ -1,8 +1,8 @@
 /* Hosted assertions against the frontend's actual text model. */
 #include <stdio.h>
 #include <string.h>
-#include "../../user/console_view.h"
-#include "../../user/terminal_edit_model.h"
+#include "../../user/platform/services/conhost/console_view.h"
+#include "../../user/platform/services/conhost/terminal_edit_model.h"
 static TerminalModel other_model;
 static void writeText(TerminalModel* m,const char* text) {
   terminal_model_write(m,(const u8*)text,(u32)strlen(text));

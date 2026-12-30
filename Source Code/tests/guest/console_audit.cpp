@@ -1,5 +1,5 @@
 // Private boot image only: exercise real conhost cleanup and init supervision.
-#include "sdk.h"
+#include "../../user/platform/services/conhost/device.h"
 static int auditReadKey() {
   const int key = ConsoleReadKey();
   if (key == 18) { Exit(99); }
@@ -11,4 +11,4 @@ static int auditFeed(int handle,u32 type,const void* data,u32 bytes,u32 value){
 }
 #define TerminalFeed auditFeed
 #define ConsoleReadKey auditReadKey
-#include "../../user/console_host.cpp"
+#include "../../user/platform/services/conhost/console_host.cpp"

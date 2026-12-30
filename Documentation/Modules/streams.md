@@ -15,8 +15,8 @@
 - [`src32/run_bridge.cpp`](../../Source%20Code/src32/run_bridge.cpp)
 - [`src32/shell_bridge.cpp`](../../Source%20Code/src32/shell_bridge.cpp)
 - [`src32/task/process.cpp`](../../Source%20Code/src32/task/process.cpp)
-- [`user/stream.h`](../../Source%20Code/user/stream.h)
-- [`user/output.h`](../../Source%20Code/user/output.h)
+- [`user/platform/include/stream.h`](../../Source%20Code/user/platform/include/stream.h)
+- [`user/platform/include/output.h`](../../Source%20Code/user/platform/include/output.h)
 
 ## 何时查看其他模块
 
@@ -24,7 +24,7 @@
 
 ## 开发约束与补充说明
 
-文件流重定向通过 Shell 打开并委派，`>` 原地截断，`>>` 追加，echo 与其他命令一致。user/output.h 提供借用缓冲、短写续传和等待输入前刷新。展示内建可作为前台管道首段，写满 64 KiB 时撤销，不阻塞停放中的读端。契约见 Source Code/docs/user-shell.md。
+文件流重定向通过 Shell 打开并委派，`>` 原地截断，`>>` 追加，echo 与其他命令一致。user/platform/include/output.h 提供借用缓冲、短写续传和等待输入前刷新。展示内建可作为前台管道首段，写满 64 KiB 时撤销，不阻塞停放中的读端。契约见 Source Code/docs/user-shell.md。
 
 ## 任务与验证
 
@@ -35,4 +35,4 @@
 | 有限 CLI | src32/task/process.cpp:process_run_start、run_bridge.cpp、shell_bridge.cpp | `regression.ps1 -Suite cli` / `managed-cli`；run.ps1；契约 docs/bounded-cli.md |
 | 管道与标准流 | src32/pipe.cpp/.h、object.cpp、task/process.cpp:ProcessCreateSpec；tests/guest/pipe_tests.cpp | `regression.ps1 -Suite pipes`；契约 docs/stream-pipes.md |
 | 管道阻塞读写 | src32/task/process.cpp:transfer_pipe / waitCondition、src32/pipe.cpp:pipe_release | `tests/host/test-pipe-waits.js <ShellBridge 构建目录>`（9 项）；契约 docs/stream-pipes.md |
-| 阻塞等待 SDK 与 Shell | user/stream.h、user/sdk.h、user/pvsh.cpp:external | `tests/host/test-shell-waits.js <ShellBridge 构建目录>`（4 项，目录须含同次构建的 kernel-normal.exe）；契约 docs/os-interface.md |
+| 阻塞等待 SDK 与 Shell | user/platform/include/stream.h、user/platform/include/sdk.h、user/shell/pvsh.cpp:external | `tests/host/test-shell-waits.js <ShellBridge 构建目录>`（4 项，目录须含同次构建的 kernel-normal.exe）；契约 docs/os-interface.md |

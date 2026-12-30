@@ -2,7 +2,7 @@
 
 Run `help` to list commands by category. Use `help NAME` for the syntax and options of a command or alias, such as `help grep`, `help dir`, `help edit` or `help colors`.
 
-The production image contains conhost, pvsh, gcmd and edit. `user/shell_commands.h` is the shared help, alias and completion catalog. All command workers are strict caps=0 processes with explicitly attenuated directory grants; gcmd handles the retained external commands.
+The production image contains conhost, pvsh, gcmd and edit. `user/commands/shell_commands.h` is the shared help, alias and completion catalog. All command workers are strict caps=0 processes with explicitly attenuated directory grants; gcmd handles the retained external commands.
 
 | Commands | Behavior |
 | --- | --- |

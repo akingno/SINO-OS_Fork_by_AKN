@@ -1,6 +1,6 @@
 #ifndef PAVONIS_TEST_PROCESS_CREATE_H
 #define PAVONIS_TEST_PROCESS_CREATE_H
-#include "../../user/stream.h"
+#include "../../user/platform/include/stream.h"
 // Test scaffolding uses explicit image/child grants; no ambient process syscall.
 struct TestChildIdentity { int handle; u32 pid; };
 static TestChildIdentity test_children[64];

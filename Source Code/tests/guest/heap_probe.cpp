@@ -1,5 +1,5 @@
 #include "stream.h"
-#include "heap.h"
+#include "../../user/platform/runtime/heap.h"
 #include "../../src32/mm/layout.h"
 
 namespace {

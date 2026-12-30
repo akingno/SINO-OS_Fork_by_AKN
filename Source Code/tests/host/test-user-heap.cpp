@@ -1,4 +1,4 @@
-#include "../../user/heap.h"
+#include "../../user/platform/runtime/heap.h"
 #include <cassert>
 #include <csetjmp>
 #include <cstdio>

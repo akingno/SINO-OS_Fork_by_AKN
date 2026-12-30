@@ -1,8 +1,8 @@
-#include "../terminal_sdk.h"
-#include "../replacement.h"
+#include "../platform/include/terminal_sdk.h"
+#include "../platform/include/replacement.h"
 #include "editor_history.h"
-#include "../line_edit.h"
-#include "../shell_commands.h"
+#include "../platform/include/line_edit.h"
+#include "../commands/shell_commands.h"
 
 namespace editor {
 using namespace pavonis::terminal;

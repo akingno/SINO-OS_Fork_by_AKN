@@ -6,17 +6,19 @@
 
 ## 阅读入口
 
+先对照[用户态平台边界](../../Source%20Code/docs/user-platform.md)。新增公开头的传递依赖时，核对独立构建输入与批量构建，避免只在系统源码齐全时才能编译。
+
 相关文档按需查阅。[app-dev-guide](../../Source%20Code/docs/app-dev-guide.md)、[mm-access](../../Source%20Code/docs/mm-access.md)、[os-interface](../../Source%20Code/docs/os-interface.md)。
 
 下列路径相对 `Source Code/`，`../` 指向仓库根目录。
 
 - [`tools/build-xqtb.js`](../../Source%20Code/tools/build-xqtb.js)
 - [`tools/build-user.js`](../../Source%20Code/tools/build-user.js)
-- [`user/elf/entry.asm`](../../Source%20Code/user/elf/entry.asm)
-- [`user/elf/linker.ld`](../../Source%20Code/user/elf/linker.ld)
-- [`user/runtime.cpp`](../../Source%20Code/user/runtime.cpp)
-- [`user/sdk.h`](../../Source%20Code/user/sdk.h)
-- [`user/heap.h`](../../Source%20Code/user/heap.h)
+- [`user/platform/runtime/elf/entry.asm`](../../Source%20Code/user/platform/runtime/elf/entry.asm)
+- [`user/platform/runtime/elf/linker.ld`](../../Source%20Code/user/platform/runtime/elf/linker.ld)
+- [`user/platform/runtime/runtime.cpp`](../../Source%20Code/user/platform/runtime/runtime.cpp)
+- [`user/platform/include/sdk.h`](../../Source%20Code/user/platform/include/sdk.h)
+- [`user/platform/runtime/heap.h`](../../Source%20Code/user/platform/runtime/heap.h)
 - [`src32/task/xqtb.h`](../../Source%20Code/src32/task/xqtb.h)
 
 ## 何时查看其他模块
@@ -39,6 +41,6 @@
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
-| 11.4 XQTB | tools/build-xqtb.js、tools/xqtb/、user/elf/、src32/task/xqtb.h、apps/；docs/app-dev-guide.md | `node 'Source Code/tests/host/test-xqtb.js'` 10 项。ShellBridge 构建使用 test-xqtb-system.js 11 项，均先 --list |
-| 用户态 slab 分配器 | user/heap.h | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 |
-| SDK 堆与线程同步 | user/runtime.cpp、user/sdk.h | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览；选测组合见 TESTING.md |
+| 11.4 XQTB | tools/build-xqtb.js、tools/xqtb/、user/platform/runtime/elf/、src32/task/xqtb.h、apps/；docs/app-dev-guide.md | `node 'Source Code/tests/host/test-xqtb.js'` 10 项。ShellBridge 构建使用 test-xqtb-system.js 11 项，均先 --list |
+| 用户态 slab 分配器 | user/platform/runtime/heap.h | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 |
+| SDK 堆与线程同步 | user/platform/runtime/runtime.cpp、user/platform/include/sdk.h | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览；选测组合见 TESTING.md |

@@ -13,7 +13,7 @@
 - [`user/editor/edit.cpp`](../../Source%20Code/user/editor/edit.cpp)
 - [`user/editor/editor_document.h`](../../Source%20Code/user/editor/editor_document.h)
 - [`user/editor/editor_history.h`](../../Source%20Code/user/editor/editor_history.h)
-- [`user/replacement.h`](../../Source%20Code/user/replacement.h)
+- [`user/platform/include/replacement.h`](../../Source%20Code/user/platform/include/replacement.h)
 
 ## 何时查看其他模块
 
@@ -25,4 +25,4 @@
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
-| edit 编辑器 | user/editor/ 下的 edit.cpp、editor_document.h、editor_history.h，共用 user/replacement.h，契约 docs/editor.md | test-editor.js 16、普通 test-console.js --edit 11；保存故障 test-edit-commit.js 1，均先 --list，组合见 TESTING.md |
+| edit 编辑器 | user/editor/ 下的 edit.cpp、editor_document.h、editor_history.h，共用 user/platform/include/replacement.h，契约 docs/editor.md | test-editor.js 16、普通 test-console.js --edit 11；保存故障 test-edit-commit.js 1，均先 --list，组合见 TESTING.md |

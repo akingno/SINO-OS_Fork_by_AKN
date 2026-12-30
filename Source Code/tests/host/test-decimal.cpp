@@ -1,4 +1,4 @@
-#include "../../user/decimal.h"
+#include "../../user/platform/include/decimal.h"
 #include <cstdio>
 #include <cstring>
 using namespace pavonis::decimal;

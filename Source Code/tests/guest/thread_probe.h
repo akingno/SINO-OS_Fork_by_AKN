@@ -1,6 +1,6 @@
 #ifndef PAVONIS_THREAD_PROBE_H
 #define PAVONIS_THREAD_PROBE_H
-#include "sdk.h"
+#include "../../user/platform/include/sdk.h"
 
 namespace threadprobe {
 inline constexpr u32 PageBytes = 4096;

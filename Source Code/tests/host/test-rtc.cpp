@@ -2,8 +2,8 @@
 #define PAVONIS_RTC_HOST_TEST 1
 #include "../../src32/rtc.cpp"
 #include "../../src32/pit.h"
-#include "../../user/clock_text.h"
-#include "../../user/system_stats.h"
+#include "../../user/platform/include/clock_text.h"
+#include "../../user/platform/include/system_stats.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>

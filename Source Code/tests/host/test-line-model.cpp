@@ -1,8 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../user/terminal_edit_model.h"
-#include "../../user/line_edit.h"
+#include "../../user/platform/services/conhost/terminal_edit_model.h"
+#include "../../user/platform/include/line_edit.h"
 static TerminalModel m;static TerminalEditView v;
 static void background_output() {
   terminal_model_init(&m,80,25);

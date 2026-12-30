@@ -1,16 +1,16 @@
-#include "../../user/sdk.h"
+#include "../../user/platform/include/sdk.h"
 #include "../support/sha256.h"
 #include "../support/retired-file-wire.h"
 static CliInfo cli;
 static u8 data[65536];
 static char names[4096];
 static int root;
-#include "../../user/process_info.h"
-#include "../../user/stream.h"
-#include "../../user/shell_echo.h"
+#include "../../user/platform/include/process_info.h"
+#include "../../user/platform/include/stream.h"
+#include "../../user/commands/shell_echo.h"
 static int put(const char* text){int n=CliWriteAll(cli.out,text,strlen(text));return n<0?n:S_OK;}
-#include "../../user/file_commands.h"
-#include "../../user/stream_commands.h"
+#include "../../user/commands/file_commands.h"
+#include "../../user/commands/stream_commands.h"
 static bool same(const void* a,const void* b,u32 n){for(u32 i=0;i<n;++i){ if(((const u8*)a)[i]!=((const u8*)b)[i]){ return false; } }return true;}
 static DirPageV2 DirectoryPageV2(void* buffer,u32 capacity){DirPageV2 p{sizeof(p),2};p.buffer=(u32)buffer;p.capacity=capacity;return p;}
 static void check(bool ok,const char* why){if(!ok){Log("EXT2 QA FAIL: ");Log(why);Log("\n");CliWriteAll(cli.err,why,strlen(why));Exit(1);}}

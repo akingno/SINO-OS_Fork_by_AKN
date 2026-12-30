@@ -1,6 +1,6 @@
 # PAVONIS 用户配置文件约定（.conf v1）
 
-目前的正式调用者是 pvsh。新增用户配置请复用 [config.h](../user/config.h) 的逐行解析器，单独定义业务字段、默认值、错误和刷新动作。用户配置存放在可写数据卷的 `/home/user/config/`。从任意工作目录访问同一文件。系统根卷只读，此约定不引入 /etc 或系统范围的配置服务。
+目前的正式调用者是 pvsh。新增用户配置请复用 [config.h](../user/platform/include/config.h) 的逐行解析器，单独定义业务字段、默认值、错误和刷新动作。用户配置存放在可写数据卷的 `/home/user/config/`。从任意工作目录访问同一文件。系统根卷只读，此约定不引入 /etc 或系统范围的配置服务。
 
 ## 文件语法
 
@@ -11,7 +11,7 @@
 
 ## 同名命令
 
-pvsh 在 [shell_config.h](../user/shell_config.h) 显式注册 `colors`、`aliases`。新增配置域还需要在 shell_commands.h 注册帮助和命令，在 ShellDisplay 中列出当前值。单独创建文件不会注册命令。两个域独立加载、校验和恢复。
+pvsh 在 [shell_config.h](../user/shell/shell_config.h) 显式注册 `colors`、`aliases`。新增配置域还需要在 shell_commands.h 注册帮助和命令，在 ShellDisplay 中列出当前值。单独创建文件不会注册命令。两个域独立加载、校验和恢复。
 
 | 命令 | 行为 |
 | --- | --- |
@@ -84,8 +84,8 @@ text=white
 
 ## 实现边界
 
-[shell_colors.h](../user/shell_colors.h) 维护名称、索引和默认值，[shell_config.h](../user/shell_config.h) 负责读写。纯展示的 `colors` 可以重定向或作为前台管道首段，带参数的管理命令仅在前台单独运行。终端样例用独立色块展示 16 色，名称随正文色，文件和管道只输出文字。
+[shell_colors.h](../user/shell/shell_colors.h) 维护名称、索引和默认值，[shell_config.h](../user/shell/shell_config.h) 负责读写。纯展示的 `colors` 可以重定向或作为前台管道首段，带参数的管理命令仅在前台单独运行。终端样例用独立色块展示 16 色，名称随正文色，文件和管道只输出文字。
 
 普通 conhost 用 `shell-write-color` 请求彩色 Shell，保留原来的纯文本会话。pvsh 仅对终端输出发送自身生成的 SGR，用户文本仍经 shell_write 过滤。文件、管道、合流后的文件、独立程序、edit 及硬件调色板不接收这份配置。
 
-[shell_highlight.h](../user/shell_highlight.h) 在原始字节上复用 shell_lex 的编辑模式，不查询环境或搜索 PATH。样式仅存在于 [编辑帧](shell-editing.md)，不得插入历史、补全、argv 或重定向数据。conhost 不读配置，也不猜测语法。更改规则时按 [选测指南](../tests/TESTING.md) 验证宿主解析、VGA 属性、错误回滚及冷启动。
+[shell_highlight.h](../user/shell/shell_highlight.h) 在原始字节上复用 shell_lex 的编辑模式，不查询环境或搜索 PATH。样式仅存在于 [编辑帧](shell-editing.md)，不得插入历史、补全、argv 或重定向数据。conhost 不读配置，也不猜测语法。更改规则时按 [选测指南](../tests/TESTING.md) 验证宿主解析、VGA 属性、错误回滚及冷启动。

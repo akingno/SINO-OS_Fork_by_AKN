@@ -1,7 +1,7 @@
 #ifndef PAVONIS_TEST_HANDLE_FIXTURE_H
 #define PAVONIS_TEST_HANDLE_FIXTURE_H
 
-#include "sdk.h"
+#include "../../user/platform/include/sdk.h"
 
 namespace handle_fixture {
 

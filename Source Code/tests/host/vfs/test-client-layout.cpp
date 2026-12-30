@@ -1,5 +1,5 @@
-#include "../../../user/sdk.h"
-#include "../../../user/fs_client.h"
+#include "../../../user/platform/include/sdk.h"
+#include "../../../user/platform/include/fs_client.h"
 static_assert(sizeof(void*) == 4, "client probe is freestanding i386");
 // Compile all session paths using the actual native SDK transport, not a mock.
 int client_probe(pavonis::fs_client::Session& session, pavonis::fs_client::Memory memory,

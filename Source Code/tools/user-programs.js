@@ -2,9 +2,9 @@
 
 // One registry for compiler outputs and /boot. Fixtures are built for private boot image substitutions only.
 const system = [
- ['conhost', 'user/console_host.cpp', 0],
- ['pvsh', 'user/pvsh.cpp', 0],
- ['gcmd', 'user/gcmd.cpp', 0],
+ ['conhost', 'user/platform/services/conhost/console_host.cpp', 0],
+ ['pvsh', 'user/shell/pvsh.cpp', 0],
+ ['gcmd', 'user/commands/gcmd.cpp', 0],
  ['edit', 'user/editor/edit.cpp', 0],
 ];
 const fixtures = [

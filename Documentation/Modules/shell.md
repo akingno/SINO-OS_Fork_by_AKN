@@ -16,14 +16,14 @@
 
 下列路径相对 `Source Code/`，`../` 指向仓库根目录。
 
-- [`user/pvsh.cpp`](../../Source%20Code/user/pvsh.cpp)
-- [`user/pvsh_parse.h`](../../Source%20Code/user/pvsh_parse.h)
-- [`user/shell_jobs.h`](../../Source%20Code/user/shell_jobs.h)
-- [`user/shell_redirect.h`](../../Source%20Code/user/shell_redirect.h)
-- [`user/shell_completion.h`](../../Source%20Code/user/shell_completion.h)
-- [`user/gcmd.cpp`](../../Source%20Code/user/gcmd.cpp)
-- [`user/file_commands.h`](../../Source%20Code/user/file_commands.h)
-- [`user/stream_commands.h`](../../Source%20Code/user/stream_commands.h)
+- [`user/shell/pvsh.cpp`](../../Source%20Code/user/shell/pvsh.cpp)
+- [`user/shell/pvsh_parse.h`](../../Source%20Code/user/shell/pvsh_parse.h)
+- [`user/shell/shell_jobs.h`](../../Source%20Code/user/shell/shell_jobs.h)
+- [`user/shell/shell_redirect.h`](../../Source%20Code/user/shell/shell_redirect.h)
+- [`user/shell/shell_completion.h`](../../Source%20Code/user/shell/shell_completion.h)
+- [`user/commands/gcmd.cpp`](../../Source%20Code/user/commands/gcmd.cpp)
+- [`user/commands/file_commands.h`](../../Source%20Code/user/commands/file_commands.h)
+- [`user/commands/stream_commands.h`](../../Source%20Code/user/commands/stream_commands.h)
 
 ## 何时查看其他模块
 
@@ -41,7 +41,7 @@
 
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
-| Shell | user/pvsh.cpp、pvsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
-| Shell 作业、列表和重定向 | user/shell_jobs.h、pvsh.cpp、shell_redirect.h、output.h | ShellBridge 下 test-jobs.js 5、test-shell-chain.js 5、test-shell-redirect.js 9，按模块选择，普通控制台 --jobs 4、--pipeline 5，先 --list |
-| 常用命令与欢迎文本 | user/pvsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（2 项，真实 pvsh/gcmd）；契约 docs/shell-tools.md |
-| 用户配置、配色与别名 | user/config.h、shell_config.h、shell_colors.h、shell_aliases.h、shell_alias_load.h、shell_highlight.h、pvsh.cpp | 新增 .conf 先读 [配置约定](../../Source%20Code/docs/config-files.md)。配置管理、别名展开与命令分派联动时按选测指南“配置与别名”组合预览。仅配色选 test-pvsh.js --colors 4 和普通 test-console.js --colors 5 |
+| Shell | user/shell/pvsh.cpp、pvsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
+| Shell 作业、列表和重定向 | user/shell/shell_jobs.h、pvsh.cpp、shell_redirect.h、output.h | ShellBridge 下 test-jobs.js 5、test-shell-chain.js 5、test-shell-redirect.js 9，按模块选择，普通控制台 --jobs 4、--pipeline 5，先 --list |
+| 常用命令与欢迎文本 | user/shell/pvsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（2 项，真实 pvsh/gcmd）；契约 docs/shell-tools.md |
+| 用户配置、配色与别名 | user/platform/include/config.h、shell_config.h、shell_colors.h、shell_aliases.h、shell_alias_load.h、shell_highlight.h、pvsh.cpp | 新增 .conf 先读 [配置约定](../../Source%20Code/docs/config-files.md)。配置管理、别名展开与命令分派联动时按选测指南“配置与别名”组合预览。仅配色选 test-pvsh.js --colors 4 和普通 test-console.js --colors 5 |

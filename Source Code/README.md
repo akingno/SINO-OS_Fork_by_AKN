@@ -2,7 +2,7 @@
 
 本目录是 Pavonis OS AKN fork 的唯一开发源码目录。基于上游 [SINO 0.10 / SysBASIC 0.3.0](https://github.com/SkysoftStudio-Felix/SINO-OS)（`bf0cad1`），主要改动集中在内核内存管理、进程隔离和用户态 Shell。
 
-开发时从[模块导航](../AGENTS.md#模块导航)查找相关文档、源码和测试。
+开发时从[模块导航](../AGENTS.md#模块导航)查找相关文档、源码和测试。编写应用先看[用户态平台边界](docs/user-platform.md)。
 
 ## 目录结构
 
@@ -20,12 +20,14 @@ src32/                内核（C++17 + x86 汇编）
   api.h               系统调用编号与用户态共享结构
   boot-layout.h       MBR 硬盘启动布局（NASM/C/JS 共用）
 user/                 Ring 3 用户态程序
-  console_host.cpp    VGA 文字控制台前端（conhost.xqtb）
-  pvsh.cpp             PavoShell 主程序
-  gcmd.cpp            Shell 外部命令工具
-  sdk.h               用户态 SDK（与 api.h 同步）
-  runtime.cpp         用户态运行库与匿名映射堆
-  linker.ld           用户态链接脚本（基址 0x40000000）
+  platform/
+    include/          SDK 公开头与头文件组件
+    runtime/          运行库、堆和 elf/ 入口及链接脚本
+    lib/              系统程序共用的内部实现
+    services/conhost/ VGA 文字控制台服务与私有设备接口
+  shell/              PavoShell 主程序与作业、解析、重定向
+  commands/           gcmd 与命令定义
+  editor/             edit 全屏编辑器
 disk32/               启动卷文档与示例
 tools/                构建、发布与共享开发工具
   build-user.js       用户态程序构建

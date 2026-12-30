@@ -1,5 +1,7 @@
 # 按模块选择测试
 
+用户态平台目录、公开头和静态构建输入一起迁移时，选 `test-xqtb.js` 10 项、统一 `-Suite 'policy,shell-commands'` 4 项、普通 `test-console.js --pipeline` 5 项与 `--edit` 11 项、远程 `test-boot.js --remote --case=commands` 1 项，共 31 项。统一入口加 `-List`，各专项先用 `--list` 代替目录并保留选项。另用 `node "Source Code/tools/build-xqtb.js" hello` 检查独立应用清单不含服务实现。涉及运行时、装载或终端行为变化时按下方对应模块选测。
+
 产品版本改动选普通 test-boot.js 1（Loader、清单与许可）、普通 test-console.js <目录> --colors 5（欢迎画面与 pavofetch）、串口 --serial 7（内核版本）和远程 --remote <目录> --case=commands 1。共 14 项，先以 --list 替换相应目录。
 
 构建输出、临时目录与归档使用 `node "Source Code/tests/host/test-output.js" --list` 预览 6 项，用本轮 `dev.ps1 -BuildOnly -SerialLog -DebugLog` 的普通构建目录替换 --list。只在本轮隔离树验证重复初始化、目录归属、临时目录重建、归档校验、原目录移走后符号定位和损坏冲突。摘要用打印的 output-report.json。普通入口变化加 test-boot.js 1，统一回归路径用 `regression.ps1 -Suite policy` 2 项（先 -List），串口采集入口加 --serial 7，独立应用构建加 test-xqtb.js 10，十进制专项输出变化加 test-decimal.js 4。合计 30 项，按实际变化选择。
@@ -110,11 +112,11 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 
 有界块设备/卷视图（`fs/block_device.h/cpp`、`disk_limits.h`）选 `node 'Source Code/tests/host/test-vfs.js' block`，6 项，先加 `--list`；见 [专项说明](host/vfs/README.md)。编译实际卷实现与 ATA 适配，仅替换单扇区设备回调；覆盖 u64 几何/范围/溢出、LBA28/48 选择、逻辑扇区拒绝、超过 32 位的扇区、批次/对齐/只读及错误/部分确认。新增内核单元做 BuildOnly；只增加未初始化的卷接口、提取同值驱动常量时不追加启动/提交。实际修改启动初始化、卷筛选或保存/恢复时，再分别按启动/persistence 行追加，不用宿主脚本声称已验证真实 PIO 时序或 ext2。
 
-新 VFS 用户态文件助手（`user/fs_client.h`）选 `node 'Source Code/tests/host/test-vfs.js' client`，3 项，先 `--list`；覆盖原始路径/显示/引用、跨128项共同前缀、会话缓冲复用及失败保持编辑/cwd。SDK 传输或 SDK/client 共享夹具变化加 sdk 5；目录协议变化加 dirabi 3。只改新助手不追加普通 Shell 等待/命令回归；实际接入 pvsh/gcmd/console_host 后按相应行追加。共享头导致普通程序重编译时做 BuildOnly；不以宿主故障注入代替真实 OOM/控制台/磁盘，调用点及成组容量见 [fs-client.md](../docs/fs-client.md)。
+新 VFS 用户态文件助手（`user/platform/include/fs_client.h`）选 `node 'Source Code/tests/host/test-vfs.js' client`，3 项，先 `--list`；覆盖原始路径/显示/引用、跨128项共同前缀、会话缓冲复用及失败保持编辑/cwd。SDK 传输或 SDK/client 共享夹具变化加 sdk 5；目录协议变化加 dirabi 3。只改新助手不追加普通 Shell 等待/命令回归；实际接入 pvsh/gcmd/console_host 后按相应行追加。共享头导致普通程序重编译时做 BuildOnly；不以宿主故障注入代替真实 OOM/控制台/磁盘，调用点及成组容量见 [fs-client.md](../docs/fs-client.md)。
 
-新 VFS 文件 v2/SDK、大小选路和宽字段 codec（`vfs/abi.h/cpp`、api.h、user/file_v2.h、sdk.h）选 `node 'Source Code/tests/host/test-vfs.js' sdk`，5 项，先 `--list`；见 [专项说明](host/vfs/README.md)。含真实 sdk.h 的 i386 编译及正式 codec/执行器/SDK 的宿主传输。后端元数据/commit 契约变化加 reference 6，范围或 stage 分派变化加 range 6，准备/输出规则变化加 prepare 3，路径界限检查变化加 path 4。新增内核单元做 BuildOnly；原 legacy 分派/调用者未切换时不追加 files/policy 或启动，宿主传输不能代替真实syscall/uaccess/磁盘验证。
+新 VFS 文件 v2/SDK、大小选路和宽字段 codec（`vfs/abi.h/cpp`、api.h、user/platform/include/file_v2.h、sdk.h）选 `node 'Source Code/tests/host/test-vfs.js' sdk`，5 项，先 `--list`；见 [专项说明](host/vfs/README.md)。含真实 sdk.h 的 i386 编译及正式 codec/执行器/SDK 的宿主传输。后端元数据/commit 契约变化加 reference 6，范围或 stage 分派变化加 range 6，准备/输出规则变化加 prepare 3，路径界限检查变化加 path 4。新增内核单元做 BuildOnly；原 legacy 分派/调用者未切换时不追加 files/policy 或启动，宿主传输不能代替真实syscall/uaccess/磁盘验证。
 
-新 VFS 目录 v2 ABI/编码/解码/有界续读（`vfs/directory.h/cpp`、api.h、user/directory_v2.h）选 `node 'Source Code/tests/host/test-vfs.js' dirabi`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。含生产声明/SDK 的 i386 编译断言，不验证真实 ext2。BackendOps/引用契约变化加 reference 6，请求分派/输出准备接入变化加 prepare 3，打开内容/适配夹具变化加 cleanup 3；不改旧 syscall/用户调用者时不追加 legacy files/policy。新增内核单元做 BuildOnly；实际初始化变化才加普通启动。
+新 VFS 目录 v2 ABI/编码/解码/有界续读（`vfs/directory.h/cpp`、api.h、user/platform/include/directory_v2.h）选 `node 'Source Code/tests/host/test-vfs.js' dirabi`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。含生产声明/SDK 的 i386 编译断言，不验证真实 ext2。BackendOps/引用契约变化加 reference 6，请求分派/输出准备接入变化加 prepare 3，打开内容/适配夹具变化加 cleanup 3；不改旧 syscall/用户调用者时不追加 legacy files/policy。新增内核单元做 BuildOnly；实际初始化变化才加普通启动。
 
 新 VFS 打开内容、逻辑关闭与预算释放（`src32/vfs/open_file.h/cpp`）选 `node 'Source Code/tests/host/test-vfs.js' cleanup`，3 项，先 `--list`；见 [专项说明](host/vfs/README.md)。实际修改原 filesys/Object 的通知/清理/完成发布时才追加 files/policy 4、cleanup 系统专项 4 和 process 8；本内部接口不触发这些追加。结果预留/借用适配变化加 prepare 3，既有授权逻辑变化加 authority 3。新增内核单元做 BuildOnly，实际启动初始化变化才加普通启动。
 
@@ -143,8 +145,8 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 开机文字控制台、ASCII 键盘和 Shell 前端 | 普通 `dev.ps1 -BuildOnly` 后运行 `node 'Source Code/tests/host/test-console.js' <构建目录>`；9 项，`--list` 预览 | 自动保存变化加同入口 `--persistence`（3 项，支持 `--list --persistence`）及 files / persistence；键盘滚屏或行编辑显示变化加 `test-terminal-model.cpp` / `test-line-model.cpp` 宿主模型；设备授权改动追加 policy；会话等待变化加 shell-waits |
 | 引导、镜像、ext2 系统卷 | `.\dev.ps1 -BuildOnly`，再 `node 'Source Code/tests/host/test-boot.js' '<本次普通构建目录>'`；1 项 | 涉及用户态启动/隔离时追加相应进程或内存专项 |
 | 匿名映射与懒分配；`anon_map/unmap` | 下方内存命令的 `anonymous`；7 项 | 映像、高页或线程栈布局变化时追加 `images` |
-| 用户态 slab 分配器；`user/heap.h` | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 | 影响真实映射、回收或 SDK 可见行为时追加 `heap`，7 项 |
-| SDK 堆入口及堆锁；`user/runtime.cpp / user/sdk.h` | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览 | 运行时入口、初始化或共享同步机制变化加 process 8 项及普通启动 1 项；匿名边界夹具改动选 anonymous 7 项，宽映像堆探针改动选 images 7 项 |
+| 用户态 slab 分配器；`user/platform/runtime/heap.h` | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 | 影响真实映射、回收或 SDK 可见行为时追加 `heap`，7 项 |
+| SDK 堆入口及堆锁；`user/platform/runtime/runtime.cpp / user/platform/include/sdk.h` | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览 | 运行时入口、初始化或共享同步机制变化加 process 8 项及普通启动 1 项；匿名边界夹具改动选 anonymous 7 项，宽映像堆探针改动选 images 7 项 |
 | 匿名映射返回约定；`SYS_ANON_MAP / AnonMapStatus` | `heap` 7 项，构建时检查高位地址和错误区间边界 | 管道、终端、完成记录和线程等待探针都经此接口取得缓冲区；返回约定变化时追加 `pipe-waits,terminal-waits,completion-waits` 26 项和 `thread-waits` 8 项，共 41 项 |
 | 匿名映射保护与片段身份；`startRange / range_step` | `mprotect` 6 项覆盖整区权限与缺页重试，`e1` 6 项覆盖范围改权、合并和分配身份 | 分配或释放变化加 `anonymous`，可丢弃条件或回收路径变化加 `purgeable` 或 `reclaim` |
 | 匿名范围解除映射；`startRange / range_step` | `e2` 6 项，覆盖配额、空洞复用、定向分配失败和阻塞读输出缓冲区重校验 | 影响匿名预留或释放时加 `anonymous`，修改 syscall 准入时加 `policy` |
@@ -154,7 +156,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | E820 对齐/重叠、地址溢出、uaccess 复制契约 | `node 'Source Code/tests/host/test-mm-boundaries.js'`；10 项，`--list` 预览 | 替代页表与分配边界的宿主检查；系统路径仍按下列 images / anonymous 及追加条件选测 |
 | 用户缓冲区；`uaccess_*` | `anonymous`；7 项，含跨页文件/管道 I/O | 文件、管道或终端系统调用校验路径变化时，加对应 `files` 或 `terminal`，两者都含坏指针检查；新的非法指针边界补进对应套件 |
 | VMA 权限与匿名驻留统计；`uaccess_prepare / range_step` | `test-mm-boundaries.js` 10 项、`anonymous` 7 项、`e1` 和 `e2` 各 6 项、`files,policy` 4 项 | 跨 VMA 的映像、参数页及 PDE 探针变化时加 `images` 7 项，共 40 项 |
-| ELF 头和加载兼容性；`xqtb::validate / launch_policy / user/elf/linker.ld` | `images` 7 项、`process,policy` 10 项及普通启动 1 项 | process 现有 Ring 3 用例先运行独立 ELF 副本，再修改 Note，验证不支持的 ABI 被拒绝和资源对账 |
+| ELF 头和加载兼容性；`xqtb::validate / launch_policy / user/platform/runtime/elf/linker.ld` | `images` 7 项、`process,policy` 10 项及普通启动 1 项 | process 现有 Ring 3 用例先运行独立 ELF 副本，再修改 Note，验证不支持的 ABI 被拒绝和资源对账 |
 | 调度、进程/线程退出、故障回收；`task::step / serviceCleanup / entry.asm` | `.\regression.ps1 -Suite process`；8 项 | 完成通知/等待器变化加 `completion-waits`；管道/终端唤醒变化只加相应等待专项 |
 | 系统调用策略、权限、句柄授权；`launch_policy / syscall / object` | `.\regression.ps1 -Suite policy`；2 项 | 对象生命周期变化加受影响对象的套件；线程/进程资源变化加 `process` |
 | 内存回收优先级；`launch_policy / SYS_RECLAIM_SCORE / terminalForeground` | `.\regression.ps1 -Suite 'process,policy,shell-waits'`；14 项 | 进程启动与回收 8 项、评分 ABI/权限及 managed run 初始分 2 项、前台交接 4 项。另加普通启动 1 项，验证 conhost 与 pvsh 的评分，共 15 项 |
@@ -173,7 +175,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 管道容量对照 | `node 'Source Code/tests/host/test-pipe-capacity.js' '<ShellBridge 构建目录>'` 3 项，先 `--list` | 独占运行，双端、慢读、八段链各比较 3 种容量和 2 种请求，每格 3 次。查看构建目录 pipe-capacity-measurements.md 和同名 JSON。计时不设通过门槛。通用流入口配 terminal,terminal-waits,pipes,pipe-waits,shell-waits 共 26 项 |
 | 管道 IPC、标准流；`pipe / transfer_pipe` | `.\regression.ps1 -Suite pipes`；1 项 | 阻塞、关闭、超时或等待缓冲区变化加 `pipe-waits`；9 项 |
 | edit 编辑器 | `node 'Source Code/tests/host/test-editor.js'` 16 项、普通 test-console.js --edit 11 项，先 --list | 编辑器保存加 ShellBridge test-edit-commit.js 1，共享发布或故障驱动变化另加 test-tee-commit.js 1（先 --list）、shell-commands 2、files 2、persistence 4。镜像接入加 image 8、boot 1、shell-commands 2、test-pvsh.js 2、--namespace 4 |
-| 全屏终端 SDK、前台交接，user/terminal_sdk.h | terminal 1 项含故障注入与真实会话，普通 BuildOnly 后 `node 'Source Code/tests/host/test-console.js' <构建目录> --sdk` 7 项，先 `--list --sdk` | 私盘探针 tests/guest/screen_qa.cpp，等待变化按下两行追加，交接加 test-jobs.js 5、普通 --jobs 4、--lists 4 |
+| 全屏终端 SDK、前台交接，user/platform/include/terminal_sdk.h | terminal 1 项含故障注入与真实会话，普通 BuildOnly 后 `node 'Source Code/tests/host/test-console.js' <构建目录> --sdk` 7 项，先 `--list --sdk` | 私盘探针 tests/guest/screen_qa.cpp，等待变化按下两行追加，交接加 test-jobs.js 5、普通 --jobs 4、--lists 4 |
 | 终端 IPC / 字节会话后端 | `.\regression.ps1 -Suite terminal`；1 项 | 阻塞读取、控制者关闭或唤醒变化加 `terminal-waits`；11 项 |
 | 终端组合输入和阻塞输出；`TERM_WAIT_INPUT / TerminalWaitInput / StreamWriteBlocking` | `.\regression.ps1 -Suite terminal-waits`；11 项 | Shell/SDK 调用变化加 `shell-waits` 4 项，涉及键盘、前台或分页加普通控制台 9 项。共享等待变化按受影响对象选测 |
 | 控制台阻塞与 Shell 编辑确认；`SYS_CONSOLE Wait / TERM_EDIT_BLOCK` | 普通控制台 9 项 | Shell 收帧或代理握手变化加 `shell-waits` 4 项，授权变化加 `policy` 2 项，共用终端队列变化加 `terminal-waits` 11 项 |
@@ -300,7 +302,7 @@ Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oo
 
 pavofetch 选 shell-commands 2、policy 2、rtc-driver 1、普通启动 1、调度控制台 1、普通控制台 --colors 5 和 --pipeline 5、test-pvsh.js 常规 2 和 --colors 4、远程 --case=commands 1，共 24 项。覆盖双栏、亮背景、配色恢复、窄屏、CPU 清洗、文件、管道及远程捕获。改终端 SGR 时加 infrastructure 8（含终端模型），共 32 项。
 
-普通控制台 `test-console.js <普通目录> --colors` 5 项，覆盖初始化、刷新、输入、回滚和重启。只读另选 --fallback 1 项，均先 --list。启动字符画（user/shell_banner.h）改动选 shell-commands 2、本项 5、test-scheduling-console.js 1（限定启动画面可出现的颜色）和普通启动 1，共 9 项。
+普通控制台 `test-console.js <普通目录> --colors` 5 项，覆盖初始化、刷新、输入、回滚和重启。只读另选 --fallback 1 项，均先 --list。启动字符画（user/commands/shell_banner.h）改动选 shell-commands 2、本项 5、test-scheduling-console.js 1（限定启动画面可出现的颜色）和普通启动 1，共 9 项。
 
 Shell 清屏与 pavoshell 欢迎画面改动选下方内建组合 21 项、test-pvsh.js 常规 2 和 --colors 4、普通 test-console.js 的 --colors 5、--lists 4 和 --fallback 1、test-scheduling-console.js 1、普通启动 1、远程构建 test-boot.js --remote --case=commands 1，共 40 项。各专项先用 --list 替换目录，保留同一选项。覆盖重复重画、Ctrl+L 保留编辑位置、命令链、只读启动提示与远程拒绝。
 

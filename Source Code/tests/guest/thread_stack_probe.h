@@ -1,5 +1,5 @@
 #pragma once
-#include "stream.h"
+#include "../../user/platform/include/stream.h"
 #include "thread_probe.h"
 
 namespace threadprobe::stacktest {

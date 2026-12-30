@@ -51,7 +51,7 @@
 | 内存范围与用户复制边界 | src32/mm/e820.h、addr.h、uaccess.cpp；docs/mm-access.md | `node 'Source Code/tests/host/test-mm-boundaries.js'`；10 项，`--list` 预览；系统验收按 images / anonymous 选测 |
 | 用户缓冲区校验 | src32/mm/uaccess.cpp、src32/task/process.cpp | `regression.ps1 -Suite 'files,terminal'`；3 项，含文件、目录、管道和终端的坏指针；契约 docs/mm-access.md |
 | 匿名页按需分配 | src32/task/process.cpp:anon_map；mm/address_space.cpp:AddressSpace::prepare / inspect；task/scheduler.cpp:interrupt | `test-memory.js anonymous <ShellBridge 构建目录>`；7 项 |
-| 高页、XQTB 与匿名内存 | src32/mm/page.cpp、src32/mm/paging.cpp、user/elf/linker.ld | `tests/host/test-memory.js images <ShellBridge 构建目录>` 或 `anonymous <同一构建目录>`，各 7 项 |
+| 高页、XQTB 与匿名内存 | src32/mm/page.cpp、src32/mm/paging.cpp、user/platform/runtime/elf/linker.ld | `tests/host/test-memory.js images <ShellBridge 构建目录>` 或 `anonymous <同一构建目录>`，各 7 项 |
 | 内存回收优先级 | src32/task/process.cpp:launch_policy / SYS_RECLAIM_SCORE；src32/terminal.cpp:set_foreground | `regression.ps1 -Suite 'process,policy,shell-waits'` 14 项 + 普通启动 1 项；契约 docs/os-interface.md |
 | 物理页水位与回收 | src32/mm/page.cpp:page_watermark；task/process.cpp:reclaimLowest；task/memory.cpp:serviceMemory / recoverUserPage；task/scheduler.cpp:step | `node 'Source Code/tests/host/test-memory.js' reclaim '<ShellBridge 构建目录>'` 9 项（`reclaim --list`）；OOM 恢复选测见 TESTING.md；契约 docs/mm-access.md |
 | 双池水位、低端兜底与迁移 | src32/mm/page.cpp:page_watermark_low / page_watermark_high / page_alloc；src32/mm/paging.cpp:paging_user_migrate_low；task/scheduler.cpp:migrateLowPages | `node 'Source Code/tests/host/test-memory.js' pools '<ShellBridge 构建目录>'` 5 项（`pools --list`）；PTE 迁移变化加 images 7、anonymous 7、普通启动 1；契约 docs/mm-access.md |
