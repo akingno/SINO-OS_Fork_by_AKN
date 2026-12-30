@@ -354,7 +354,7 @@ substage, relinquish notification tickets, and recheck conditions after recovery
 Reaching the anonymous resident-page policy limit returns `S_LIMIT` immediately
 and does not enter physical-memory recovery. Preparation failure does not
 consume input, modify the file or write output.
-See [memory recovery admission](mm-access.md#系统调用恢复准入).
+See [memory recovery admission](mm-access.md#物理页水位与匿名回收).
 Any pages already prepared remain owned by the mapping and are reclaimed on
 unmap or exit. If first touch still cannot be satisfied after any eligible
 reclaim retry, the process exits with `PROCESS_FAULTED`, vector 14. Protection violations

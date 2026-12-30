@@ -46,6 +46,13 @@ exports.tests=({run,root,image})=>Object.fromEntries(exports.names.map(name=>[na
                 '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial='+(name==='serial'?'WRONG':'SINO-PRIVATE-TEST')],
             async observe({log,q,execute,type,screen,until}){
                 assert(log().includes('PAVONIS storage=HpWorkspace'));
+                const why={dirty:['HP P2 unclean','Data disk damaged or unclean'],
+                    label:['HP P2 invalid label','P2 data label rejected'],
+                    uuid:['HP P2 UUID mismatch','Data disk identity, layout or format rejected']}[name];
+                if(why){
+                    assert(log().includes(why[0]),why[0]);
+                    assert((await screen()).includes(why[1]),why[1]);
+                }
                 if(raw)assert(log().includes(round?'HP RAW cold read PASS':'HP RAW flushed'));
                 if(writable) {
                     await execute('cat origin','persisted');

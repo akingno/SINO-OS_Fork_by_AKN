@@ -79,7 +79,17 @@ Status prepare_startup(const block::Volume& system, const volume::Inventory& inv
   }
   if (s != Status::Ok) { Status rollback = release_startup(claims,state); return rollback == Status::Ok ? s : rollback; }
 #if PAVONIS_HP
-  if (!disk_hp_ready()) { state.data_status=Status::NotFound; return Status::Ok; }
+  if (!disk_hp_ready()) {
+    switch(disk_hp_issue()) {
+      case HpIssue::Missing: state.data_status=Status::NotFound; break;
+      case HpIssue::Io: state.data_status=Status::Io; break;
+      case HpIssue::Memory: state.data_status=Status::NoMemory; break;
+      case HpIssue::Label: state.data_status=Status::BadLabel; break;
+      case HpIssue::Dirty: state.data_status=Status::Corrupt; break;
+      default: state.data_status=Status::NotSupported; break;
+    }
+    return Status::Ok;
+  }
 #elif PAVONIS_RAM_ONLY
   // The immutable root already supplied /home/user. Never enumerate data media.
   state.data_status = Status::ReadOnly;

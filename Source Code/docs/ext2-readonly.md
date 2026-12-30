@@ -26,7 +26,7 @@ lookup 和 iterate 使用同一目录块扫描器。迭代在读块前扣除完�
 
 `ext2_boot_status`、`vfs_volume_claims`、`ext2_temporary_buffers`、`ext2_inode_pins` 为宿主只读观察符号，不是用户 ABI。另有 `vfs_live_nodes`（含加载中/预留节点）、`vfs_open_states`（含预留/关闭中状态）、u64 `vfs_mount_references`（挂载总引用数）。计数在实际申请/保活与物理释放处更新，不引入遍历或 I/O。占用计数在 Claims 登记/释放时更新。仅旧数据盘时为 1，挂上 ext2 后为 2，坏卷/歧义失败后回到 1；成功时挂载引用=2，失败时为 0，节点/打开状态/临时缓冲/inode pin 均为 0；根由挂载表保活，不常驻额外 NodeRef。
 
-稳定验收见 [后端专项](../tests/host/ext2/README.md)，真实镜像来源见 [长期样本](../tests/fixtures/ext2/README.md)；临时 syscall/故障验收见 [开发专项](../tests/development/ext2/README.md)。
+稳定验收见 [后端专项](../tests/host/ext2/README.md)，真实镜像来源见 [长期样本](../tests/fixtures/ext2/README.md)。系统调用和故障验收见 [模块选测指南](../tests/TESTING.md)。
 
 ## 正式 syscall 与故障覆盖
 

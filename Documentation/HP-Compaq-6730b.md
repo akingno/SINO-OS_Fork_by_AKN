@@ -104,7 +104,7 @@ Windows 主机 COM3（当时为 VCP0）经 USB 转 RS-232 DB9 母头线接 HP CO
 | HP → Windows | `Hello from HP 6730b!` |
 | Windows → HP | `Hello from SINO Development Host!` |
 
-两次短文本验证了接线与收发方向。持续传输、PAVONIS 自行初始化 UART、IRQ4、崩溃输出和远程命令仍待实测。串口监听程序和测试工具应协调串口占用。
+两次短文本验证了接线与收发方向。14.6 和 14.9 已在 HP 上验证 UART 初始化、IRQ4 收发、远程命令、文件传输、断线重连和崩溃输出。详见[实测记录](HP-Acceptance.md)。长时间并发收发仍需另测。串口监听程序和测试工具应协调串口占用。
 
 ## 磁盘与内存实测
 

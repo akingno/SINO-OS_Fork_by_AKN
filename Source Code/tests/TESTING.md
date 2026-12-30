@@ -4,9 +4,9 @@
 
 14.7 保留数据部署演练用 `node "Source Code/tests/host/test-boot.js" --rehearse --list`，18 项依序共用基线。用同一份源码执行两次 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote`，将 --list 替换为第二次构建目录和第一次构建目录（部署、救援）。仅在支持稀疏文件的 Windows 本地工作区运行，依赖 fsutil、WSL Debian 的 e2fsprogs。只创建 QEMU 私盘，不能传入目标设备。报告为 boot-rehearsal-report.json。选卷、持久化另选 selection 4、persistence 4。
 
-14.6 远程开发镜像在下方 HP 构建命令追加 `-Remote`。执行 `node "Source Code/tests/host/test-boot.js" --remote --list`，用本轮构建目录替换 `--list`。共 5 项（编解码、只读、命令、文件与传输上限、故障），可选 `--case=files`，仅用 QEMU 私盘。实机另按 Documentation/Stage-14.md 验收。固定的两次启动、15 请求实机记录用 `node "Source Code/tools/hardware/verify-remote.js" --list` 预览，将 --list 替换为采集目录，离线复核 4 项，摘要用该目录下的 remote-report.json。
+14.6 远程开发镜像在下方 HP 构建命令追加 `-Remote`。执行 `node "Source Code/tests/host/test-boot.js" --remote --list`，用本轮构建目录替换 `--list`。共 5 项（编解码、只读、命令、文件与传输上限、故障），可选 `--case=files`（含传输期间本地 ps）。codec 覆盖半帧重启和超时输出，仅用 QEMU 私盘。实机另按 Documentation/Stage-14.md 验收。固定的两次启动、15 请求实机记录用 `node "Source Code/tools/hardware/verify-remote.js" --list` 预览，将 --list 替换为采集目录，离线复核 4 项，摘要用该目录下的 remote-report.json。
 
-HP 工作区使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog`。仅对指定 HP 和 QEMU 私盘生效，**符合条件时会写 P2**。测试入口 `node "Source Code/tests/host/test-boot.js" --hp <本轮目录>`，先以 `--list` 替换目录。12 项，覆盖缺盘、序列号、布局、UUID、脏卷、卷标、部分样本、裸写冷读、PAVO 和旧 SINO 工作区冷读、写失败、刷新失败；均核对 exit 后 VGA 和 COM1 停机状态。支持 `--case=workspace` 等单选，报告为 boot-hp-report.json。实物步骤见 Documentation/Stage-14.md，严禁将真实设备作为 QEMU 夹具。
+HP 工作区使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog`。仅对指定 HP 和 QEMU 私盘生效，**符合条件时会写 P2**。测试入口 `node "Source Code/tests/host/test-boot.js" --hp <本轮目录>`，先以 `--list` 替换目录。12 项，覆盖缺盘、序列号、布局、UUID、脏卷与卷标诊断、部分样本、裸写冷读、PAVO 和旧 SINO 工作区冷读、写失败、刷新失败；均核对 exit 后 VGA 和 COM1 停机状态。支持 `--case=workspace` 等单选，报告为 boot-hp-report.json。实物步骤见 Documentation/Stage-14.md，严禁将真实设备作为 QEMU 夹具。
 
 HP 只读 PCI/IDE 探测使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -ProbeReadOnly -SerialLog -DebugLog`，再用 `node "Source Code/tests/host/test-boot.js" --probe <本轮目录>`，先以 `--list` 替换目录。共 3 项，覆盖无盘、非目标容量、同容量 qcow2 的 LBA28/48 分界与末尾，QMP 核对无写入和刷新。报告为 boot-probe-report.json。私盘用 qemu-img 和 qemu-io 创建，不连接真实设备。块层变更另选 block 6。
 
@@ -34,7 +34,7 @@ ATA 多扇区 PIO 使用 `node 'Source Code/tests/host/test-ata-read.js' '<Shell
 
 USB 只读实验镜像用 `.\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`。`node 'Source Code/tests/host/test-boot.js' --ram <本轮目录>` 8 项，先以 --list 替换目录。覆盖构建身份、USB、IDE 克隆与数据盘隔离、错误 UUID、截断、64 MiB、小范围和重叠 E820。共用路径改动按下方选普通启动、--disk、--demand。此组不接触实盘。
 
-真机串口日志用 `.\dev.ps1 -BuildOnly -SerialLog -DebugLog` 构建。`node "Source Code/tests/host/test-boot.js" --serial <本轮目录>` 共 7 项，以 `--list` 替换目录预览。含宿主 UART、采集回放、引导标记、无串口、Loader 错误、Panic 和符号身份。修改共用 UART 加 shell-transport 6，日志改动按下方组合选择。实物插拔另验。
+真机串口日志用 `.\dev.ps1 -BuildOnly -SerialLog -DebugLog` 构建。`node "Source Code/tests/host/test-boot.js" --serial <本轮目录>` 共 7 项，以 `--list` 替换目录预览。含宿主 UART（模拟收发重叠和回复优先）、采集回放、引导标记、无串口、Loader 错误、Panic 和符号身份。修改共用 UART 加 shell-transport 6，日志改动按下方组合选择。实物插拔另验。
 
 崩溃报告与日志（独立稳定专项，用 `--list` 替换目录预览）：
 

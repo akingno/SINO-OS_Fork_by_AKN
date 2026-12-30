@@ -5,6 +5,7 @@
 #include "vfs/volume.h"
 namespace {
 constexpr u32 HpStart=2097152, HpEnd=4194304;
+HpIssue hpIssue;
 bool hpIdentified, hpAllowed, hpFault, hpMountedCandidate;
 void hpIdentity(const u16* w) {
   const u32 serial=digest(reinterpret_cast<const u8*>(w+10),20);
@@ -57,12 +58,18 @@ bool hpRaw(u8* bytes) {
 }
 void hpCheck(u8* bytes) {
   Disk& disk=disks[0];
-  if (!hpIdentified || !disk.present || !disk.extended || disk.sectors!=1000215216ull ||
-      !streq(disk.model,"P3-512") || !hpLayout() ||
-      disk_read(0,0,1,bytes)!=1 || bytes[446]!=128 || bytes[462]!=0 ||
-      disk_read(0,HpStart,4,bytes)!=4) {
+  if(!disk.present) { hpIssue=HpIssue::Missing; pr_debug("HP disk missing\n"); return; }
+  hpIssue=HpIssue::Layout;
+  if(!hpIdentified || !disk.extended || disk.sectors!=1000215216ull ||
+     !streq(disk.model,"P3-512") || !hpLayout()) {
     pr_debug("HP rejected identity or layout\n"); return;
   }
+  if(disk_read(0,0,1,bytes)!=1) {
+    hpIssue=HpIssue::Io; pr_debug("HP disk read failed\n"); return;
+  }
+  if(bytes[446]!=128 || bytes[462]!=0) { pr_debug("HP invalid MBR flags\n"); return; }
+  if(disk_read(0,HpStart,4,bytes)!=4) { hpIssue=HpIssue::Io; pr_debug("HP P2 read failed\n"); return; }
+  hpIssue=HpIssue::Identity;
   if (bytes[1080]!=0x53 || bytes[1081]!=0xef) {
     if (PAVONIS_REMOTE || !hpRaw(bytes)) {
       if (hpAllowed) hpFault=true;
@@ -75,16 +82,21 @@ void hpCheck(u8* bytes) {
   const char* hex="0123456789abcdef";
   for (unsigned i=0;i<16;i++) {
     const u8 x=bytes[1128+i];
-    if (hex[x>>4]!=PAVONIS_EXT2_UUID[2*i] || hex[x&15]!=PAVONIS_EXT2_UUID[2*i+1]) return;
+    if (hex[x>>4]!=PAVONIS_EXT2_UUID[2*i] || hex[x&15]!=PAVONIS_EXT2_UUID[2*i+1]) {
+      pr_debug("HP P2 UUID mismatch\n"); return;
+    }
   }
-  if (!pavonis_data_label(bytes+1144) || bytes[1082]!=1 || bytes[1083]) return;
+  if(!pavonis_data_label(bytes+1144)) { hpIssue=HpIssue::Label; pr_debug("HP P2 invalid label\n"); return; }
+  if(bytes[1082]!=1 || bytes[1083]) { hpIssue=HpIssue::Dirty; pr_debug("HP P2 unclean\n"); return; }
   hpAllowed=true;
-  if (!disk_flush(0)) { hpAllowed=false; return; }
+  if (!disk_flush(0)) { hpIssue=HpIssue::Io; pr_debug("HP flush failed\n"); hpAllowed=false; return; }
   hpMountedCandidate=true;
   pr_debug("HP P3-512 P2 [2097152,4194304) flush confirmed\n");
 }
 }
+HpIssue disk_hp_issue() { return hpIssue; }
 void disk_hp_init() {
+  hpIssue=HpIssue::Memory;
   disk_init();
   auto* bytes=static_cast<u8*>(kmalloc(130*512));
   if (bytes) hpCheck(bytes);

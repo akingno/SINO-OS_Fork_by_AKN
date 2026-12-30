@@ -367,6 +367,8 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   const char *command = entry ? entry->name : words.bytes;
 #if PAVONIS_REMOTE
   if(batch && (streq(command,"edit") || streq(command,"fg") || streq(command,"bg"))) {
+    const char msg[]="Remote shell does not support edit, fg or bg\n";
+    StreamWriteAll(cli.err,msg,sizeof(msg)-1);
     status(2,PROCESS_EXITED,S_DENIED);return;
   }
 #endif
@@ -669,6 +671,8 @@ static void executeLine(void) {
   }
 #if PAVONIS_REMOTE
   if(batch) for(u32 i=0;i<parsed.count;i++) if(parsed.pipes[i].next==ShellOp::Background) {
+    const char msg[]="Remote shell does not support background jobs (&)\n";
+    StreamWriteAll(cli.err,msg,sizeof(msg)-1);
     status(2,PROCESS_EXITED,S_INVALID);return;
   }
 #endif

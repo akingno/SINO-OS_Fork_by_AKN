@@ -63,12 +63,22 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\serial.ps1 -BuildDirec
 
 ## 只读连通检查
 
+请在 PowerShell 当前窗口直接调用 `.\hardware.ps1`。如果执行策略阻止了这个可信脚本，可以在该窗口先运行 `Set-ExecutionPolicy -Scope Process Bypass -Force`。窗口关闭后设置失效。
+
+不要用 Windows PowerShell 5.1 的 `powershell.exe -File` 再启动一层来传递含双引号的命令。引号可能在脚本收到参数前丢失，文件名里的 `>` 随后会被解释为重定向。需要核对时，在设置好下文的 `$run` 后先运行以下示例。`-Preview` 只返回参数，不连接设备。预览应完整保留双引号。
+
+~~~powershell
+.\hardware.ps1 -RunDirectory $run -Preview -Command 'cat "x>y"'
+~~~
+
+若命令失败或超时，已收到的输出保存在本轮目录的 `<会话号>.partial.stdout` 和 `.partial.stderr` 中。输出可能不完整，不能据此认定写入已完成。接收半帧后若主机超过一秒没有收到数据，下一批字节会重新按启动文本或新帧识别。主机调度长暂停也可能触发这一行为。
+
 在同一 Windows 用户的第二个 PowerShell 窗口回到仓库根目录。把 `$run` 换成采集器实际打印的目录，注意它和 `$build` 用途不同。若 AI 每次调用都会启动新终端，需在每次调用中重新设置变量。
 
 ~~~powershell
 $run = 'Build Output\hardware\替换为采集编号'
 $manifest = Get-Content -LiteralPath (Join-Path $run 'manifest.json') -Raw | ConvertFrom-Json
-$raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Command 'pwd' -Json
+$raw = .\hardware.ps1 -RunDirectory $run -Command 'pwd' -Json
 $rc = $LASTEXITCODE
 if (!$raw) { throw 'No response from collector' }
 $r = $raw | ConvertFrom-Json
@@ -79,25 +89,25 @@ if ($stdout.TrimEnd() -ne '/home/user' -or $stderr) { throw $raw }
 $r | Select-Object build,generation,volume,exit,ms
 ~~~
 
-正常时 `exit` 为 0。可写卷的 `volume` 应为 `36801d74b8454b93a92f39c96308216a`。只读状态为 `readonly`。只有确认目标、卷和本次任务的写入范围后才上传或运行会改文件的命令。
+握手中的卷标识是目标构建预设的 UUID，只有通过内核检查并取得可写工作区后才会返回。它不证明启动介质或物理盘身份，不能替代部署前的离线核对。正常时 `exit` 为 0。可写卷的 `volume` 应为 `36801d74b8454b93a92f39c96308216a`。只读状态为 `readonly`。只有确认目标、卷和本次任务的写入范围后才上传或运行会改文件的命令。
 
 ## 执行命令与传文件
 
 使用[宿主客户端](../hardware.ps1)，一次一个请求。先执行管道，预期只输出一行 `alpha`，退出码为 0。后面三行文件操作仅在需要传输时执行，先准备本地样本并选用未占用的目标名。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Command 'echo alpha | grep alpha'
+.\hardware.ps1 -RunDirectory $run -Command 'echo alpha | grep alpha'
 $LASTEXITCODE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Upload .\sample.bin -To /home/user/sample.bin
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Command 'wc -c /home/user/sample.bin'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Download /home/user/sample.bin -To .\returned.bin
+.\hardware.ps1 -RunDirectory $run -Upload .\sample.bin -To /home/user/sample.bin
+.\hardware.ps1 -RunDirectory $run -Command 'wc -c /home/user/sample.bin'
+.\hardware.ps1 -RunDirectory $run -Download /home/user/sample.bin -To .\returned.bin
 Get-FileHash .\sample.bin, .\returned.bin
 ~~~
 
 若要直接在 HP 上创建文本文件，先确认本次会话为 read-write，且 `$run` 指向当前采集目录。下面的命令只在新目录创建成功后写入，预期输出 `hello`。若目录已存在，换一个新目录名并同步修改两处文件路径。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware.ps1 -RunDirectory $run -Command 'mkdir demo1491 && echo hello > demo1491/note.txt && cat demo1491/note.txt'
+.\hardware.ps1 -RunDirectory $run -Command 'mkdir demo1491 && echo hello > demo1491/note.txt && cat demo1491/note.txt'
 ~~~
 
 每次请求独立启动 Ring 3 pvsh，从 /home/user 开始，stdin 立即 EOF。可以使用管道、列表和重定向。每路最多保留 65536 字节，超出继续排空，truncated 位 0、1 分别代表 stdout、stderr。命令期限 3000 个 tick，超时关闭该终端会话。不支持后台任务、交互编辑、镜像本地键盘或屏幕。仅远程子 Shell 收到远程 exit。安全停机仍在 HP 本地执行 exit 并等待 HP SAFE TO POWER OFF。
@@ -143,3 +153,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test-summary.ps1 -Repo
 * 每个操作前以随机非零会话和请求号 0 发送 HELLO。READY 回显会话和构建号、卷标识（两个 NUL 结尾字符串）、上限 u32。能力位 0、1、2 分别为命令、GET、PUT。日志用独立的 0 会话和请求号。早期、紧急和最终停机文本另行采集。
 * 命令载荷 1–1023 字节。OUT、ERR 共用递增序号。DONE 含状态、进程退出原因、退出码和两路原始字节计数，各 32 位。仅 DONE 确认结果。连接忙时客户端应等待或失败退出。
 * PUT、GET 的首帧为总长 u64（GET 填 0）、路径字节数 u16 和路径前缀，后续 PATH 帧继续路径。PUT 位 0 允许替换。ACK 载荷为下一偏移 u64，GET 打开时返回长度。DATA 载荷为偏移 u64 和最多 1016 字节。按序逐块确认，2 秒可重发同一数据块，最多 3 次。FIN 含总长 u64 和整文件 CRC32。RESULT 依次为状态 i32、长度 u64、CRC32、发布状态 u32。上传仅在 FIN 校验通过后发布。总期限 10 分钟。
+
+## HP 数据卷异常时如何处理
+
+若只读启动时看到 `Data disk damaged or unclean`，先记录串口原因。`HP P2 unclean` 表示文件系统未干净卸载。UUID、卷标、磁盘身份或布局不符时先查明原因，不能用改卷标、格式化或自动修复来绕过检查。
+
+1. 等安全停机提示后关机，从独立 Debian 恢复盘进入维护环境。若无法安全停机，先保留现场。确认恢复环境有 `e2fsck` 和 `blkid`，缺少工具时先加载对应组件。
+2. 用 `blkid -t UUID=36801d74-b845-4b93-a92f-39c96308216a -o device` 查找数据卷。只有唯一匹配时才继续。核对父盘为预期的 P3-512，序列号与本地记录一致，P2 起始 LBA 为 2097152、长度为 2097152 个 512 字节扇区。检查 `/proc/mounts` 和 `/proc/swaps`，确认卷未挂载且未用作交换区。
+3. 将 `P2` 设为刚核实的分区路径，先运行 `e2fsck -fn "$P2"` 只读检查。保留检查输出，在独立设备完整备份 P2 并核对摘要。
+4. 仅在机主明确授权修复该分区后，运行 `e2fsck -f "$P2"` 并逐项审核。再运行 `e2fsck -fn "$P2"`，确认退出码为 0、文件系统干净且兼容，再刷新、关机并从 SSD 启动。若仍有错误，保留备份并停止写入。

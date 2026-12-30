@@ -13,6 +13,8 @@
 - [`src32/klog.cpp`](../../Source%20Code/src32/klog.cpp)
 - [`src32/panic.cpp`](../../Source%20Code/src32/panic.cpp)
 - [`src32/crash.h`](../../Source%20Code/src32/crash.h)
+远程版使用 [IRQ4 收发程序](../../Source%20Code/src32/remote_uart.inc)。每次中断最多检查 8 轮，主循环也会处理挂起请求。回复等待发送时日志最多让出 5 个 tick，重试会续期。普通串口版不使用这个队列。
+
 - [`src32/serial_log.cpp`](../../Source%20Code/src32/serial_log.cpp)
 - [`user/dmesg.h`](../../Source%20Code/user/dmesg.h)
 - [`tools/hardware/capture.js`](../../Source%20Code/tools/hardware/capture.js)

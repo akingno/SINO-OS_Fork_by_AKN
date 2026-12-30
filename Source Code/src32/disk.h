@@ -15,6 +15,8 @@ typedef struct {
 extern Disk disks[4];
 void disk_init(void);
 #if PAVONIS_HP
+enum class HpIssue : u8 { Missing, Layout, Io, Identity, Label, Dirty, Memory };
+HpIssue disk_hp_issue();
 void disk_hp_init();
 bool disk_hp_ready();
 bool disk_hp_safe();

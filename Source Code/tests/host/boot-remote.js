@@ -24,7 +24,7 @@ async function target({run,root,build},label,writable,fn,disk,options={}){
                 '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial=SINO-PRIVATE-TEST']:[],
             ...options,
             async observe({execute,type,log,screen,until,q}){
-                await fn(link,{log,q});
+                await fn(link,{log,q,execute});
                 await execute('pwd','/home/user');
                 await type('exit');
                 await until(async()=>log().includes('HP SAFE TO POWER OFF')&&(await screen()).includes('HP SAFE TO POWER OFF'),'halt');
@@ -47,7 +47,7 @@ exports.tests=context=>{
         (report.transfers??=[]).push(put.r,get.r);
     }
     return {
-        codec(){
+        async codec(){
             const parts=[],errors=[],text=[],s=Buffer.alloc(8,125);
             const decode=new Decoder(p=>parts.push(p),b=>text.push(b),()=>errors.push(1));
             assert.equal(crc(Buffer.from('123456789')),0xcbf43926);
@@ -55,6 +55,18 @@ exports.tests=context=>{
             bad[2]^=1;
             for(const c of Buffer.concat([Buffer.from('boot'),packet,bad,packet.subarray(0,100),frame(1,s,0)]))decode.push([c]);
             assert.equal(parts.length,2);assert.equal(errors.length,2);assert(parts[0].body.equals(data));assert.equal(Buffer.concat(text).toString(),'boot');
+            decode.push(packet.subarray(0,100),100);
+            decode.push(Buffer.from('LDR ENTER'),1200);
+            decode.push(packet,1201);
+            assert.equal(errors.length,3);assert.equal(parts.length,3);
+            assert.equal(Buffer.concat(text).toString(),'bootLDR ENTER');
+            const link=new Link('test',()=>{});
+            const ready=Buffer.concat([Buffer.from('test\0readonly\0'),Buffer.alloc(4)]);
+            ready.writeUInt32LE(limit,ready.length-4);
+            const replies=[{type:T.ready,seq:0,body:ready,flags:3},{type:T.out,seq:0,body:Buffer.from('partial')}];
+            link.read=async()=>{if(!replies.length)throw Error('timeout');return replies.shift();};
+            await assert.rejects(link.request('command','ps'),e=>e.message==='timeout' &&
+                e.partial.stdout.toString()==='partial' && !e.partial.stderr.length && link.record.unknown);
         },
         'read-only':()=>target('ro',false,async l=>{
             assert((await l.request('get','/boot/about.txt')).bytes.length);
@@ -68,16 +80,20 @@ exports.tests=context=>{
             const fail=await l.request('command','cat missing-hp-file');
             assert(fail.stderr.length&&!fail.stdout.length&&fail.r.exit);
             assert((await l.request('command','cat /boot/pvsh.xqtb')).r.truncated);
-            assert((await l.request('command','echo no &')).r.exit);
+            for(const input of ['edit','fg','bg','echo no &']){
+                const refused=await l.request('command',input);
+                assert.equal(refused.r.exit,2);
+                assert.match(refused.stderr.toString(),/Remote shell/);
+            }
         }),
-        files:()=>target('files',true,async l=>{
+        files:()=>target('files',true,async (l,{execute})=>{
             for(const n of [0,1,1016,1017,4096])await round(l,n);
             await assert.rejects(l.request('put','/home/user/file1',Buffer.alloc(1)),/status -10 /);
             await assert.rejects(l.request('get','/boot/../home/user/file1'),/status -1 /);
             await l.request('put','/home/user/file1',Buffer.from('new'),true);
             assert.equal((await l.request('get','/home/user/file1')).bytes.toString(),'new');
             await assert.rejects(l.request('put','/home/user/oversize',Buffer.alloc(limit+1)));
-            await round(l,limit);
+            await Promise.all([round(l,limit),execute('ps','RESIDENT_KIB')]);
         }),
         faults:()=>target('faults',true,async l=>{
             const write=l.write;

@@ -7,9 +7,11 @@ param(
  [Parameter(ParameterSetName='Get',Mandatory=$true)][string]$Download,
  [Parameter(ParameterSetName='Put',Mandatory=$true)][Parameter(ParameterSetName='Get',Mandatory=$true)][string]$To,
  [Parameter(ParameterSetName='Put')][Parameter(ParameterSetName='Get')][switch]$Replace,
+ [Parameter(ParameterSetName='Run')][switch]$Preview,
  [switch]$Json
 )
 $ErrorActionPreference='Stop'
+if ($Preview) { return $Command }
 $channel=(Get-Content -LiteralPath (Join-Path $RunDirectory 'manifest.json') -Raw | ConvertFrom-Json).channel
 if ($channel -notmatch '^(?:PAVONIS|SINO)-[a-f0-9-]{36}$') { throw 'Expected a live remote capture' }
 $request=@{op='command';arg=$Command;replace=$Replace.IsPresent}
@@ -26,7 +28,11 @@ try {
     $answer=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($task.Result))
     $r=$answer|ConvertFrom-Json
     if ($Json) { $answer }
-    elseif ($r.error) { throw $answer }
+    elseif ($r.error) {
+        if ($r.stdout) { [Console]::Out.Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.stdout))) }
+        if ($r.stderr) { [Console]::Error.Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.stderr))) }
+        throw $answer
+    }
     elseif ($Command) {
         [Console]::Out.Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.stdout)))
         [Console]::Error.Write([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.stderr)))

@@ -4,6 +4,8 @@
 
 先区分内建与独立命令。语法、选项和输出格式通常只需要用户态代码。
 
+远程单次命令无法交互。直接调用 edit、fg、bg 或请求后台作业时，pvsh 向 stderr 写入提示并返回 2。
+
 ## 阅读入口
 
 相关文档按需查阅。[user-shell](../../Source%20Code/docs/user-shell.md)、[shell-tools](../../Source%20Code/docs/shell-tools.md)、[shell-editing](../../Source%20Code/docs/shell-editing.md)、[job-control](../../Source%20Code/docs/job-control.md)、[config-files](../../Source%20Code/docs/config-files.md)、[file-tools](../../Source%20Code/docs/file-tools.md)。

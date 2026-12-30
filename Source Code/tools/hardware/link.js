@@ -22,7 +22,15 @@ function frame(type,session,id,seq=0,body=Buffer.alloc(0),flags=0){
 // starts a binary region. Never reinterpret invalid binary as console text.
 class Decoder{
     constructor(packet,text,bad=()=>{}){Object.assign(this,{packet,text,bad,buf:[],armed:false});}
-    push(chunk){
+    push(chunk,now=performance.now()){
+        if(!chunk.length)return;
+        // A reboot can leave the final frame unterminated.
+        if(now-this.lastByte>1000 && (this.binary || this.armed)){
+            if(this.binary)this.bad();
+            this.binary=this.armed=this.invalid=this.escape=false;
+            this.buf=[];
+        }
+        this.lastByte=now;
         let plain=[];
         const flush=()=>{if(plain.length)this.text(Buffer.from(plain));plain=[];};
         for(let c of chunk){
@@ -98,6 +106,7 @@ class Link {
     async request(op,arg,bytes,replace=false){
         if(this.active)throw Error('collector busy');
         this.active=true;this.id=0;this.queue=[];this.error=null;
+        const streams=[[],[]];
         const start=Date.now();
         this.deadline=start+(op==='command'?40000:600000);
         this.session=crypto.randomBytes(8);
@@ -116,7 +125,6 @@ class Link {
                 const command=Buffer.from(arg);
                 assert(command.length>0&&command.length<=1023&&!/[\0\r\n]/.test(arg));
                 this.send(T.command,0,command);
-                const streams=[[],[]];
                 for(let seq=0;;seq++){
                     p=await this.read(this.deadline);
                     assert.equal(p.seq,seq,'output sequence');
@@ -195,6 +203,10 @@ class Link {
         }catch(e){
             if(this.id && !this.error && !r.finSent && r.status===undefined){
                 try{this.send(T.cancel,0);}catch{}
+            }
+            if(op==='command'){
+                const [stdout,stderr]=streams.map(a=>Buffer.concat(a));
+                e.partial={stdout,stderr};
             }
             r.error=e.message;r.unknown=!!this.id && r.status===undefined;
             throw e;

@@ -124,6 +124,7 @@ void poll() {
   if (mode!=Mode::Queued) return;
 #if PAVONIS_REMOTE
   { sync::IrqGuard guard;
+    interrupt();
     if(linked) { if(size<capacity/2) reportLoss(); logBurst(); return; }
   }
 #endif

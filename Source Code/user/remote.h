@@ -17,7 +17,7 @@ static bool elapsed(u32 then,u32 ticks) { return StreamTicks()-then>=ticks; }
 static bool next() {
   if(have && elapsed(lastByte,200)) inside=false;
   if(pos==used) {
-    int n=api(SYS_CONSOLE,100,(u32)input,sizeof(input));
+    int n=api(SYS_CONSOLE,(u32)ConsoleOp::RemoteReceive,(u32)input,sizeof(input));
     if(n<0) inside=false;
     if(n<=0) return false;
     pos=0; used=n;
@@ -50,7 +50,7 @@ static bool send(u8 type,u32 seq,const void* data,u32 n,u16 flags=0) {
   if(n && data!=reply.body) memcpy(reply.body,data,n);
   u32 bytes=encode(reply,raw),begin=StreamTicks();
   do {
-    int rc=api(SYS_CONSOLE,101,(u32)raw,bytes);
+    int rc=api(SYS_CONSOLE,(u32)ConsoleOp::RemoteTransmit,(u32)raw,bytes);
     if(rc) return rc==(int)bytes;
     Yield(1);
   } while(!elapsed(begin,300));
@@ -62,8 +62,8 @@ static bool hello() {
 static bool writable() {return api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceStatus,0,0)==0;}
 static void handshake() {
   if(session!=in.session) {session=in.session; request=0;}
-  int n=api(SYS_CONSOLE,103,0,0);
-  if(n<=0 || n>128 || api(SYS_CONSOLE,102,(u32)reply.body,n))return;
+  int n=api(SYS_CONSOLE,(u32)ConsoleOp::RemoteBuildSize,0,0);
+  if(n<=0 || n>128 || api(SYS_CONSOLE,(u32)ConsoleOp::RemoteBuildId,(u32)reply.body,n))return;
   bool rw=writable();
   const char* vol=rw?"36801d74b8454b93a92f39c96308216a":"readonly";
   memcpy(reply.body+n,vol,strlen(vol)+1);

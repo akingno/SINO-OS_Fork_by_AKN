@@ -4,6 +4,8 @@
 
 先分辨设备、分区和卷的相对偏移。核对逻辑扇区、读写范围、超时和失败后已完成的字节数。
 
+HP 的 P2 检查失败时保持写入关闭。检查 [磁盘预检](../../Source%20Code/src32/disk_hp.inc) 和 [启动状态映射](../../Source%20Code/src32/fs/ext2/startup.cpp)，恢复操作见[手册](../Serial-Remote.md#hp-数据卷异常时如何处理)。
+
 ## 阅读入口
 
 相关文档按需查阅。[block-device](../../Source%20Code/docs/block-device.md)、[volume-selection](../../Source%20Code/docs/volume-selection.md)、[volume-isolation](../../Source%20Code/docs/volume-isolation.md)。

@@ -56,6 +56,12 @@ async function handle(line,current){
     }catch(e){
         const record=link.record!==previous?link.record:{};
         result={...record,...result,error:e.message,unknown:!!record.unknown};
+        if(e.partial && record.session){
+            for(const [key,data] of Object.entries(e.partial)){
+                result[key]=data.toString("base64");
+                fs.writeFileSync(file(record.session+".partial."+key),data);
+            }
+        }
     }
     log('requests',{...q,...result,completedMs:Date.now()-start});
     if(current===child)current.stdin.write('A'+Buffer.from(JSON.stringify(result)).toString('base64')+'\n');

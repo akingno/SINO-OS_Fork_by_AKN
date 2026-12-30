@@ -1,4 +1,3 @@
-#include "../serial_log.h"
 #include "../klog.h"
 #include "../serial_log.h"
 /* Preemption only at user boundaries. Kernel remains non-preemptible. */
@@ -2105,13 +2104,13 @@ namespace task {
           return S_DENIED;
         }
 #if PAVONIS_REMOTE
-        if (a==100 || a==101) {
+        if (a==(u32)ConsoleOp::RemoteReceive || a==(u32)ConsoleOp::RemoteTransmit) {
           if (!c || c>2102) return S_INVALID;
-          UACCESS_TRY(uaccess_prepare(user_pd,b,c,a==100?UserAccess::WRITE:UserAccess::READ));
-          return a==100 ? serial_log::receive((u8*)b,c) : serial_log::transmit((const u8*)b,c);
+          UACCESS_TRY(uaccess_prepare(user_pd,b,c,a==(u32)ConsoleOp::RemoteReceive?UserAccess::WRITE:UserAccess::READ));
+          return a==(u32)ConsoleOp::RemoteReceive ? serial_log::receive((u8*)b,c) : serial_log::transmit((const u8*)b,c);
         }
-        if (a==102 && c==sizeof(PAVONIS_BUILD_ID)) return copy_to_user(user_pd,b,PAVONIS_BUILD_ID,c);
-        if (a==103) return sizeof(PAVONIS_BUILD_ID);
+        if (a==(u32)ConsoleOp::RemoteBuildId && c==sizeof(PAVONIS_BUILD_ID)) return copy_to_user(user_pd,b,PAVONIS_BUILD_ID,c);
+        if (a==(u32)ConsoleOp::RemoteBuildSize) return sizeof(PAVONIS_BUILD_ID);
 #endif
 #if PAVONIS_HP
         if (a == (u32)ConsoleOp::StopOnExit) return (b || c) ? S_INVALID : 1;
