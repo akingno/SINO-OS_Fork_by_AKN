@@ -6,7 +6,7 @@
 
 远程单次命令无法交互。直接调用 edit、fg、bg、pavoshell 或请求后台作业时，pvsh 向 stderr 写入提示并返回 2。
 
-`pavofetch` 由 gcmd 执行。查 shell_banner.h 的共享字形、cpu_name.h 的 CPUID 降级、pavofetch.h 的布局及 gcmd.cpp 的快照格式化。shell_jobs.h 仅给该工具传入 PVSH_DISPLAY（彩色会话标志、背景和前景 VGA 索引）。只有本地彩色会话且 stdout 为终端时生成 SGR。验收见选测指南 pavofetch 组合。
+`pavofetch` 由 gcmd 执行。查 shell_banner.h 的共享字形、cpu_name.h 的 CPUID 降级、pavofetch.h 的布局及 gcmd.cpp 的快照格式化。shell_jobs.h 仅给该工具传入 PVSH_DISPLAY（彩色会话标志、背景和前景 VGA 索引）。只有本地彩色会话且 stdout 为终端时生成 SGR。无参数独立前台调用且标准输出仍指向本地控制台时，shell_jobs.h 在交接前调用 clear_display()。验收见选测指南 pavofetch 组合。
 
 无参数内建 `pavoshell` 在当前会话清屏并重显欢迎画面。修改时查 `pvsh.cpp` 的 welcome、clear_display 和 prompt，配色入口见 shell_config.h。首次进入保留磁盘提示。按[选测指南](../../Source%20Code/tests/TESTING.md)的清屏与欢迎画面组合验收，含普通控制台 --colors、--lists、--fallback 和远程 --case=commands。
 

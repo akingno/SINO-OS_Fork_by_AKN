@@ -285,6 +285,12 @@ struct PipelineLaunch {
     style[2]="0123456789abcdef"[palette.index[shade::Text]];
     const char* fetchEnv[]={context,nullptr};
     const bool fetch=!image && streq(args[0],"pavofetch");
+    // Clear while pvsh still owns the foreground, after binding stdout.
+    if (fetch && colorConsole && words.argc==1 && !background &&
+        !needsInput && !downstream && streams.out==cli.out) {
+      const int rc=clear_display();
+      if (rc<0) { status(1,PROCESS_EXITED,rc); return; }
+    }
     int handle=search ? searchPath(spec,pid) :
         CreateProcessVector(&spec,&pid,words.argc,args,fetch ? fetchEnv : nullptr);
     sampleSlots();

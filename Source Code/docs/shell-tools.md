@@ -36,7 +36,7 @@ Successful mutations commit before returning success. A failed commit reports un
 
 ## System overview
 
-Run `pavofetch` without arguments. The local color console shows the
+Run `pavofetch` without arguments. A standalone foreground invocation clears the local terminal before drawing. Pipelines, background jobs and redirected stdout preserve the display. The local color console shows the
 PavoShell eye alongside system information at widths of 56 columns or more.
 Narrow displays stack the eye above the fields where space permits.
 The swatches use VGA order (0–7, then 8–15). Long values end in dots.

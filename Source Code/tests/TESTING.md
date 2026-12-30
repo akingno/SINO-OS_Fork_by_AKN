@@ -293,6 +293,8 @@ Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oo
 
 配置与别名选 shell-commands 2、test-shell-chain.js 5、test-shell-redirect.js 9、test-pvsh.js 常规 2 与 --colors 4、test-vfs.js client 3、普通 test-console.js --colors 5、--pipeline 5、--lists 4、--fallback 1、普通启动 1、远程 --case=commands 1，共 42 项。覆盖配置独立加载与重启、别名链和参数、兼容层、帮助补全、失败回滚与自动化隔离。
 
+仅调整 pavofetch 启动前清屏时选普通 test-console.js --colors 5 和 --pipeline 5，共 10 项，覆盖首行、别名、重定向和管道。完整实现按下条选测。
+
 pavofetch 选 shell-commands 2、policy 2、rtc-driver 1、普通启动 1、调度控制台 1、普通控制台 --colors 5 和 --pipeline 5、test-pvsh.js 常规 2 和 --colors 4、远程 --case=commands 1，共 24 项。覆盖双栏、亮背景、配色恢复、窄屏、CPU 清洗、文件、管道及远程捕获。改终端 SGR 时加 infrastructure 8（含终端模型），共 32 项。
 
 普通控制台 `test-console.js <普通目录> --colors` 5 项，覆盖初始化、刷新、输入、回滚和重启。只读另选 --fallback 1 项，均先 --list。启动字符画（user/shell_banner.h）改动选 shell-commands 2、本项 5、test-scheduling-console.js 1（限定启动画面可出现的颜色）和普通启动 1，共 9 项。

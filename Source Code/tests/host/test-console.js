@@ -238,7 +238,7 @@ async function main(arg) {
                 const vga=await guestMemory(0xb8000,4000,'fetch.bin');
                 const chars=vga.filter((_,i)=>!(i%2)).toString();
                 const start=chars.indexOf('OS:')-13;
-                assert(start>=0 && start%80===0);
+                assert.equal(start,0,'pavofetch starts in the top left after clearing');
                 const labels=['OS:','Shell:','CPU:','Uptime:','Memory:','Terminal:'];
                 for(let y=0;y<6;y++) {
                     const pos=start+80*y;
@@ -255,6 +255,7 @@ async function main(arg) {
                 await command('echo afterfetch','\nafterfetch\n');
                 await attrs('afterfetch',Array(10).fill(7));
                 await command('pavofetch >fetchlog','');
+                assert((await screen()).includes('\nafterfetch\n'),'redirect keeps the display');
                 await command('help pavoshell','Interactive only.');
                 await command('pavoshell extra','usage error');
                 await command('pavoshell >bad','Shell builtin redirection unavailable');
@@ -280,6 +281,7 @@ async function main(arg) {
                 await command('echo ll=ls -l >>config/aliases.conf','');
                 await command('echo aa=aliases reload >>config/aliases.conf','');
                 await command('aliases reload; pf','KiB managed');
+                assert((await screen()).startsWith('  ######     OS:'),'alias also clears');
                 await command('dir world | cat','\nhello friend world\n');
                 await command('help greet','\ngreet=echo hello\n');
                 await command('ll ~/config','aliases.conf');
@@ -656,6 +658,7 @@ async function main(arg) {
                     await command('date | wc -c','\n20\n');
                     await command('pavofetch | cat','\nTerminal: 80 x 25\n');
                     assert((await screen()).includes('\nShell: PavoShell\nCPU: '));
+                    assert((await screen()).includes('pavofetch | cat'),'pipeline keeps the display');
                     await command('uptime | wc -w','\n3\n');
                     await command('free | wc -w','\n4\n');
                     await command('echo red > colors','');
