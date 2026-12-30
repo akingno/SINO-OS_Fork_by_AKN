@@ -26,6 +26,7 @@ static void terminal_sgr(TerminalModel* m) {
     else if (n>=30 && n<=37) next.foreground=vga[n-30];
     else if (n>=90 && n<=97) next.foreground=8+vga[n-90];
     else if (n>=40 && n<=47) next.background=vga[n-40];
+    else if (n>=100 && n<=107) { next.background=8+vga[n-100]; }
     else return; // Reject the whole sequence, including unsupported extended colors.
   }
   m->colors=next;

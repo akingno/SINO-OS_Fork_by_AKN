@@ -6,6 +6,7 @@
 #include "status_text.h"
 #include "clock_text.h"
 #include "system_stats.h"
+#include "pavofetch.h"
 #include "pvsh_parse.h"
 #include "shell_echo.h"
 static int put(const char*);
@@ -80,7 +81,61 @@ static int put(const char *text) {
   if (rc==S_CLOSED) Exit(1);
   return rc;
 }
-static int systemCommand(const char* command,bool uptime) {
+// Largest line is free (three 20-digit counters and fixed labels).
+struct StatLine {
+  char data[96]{};
+  void add(const char* text) { memcpy(data+strlen(data),text,strlen(text)+1); }
+  void decimal(u64 value) { process_number(value,data+strlen(data)); }
+  bool elapsed(const SystemSnapshot& sample) {
+    clock_text::Elapsed time{};
+    if (!clock_text::elapsed(sample.ticks,sample.ticks_hz,time)) { return false; }
+    decimal(time.days);
+    add("d ");
+    char* p=data+strlen(data);
+    clock_text::pair(p,time.hours); p[2]=':';
+    clock_text::pair(p+3,time.minutes); p[5]=':';
+    clock_text::pair(p+6,time.seconds);
+    return true;
+  }
+};
+static int fetchSystem(const SystemSnapshot& sample) {
+  namespace fetch=pavonis::fetch;
+  TerminalInfo info{};
+  const bool terminal=TerminalGetInfo(TerminalCurrent(),&info)==S_OK;
+  fetch::Display display{};
+  display.configure(getenv("PVSH_DISPLAY"),outputInfo.type==STREAM_TERMINAL ? info.width : 0);
+  StatLine os{},cpu{},time{},memory{},size{};
+  os.add(branding::product); os.add(" "); os.add(branding::arch);
+  const auto name=pavonis::cpu::read();
+  cpu.add(name.text);
+  if (!name.brand) {
+    if (name.text[0]) { cpu.add(" "); }
+    cpu.add(branding::arch);
+  }
+  if (!time.elapsed(sample)) { time.add("unavailable"); }
+  system_stats::MemoryKiB mem{};
+  if (system_stats::memory(sample,mem)) {
+    memory.decimal(mem.used); memory.add(" / "); memory.decimal(mem.total);
+    memory.add(" KiB managed");
+  } else { memory.add("unavailable"); }
+  if (terminal) {
+    size.decimal(info.width); size.add(" x "); size.decimal(info.height);
+  } else { size.add("unavailable"); }
+  fetch::Field fields[6];
+  u32 n=0;
+  fields[n++]={"OS",os.data};
+  if (display.shell) { fields[n++]={"Shell",branding::shell}; }
+  fields[n++]={"CPU",cpu.data};
+  fields[n++]={"Uptime",time.data};
+  fields[n++]={"Memory",memory.data};
+  fields[n++]={"Terminal",size.data};
+  return fetch::render(display,fields,n,[&](const char* line,u32 bytes) {
+    // Only generated SGR and sanitized fields may bypass shell_write.
+    if (display.width) { return StreamWriteAll(cli.out,line,bytes); }
+    return writeOutput(line,bytes);
+  });
+}
+static int systemCommand(const char* command) {
   if (cli.argc!=1) { diagnostic("usage: ",command); return 2; }
   SystemSnapshot sample{};
   if (QuerySystemSnapshot(&sample)!=S_OK || sample.size!=sizeof(sample) ||
@@ -88,37 +143,26 @@ static int systemCommand(const char* command,bool uptime) {
     diagnostic(command,": system snapshot unavailable");
     return 1;
   }
-  // At most three 20-digit u64 values and the fixed field labels.
-  char line[96];
-  char* p=line;
-  auto field=[&](const char* prefix,u64 n) {
-    while (*prefix) *p++=*prefix++;
-    process_number(n,p);
-    p+=strlen(p);
-  };
-  if (uptime) {
-    clock_text::Elapsed time{};
-    if (!clock_text::elapsed(sample.ticks,sample.ticks_hz,time)) {
+  if (streq(command,"pavofetch")) { return fetchSystem(sample); }
+  StatLine line{};
+  if (streq(command,"uptime")) {
+    line.add("up ");
+    if (!line.elapsed(sample)) {
       diagnostic("uptime: invalid tick frequency");
       return 1;
     }
-    field("up ",time.days);
-    *p++='d'; *p++=' ';
-    clock_text::pair(p,time.hours); p+=2; *p++=':';
-    clock_text::pair(p,time.minutes); p+=2; *p++=':';
-    clock_text::pair(p,time.seconds); p+=2;
   } else {
     system_stats::MemoryKiB mem{};
     if (!system_stats::memory(sample,mem)) {
       diagnostic("free: invalid memory counters");
       return 1;
     }
-    field("KiB total=",mem.total);
-    field(" used=",mem.used);
-    field(" free=",mem.free);
+    line.add("KiB total="); line.decimal(mem.total);
+    line.add(" used="); line.decimal(mem.used);
+    line.add(" free="); line.decimal(mem.free);
   }
-  *p++='\n';
-  return writeOutput(line,(u32)(p-line))<0 ? 1 : 0;
+  line.add("\n");
+  return put(line.data)<0 ? 1 : 0;
 }
 static int run(int argc,char** argv) {
   u32 input;
@@ -142,8 +186,9 @@ static int run(int argc,char** argv) {
 #endif
   output.bind(cli.out,pending,buffered ? sizeof(pending) : 0,sendOutput);
   const char *command = cli.argv[0];
-  if (streq(command,"uptime") || streq(command,"free"))
-    return systemCommand(command,streq(command,"uptime"));
+  if (streq(command,"uptime") || streq(command,"free") || streq(command,"pavofetch")) {
+    return systemCommand(command);
+  }
   if (streq(command,"date")) {
     if (cli.argc!=1) { diagnostic("usage: date"); return 2; }
     char line[21];

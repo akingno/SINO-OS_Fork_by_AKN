@@ -1,7 +1,7 @@
 #pragma once
 #include "../src32/api.h"
 #include "pvsh_parse.h"
-#include "shell_commands.h"
+#include "shell_aliases.h"
 #include "shell_colors.h"
 
 namespace pavonis::colors {
@@ -43,7 +43,7 @@ inline void highlight(TerminalEdit& frame,u32 prefix,const Palette& colors) {
       char word[SHELL_LINE];
       for (u32 i=start;i<at;++i) { word[i-start]=raw[i]; }
       word[at-start]=0;
-      if (shell_command(word)) { role=Command; }
+      if (shell_command(word) || aliases::active.find(word)) { role=Command; }
     } else {
       role=Argument;
       if (options && raw[start]=='-' && at-start>1) {

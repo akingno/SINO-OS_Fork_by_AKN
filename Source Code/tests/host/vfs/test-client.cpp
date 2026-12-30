@@ -42,6 +42,17 @@ static void longnames() {
     STATUS(pavonis::shell_completion::locate(text,size,size,word),S_OK);
     assert(!word.command && std::string(word.prefix)=="in");
   }
+  {
+    using namespace pavonis::aliases;
+    Entry overrides[]={{"md","echo","echo"},{"newdir","mkdir","mkdir"}};
+    active={overrides,2};
+    for (const char* text : {"md -","newdir -"}) {
+      const auto size=(u32)std::strlen(text);
+      STATUS(pavonis::shell_completion::locate(text,size,size,word),S_OK);
+      assert(word.mkdirOption==(text[0]=='n'));
+    }
+    active={};
+  }
   for (const char* text : {"mkdir -","echo a; md -p","mkdir 2>err -"}) {
     const auto size=(u32)std::strlen(text);
     STATUS(pavonis::shell_completion::locate(text,size,size,word),S_OK);

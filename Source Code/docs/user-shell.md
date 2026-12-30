@@ -34,6 +34,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 
 | Command | Behavior |
 | --- | --- |
+| `aliases` | List active [command aliases](config-files.md). Use `aliases init`, edit `~/config/aliases.conf`, then `aliases reload`. `aliases reset` restores defaults for this session. |
 | `colors` | Show the [Shell palette](config-files.md). Use `colors init`, `colors reload` or `colors reset` to manage it. |
 | `help [name]` | List commands or show usage and options for a command or alias. See `help edit` for the [editor](editor.md). |
 | `export NAME=value` | Set a variable for this Shell and future children |
@@ -42,6 +43,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `pwd` | Print logical cwd |
 | `cd [path]` | Change cwd; omitted path or ~ selects /home/user, - selects the previous cwd |
 | `clear` | Clear the console scrollback and redraw the prompt |
+| `pavoshell` | Clear the display and show the welcome screen again in the current interactive Shell |
 | `history` | Print the last 16 submitted nonempty lines, including itself |
 | `status` | Print retained signed code, completion reason and startup status |
 | `jobs` | List active jobs by slot, state and original command |
@@ -49,6 +51,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `fg [id]`, `bg [id]` | Bring a job to the foreground or resume it in the background |
 | `exit [0..255]` | Exit with explicit or retained code. Repeat to confirm while jobs exist. After a failed save, consecutive exit retries the save and warns before leaving if it fails again. Job cleanup must still succeed. |
 | `echo [args...]` | External tool prints arguments separated by spaces |
+| `pavofetch` | [Show CPU, OS, Shell, uptime, managed memory, terminal size and a local 16-color palette](shell-tools.md#system-overview) |
 | `uptime`, `free` | [Show elapsed kernel time or managed memory in KiB](shell-tools.md#uptime-and-memory) |
 | `date` | [Print one RTC calendar sample](shell-tools.md#reading-the-calendar) |
 | `mkdir [-p] [--] path [path ...]` | [Create directories and optionally their parents](shell-tools.md#creating-and-removing-paths) |
@@ -107,8 +110,18 @@ and background notices leave the retained result unchanged.
 Ctrl+C cancels the remaining line even if the pipeline leader already exited.
 Ctrl+Z stops the job and ends the line. Resuming the job does not resume
 the list. Normal exits with code 130 or 148 still participate in conditions.
-An exit confirmation warning also ends the line. A mid-list `clear` waits
-for the frontend to acknowledge a blank clear frame before continuing.
+An exit confirmation warning also ends the line. `clear` (also `cls`) and
+`pavoshell` wait for the frontend to acknowledge the clear before sending
+more output. The input loop draws one prompt after the command list finishes.
+Ctrl+L clears scrollback and redraws the unfinished line at its current cursor.
+
+`pavoshell` takes no arguments. It shows the same heading, terminal dimensions,
+workspace mode and help hint as startup. The lettering appears when it fits.
+Only startup preserves the preceding disk notices. Redisplay keeps the current
+directory, environment, palette, command history and jobs. For example,
+`cd /boot; pavoshell; pwd` prints /boot before the final prompt.
+Pipelines, redirection, background execution and remote one-shot commands
+cannot invoke this interactive builtin.
 
 ## Single-command redirection
 

@@ -7,7 +7,7 @@ if (process.argv[2]==='--list') {
     console.log(names.join('\n')+'\n4 cases');
     return;
 }
-const dir=fs.mkdtempSync(path.resolve(__dirname,'../../../Build Output/decimal-'));
+const dir=require('../../tools/output').run('decimal');
 const exe=path.join(dir,'decimal.exe'), file=path.join(dir,'decimal-report.json');
 const report={result:'FAIL',cases:[]};
 function check(name,pairs) {

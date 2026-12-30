@@ -226,6 +226,74 @@ async function main(arg) {
             const reset=async()=>until(async()=>await screen()===prompt,'cleared display');
             await check(cases[0],async()=>{
                 await until(async()=>(await screen()).endsWith(prompt),'boot');
+                const startup=await screen();
+                const welcome=startup.slice(startup.indexOf('######'));
+                assert(welcome.startsWith('######') && welcome.includes('PavoShell\n') &&
+                       welcome.includes('80 x 25\n~ = /home/user (read-write)\nType help for commands.'));
+                await command('help pavofetch','managed memory');
+                await command('pavofetch extra','usage: pavofetch');
+                await command('clear',''); await reset();
+                await type('pavof\t\n');
+                await until(async()=>{const s=await screen();return s.includes('KiB managed') && s.endsWith(prompt);},'pavofetch');
+                const vga=await guestMemory(0xb8000,4000,'fetch.bin');
+                const chars=vga.filter((_,i)=>!(i%2)).toString();
+                const start=chars.indexOf('OS:')-13;
+                assert(start>=0 && start%80===0);
+                const labels=['OS:','Shell:','CPU:','Uptime:','Memory:','Terminal:'];
+                for(let y=0;y<6;y++) {
+                    const pos=start+80*y;
+                    assert.equal(chars.slice(pos,pos+10),welcome.split('\n')[y].slice(27,37));
+                    assert(chars.startsWith(labels[y],pos+13));
+                    assert(chars[pos+23]!==' ');
+                }
+                assert.equal(vga[(start+2*80)*2+1],10);
+                assert.equal(vga[(start+2*80+2)*2+1],9);
+                for(let i=0;i<48;i++) {
+                    const cell=start+(6+Math.floor(i/24))*80+13+i%24;
+                    assert.equal(vga[cell*2+1]>>4,Math.floor(i/3));
+                }
+                await command('echo afterfetch','\nafterfetch\n');
+                await attrs('afterfetch',Array(10).fill(7));
+                await command('pavofetch >fetchlog','');
+                await command('help pavoshell','Interactive only.');
+                await command('pavoshell extra','usage error');
+                await command('pavoshell >bad','Shell builtin redirection unavailable');
+                await command('pavoshell | cat','Shell builtins cannot run in pipelines');
+                await command('pavoshell &','Shell builtins cannot run in pipelines or background');
+                await type('pavos\t\n');
+                await until(async()=>await screen()===welcome,'welcome via completion');
+                await command('echo marker','\nmarker\n');
+                await type('pavoshell\n');
+                await until(async()=>await screen()===welcome,'repeat welcome with one prompt');
+                await key('up');
+                await until(async()=>(await screen()).endsWith(prompt+' pavoshell'),'welcome history');
+                await key('ctrl','c');
+                await command('aliases reload','aliases.conf: not found');
+                await command('aliases init','Created ~/config/aliases.conf');
+                await command('aliases init','aliases.conf: already exists');
+                const template=require('../support/ext2-snapshot')(path.join(directory,'data.img'))
+                    .get('/home/user/config/aliases.conf').data.toString();
+                assert(template.includes('# pf=pavofetch') && template.includes('# ll=ls -l'));
+                await command('echo pf=pavofetch >config/aliases.conf','');
+                await command('echo greet=echo hello >>config/aliases.conf','');
+                await command('echo dir=greet friend >>config/aliases.conf','');
+                await command('echo ll=ls -l >>config/aliases.conf','');
+                await command('echo aa=aliases reload >>config/aliases.conf','');
+                await command('aliases reload; pf','KiB managed');
+                await command('dir world | cat','\nhello friend world\n');
+                await command('help greet','\ngreet=echo hello\n');
+                await command('ll ~/config','aliases.conf');
+                await command('aa | cat >blocked','Shell builtins cannot run in pipelines');
+                await command('echo hello >guard','');
+                await command('aa >guard','Shell builtin redirection unavailable');
+                await command('cat guard','\nhello\n');
+                await type('gree\tworld\n');
+                await until(async()=> (await screen()).endsWith('hello world\n'+prompt),'alias completion');
+                await key('up');
+                await until(async()=> (await screen()).endsWith(prompt+' greet world'),'alias history');
+                await key('ctrl','c');
+                await command('aliases reset; aliases | grep dir','\ndir=ls\n');
+                await command('aliases reload; dir restored','\nhello friend restored\n');
                 await command('colors reload','not found');
                 await command('colors init','Created');
                 await command('colors init','already exists');
@@ -236,6 +304,11 @@ async function main(arg) {
                 await attrs('## black',[112,112,7,7]);
                 await command('colors >copy','');
                 const files=require('../support/ext2-snapshot')(path.join(directory,'data.img'));
+                const fetch=files.get('/home/user/fetchlog').data.toString();
+                assert.match(fetch,/^OS: PAVONIS [^\n]+ x86\nShell: PavoShell\nCPU: .+\nUptime: \d+d \d\d:\d\d:\d\d\nMemory: \d+ \/ \d+ KiB managed\nTerminal: 80 x 25\n$/);
+                assert(!fetch.includes('\x1b'));
+                assert(!files.has('/home/user/blocked'));
+                assert.equal(files.get('/home/user/guard').data.toString(),'hello\n');
                 const conf=files.get('/home/user/config/colors.conf').data.toString();
                 assert(conf.includes('# 8-15: darkgray lightblue') && conf.includes('prompt=lightgreen'));
                 const raw=files.get('/home/user/copy').data.toString();
@@ -247,14 +320,27 @@ async function main(arg) {
                 await command('colors reload',''); await reset();
                 await attrs(prompt,[26,26,26,26,26,27,26,26]);
                 await command('pwd','/home/user'); await attrs('/home/user',[17]);
+                await type('cd /boot; cls; pavoshell; pwd\n');
+                await until(async()=> (await screen()).endsWith('Type help for commands.\n/boot\npvsh:/boot $'),
+                    'welcome preserves cwd without an intermediate prompt');
+                await attrs('PavoShell',[17,17,17,17]);
+                await command('pavofetch','KiB managed','pvsh:/boot $');
+                await attrs('KiB managed',Array(11).fill(23));
+                await attrs('pvsh:/boot $',[26]);
+                await command('cd ~','');
                 await command('colors reset',''); await reset();
                 await attrs(prompt,[10,10,10,10,10,11]);
                 await command('colors reload',''); await reset();
             });
             await check(cases[2],async()=>{
-                await type('gre\t-i "xy');
+                await type('gre\t');
+                await until(async()=> (await screen()).endsWith('grep\ngreet\n'+prompt+' gre'),
+                    'command and alias share a prefix');
+                await type('p\t-i "xy');
                 await until(async()=>(await screen()).endsWith('grep -i "xy'),'completion');
-                await key('left'); await type('a'); await key('backspace');
+                await key('left'); await key('ctrl','l'); await type('a');
+                await until(async()=>await screen()===prompt+' grep -i "xay','Ctrl+L preserves draft and caret');
+                await key('backspace');
                 await attrs('grep -i "xy',[26,26,26,26,17,27,27,17,30,30,30]);
                 await key('ctrl','c');
                 await type('echo '+'a'.repeat(68)+'bc');
@@ -268,6 +354,13 @@ async function main(arg) {
                 await attrs('hello',[7,7,7,7,7]);
             });
             await check(cases[3],async()=>{
+                await command('dir active','\nhello friend active\n');
+                await command('echo a=b >config/aliases.conf','');
+                await command('echo b=a >>config/aliases.conf','');
+                await command('aliases reload','aliases.conf:1: alias cycle');
+                await command('greet retained','\nhello retained\n');
+                await attrs(prompt,[26]);
+                await command('echo greet=echo loaded >config/aliases.conf','');
                 await command('echo bad=blue >>config/colors.conf','');
                 await command('colors reload','colors.conf:3: unknown key');
                 await attrs('unknown key',[28]);
@@ -285,6 +378,7 @@ async function main(arg) {
                 await attrs(prompt,[30,30,30,30,30,27]);
                 await until(async()=>(await guestMemory(0xb8000,4000,'start.bin')).every((a,i)=>!(i%2) || a>>4===1),
                     'configured background fills the start screen');
+                await command('greet again','\nloaded again\n');
                 await command('colors | grep prompt','\nprompt=yellow\n');
                 await command('echo bad >config/colors.conf','');
                 await reboot();
@@ -491,6 +585,12 @@ async function main(arg) {
                     },'clear before ls');
                     assert.equal((await screen()).split('pvsh:~ $').length,2,'one prompt');
                     await command('a &','running a &');
+                    await type('export KEEP=yes; pavoshell; echo $KEEP; jobs\n');
+                    await until(async()=>{
+                        const s=await screen();
+                        return s.includes('Type help for commands.\nyes\n[1] running a &') && s.endsWith('pvsh:~ $');
+                    },'welcome preserves environment and job');
+                    assert.equal((await screen()).split('pvsh:~ $').length,2,'one final prompt');
                     const at=log().length;
                     await command('exit; exit','repeat exit');
                     await command('jobs','[1] running');
@@ -554,6 +654,8 @@ async function main(arg) {
                     await command('echo x|wc >','syntax error');
                     await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
                     await command('date | wc -c','\n20\n');
+                    await command('pavofetch | cat','\nTerminal: 80 x 25\n');
+                    assert((await screen()).includes('\nShell: PavoShell\nCPU: '));
                     await command('uptime | wc -w','\n3\n');
                     await command('free | wc -w','\n4\n');
                     await command('echo red > colors','');
@@ -763,7 +865,24 @@ async function main(arg) {
                 await command('hello-fixture.xqtb one two','\nhello one two\n');
                 await command('status','status code=42 ');
             });
-        } else if(fallback){await check(cases[0],async()=>{await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');await until(async()=>{const s=await screen();return s.includes('damaged or unclean')&&s.includes('Files were not erased.')&&s.includes('~ = /home/user (read-only)')&&s.endsWith('pvsh:~ $');},'visible fallback reason');await command('pwd','/');await command('colors init','read-only filesystem');});
+        } else if(fallback){
+            await check(cases[0],async()=>{
+                await until(()=>log().includes('CONSOLE SHELL ready'),'fallback Shell');
+                await until(async()=>{
+                    const s=await screen();
+                    return s.includes('damaged or unclean') && s.includes('Files were not erased.') &&
+                        s.includes('~ = /home/user (read-only)') && s.endsWith('pvsh:~ $');
+                },'visible fallback reason');
+                await type('pavoshell\n');
+                await until(async()=>{
+                    const s=await screen();
+                    return s.startsWith('######') && !s.includes('Files were not erased.') &&
+                        s.includes('~ = /home/user (read-only)') && s.endsWith('pvsh:~ $');
+                },'redisplay keeps read-only status without replaying disk warnings');
+                await command('pwd','/');
+                await command('aliases init','read-only filesystem');
+                await command('colors init','read-only filesystem');
+            });
         }else if (oom) {
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready',60000);
             await until(async()=>(await screen()).endsWith('pvsh:~ $'),'initial prompt');

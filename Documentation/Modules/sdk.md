@@ -25,6 +25,8 @@
 
 ## 开发约束与补充说明
 
+独立 `build-xqtb.js` 每次打印新的 `Build Output/dev/runs/xqtb-<编号>/apps/<目标>/`，批量目标为 all。系统镜像构建仍显式使用受构建锁保护的 build32/user。见[输出目录](../Development.md#build-output)。
+
 - 构建与加载只支持 Pavonis ELF32，映像位于参数页之前，链接基址 `0x40000000`。主栈预留 1 MiB，工作栈默认 16 KiB、可选 4 KiB–1 MiB 页对齐长度，两类栈创建时只填栈顶一页，其余按需填充，下方均有 16 KiB 无映射 Guard VMA。主栈顶为 `0x80105000`，主栈与整页 BSS 均按需补零，不占匿名/工作栈共享配额。主栈与 BSS 验证并入 test-xqtb-system.js，稀疏驻留由 images 覆盖，先 --list，选测见 TESTING.md；工作栈使用 AddressSpace 动态空洞及低区回退。拒绝不支持的 Note 版本与资源回收由 process 专项覆盖
 
 - `tools/build-user.js` 为内置 Ring 3 C++ 程序及 SDK 运行时启用 Clang `-fstack-clash-protection`。编译选项变更时，核对 4 KiB 逐页探测指令，运行线程、进程与 Shell 等待、普通控制台共 29 项，映像边界变化加 images 7 项，详见 TESTING.md

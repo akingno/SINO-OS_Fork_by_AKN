@@ -4,6 +4,8 @@
 
 开发业务功能只查对应模块与选测指南。只有改注册表、虚拟机、报告或测试器本身时才沿框架追踪。
 
+按[输出目录](../Development.md#build-output)存放报告。绑定镜像的专项用给定轮次，独立宿主专项可用 `tools/output.js` 的 `run(name)` 取得唯一目录。无构建归属的临时实验用 `scratch(name)`。目录与归档专项 `node "Source Code/tests/host/test-output.js" --list` 共 6 项，用本轮普通 SerialLog 构建目录替换 --list，摘要只读该次打印的 output-report.json。
+
 ## 阅读入口
 
 相关文档按需查阅。[testing](../../Source%20Code/docs/testing.md)、[test-catalog](../../Source%20Code/docs/test-catalog.md)。

@@ -4,7 +4,6 @@ const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const root = path.resolve(__dirname,'..');
-const output = path.resolve(root,'../Build Output/xqtb');
 const builtins = require('./user-programs').programs(true,[]).compile;
 const extra = {
     probe:['scheduler','event','thread','pid'].map(n=>'tests/guest/'+n+'_probe.cpp'),
@@ -48,8 +47,9 @@ function debian(input, action) {
         {...options,input:archive});
     return result;
 }
-function build(selection,{dir=path.join(root,'apps'),out=output,action='build'}={}) {
+function build(selection,{dir=path.join(root,'apps'),out,action='build'}={}) {
     if (selection!=='--all' && !valid(selection)) throw Error('Usage: node tools/build-xqtb.js <name|--all>');
+    if (out===undefined) out=path.join(require('./output').run('xqtb'),'apps');
     fs.mkdirSync(out,{recursive:true});
     const batch = selection==='--all';
     const destination = path.join(out,batch?'all':selection);

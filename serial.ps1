@@ -8,9 +8,16 @@ param(
     [string]$RunDirectory
 )
 $ErrorActionPreference='Stop'
+$outputRoot = & node (Join-Path $PSScriptRoot 'Source Code\tools\output.js') init
+if ($LASTEXITCODE) { throw 'Cannot initialize build output.' }
+$BuildDirectory = (Resolve-Path -LiteralPath $BuildDirectory).Path
+if ((Split-Path -Parent $BuildDirectory) -eq (Join-Path $outputRoot 'archive')) {
+    & node (Join-Path $PSScriptRoot 'Source Code\tools\archive-build.js') verify (Split-Path -Leaf $BuildDirectory)
+    if ($LASTEXITCODE) { throw 'Capture archive verification failed.' }
+}
 $tool=Join-Path $PSScriptRoot 'Source Code\tools\hardware\capture.js'
 if (!$RunDirectory) {
-    $RunDirectory=Join-Path $PSScriptRoot ('Build Output\hardware\'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
+    $RunDirectory=Join-Path $outputRoot ('hardware\'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 }
 $RunDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RunDirectory)
 & node $tool prepare $BuildDirectory $RunDirectory

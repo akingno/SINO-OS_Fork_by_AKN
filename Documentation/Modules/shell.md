@@ -4,7 +4,11 @@
 
 先区分内建与独立命令。语法、选项和输出格式通常只需要用户态代码。
 
-远程单次命令无法交互。直接调用 edit、fg、bg 或请求后台作业时，pvsh 向 stderr 写入提示并返回 2。
+远程单次命令无法交互。直接调用 edit、fg、bg、pavoshell 或请求后台作业时，pvsh 向 stderr 写入提示并返回 2。
+
+`pavofetch` 由 gcmd 执行。查 shell_banner.h 的共享字形、cpu_name.h 的 CPUID 降级、pavofetch.h 的布局及 gcmd.cpp 的快照格式化。shell_jobs.h 仅给该工具传入 PVSH_DISPLAY（彩色会话标志、背景和前景 VGA 索引）。只有本地彩色会话且 stdout 为终端时生成 SGR。验收见选测指南 pavofetch 组合。
+
+无参数内建 `pavoshell` 在当前会话清屏并重显欢迎画面。修改时查 `pvsh.cpp` 的 welcome、clear_display 和 prompt，配色入口见 shell_config.h。首次进入保留磁盘提示。按[选测指南](../../Source%20Code/tests/TESTING.md)的清屏与欢迎画面组合验收，含普通控制台 --colors、--lists、--fallback 和远程 --case=commands。
 
 ## 阅读入口
 
@@ -40,4 +44,4 @@
 | Shell | user/pvsh.cpp、pvsh_parse.h、gcmd.cpp | `regression.ps1 -Suite shell-waits`；契约 docs/user-shell.md |
 | Shell 作业、列表和重定向 | user/shell_jobs.h、pvsh.cpp、shell_redirect.h、output.h | ShellBridge 下 test-jobs.js 5、test-shell-chain.js 5、test-shell-redirect.js 9，按模块选择，普通控制台 --jobs 4、--pipeline 5，先 --list |
 | 常用命令与欢迎文本 | user/pvsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（2 项，真实 pvsh/gcmd）；契约 docs/shell-tools.md |
-| 用户配置与 Shell 配色 | user/config.h、shell_colors.h、shell_color_io.h、shell_highlight.h、pvsh.cpp | 新增 .conf 先读 [配置约定](../../Source%20Code/docs/config-files.md)。test-pvsh.js --colors 4，普通 test-console.js --colors 5，均先 --list |
+| 用户配置、配色与别名 | user/config.h、shell_config.h、shell_colors.h、shell_aliases.h、shell_alias_load.h、shell_highlight.h、pvsh.cpp | 新增 .conf 先读 [配置约定](../../Source%20Code/docs/config-files.md)。配置管理、别名展开与命令分派联动时按选测指南“配置与别名”组合预览。仅配色选 test-pvsh.js --colors 4 和普通 test-console.js --colors 5 |

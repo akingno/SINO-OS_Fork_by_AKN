@@ -9,6 +9,12 @@
 
 [源码目录](Source%20Code/README.md) 中的 `Source Code/` 是唯一开发源码目录。[技术文档索引](Source%20Code/docs/README.md) 按契约分类。`Documentation/` 存放项目资料，`Build Output/` 不提交，`akn_learning/` 为本地参考。
 
+## 构建输出
+
+按[开发说明](Documentation/Development.md#build-output)和[清理说明](Source%20Code/tools/output-guide.md)管理 `Build Output/`。构建、专项及有构建归属的日志写入 `dev/runs/<本轮编号>/`。无构建归属的审计、临时实验、IDE 导出和日志先运行 `node "Source Code/tools/output.js" temp <任务名>`，只写到返回的独立目录。复制实验源码时按需选文件，排除 .git、Build Output 和共享中间目录，不把仓库递归复制到自身。禁止在输出根或 dev 直接散放文件。
+
+日常仅考虑已结束且无引用的 `dev/runs/` 子目录及已收尾的 `temp/` 任务。保留 `dev/data-ext2.img`、`dev/backups/`、`dev/build.lock`、`dev/current-run.json`、`hardware/`、`archive/`、`release/`。部署前按精确构建 ID 归档并校验，失败保留原轮次。不得按时间或“删”前缀自动清理。
+
 ## 模块导航
 
 | 开发指南 | 适用任务 |

@@ -6,6 +6,10 @@
 #include "../../user/ls_options.h"
 #include "../../user/path_args.h"
 #include <string>
+#include <stdlib.h>
+#include "../../user/shell_alias_load.h"
+namespace nick=pavonis::aliases;
+#include "../../user/pavofetch.h"
 static int lookups;
 static char* lookup(const char* name) {
   ++lookups;
@@ -17,6 +21,23 @@ int main(int argc,char** argv) {
   using namespace pavonis::colors;
   Palette palette;
   if (argc==2 && (!strcmp(argv[1],"layout") || !strcmp(argv[1],"highlight"))) {
+    if (!strcmp(argv[1],"layout")) {
+      using namespace pavonis::fetch;
+      pavonis::cpu::Name cpu{};
+      cpu.assign("   \033\t",5);
+      assert(!cpu.brand && !cpu.text[0]);
+      cpu.assign("  QEMU\033  CPU    ",16);
+      assert(!strcmp(cpu.text,"QEMU CPU"));
+      Display screen{};
+      screen.configure("107",32);
+      const Field field={"CPU","123456789012345678901234567890123456789012345678"};
+      std::string out;
+      auto sink=[&](const char* p,u32 size) { out.append(p,size); return 0; };
+      assert(!render(screen,&field,1,sink));
+      assert(out.find("CPU:")>out.rfind('#') && out.find("123456789012345678...")!=std::string::npos);
+      out.clear();
+      assert(!render({},&field,1,sink) && out=="CPU: "+std::string(field.value)+"\n");
+    }
     TerminalEdit frame{};
     auto make=[&](std::string cmd) {
       const std::string raw="pvsh:~ $ "+cmd;
@@ -47,6 +68,9 @@ int main(int argc,char** argv) {
     assert(fg(-9)==10 && fg(-4)==11 && fg(0)==10 && fg(4)==7 && fg(6)==15);
     assert(fg(8)==10 && fg(13)==11 && fg(16)==14 && fg(18)==13 && fg(25)==15);
     make("unknown -- -a 'open $x"); assert(fg(0)==7 && fg(11)==7 && fg(20)==14);
+    assert(!nick::load("ll=ls -l",8).error);
+    make("ll|"); assert(fg(0)==10 && fg(2)==15);
+    nick::reset();
     make("DIR|"); assert(fg(0)==10 && fg(3)==15);
     std::string many;
     for (int i=0;i<100;i++) { many+="ls;"; }
@@ -68,6 +92,42 @@ int main(int argc,char** argv) {
     return 0;
   }
   if (argc==2 && !strcmp(argv[1],"config")) {
+    auto loadAliases=[](const std::string& file) { return nick::load(file.data(),file.size()); };
+    std::string chain="a0=echo fixed\n";
+    for (int i=1;i<=300;++i) {
+      chain+="a"+std::to_string(i)+"=a"+std::to_string(i-1)+"\n";
+    }
+    assert(!loadAliases(chain).error && nick::active.count==301);
+    assert(nick::active.find("a300")->fixed==1);
+    assert(!loadAliases("ll=DIR -l\nDIR=ls -a\nsay=echo hi\nx=say there\n").error);
+    assert(loadAliases("ok=ls\nbad=no-such-command").row==2);
+    assert(loadAliases("a=b\nb=a").row==1);
+    assert(loadAliases("a=ls\na=cat").row==2);
+    for (const char* bad:{"ls=cat","aliases=ls","colors=ls","a=","a=a","a=ls | cat","a=echo $HOME",
+                          "a=echo hi;ls","a=ls >x","a=echo 'two words'","a/b=ls"}) {
+      assert(loadAliases(bad).row==1);
+    }
+    assert(loadAliases("long=echo "+std::string(1020,'a')).row==1);
+    assert(loadAliases(std::string(4097,'#')).error);
+    assert(nick::active.find("ll")->fixed==2);
+    ShellPlan plan{};
+    ShellWords cmd{},paths{};
+    char buf[1024],dest[1024];
+    auto expandAlias=[&](const char* raw,u32 cap=1024) {
+      assert(shell_plan(raw,strlen(raw),plan));
+      const auto& stage=plan.stages[0];
+      assert(!shell_expand(raw,plan,stage,cmd,paths,buf,dest,sizeof(buf),lookup,0));
+      return nick::active.expand(raw,plan,stage,cmd,cap);
+    };
+    assert(!expandAlias(">ll ll 'a b'") && cmd.argc==4 && !strcmp(dest,"ll"));
+    assert(!memcmp(buf,"ls\0-a\0-l\0a b\0",13) && !strcmp(buf+cmd.offsets[3],"a b"));
+    assert(!expandAlias("x ll") && !memcmp(buf,"echo\0hi\0there\0ll\0",17));
+    assert(expandAlias("x ll",20)==-2);
+    for (auto raw:{"'ll'","l\"l\"","\\ll","./ll","echo ll"}) {
+      assert(!expandAlias(raw) && cmd.argc<=2);
+    }
+    assert(!loadAliases(std::string(4096,'#')).error && !nick::active.find("ll"));
+    assert(!strcmp(nick::active.find("DIR")->command,"ls"));
     assert(!read("# bad=x=y; exit\r\n \t\nprompt\t = red # ==\npath=cyan").error);
     assert(palette.index[Prompt]==4 && palette.index[Path]==3);
     for (auto bad:{"x","=black","text=","prompt=red","Text=black","path=Red","path=a=b","path='$a'"}) {
@@ -93,7 +153,7 @@ int main(int argc,char** argv) {
       }
       path_args::Options pathOptions{};
       const char* operands[]={"mkdir","-p","--","-one","two"};
-      auto mkdirKind=path_args::kind(shell_command("md")->name);
+      auto mkdirKind=path_args::kind(nick::active.find("md")->command);
       assert(path_args::parse(mkdirKind,5,operands,pathOptions) && pathOptions.parents && pathOptions.first==3);
       assert(!path_args::parse(mkdirKind,3,operands,pathOptions));
       for (auto cmd : {"touch","rm","rmdir"}) {
@@ -120,7 +180,7 @@ int main(int argc,char** argv) {
       scaled(1280,1,3,1); scaled(1048575,1,0,2); scaled(1048576,1,0,2);
       scaled(1ull<<40,1,0,4); scaled(~0ull,16,0,6);
       filter_args::Inputs inputs{};
-      const char* mixed[]={shell_command("CAT")->name,"--","-","-name","./-"};
+      const char* mixed[]={nick::active.find("CAT")->command,"--","-","-name","./-"};
       assert(filter_args::parse(5,mixed,inputs) && inputs.first==2 && inputs.hasFiles());
       assert(filter_args::parse(3,mixed,inputs) && !inputs.hasFiles());
       const char* pattern[]={"grep","--","-x","-","-"};

@@ -33,6 +33,12 @@ async function prepare(buildDir,snapshot,expected,out){
     const ranges=plan({image,manifest,build,mbr,sb,bytes:info.bytes,logical:info.logical,
         identity:info.serial,expected,p2Hash:info.p2Sha256,
         backup:{bytes,sha256:hash.digest('hex'),mbr:info.mbrSha256}});
+    // Withhold the offline deployment plan unless the exact build is recoverable.
+    try {
+        require('../archive-build').save(path.resolve(buildDir));
+    } catch (error) {
+        throw Error('Build NOT archived. Keep original run. '+error.message);
+    }
     fs.mkdirSync(out);
     for(const r of ranges){
         const file=path.join(out,r.name+'.bin');

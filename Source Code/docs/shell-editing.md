@@ -36,6 +36,8 @@ serial) followed by 1152 text bytes, a u32 run count and 64 four-byte runs.
 Each run stores an exclusive u16 byte end followed by u8 foreground (0–15) and background (0–7).
 Runs begin at zero, advance strictly on character boundaries and cover exactly the text.
 Zero runs use terminal defaults. The kernel rejects invalid frames before assigning a serial.
+Completion and command highlighting use the active alias table. Reloading aliases preserves the original words in history.
+
 The [Shell palette](config-files.md) drives an editing-only lexer pass. Overflow falls back to one
 plain text run. Conhost uses the same ranges on asynchronous redraw and restores stream attributes. bytes<=1152, cursor<=bytes, action0 redraw/1 commit
 line/2 clear history and redraw. Client sends serial0; the backend assigns a

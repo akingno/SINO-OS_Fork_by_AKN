@@ -1,5 +1,7 @@
 # 按模块选择测试
 
+构建输出、临时目录与归档使用 `node "Source Code/tests/host/test-output.js" --list` 预览 6 项，用本轮 `dev.ps1 -BuildOnly -SerialLog -DebugLog` 的普通构建目录替换 --list。只在本轮隔离树验证重复初始化、目录归属、临时目录重建、归档校验、原目录移走后符号定位和损坏冲突。摘要用打印的 output-report.json。普通入口变化加 test-boot.js 1，统一回归路径用 `regression.ps1 -Suite policy` 2 项（先 -List），串口采集入口加 --serial 7，独立应用构建加 test-xqtb.js 10，十进制专项输出变化加 test-decimal.js 4。合计 30 项，按实际变化选择。
+
 14.9 硬件交接见[实测矩阵与报告](../../Documentation/HP-Acceptance.md)。按需选择普通 test-boot.js 1 项、--ram 8 项、--serial 7 项和 --remote 5 项，分别使用匹配开关的独立构建。--ram uuid 使用无磁盘驱动的测试副本，禁止修改基线或将故障副本用于安装。真机结果与 QEMU 结果分开登记。仅改说明无需重跑。
 
 14.7 保留数据部署演练用 `node "Source Code/tests/host/test-boot.js" --rehearse --list`，18 项依序共用基线。用同一份源码执行两次 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote`，将 --list 替换为第二次构建目录和第一次构建目录（部署、救援）。仅在支持稀疏文件的 Windows 本地工作区运行，依赖 fsutil、WSL Debian 的 e2fsprogs。只创建 QEMU 私盘，不能传入目标设备。报告为 boot-rehearsal-report.json。选卷、持久化另选 selection 4、persistence 4。
@@ -289,7 +291,13 @@ pvsh 的 `kill PID` 内建选 shell-commands 2、test-shell-chain.js 5（参数�
 
 Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 42 项。
 
+配置与别名选 shell-commands 2、test-shell-chain.js 5、test-shell-redirect.js 9、test-pvsh.js 常规 2 与 --colors 4、test-vfs.js client 3、普通 test-console.js --colors 5、--pipeline 5、--lists 4、--fallback 1、普通启动 1、远程 --case=commands 1，共 42 项。覆盖配置独立加载与重启、别名链和参数、兼容层、帮助补全、失败回滚与自动化隔离。
+
+pavofetch 选 shell-commands 2、policy 2、rtc-driver 1、普通启动 1、调度控制台 1、普通控制台 --colors 5 和 --pipeline 5、test-pvsh.js 常规 2 和 --colors 4、远程 --case=commands 1，共 24 项。覆盖双栏、亮背景、配色恢复、窄屏、CPU 清洗、文件、管道及远程捕获。改终端 SGR 时加 infrastructure 8（含终端模型），共 32 项。
+
 普通控制台 `test-console.js <普通目录> --colors` 5 项，覆盖初始化、刷新、输入、回滚和重启。只读另选 --fallback 1 项，均先 --list。启动字符画（user/shell_banner.h）改动选 shell-commands 2、本项 5、test-scheduling-console.js 1（限定启动画面可出现的颜色）和普通启动 1，共 9 项。
+
+Shell 清屏与 pavoshell 欢迎画面改动选下方内建组合 21 项、test-pvsh.js 常规 2 和 --colors 4、普通 test-console.js 的 --colors 5、--lists 4 和 --fallback 1、test-scheduling-console.js 1、普通启动 1、远程构建 test-boot.js --remote --case=commands 1，共 40 项。各专项先用 --list 替换目录，保留同一选项。覆盖重复重画、Ctrl+L 保留编辑位置、命令链、只读启动提示与远程拒绝。
 
 Shell 配色与编辑帧合用 `test-pvsh.js --colors` 4 项（映射、配置、词法、布局），先追加 --list。命令帮助改动用常规 `test-pvsh.js` 2 项检查目录及语法，按内容选普通控制台 --colors 5 或 --edit 11。
 

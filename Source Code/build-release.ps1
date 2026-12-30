@@ -2,9 +2,10 @@ param([string]$OutputDirectory,[string]$BuildId,[switch]$ShellBridge,[switch]$De
 if ($Remote -and !$HpWorkspace) { throw "Remote requires -HpWorkspace" }
 $ErrorActionPreference = 'Stop'
 if(-not $OutputDirectory){
-    $parent=Split-Path -Parent $PSScriptRoot
-    $publicRuntime=Join-Path $parent 'Compiled Runtime'
-    $OutputDirectory=if(Test-Path -LiteralPath $publicRuntime){$publicRuntime}else{$parent}
+    $OutputDirectory = & node (Join-Path $PSScriptRoot 'tools\output.js') run package
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot create package output directory.' }
+    if (!$BuildId) { $BuildId = Split-Path -Leaf $OutputDirectory }
+    Write-Host "Build directory: $OutputDirectory"
 }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 & (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $OutputDirectory -BuildId $BuildId -ShellBridge:$ShellBridge -DebugLog:$DebugLog -SerialLog:$SerialLog -RamOnly:$RamOnly -ProbeReadOnly:$ProbeReadOnly -HpWorkspace:$HpWorkspace -Remote:$Remote

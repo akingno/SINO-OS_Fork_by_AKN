@@ -18,6 +18,7 @@
 ## 浮点独立专项
 
 - `test-floating.js` 7 项，ShellBridge 下检查 x87 并发、切换恢复、清零、默认精度、异常、SSE 拒绝和结束回收。
+- `test-output.js <普通 SerialLog 构建目录>` 6 项，隔离验证构建目录、临时任务、独立归档和符号定位。
 - `test-decimal.js` 4 项，宿主与 Node 对照打印、读入、随机往返和错误边界。
 - `test-calc.js` 1 项，ShellBridge 下检查实际 pvsh/gcmd 计算与错误提示。
 

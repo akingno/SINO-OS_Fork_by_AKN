@@ -25,6 +25,14 @@ static void cursor(int pos) {
   }
 }
 void con_init(void) {
+  // VGA attribute controller mode control, bit 3: use intensity instead
+  // of blink for attribute bit 7. Preserve the other BIOS mode settings.
+  (void)inb(0x3da);
+  outb(0x3c0,0x10);
+  const u8 mode=inb(0x3c1);
+  outb(0x3c0,mode & ~8u);
+  (void)inb(0x3da);
+  outb(0x3c0,0x20);
   con_clear();
   outb(0x3d4, 0x0a);
   outb(0x3d5, 14);
@@ -33,7 +41,7 @@ void con_init(void) {
 }
 void console_present(const u16* frame, u32 position) {
   volatile u16* video = (volatile u16*)phys_to_virt(VGA_TEXT_BASE);
-  for (u32 i = 0; i < CON_COLS * CON_ROWS; i++) video[i] = frame[i] & 0x7fffu;
+  for (u32 i = 0; i < CON_COLS * CON_ROWS; i++) { video[i] = frame[i]; }
   cursor(position < CON_COLS * CON_ROWS ? (int)position : -1);
 }
 void con_clear(void) {

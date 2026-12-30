@@ -77,10 +77,19 @@ exports.tests=context=>{
                 const x=await l.request('command',arg);
                 assert.equal(x.r.exit,0);assert.match(x.stdout.toString(),expected);assert.equal(x.stderr.length,0);
             }
+            assert.equal((await l.request('command','aliases init')).r.exit,0);
+            assert.equal((await l.request('command','echo dir=echo changed >config/aliases.conf')).r.exit,0);
+            const defaults=await l.request('command','aliases');
+            assert.equal(defaults.r.exit,0);
+            assert.match(defaults.stdout.toString(),/^dir=ls$/m);
+            const fetch=await l.request('command','pavofetch');
+            assert.equal(fetch.r.exit,0);
+            assert.match(fetch.stdout.toString(),/^OS: PAVONIS .+\nShell: PavoShell\nCPU: .+\nUptime: .+\nMemory: .+ KiB managed\nTerminal: .+\n$/);
+            assert(!fetch.stdout.includes(27) && !fetch.stderr.length);
             const fail=await l.request('command','cat missing-hp-file');
             assert(fail.stderr.length&&!fail.stdout.length&&fail.r.exit);
             assert((await l.request('command','cat /boot/pvsh.xqtb')).r.truncated);
-            for(const input of ['edit','fg','bg','echo no &']){
+            for(const input of ['edit','fg','bg','pavoshell','echo no &']){
                 const refused=await l.request('command',input);
                 assert.equal(refused.r.exit,2);
                 assert.match(refused.stderr.toString(),/Remote shell/);

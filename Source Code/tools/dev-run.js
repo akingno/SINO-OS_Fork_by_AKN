@@ -11,7 +11,8 @@ const vm = require('./vm-config');
 const volumes = require('./vm-volumes');
 const sourceRoot = path.resolve(__dirname, '..');
 const repoRoot = path.dirname(sourceRoot);
-const devRoot = path.join(repoRoot, 'Build Output', 'dev');
+const output = require('./output');
+const devRoot = output.dev;
 const currentFile = path.join(devRoot, 'current-run.json');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -226,8 +227,7 @@ if (require.main === module) (async()=>{
     if (command==='check') return check();
     const directory = runPath(value);
     if (command==='prepare') {
-        if (!/^[A-Za-z0-9._-]{1,64}$/.test(buildId || '')) throw Error('Invalid build ID.');
-        fs.mkdirSync(directory,{recursive:true});
+        output.prepare(directory,buildId);
         let commit='unknown';
         try {commit=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',windowsHide:true}).trim();} catch {}
         writeJSON(path.join(directory,'prepare.json'),{buildId,storagePolicy:require('./boot-image').policy(process.argv[7],process.argv[8],process.argv[9]),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',sourceCommit:commit,source:sources()});

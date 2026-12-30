@@ -4,6 +4,10 @@
 
 按物理按键、终端事件和前台应用三段定位。显示错误先区分逻辑单元、重绘和 VGA 输出。
 
+Shell 清屏和欢迎画面见 [PavoShell](shell.md)。clear_display 重置滚动历史，Ctrl+L 保留输入。全屏应用使用 Screen.clear()，需要光标归位时再调用 move(0,0)。
+
+SGR 100–107 亮背景经 terminal_control.h、console_view.h 和 src32/console.cpp 输出。VGA 属性位 7 表示背景亮度。编辑帧和 colors.conf 的背景仍限 0–7。修改亮背景时按选测指南的 pavofetch 组合检查终端模型和实际显存。
+
 ## 阅读入口
 
 相关文档按需查阅。[text-console](../../Source%20Code/docs/text-console.md)、[terminal-sessions](../../Source%20Code/docs/terminal-sessions.md)、[terminal-sdk](../../Source%20Code/docs/terminal-sdk.md)、[interactive-runs](../../Source%20Code/docs/interactive-runs.md)。

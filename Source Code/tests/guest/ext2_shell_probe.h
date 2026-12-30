@@ -47,6 +47,9 @@ static void checkSystemCommands(Command& command,int directory) {
             "uptime within measured tick interval");
     return total;
   };
+  command("help aliases\n","aliases.conf");
+  command("aliases | grep cls\n","cls=clear");
+  command("help md\n","mkdir");
   command("help uptime\n","HH:MM:SS");
   command("help free\n","KiB");
   const u64 first=uptime(false);

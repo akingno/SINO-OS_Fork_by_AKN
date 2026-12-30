@@ -28,11 +28,19 @@ static const ShellCommand shell_commands[] = {
 {"unset", 0, "unset NAME", "Remove an exported variable."},
 {"env", 0, "env", "Print the exported environment. Expand $NAME or ${NAME} outside single quotes."},
 {"date", 1, "date", "Print the RTC calendar as YYYY-MM-DD HH:MM:SS without timezone conversion."},
+{"pavofetch", 1, "pavofetch", "Show OS, CPU, uptime, managed memory and terminal size. Plain text in pipes and files."},
 {"uptime", 1, "uptime", "Print elapsed kernel timer time as up Nd HH:MM:SS. Independent of the RTC."},
 {"free", 1, "free", "Print total, used and free managed memory in KiB. Used includes cached pages."},
 {"dmesg", 1, "dmesg [lines]", "Print recent kernel log lines (default 20, 16 KiB retained)."},
 {"calc", 1, "calc 'expression'", "Evaluate + - * / ^, parentheses, pi and scientific notation. Quote *.\n  sqrt sin cos tan asin acos atan atan2 exp exp2 log ln log2 log10 pow. Angles in radians."},
 {"ps", 1, "ps", "List processes in this session, including CPU time and resident memory."},
+{"aliases", 0, "aliases [init|reload|reset]",
+     "List active aliases. Defaults include DIR=ls, cls=clear and md=mkdir.\n"
+     "  aliases init  Create a commented template once.\n"
+     "  edit ~/config/aliases.conf  Example: ll=ls -l or pf=pavofetch\n"
+     "  aliases reload  Validate the entire file before switching.\n"
+     "  aliases reset   Restore compatibility aliases for this session only.\n"
+     "Use a command from help or another alias. No scripts or variables."},
 {"colors", 0, "colors [init|reload|reset]",
      "colors lists active settings and samples. Only the Shell uses these colors.\n"
      "  1. colors init                Create the file once. Never overwrites it.\n"
@@ -44,6 +52,9 @@ static const ShellCommand shell_commands[] = {
      "  The next Shell reads the saved file automatically."},
 {"clear", 0, "clear",
      "Clear the display history and redraw the prompt.\n  No arguments. Shortcut: Ctrl+L."},
+{"pavoshell", 0, "pavoshell",
+     "Clear the display and show the PavoShell welcome screen again.\n"
+     "  Keep the current directory, colors, history and jobs. Interactive only."},
 {"touch", 5, "touch [--] path [path ...]",
      "Create missing files without truncating existing files.\n  Continue after errors and report each failed path."},
 {"mkdir", 5, "mkdir [-p] [--] path [path ...]",
@@ -101,18 +112,7 @@ static int shell_equal(const char *a, const char *b) {
   }
   return *a == *b;
 }
-static const char *shell_alias(const char *s) {
-  const char *from[] = {"DIR", "dir", "TYPE", "type", "LS", "CAT",
-                        "cls", "md", "del", "copy", "ren", 0};
-  const char *to[] = {"ls", "ls", "cat", "cat", "ls", "cat",
-                      "clear", "mkdir", "rm", "cp", "mv"};
-  for (u32 i = 0; from[i]; i++)
-    if (shell_equal(s, from[i]))
-      return to[i];
-  return s;
-}
-static const ShellCommand *shell_command(const char *s) {
-  s = shell_alias(s);
+static inline const ShellCommand *shell_command(const char *s) {
   for (u32 i = 0; i < sizeof(shell_commands) / sizeof(*shell_commands); i++)
     if (shell_equal(s, shell_commands[i].name))
       return shell_commands + i;

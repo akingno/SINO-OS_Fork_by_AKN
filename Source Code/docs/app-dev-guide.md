@@ -11,7 +11,7 @@ node 'Source Code/tools/build-xqtb.js' hello
 node 'Source Code/tools/build-xqtb.js' --all
 ```
 
-单程序输出为 `Build Output/xqtb/hello/hello.xqtb`，批量输出在 `Build Output/xqtb/all/`。每个目标目录由构建器管理，个人文件请另存。检查文件时直接用 readelf、nm 或 GDB 打开 .xqtb。完整 DWARF 在同名 .debug 中，另有链接映射、段摘要和 readelf 报告。manifest.json 记录输入清单摘要、源文件和交付文件 SHA256，inputs.sha256、flags.txt、versions.txt 保存具体输入、编译参数与工具版本。
+单程序输出为 `Build Output/dev/runs/xqtb-<编号>/apps/hello/hello.xqtb`，批量输出在独立轮次的 `apps/all/`。取本次命令打印的目标目录，后续构建不会覆盖上一轮。个人文件请另存。检查文件时直接用 readelf、nm 或 GDB 打开 .xqtb。完整 DWARF 在同名 .debug 中，另有链接映射、段摘要和 readelf 报告。manifest.json 记录输入清单摘要、源文件和交付文件 SHA256，inputs.sha256、flags.txt、versions.txt 保存具体输入、编译参数与工具版本。
 
 Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 端需要 bash、tar、Clang/LLD、宿主 C++ 开发库、NASM、Binutils，专项还使用 GDB。批量构建只调用一次 WSL，使用默认用户的临时目录，无需盘符映射或 root。原生 Linux 可用 Node 和相同 Debian 工具直接运行。宿主校验器使用本机 C++ 库，目标程序只使用项目 SDK。
 

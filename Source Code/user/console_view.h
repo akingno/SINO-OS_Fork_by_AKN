@@ -8,7 +8,7 @@ extern "C" {
 static u16 console_vga_cell(const TerminalCell& cell) {
   const u32 glyph=terminal_continuation(cell) ? ' ' :
                   cell.codepoint>=32 && cell.codepoint<127 ? cell.codepoint : '?';
-  return (u16)(glyph | ((cell.foreground&15)<<8) | ((cell.background&7)<<12));
+  return (u16)(glyph | ((cell.foreground&15)<<8) | ((cell.background&15)<<12));
 }
 static void console_view_frame(const TerminalModel *m, TerminalCursor cursor,
                                ConsoleFrame *frame) {

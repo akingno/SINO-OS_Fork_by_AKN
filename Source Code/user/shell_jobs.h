@@ -276,7 +276,17 @@ struct PipelineLaunch {
     }
     u32 pid=0;
     if (image) spec.startup_flags=INHERIT_FS;
-    int handle=search ? searchPath(spec,pid) : CreateProcessVector(&spec,&pid,words.argc,args);
+    // Only this gcmd tool needs the launching Shell's display context.
+    // Do not trust an inherited variable to enable terminal escapes remotely.
+    char context[]="PVSH_DISPLAY=000";
+    char* style=context+sizeof(context)-4;
+    style[0]=colorConsole ? '1' : '0';
+    style[1]+=(char)palette.index[shade::Background];
+    style[2]="0123456789abcdef"[palette.index[shade::Text]];
+    const char* fetchEnv[]={context,nullptr};
+    const bool fetch=!image && streq(args[0],"pavofetch");
+    int handle=search ? searchPath(spec,pid) :
+        CreateProcessVector(&spec,&pid,words.argc,args,fetch ? fetchEnv : nullptr);
     sampleSlots();
     if (handle<0) {
       const char* missing=search && handle==S_NOTFOUND?image:nullptr;

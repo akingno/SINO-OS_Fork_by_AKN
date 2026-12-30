@@ -15,6 +15,7 @@
 #include "fs_client.h"
 #include "shell_completion.h"
 #include "shell_highlight.h"
+#include "shell_alias_load.h"
 namespace shade=pavonis::colors;
 static shade::Palette palette;
 static bool colorConsole;
@@ -45,10 +46,10 @@ static u32 position, available;
 static LineEditor editor;
 #define line editor.text
 #define length editor.length
-static int clear_next, recall = -1, rejected;
+static int recall = -1, rejected;
 static char draft[SHELL_LINE];
 // VGA color index to ANSI color digit.
-static constexpr u8 ansi[]={0,4,2,6,1,5,3,7};
+using branding::ansi;
 static int paint(u32 handle,const void* data,u32 size,u8 fg,u8 bg=palette.index[shade::Background]) {
   if (!colorConsole || (handle!=cli.out && handle!=cli.err) || (fg==7 && bg==0)) {
     return shell_write(handle,data,size);
@@ -66,28 +67,27 @@ static void put(const char *text,shade::Role role=messageRole) {
 }
 // The lettering has fixed colors, only its background follows the palette.
 static void show_banner() {
-  const u8 green=palette.index[shade::Background]==2 ? 10 : 2;
-  for (const char* row : banner) {
+  for (const char* row : branding::banner) {
     while (*row) {
       const char ring=*row;
-      char text[BANNER_WIDTH];
+      char text[branding::BANNER_WIDTH];
       u32 n=0;
       for (; *row==ring || *row==' '; ++row) { text[n++]=*row==' ' ? ' ' : '#'; }
-      const u8 color=ring=='#' ? green : ring=='O' ? 10 : 9;
+      const u8 color=branding::ink(ring,palette.index[shade::Background]);
       if (paint(cli.out,text,n,color)<0) { Exit(1); }
     }
-    put("\n");
+    put("\n",shade::Text);
   }
 }
-static void integer(i32 value) {
+static void integer(i32 value, shade::Role role=messageRole) {
   u32 magnitude = (u32)value;
   if (value < 0) {
-    put("-");
+    put("-",role);
     magnitude = 0u - magnitude;
   }
   char text[12];
   number(magnitude, text);
-  put(text);
+  put(text,role);
 }
 static void edit_failure(const char *stage, int error) {
   char n[12];
@@ -101,9 +101,10 @@ static void edit_failure(const char *stage, int error) {
   Log("\n");
   Exit(1);
 }
-static void render_edit(u32 action) {
-  static TerminalEdit frame;
-  memset(&frame, 0, sizeof(frame));
+enum class EditAction : u32 { Preview=0, Commit=1, Clear=2 };
+enum class ClearContent : u8 { Empty, Input };
+
+static void compose_input(TerminalEdit& frame) {
   const bool home = path_prefix(cwd,"home/user");
   copy(frame.text, home ? "pvsh:~" : "pvsh:/");
   const char* display=home ? cwd+9 : cwd;u32 bytes=strlen(display);
@@ -116,21 +117,64 @@ static void render_edit(u32 action) {
   copy(frame.text + prefix, line);
   frame.bytes = prefix + length;
   frame.cursor = prefix + editor.cursor;
-  frame.action = action;
   if (colorConsole) { shade::highlight(frame,prefix,palette); }
+}
+static int submit_edit(EditAction action, ClearContent content) {
+  static TerminalEdit frame;
+  memset(&frame,0,sizeof(frame));
+  frame.action=static_cast<u32>(action);
+  if (content==ClearContent::Input) { compose_input(frame); }
   int s = TerminalEditSend(terminal, &frame);
-  if (s < 0)
-    edit_failure("SHELL EDIT SEND ", s);
-  s = TerminalEditWait(terminal);
-  if (s < 0)
-    edit_failure("SHELL EDIT ACK ", s);
+  return s<0 ? s : TerminalEditWait(terminal);
+}
+static void render_edit(EditAction action=EditAction::Preview) {
+  const int rc=submit_edit(action,ClearContent::Input);
+  if (rc<0) { edit_failure("SHELL EDIT ",rc); }
+}
+// Commands clear before any subsequent output. Ctrl+L redraws in the same frame.
+static int clear_display(ClearContent content=ClearContent::Empty) {
+#if PAVONIS_REMOTE
+  if (batch) { return S_OK; } // A one-shot command has no local edit surface.
+#endif
+  return submit_edit(EditAction::Clear,content);
 }
 static void prompt(void) {
   int mode = TerminalMode(terminal, 0);
   if (mode < 0)
     edit_failure("SHELL RAW MODE ", mode);
-  render_edit(clear_next ? 2 : 0);
-  clear_next = 0;
+  render_edit();
+}
+enum class Welcome : u8 { Startup, Redisplay };
+static int welcome(Welcome mode) {
+  TerminalInfo display{};
+  const int info=TerminalGetInfo(terminal,&display);
+  if (info<0) { return info; }
+  if (mode==Welcome::Redisplay) {
+    const int rc=clear_display();
+    if (rc<0) { return rc; }
+  }
+  if (colorConsole) {
+    // A newline fills the next line with the Shell background, but the first
+    // line is older than the palette. Disk notices above it must stay.
+    char fill[]="\033[40m\033[K\033[0m";
+    fill[3]+=(char)ansi[palette.index[shade::Background]];
+    const int rc=StreamWriteAll(cli.out,fill,sizeof(fill)-1);
+    if (rc<0) { return rc; }
+  }
+  if (display.width>=branding::BANNER_WIDTH) { show_banner(); }
+  put(branding::shell,shade::Text);
+  put("\n",shade::Text);
+  put(branding::product,shade::Text);
+  put(" ",shade::Text);
+  put(branding::arch,shade::Text);
+  put(" | ",shade::Text);
+  integer((i32)display.width,shade::Text);
+  put(" x ",shade::Text);
+  integer((i32)display.height,shade::Text);
+  put(writable ? "\n~ = /home/user (read-write)\n"
+               : "\n~ = /home/user (read-only)\n",shade::Text);
+  put("Type help for commands.\n",shade::Text);
+  return S_OK;
 }
 static ProcessCompletion last_completion;
 // status can succeed while retaining a previous failure for $?.
@@ -226,7 +270,9 @@ static int writable_session(void) {
   status(1, PROCESS_EXITED, 0);
   return 0;
 }
-#include "shell_color_io.h"
+#include "shell_config.h"
+namespace settings=pavonis::settings;
+namespace nick=pavonis::aliases;
 #include "shell_redirect.h"
 #include "shell_display.h"
 #include "shell_jobs.h"
@@ -249,22 +295,25 @@ void ShellDisplay::catalog() {
     put("\n");
   }
   put("echo text > path / >> path: truncate / append to a file.\n");
-  put("Redirect pwd, help, env, history, status, jobs or colors with >, >>, 2> or 2>&1.\n");
+  put("Redirect pwd, help, env, history, status, jobs, colors or aliases with >, >>, 2> or 2>&1.\n");
   put("Display builtins can start a foreground pipeline. Try history | grep ls.\n");
   put("Connect up to eight workers with |. Try ps | wc.\n");
   put("Use ; for sequence, && on success, || on failure. $? is the last status.\n");
   put("cmd & runs a worker in background. Ctrl+Z stops the foreground job.\n");
-  put("Aliases: DIR/dir/LS=ls TYPE/type/CAT=cat VER=ver cls=clear\n");
-  put("         md=mkdir del=rm copy=cp ren=mv; ~ = /home/user\n");
+  put("Type aliases to list active shortcuts. ~ = /home/user\n");
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
 }
 static bool displayCommand(const char* cmd) {
-  return (streq(cmd,"colors") && words.argc==1) || streq(cmd,"pwd") || streq(cmd,"help") || streq(cmd,"history") ||
+  return (settings::find(cmd) && words.argc==1) || streq(cmd,"pwd") || streq(cmd,"help") || streq(cmd,"history") ||
          streq(cmd,"env") || streq(cmd,"status") || streq(cmd,"jobs");
 }
 int ShellDisplay::run(const char* command) {
   if (words.argc>(streq(command,"help")?2u:1u)) return fail(2,"usage error\n");
-  if (streq(command,"colors")) {
+  if (streq(command,"aliases")) {
+    nick::active.each([&](const nick::Entry& e) {
+      put(e.key); put("="); put(e.value); put("\n");
+    });
+  } else if (streq(command,"colors")) {
     for (u32 i=0;i<shade::Count;++i) {
       put(shade::keys[i]); put("="); put(shade::names[palette.index[i]]); put("\n");
     }
@@ -274,7 +323,11 @@ int ShellDisplay::run(const char* command) {
   } else if (streq(command,"help")) {
     if (words.argc==1) catalog();
     else {
-      const ShellCommand* item=shell_command(argument(1));
+      const auto* alias=nick::active.find(argument(1));
+      if (alias) {
+        put(alias->key); put("="); put(alias->value); put("\n");
+      }
+      const ShellCommand* item=shell_command(alias ? alias->command : argument(1));
       if (!item) return fail(1,"help: unavailable command\n");
       put(item->usage); put("\n"); put(item->details); put("\n");
       if (streq(item->name,"colors")) { samples(); }
@@ -366,6 +419,12 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   const ShellCommand *entry = shell_command(words.bytes);
   const char *command = entry ? entry->name : words.bytes;
 #if PAVONIS_REMOTE
+  if (batch && streq(command,"pavoshell")) {
+    const char msg[]="Remote shell does not support pavoshell\n";
+    StreamWriteAll(cli.err,msg,sizeof(msg)-1);
+    status(2,PROCESS_EXITED,S_DENIED);
+    return;
+  }
   if(batch && (streq(command,"edit") || streq(command,"fg") || streq(command,"bg"))) {
     const char msg[]="Remote shell does not support edit, fg or bg\n";
     StreamWriteAll(cli.err,msg,sizeof(msg)-1);
@@ -430,15 +489,14 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     requestExit(code,confirmed);
     return;
   }
-  if (streq(command,"colors")) {
-    status(shade::update(words.argc==2?argument(1):""),PROCESS_EXITED,0);
+  if (const auto* domain=settings::find(command)) {
+    status(settings::update(*domain,words.argc==2?argument(1):""),PROCESS_EXITED,0);
     return;
   }
-  if (streq(command, "clear")) {
-    if (usage(1, 1))
-      return;
-    clear_next = 1;
-    status(0, PROCESS_EXITED, 0);
+  if (streq(command,"clear") || streq(command,"pavoshell")) {
+    if (usage(1,1)) { return; }
+    const int rc=streq(command,"clear") ? clear_display() : welcome(Welcome::Redisplay);
+    status(rc<0 ? 1 : 0,PROCESS_EXITED,rc<0 ? rc : 0);
     return;
   }
   if (streq(command, "cd")) {
@@ -576,7 +634,9 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
   background=plan.next==ShellOp::Background;
   const i32 previous=last_code;
   auto expand=[&](u32 i) {
-    return shell_expand(line,parsed,parsed.stages[i],words,targets,expanded,expanded+STARTUP_MAX,STARTUP_MAX,getenv,previous);
+    const auto& cmd=parsed.stages[i];
+    const int rc=shell_expand(line,parsed,cmd,words,targets,expanded,expanded+STARTUP_MAX,STARTUP_MAX,getenv,previous);
+    return rc ? rc : nick::active.expand(line,parsed,cmd,words,STARTUP_MAX);
   };
   PipelineLaunch build{};
   auto prepare=[&](u32 i) {
@@ -686,14 +746,6 @@ static void executeLine(void) {
     if (interrupted()) return;
     executePipeline(parsed.pipes[i],i==0 && confirmed);
     if (execution.stop) return;
-    if (clear_next && i+1<parsed.count) {
-      clear_next=0;
-      // An empty clear frame resets the display without drawing a prompt.
-      TerminalEdit frame{};
-      frame.action=2;
-      if (TerminalEditSend(terminal,&frame)<0 || TerminalEditWait(terminal)<0)
-        status(1,PROCESS_EXITED,0);
-    }
   }
 }
 static void execute() {
@@ -713,22 +765,30 @@ static void complete_input(void) {
   if(pavonis::shell_completion::locate(line,length,editor.cursor,word)<0){return;}
   if (word.mkdirOption && (streq(word.prefix,"-") || streq(word.prefix,"-p"))) {
     if (pavonis::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,
-                                      word.begin,word.end,"-p",true)==S_OK) render_edit(0);
+                                      word.begin,word.end,"-p",true)==S_OK) render_edit();
     return;
   }
   bool commandWord=word.command;
   for(const char* p=word.prefix;*p;++p) if (*p=='/') commandWord=false;
   if(commandWord){
-    static char choices[128][256],dir[SHELL_PATH_BYTES];
+    // Catalog and alias names live through completion. Directory entries
+    // borrow the scan buffer and need their own storage.
+    const char* choices[128];
+    static char images[128][256],dir[SHELL_PATH_BYTES];
     u32 matches=0;
     bool more=false;
-    auto add=[&](const char* name){
+    auto add=[&](const char* name,bool image=false){
       if(!starts(name,word.prefix)) return;
       for(u32 i=0;i<matches;++i) if(streq(choices[i],name)) return;
       if(matches==128){ more=true; return; }
-      copy(choices[matches++],name);
+      if (image) {
+        copy(images[matches],name);
+        name=images[matches];
+      }
+      choices[matches++]=name;
     };
     for(const auto& command:shell_commands) add(command.name);
+    nick::active.each([&](const nick::Entry& e) { add(e.key); });
     const char* path=getenv("PATH");
     for(u32 dirs=0;path && *path && !more;) {
       const char* start=path;
@@ -746,20 +806,20 @@ static void complete_input(void) {
             char c=e.name[i];
             if(!(c>='a'&&c<='z') && !(c>='0'&&c<='9') && c!='-' && c!='_') return S_OK;
           }
-          if (!streq(e.name,"edit.xqtb")) { add(e.name); }
+          if (!streq(e.name,"edit.xqtb")) { add(e.name,true); }
         }
         return S_OK;
       });
       if(rc<0) matches=before;
     }
     if(!matches) return;
-    char common[256]; copy(common,choices[0]);
+    char common[SHELL_LINE]; copy(common,choices[0]);
     for(u32 i=1;i<matches;++i){
       u32 j=0; while(common[j]&&common[j]==choices[i][j]) ++j;
       common[j]=0;
     }
     if(more || (matches>1&&strlen(common)==strlen(word.prefix))){
-      render_edit(1);
+      render_edit(EditAction::Commit);
       for(u32 i=0;i<matches;++i){put(choices[i]);put("\n");}
       if(more) put("... more matches\n");
     }else if(pavonis::fs_client::replace_word(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,common,matches==1)<0){return;}
@@ -776,14 +836,14 @@ static void complete_input(void) {
       spelling[prefix]=0;
       if(filesystem.apply_completion(line,sizeof(editor.text),length,editor.cursor,word.begin,word.end,spelling)<0){return;}
     }else{
-      render_edit(1);
+      render_edit(EditAction::Commit);
       for(u32 i=0;i<result.stored;++i){const auto* candidate=filesystem.candidate(i);char escaped[1021];
         pavonis::directory_v2::EntryView entry{};entry.name=candidate->name;entry.name_bytes=candidate->bytes;
         if(pavonis::fs_client::display_name(entry,escaped,sizeof(escaped))==S_OK){put(escaped);put("\n");}}
       if(result.more){put("... more matches\n");}
     }
   }
-  render_edit(0);
+  render_edit();
 }
 static void edit_key(int key) {
   if (key == 328) {
@@ -801,14 +861,15 @@ static void edit_key(int key) {
                             : history[(history_total - 1 - (u32)recall) % 16]);
     }
   } else if (key == 12) {
-    render_edit(2);
+    const int rc=clear_display(ClearContent::Input);
+    if (rc<0) { edit_failure("SHELL CLEAR ",rc); }
     return;
   } else if (key == 9) {
     complete_input();
     return;
   } else
     line_key(&editor, key);
-  render_edit(0);
+  render_edit();
 }
 int main(int argc,char** argv) {
   const auto* startup=StartupVector();
@@ -836,12 +897,6 @@ int main(int argc,char** argv) {
   u32 historyAddress=AnonMap(16*SHELL_LINE);
   if(AnonMapStatus(historyAddress)!=S_OK){filesystem.release();return 1;}
   history=(char (*)[SHELL_LINE])historyAddress;
-  TerminalInfo display;
-  u32 columns = 120, rows = 25;
-  if (TerminalGetInfo(terminal, &display) == 0) {
-    columns = display.width;
-    rows = display.height;
-  }
   shellMode=startup ? (argc==1?argv[0]:"") : (cli.argc==1?cli.bytes:"");
   colorConsole=streq(shellMode,"shell-write-color");
   writable = colorConsole || streq(shellMode,"shell-write");
@@ -857,7 +912,9 @@ int main(int argc,char** argv) {
   if(homeDirectory<0 || FileGetStatV2(homeDirectory,&workspace)<0){return 1;}
 
   writable=writable&&!workspace.readonly;
-  shade::update("reload",true);
+  for (const auto& domain:settings::domains) {
+    if (colorConsole || streq(domain.name,"colors")) { settings::update(domain,"reload",true); }
+  }
 #if PAVONIS_REMOTE
   if(batch) {
     length=strlen(argv[1]);
@@ -867,26 +924,12 @@ int main(int argc,char** argv) {
     return last_code;
   }
 #endif
-  if (colorConsole) {
-    // A newline fills the next line with the Shell background, but the first
-    // line is older than the palette. Disk notices above it must stay.
-    char fill[]="\033[40m\033[K\033[0m";
-    fill[3]+=(char)ansi[palette.index[shade::Background]];
-    if (StreamWriteAll(cli.out,fill,sizeof(fill)-1)<0) { Exit(1); }
-  }
-  if (columns>=BANNER_WIDTH) { show_banner(); }
-  put("PavoShell\nPAVONIS 0.10 | ");
-  integer((i32)columns);
-  put(" x ");
-  integer((i32)rows);
-  put(writable ? "\n~ = /home/user (read-write)\n"
-               : "\n~ = /home/user (read-only)\n");
-  put("Type help for commands.\n");
+  if (welcome(Welcome::Startup)<0) { return 1; }
   prompt();
   char utf[4];
   u32 utf_used = 0, utf_need = 0;
   auto endInput = [&]() {
-    render_edit(1);
+    render_edit(EditAction::Commit);
     if (length && !rejected) {
       execute();
       // An explicit exit in the final line may already have warned.
@@ -911,7 +954,7 @@ int main(int argc,char** argv) {
         continue;
       }
       if (event.type == TERM_KEY && event.value == 3) {
-        render_edit(1);
+        render_edit(EditAction::Commit);
         line_set(&editor, "");
         position = available;
         recall = -1;
@@ -925,7 +968,7 @@ int main(int argc,char** argv) {
         utf_used = utf_need = 0;
         edit_key((int)event.value);
       } else if (event.type == TERM_RESIZE)
-        render_edit(0);
+        render_edit();
       continue;
     }
     if (position == available) {
@@ -956,7 +999,7 @@ int main(int argc,char** argv) {
     if (c == '\n') {
       utf_used = utf_need = 0;
       if (!rejected) {
-        render_edit(1);
+        render_edit(EditAction::Commit);
         execute();
       }
       line_set(&editor, "");
@@ -990,11 +1033,11 @@ int main(int argc,char** argv) {
       }
     }
     if (result < 0) {
-      render_edit(1);
+      render_edit(EditAction::Commit);
       put("input rejected: invalid UTF-8 or line limit\n");
       line_set(&editor, "");
       rejected = 1;
     }
-    render_edit(0);
+    render_edit();
   }
 }

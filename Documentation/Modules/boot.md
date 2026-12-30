@@ -25,6 +25,8 @@
 
 ## 开发约束与补充说明
 
+构建和打包规则见[输出目录](../Development.md#build-output)。根入口按构建编号写入 dev/runs。直接调用 build-release.ps1 且未指定目录时生成独立 package 轮次。正式发行物按版本另存 release。归档使用 tools/archive-build.js，部署前核对 ID 与校验值。目录和符号验证见[选测指南](../../Source%20Code/tests/TESTING.md)的 test-output.js 6 项。
+
 发行启动文件在 `Source Code/release/`：将 `PAVONIS.img`、`Start PAVONIS.cmd`、`launch.ps1`、`check-data.ps1`、`new-data.ps1` 放在同一目录，从 启动镜像 启动，个人文件写入 `Data/data-ext2.img`。
 
 32 位 x86 BIOS，单体内核，纯文字控制台。退役 GUI 调用、旧线程调用和 SYS_LEASE 保留编号，两种策略下均返回 `S_INVALID`。普通镜像通过 VGA 80×25 文字控制台自动进入 Ring 3 pvsh；pvsh 直接创建 gcmd 或从可执行挂载点启动程序（显式路径或 PATH 查找，默认 /boot:/apps），conhost 只启动并监督根 Shell。ShellBridge 镜像提供独立测试通道，并打包无界面 Shell / 会话探针 brokerqa。普通镜像自动启动 conhost.xqtb 和 pvsh.xqtb，日志依次确认 `PAVONIS CLI ready` 与 `CONSOLE SHELL ready`；US 键盘直接输入，文字屏幕仅显示 ASCII，UTF-8 文件数据保留。主循环依次推进 RTC、ShellBridge（启用时）、网络、用户线程。SYS_CONSOLE=0x150 仅授予内核启动的 conhost；普通或严格启动的相同程序也不能取得设备权限。

@@ -18,6 +18,7 @@ The production image contains conhost, pvsh, gcmd and edit. `user/shell_commands
 | touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files and rmdir removes empty directories. |
 | cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
+| pavofetch | Display system information and a 16-color terminal palette. |
 | uptime | Show elapsed kernel timer time in days and HH:MM:SS. |
 | free | Show total, used and free managed memory in KiB. |
 | date | Print the RTC calendar as `YYYY-MM-DD HH:MM:SS`. |
@@ -29,9 +30,23 @@ The production image contains conhost, pvsh, gcmd and edit. `user/shell_commands
 | help, pwd, history, env, status, jobs, colors (no arguments) | Display builtins support [foreground output redirection](user-shell.md#single-command-redirection). |
 | cd, export, unset, clear, exit | Change Shell state. cd defaults to /home/user (~). / is the namespace root. Exiting restarts the console Shell. |
 
-Aliases are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
+Default [aliases](config-files.md) are DIR/dir/LS→ls, TYPE/type/CAT→cat, cls→clear, md→mkdir, del→rm, copy→cp and ren→mv. Interactive pvsh resolves aliases before launch. gcmd receives the resolved command and arguments. Removed tools and diagnostic commands are absent from help, completion, routing and product packaging. Tests use their own probes and private host control channel.
 
 Successful mutations commit before returning success. A failed commit reports unconfirmed persistence. Read-only fallback reports its mode and rejects writes. Names, offsets and file data use the [VFS contract](vfs-core.md); the terminal display remains ASCII. See [workspace semantics](workspace-shell.md) and [C evidence](ext2-c-implementation.md).
+
+## System overview
+
+Run `pavofetch` without arguments. The local color console shows the
+PavoShell eye alongside system information at widths of 56 columns or more.
+Narrow displays stack the eye above the fields where space permits.
+The swatches use VGA order (0–7, then 8–15). Long values end in dots.
+
+`pavofetch | cat`, `pavofetch >info.txt` and remote commands emit plain
+text without artwork or color escapes. OS identifies the build and target
+architecture. Shell appears when launched by PavoShell. CPU uses the CPUID
+brand when available, falling back to vendor and architecture. Terminal
+reports session columns and rows. Memory shows used and total managed KiB
+from the same snapshot as Uptime. Separate runs can observe different usage.
 
 ## Uptime and memory
 

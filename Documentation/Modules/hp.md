@@ -6,6 +6,8 @@
 
 ## 阅读入口
 
+部署前按[硬件构建归档](../Development.md#preserve-a-hardware-build)保存并验证精确版本。串口记录存 hardware，镜像和符号存 archive。旧 runs 不可用时，用 verify 返回的归档目录采集或回放。归档失败保留原轮次，不能拿其他版本代替。
+
 相关文档按需查阅。[boot-image](../../Source%20Code/docs/boot-image.md)。
 
 下列路径相对 `Source Code/`，`../` 指向仓库根目录。

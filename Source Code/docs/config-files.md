@@ -9,6 +9,36 @@
 - `config::parse(data, size, accept)` 把两个只读 Field 和从 1 开始的原始行号交给回调。Field 借用输入缓冲区，按长度访问，不能当作以 NUL 结尾的字符串保存。回调成功返回 nullptr，失败返回稳定的原因字符串。Result 的 row 为 0 表示文件级问题。
 - 调用者从默认值构建临时表，在回调里检查允许的键、重复与值域。任何错误拒绝整份文件，报告路径、原因及适用行号。全部成功才替换当前表。空文件恢复默认值。新增字段同步更新模板、帮助、文档和测试。
 
+## 同名命令
+
+pvsh 在 [shell_config.h](../user/shell_config.h) 显式注册 `colors`、`aliases`。新增配置域还需要在 shell_commands.h 注册帮助和命令，在 ShellDisplay 中列出当前值。单独创建文件不会注册命令。两个域独立加载、校验和恢复。
+
+| 命令 | 行为 |
+| --- | --- |
+| `abc` | 列出本会话生效值，可重定向或放在前台管道首段 |
+| `abc init` | 按需建目录，独占发布并提交模板，已有文件不覆盖 |
+| `abc reload` | 从固定路径读取，整份校验通过后替换，失败保留当前值 |
+| `abc reset` | 仅本会话恢复默认值，文件保持原样 |
+
+管理操作只在前台单独执行。交互 Shell 启动时缺文件静默用默认值，其他错误显示路径、适用行号和原因。只有配色成功重载或重置才清屏。
+
+## 命令别名
+
+运行 `aliases init`，用 `edit ~/config/aliases.conf` 编辑模板。示例默认注释，去掉行首的 # 后保存，再运行 `aliases reload`。
+
+```ini
+pf=pavofetch
+psh=pavoshell
+ll=ls -l
+books=ll ~/books
+```
+
+- `aliases reload; pf` 在同一行使用新表。`ll ~/books` 等同于 `ls -l ~/books`。`help ll` 展示定义和最终命令的帮助。Tab、高亮随当前表更新，历史保留输入原文。
+- 名称以 ASCII 字母或下划线开头，后续还可用数字或连字符，区分大小写。目标为 help 列出的命令或其他别名。固定参数按空格和 Tab 分词，置于用户参数之前。拒绝引号、反斜杠、变量和控制操作符。路径参数仍由最终命令处理。
+- 只展开每段命令的首个未引用字面命令词。参数、重定向目标、显式路径以及引号、转义或变量生成的命令名不查别名。配置文件不能定义脚本。远程单次命令和自动化启动只加载兼容层。
+- 内置 `DIR/dir/LS=ls`、`TYPE/type/CAT=cat`、`cls=clear`、`md=mkdir`、`del=rm`、`copy=cp`、`ren=mv`。文件可覆盖这些名称，不能覆盖正式命令。重复键、未知目标、循环和超限展开使整份文件失效。
+- 表按实际条目和文本分配，无独立条数或递归深度上限。解析别名链后的命令和固定参数含各词结尾 NUL 共用 1024 字节预算。追加用户参数后仍受 SHELL_WORDS 和启动参数区限制。
+
 ## Shell 配色
 
 ### 在系统内修改颜色
@@ -54,7 +84,7 @@ text=white
 
 ## 实现边界
 
-[shell_colors.h](../user/shell_colors.h) 维护名称、索引和默认值，[shell_color_io.h](../user/shell_color_io.h) 负责读写。纯展示的 `colors` 可以重定向或作为前台管道首段，带参数的管理命令仅在前台单独运行。终端样例用独立色块展示 16 色，名称随正文色，文件和管道只输出文字。
+[shell_colors.h](../user/shell_colors.h) 维护名称、索引和默认值，[shell_config.h](../user/shell_config.h) 负责读写。纯展示的 `colors` 可以重定向或作为前台管道首段，带参数的管理命令仅在前台单独运行。终端样例用独立色块展示 16 色，名称随正文色，文件和管道只输出文字。
 
 普通 conhost 用 `shell-write-color` 请求彩色 Shell，保留原来的纯文本会话。pvsh 仅对终端输出发送自身生成的 SGR，用户文本仍经 shell_write 过滤。文件、管道、合流后的文件、独立程序、edit 及硬件调色板不接收这份配置。
 

@@ -1,7 +1,7 @@
 #ifndef PAVONIS_SHELL_COMPLETION_H
 #define PAVONIS_SHELL_COMPLETION_H
 #include "fs_client.h"
-#include "pvsh_parse.h"
+#include "shell_aliases.h"
 namespace pavonis::shell_completion {
 struct Word { u32 begin=0,end=0; bool command=true, mkdirOption=false; char prefix[FILE_V2_PATH_BYTES]{}; };
 // Decode only the prefix before the caret, but replace the complete raw word.
@@ -28,13 +28,10 @@ inline int locate(const char* line,u32 length,u32 cursor,Word& out) {
         return shell_word(line,at,pos,&prefix,true,cursor) ? S_INVALID : S_OK;
       }
       if(!target) {
-        // Only the first argument of a literal mkdir or its md alias.
-        auto matches=[&](const char* text) {
-          u32 i=t.begin;
-          while (i<t.end && *text && line[i]==*text) { ++i; ++text; }
-          return i==t.end && !*text;
-        };
-        mkdirOption=command && (matches("mkdir") || matches("md"));
+        const config::Field raw{line+t.begin,(u32)(t.end-t.begin)};
+        const auto* alias=command ? aliases::active.find(raw) : nullptr;
+        mkdirOption=command && (raw.equals("mkdir") ||
+            (alias && !alias->fixed && shell_equal(alias->command,"mkdir")));
         command=false;
       }
       target=false;

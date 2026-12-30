@@ -56,10 +56,10 @@ static int terminal_model_selftest(TerminalModel *m) {
   const u8 palette[]={0,4,2,6,1,5,3,7};
   for (u32 i=0;i<16;i++) {
     char seq[32];
-    snprintf(seq,sizeof(seq),"\033[%u;%umX",i<8 ? i+30 : i+82,40+i%8);
+    snprintf(seq,sizeof(seq),"\033[%u;%umX",i<8 ? i+30 : i+82,i<8 ? 40+i : 92+i);
     REQUIRE_MODEL(splitInput(m,seq));
     const auto cell=m->cells[m->line][3];
-    REQUIRE_MODEL(cell.foreground==palette[i%8]+(i&8) && cell.background==palette[i%8]);
+    REQUIRE_MODEL(cell.foreground==palette[i%8]+(i&8) && cell.background==palette[i%8]+(i&8));
     REQUIRE_MODEL(console_vga_cell(cell)==('X' | (cell.foreground<<8) | (cell.background<<12)));
   }
   REQUIRE_MODEL(splitInput(m,"\033[31mA\033[92mB\033[0mC"));

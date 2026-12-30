@@ -35,7 +35,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -Hp
 **核对构建和端口**。将 `$build` 换成实际路径。下面的哈希检查只验证 Windows 上的镜像文件，不代表已经验证 U 盘内容。
 
 ~~~powershell
-$build = 'Build Output\dev\runs\hp-20261229-214256-896f3126'
+# 示例为 14.8 安装记录。按目标实际 Build ID 查询已保全的版本。
+$build = node "Source Code/tools/archive-build.js" verify hp-20261229-214256-896f3126
+if ($LASTEXITCODE) { throw 'Check the exact installed build and original run' }
 $meta = Get-Content -LiteralPath (Join-Path $build 'build.json') -Raw | ConvertFrom-Json
 if (!$meta.remote -or !$meta.serialLog -or $meta.storagePolicy -ne 'HpWorkspace') { throw 'Wrong build' }
 $image = Join-Path $build 'PAVONIS-hp.img'
