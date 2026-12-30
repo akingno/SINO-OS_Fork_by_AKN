@@ -1,4 +1,5 @@
 #include "../platform/include/process_info.h"
+#include "../platform/include/clock_text.h"
 #include "../platform/include/sdk.h"
 #include "../platform/include/stream.h"
 #include "../commands/shell_text.h"
@@ -10,6 +11,7 @@
 #include "../commands/filter_args.h"
 #include "../commands/ls_options.h"
 #include "../commands/find_args.h"
+#include "../commands/du_args.h"
 #include "../commands/path_args.h"
 #include "../commands/shell_banner.h"
 #include "../platform/include/line_edit.h"
@@ -40,6 +42,7 @@ static const char* shellMode;
 static char cwd[SHELL_PATH_BYTES];
 static char (*history)[SHELL_LINE];
 static u32 history_total, history_count;
+#include "shell_history.h"
 static i32 last_code, last_start;
 static u32 last_reason = PROCESS_EXITED;
 static char input[64];
@@ -211,8 +214,8 @@ static void start_error(int error) {
   status(error == S_NOTFOUND ? 127 : 126, 0, error);
 }
 // Resolve every PATH candidate through the same process root and mount policy.
-static int searchPath(ProcessCreateSpec& spec,u32& pid) {
-  const char* name=args[0];
+template<class Try>
+static int pathCandidates(const char* name,Try attempt) {
   if (!*name) return S_NOTFOUND;
   bool suffix=true;
   for (const char* p=name;*p;++p) {
@@ -232,16 +235,21 @@ static int searchPath(ProcessCreateSpec& spec,u32& pid) {
     memcpy(candidate,dir,len);
     if (candidate[len-1]!='/') candidate[len++]='/';
     copy(candidate+len,name);
-    spec.path=(u32)candidate;
-    int h=CreateProcessVector(&spec,&pid,words.argc,args);
+    int h=attempt(candidate);
     if (h==S_DENIED) denied=true; else if (h!=S_NOTFOUND) return h;
     if (suffix && strlen(candidate)+6<=sizeof(candidate)) {
       copy(candidate+strlen(candidate),".xqtb");
-      h=CreateProcessVector(&spec,&pid,words.argc,args);
+      h=attempt(candidate);
       if (h==S_DENIED) denied=true; else if (h!=S_NOTFOUND) return h;
     }
   }
   return denied ? S_DENIED : S_NOTFOUND;
+}
+static int searchPath(ProcessCreateSpec& spec,u32& pid) {
+  return pathCandidates(args[0],[&](const char* candidate) {
+    spec.path=(u32)candidate;
+    return CreateProcessVector(&spec,&pid,words.argc,args);
+  });
 }
 static int path_prefix(const char *path, const char *prefix) {
   while (*prefix)
@@ -306,10 +314,43 @@ void ShellDisplay::catalog() {
   put("Scroll history: Shift+PageUp / Shift+PageDown.\n");
 }
 static bool displayCommand(const char* cmd) {
-  return (settings::find(cmd) && words.argc==1) || streq(cmd,"pwd") || streq(cmd,"help") || streq(cmd,"history") ||
+  return (settings::find(cmd) && words.argc==1) || streq(cmd,"pwd") || streq(cmd,"help") || streq(cmd,"which") || (streq(cmd,"history") && words.argc==1) ||
          streq(cmd,"env") || streq(cmd,"status") || streq(cmd,"jobs");
 }
 int ShellDisplay::run(const char* command) {
+  if (streq(command,"which")) {
+    if (words.argc!=2) { return fail(2,"usage: which NAME\n"); }
+    const char* name=argument(1);
+    const auto* entry=shell_command(name);
+    if (const auto* alias=nick::active.find(name)) {
+      put(alias->key); put("="); put(alias->value); put("\n");
+    } else if (entry && entry->kind!=6) {
+      put(name); put(entry->kind ? " (gcmd)\n" : " (builtin)\n");
+    } else {
+      // The system root is the only executable mount. Probe the resolved
+      // file, never infer executability from a textual path prefix.
+      FileStatV2 system{};
+      if (FileGetStatV2(root,&system)<0) { return fail(1,"which: root unavailable\n"); }
+      auto probe=[&](const char* candidate) -> int {
+        int handle=Open(candidate,FS_READ);
+        if (handle<0) { return handle; }
+        FileStatV2 st{};
+        int rc=FileGetStatV2(handle,&st);
+        Close(handle);
+        if (rc<0) { return rc; }
+        if (st.mount_id!=system.mount_id) { return S_DENIED; }
+        put(candidate); put("\n");
+        return S_OK;
+      };
+      const char* p=name;
+      while (*p && *p!='/') { ++p; }
+      const char* image=expand_home(name);
+      if (!image || (*p ? probe(image) : pathCandidates(name,probe))<0) {
+        return fail(1,"which: not found\n");
+      }
+    }
+    return flush()<0?1:0;
+  }
   if (words.argc>(streq(command,"help")?2u:1u)) return fail(2,"usage error\n");
   if (streq(command,"aliases")) {
     nick::active.each([&](const nick::Entry& e) {
@@ -336,7 +377,7 @@ int ShellDisplay::run(const char* command) {
     }
   } else if (streq(command,"history")) {
     for (u32 i=history_total-history_count;i!=history_total;++i) {
-      integer((i32)(i+1)); put(" "); put(history[i%16]); put("\n");
+      integer((i32)(i+1)); put(" "); put(history[i%recall_store::Slots]); put("\n");
     }
   } else if (streq(command,"env")) {
     char** env=nullptr;
@@ -457,6 +498,25 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     return;
   }
   args[0]=command;
+  if (streq(command,"history")) {
+    using recall_store::Mode;
+    const char* action=words.argc==2 ? argument(1) : "";
+    Mode mode;
+    if (streq(action,"on")) { mode=Mode::Enable; }
+    else if (streq(action,"off")) { mode=Mode::Disable; }
+    else if (streq(action,"clear")) { mode=Mode::Clear; }
+    else if (streq(action,"save")) { mode=Mode::Merge; }
+    else { put("usage: history [on|off|clear|save]\n"); status(2,PROCESS_EXITED,0); return; }
+    int rc=recall_store::sync(mode,pendingSave);
+    if (rc<0) { put("history: "); put(StatusText(rc)); put("\n"); }
+    if (pendingSave) {
+      int saved=saveWorkspace();
+      if (saved<0) { saveFailure(saved); rc=saved; }
+    }
+    status(rc<0?1:0,PROCESS_EXITED,0);
+    return;
+  }
+  if (streq(command,"time")) { put("time must start a pipeline\n"); status(2,PROCESS_EXITED,0); return; }
   if (streq(command,"kill")) { killProcess(); return; }
   if (streq(command,"fg") || streq(command,"bg")) {
     resumeJob(streq(command,"fg")); return;
@@ -538,7 +598,9 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       args[2]=cwd;
       words.argc+=2;
       u32 rights=FS_LOOKUP;
-      if (op==Kind::Touch) rights|=FS_WRITE|FS_CREATE;
+      if (options.recursive) { rights|=FS_READ|FS_ENUM; build.recursive=true; }
+      if (op==Kind::Copy) { rights|=FS_READ|FS_WRITE|FS_CREATE; }
+      else if (op==Kind::Touch) rights|=FS_WRITE|FS_CREATE;
       else if (op==Kind::Mkdir) rights|=FS_CREATE;
       else rights|=FS_REMOVE;
       build.launch(rights);
@@ -553,9 +615,9 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       }
       args[i]=paths[i-1];
     }
-    build.launch(FS_LOOKUP | FS_CREATE | (streq(command,"mv") ? FS_REMOVE : FS_READ|FS_WRITE));
+    build.launch(FS_LOOKUP | FS_CREATE | FS_REMOVE);
     return;
-  } else if (entry && entry->kind == 2 && !streq(command,"ls") && !streq(command,"find")) {
+  } else if (entry && entry->kind == 2 && !streq(command,"ls") && !streq(command,"find") && !streq(command,"du")) {
     filter_args::Inputs inputs{};
     if (!filter_args::parse(words.argc,args,inputs)) {
       put("usage: "); put(entry->usage); put("\n");
@@ -566,6 +628,11 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     // Pack only the rewritten paths, not a 4 KiB slot for every word.
     static char paths[STARTUP_MAX], path[SHELL_PATH_BYTES];
     u32 used=0;
+    if (inputs.recursive && inputs.first==inputs.end) {
+      args[words.argc++]=".";
+      ++inputs.end;
+      inputs.files=true;
+    }
     for (u32 i=inputs.first;i<inputs.end;++i) {
       if (filter_args::stdinOperand(args[i])) continue;
       if (shell_path(args[i],path)) {
@@ -589,12 +656,14 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       u32 rights=FS_LOOKUP | FS_READ;
       if (writable) rights |= FS_WRITE | FS_CREATE | FS_COMMIT;
       build.launch(rights,nullptr,false,true);
-    } else build.launch(inputs.hasFiles() ? FS_READ | FS_LOOKUP : 0);
+    } else { build.launch(inputs.hasFiles() ? FS_READ | FS_LOOKUP | (inputs.recursive ? FS_ENUM : 0) : 0); }
     return;
   } else if (entry && entry->kind == 2) {
     listing::Options options;
     finding::Options find;
-    if (!(streq(command,"ls") ? listing::parse(words.argc,args,options)
+    disk_usage::Options du;
+    if (!(streq(command,"du") ? disk_usage::parse(words.argc,args,du) :
+          streq(command,"ls") ? listing::parse(words.argc,args,options)
                                 : finding::parse(words.argc,args,find))) {
       put("usage: "); put(entry->usage); put("\n");
       status(2,PROCESS_EXITED,0);
@@ -695,7 +764,7 @@ static void launchPipeline(const ShellPipeline& plan,bool confirmed,globbing::Sn
 #endif
   build.start(plan);
 }
-static void executePipeline(const ShellPipeline& plan,bool confirmed) {
+static void runPipeline(const ShellPipeline& plan,bool confirmed) {
   auto* stages=static_cast<globbing::Snapshot*>(calloc(plan.count,sizeof(globbing::Snapshot)));
   if (!stages) { start_error(S_NOMEM); return; }
   const i32 previous=last_code;
@@ -707,6 +776,36 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
   while (i) { free(stages[--i].data); }
   free(stages);
 }
+static void executePipeline(const ShellPipeline& plan,bool confirmed) {
+  auto& first=parsed.stages[plan.first];
+  const auto& token=parsed.tokens[first.first];
+  if (token.op!=ShellOp::Word || token.end-token.begin!=4 || line[token.begin]!='t' || line[token.begin+1]!='i' ||
+      line[token.begin+2]!='m' || line[token.begin+3]!='e') {
+    runPipeline(plan,confirmed);
+    return;
+  }
+  if (first.argc<2 || plan.next==ShellOp::Background) {
+    put("usage: time PIPELINE\n"); status(2,PROCESS_EXITED,0); return;
+  }
+  SystemSnapshot before{},after{};
+  const bool clock=QuerySystemSnapshot(&before)==S_OK && before.ticks_hz;
+  ++first.first; --first.argc;
+  runPipeline(plan,confirmed);
+  --first.first; ++first.argc;
+  char result[64]="time: unavailable\n";
+  if (clock && QuerySystemSnapshot(&after)==S_OK && after.ticks>=before.ticks && after.ticks_hz==before.ticks_hz) {
+    u32 rest=0;
+    copy(result,"real ");
+    process_number(clock_text::divide(after.ticks-before.ticks,before.ticks_hz,rest),result+5);
+    char* p=result+strlen(result);
+    *p++='.';
+    const u32 ms=(u32)clock_text::divide((u64)rest*1000,before.ticks_hz,rest);
+    *p++=(char)('0'+ms/100);
+    clock_text::pair(p,ms%100);
+    copy(p+2,"s\n");
+  }
+  StreamWriteAll(cli.err,result,strlen(result));
+}
 static void executeLine(void) {
   struct Diagnostics {
     Diagnostics() { messageRole=shade::Error; }
@@ -714,12 +813,11 @@ static void executeLine(void) {
   } diagnostics;
   if (!length)
     return;
-  if (history_total == 0xffffffffu)
-    history_total = history_count;
-  copy(history[history_total % 16], line);
-  history_total++;
-  if (history_count < 16)
-    history_count++;
+  // A repeated save/exit after a failed commit should only retry the
+  // volume commit, without manufacturing another history publication.
+  if (!pendingSave || (!streq(line,"history save") && !streq(line,"exit"))) {
+    recall_store::remember(line,true);
+  }
   pollJobs();
   const bool confirmed=exitWarning;
   if (!confirmed) exitSaveFailed=false;
@@ -852,13 +950,13 @@ static void edit_key(int key) {
     if ((u32)(recall + 1) < history_count)
       recall++;
     if (recall >= 0)
-      line_set(&editor, history[(history_total - 1 - (u32)recall) % 16]);
+      line_set(&editor, history[(history_total - 1 - (u32)recall) % recall_store::Slots]);
   } else if (key == 336) {
     if (recall >= 0) {
       recall--;
       line_set(&editor, recall < 0
                             ? draft
-                            : history[(history_total - 1 - (u32)recall) % 16]);
+                            : history[(history_total - 1 - (u32)recall) % recall_store::Slots]);
     }
   } else if (key == 12) {
     const int rc=clear_display(ClearContent::Input);
@@ -896,7 +994,7 @@ int main(int argc,char** argv) {
   args=reinterpret_cast<const char**>(expanded+6*STARTUP_MAX);
   filesystem.sync_cwd(cwd);
   copy(cwd,filesystem.cwd());
-  u32 historyAddress=AnonMap(16*SHELL_LINE);
+  u32 historyAddress=AnonMap(recall_store::Slots*SHELL_LINE);
   if(AnonMapStatus(historyAddress)!=S_OK){filesystem.release();return 1;}
   history=(char (*)[SHELL_LINE])historyAddress;
   shellMode=startup ? (argc==1?argv[0]:"") : (cli.argc==1?cli.bytes:"");
@@ -914,6 +1012,12 @@ int main(int argc,char** argv) {
   if(homeDirectory<0 || FileGetStatV2(homeDirectory,&workspace)<0){return 1;}
 
   writable=writable&&!workspace.readonly;
+#ifndef PAVONIS_SHELL_BRIDGE
+  recall_store::local=colorConsole;
+  if (recall_store::local && recall_store::sync(recall_store::Mode::Load,pendingSave)<0) {
+    put("history: could not load ~/.pvsh_history\n");
+  }
+#endif
   for (const auto& domain:settings::domains) {
     if (colorConsole || streq(domain.name,"colors")) { settings::update(domain,"reload",true); }
   }

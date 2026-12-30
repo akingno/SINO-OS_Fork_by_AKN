@@ -38,6 +38,7 @@ struct BackendCallContext {
   ReclaimSink& reclaim;
   // Borrowed only during the callback; prepare_reclaim takes its own pin.
   const MountRef* mount = nullptr;
+  const MutationStamp* expected = nullptr;
 };
 enum class ReclaimState : u32 { Empty, Prepared, Queued, Running };
 enum class ReclaimDisposition : u32 { More, Done, Failed };

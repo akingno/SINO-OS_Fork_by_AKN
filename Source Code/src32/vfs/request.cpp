@@ -348,7 +348,7 @@ public:
       result.status = adapter.reserve_reclaim(adapter.context, fence);
       if (result.status != Status::Ok) { return result; }
       if (!fence) { result.status = Status::Corrupt; return result; }
-      ReclaimSink sink(*fence); BackendCallContext context{sink}; call = &context;
+      ReclaimSink sink(*fence); BackendCallContext context{sink,nullptr,adapter.expected}; call = &context;
       result.execution_started = true; result.status = execute(); call = nullptr;
     } else { result.execution_started = true; result.status = execute(); }
     // Copy only the confirmed prefix. A failed output preparation cannot

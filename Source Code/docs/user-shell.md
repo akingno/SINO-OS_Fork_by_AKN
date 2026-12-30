@@ -44,7 +44,7 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `cd [path]` | Change cwd; omitted path or ~ selects /home/user, - selects the previous cwd |
 | `clear` | Clear the console scrollback and redraw the prompt |
 | `pavoshell` | Clear the display and show the welcome screen again in the current interactive Shell |
-| `history` | Print the last 16 submitted nonempty lines, including itself |
+| `history` | Print the last 64 recorded lines, including itself |
 | `status` | Print retained signed code, completion reason and startup status |
 | `jobs` | List active jobs by slot, state and original command |
 | `kill PID` | Request cancellation of one process by its decimal PID from `ps` |
@@ -53,13 +53,15 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `echo [args...]` | External tool prints arguments separated by spaces |
 | `pavofetch` | [Show CPU, OS, Shell, uptime, managed memory, terminal size and a local 16-color palette](shell-tools.md#system-overview) |
 | `uptime`, `free` | [Show elapsed kernel time or managed memory in KiB](shell-tools.md#uptime-and-memory) |
+| date [+FORMAT], cal, sleep, seq, basename, dirname, which, time | [Everyday commands](shell-tools.md#everyday-commands) |
+| du, cp -r, rm -r, ls -R, grep -r | [Recursive commands](shell-tools.md#recursive-commands) |
 | `date` | [Print one RTC calendar sample](shell-tools.md#reading-the-calendar) |
 | `mkdir [-p] [--] path [path ...]` | [Create directories and optionally their parents](shell-tools.md#creating-and-removing-paths) |
 | `touch`, `rm`, `rmdir` followed by `[--] path [path ...]` | Process files or empty directories in order and continue after errors |
 | `find [path] [-type f or d] [-name pattern] [-maxdepth N]` | [Walk a tree](shell-tools.md#finding-paths) |
-| `ls [-alhSr] [--] [path ...]` | [List files or directories, optionally sorted by size](shell-tools.md#listing-directories) |
+| `ls [-alhSrR] [--] [path ...]` | [List files or directories, optionally sorted by size](shell-tools.md#listing-directories) |
 | `cat [-n] [--] [file ...]` | Copy inputs in order, optionally numbering lines continuously |
-| `grep [-ivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
+| `grep [-rivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
 | `wc [-lwc] [--] [file ...]` | Select newline, word and byte counts. Multiple inputs include a total |
 | `head [-n N] [--] [file]`, `tail [-n N] [--] [file]` | Read the first or last N lines, default 10 |
 | `tee [-a] [--] file` | [Copy stdin to stdout and one file](shell-tools.md#copying-a-stream-to-a-file) |
@@ -293,3 +295,11 @@ See [Shell commands](shell-tools.md), [line editing](shell-editing.md) and
 [workspace writes](workspace-shell.md) for their individual contracts.
 
 `run` remains unavailable. `ps` uses the session-visible process list; `status` displays the last completion elapsed/user/system microseconds.
+
+## Interactive history
+
+Local console history starts in memory. Use **history on** to enable persistence in ~/.pvsh_history. A leading space excludes a line from history. Raw input before expansion may contain secrets. Remote requests and ShellBridge sessions never save history automatically.
+
+The session retains 64 records, each shorter than SHELL_LINE (1024 bytes). A normal exit or **history save** merges up to the latest 64 pending lines with the current file. Old complete records are evicted to keep the file within 65536 bytes. The PVH1 header stores an on/off flag and an eight-digit hex generation. Invalid headers, incomplete lines and invalid editor input prevent loading or overwriting the file. Loading never executes a line.
+
+**history clear** clears memory and disk records. **history off** clears disk records and stops persistence. Both invalidate older pending sessions. The Shell observes the existing file, stages a replacement and checks both the file and the volume before publishing. Concurrent changes stop the save. Publication clears pending entries before volume commit so retrying a failed commit cannot append the same suffix again. A volume commit can include another session's pending changes. Forced termination can lose unsaved lines.

@@ -38,3 +38,5 @@ ABI 1 的 0x117–0x122 已退役。沿用 retiredCall，先于策略与参数�
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
 | 系统调用与权限 | src32/api.h → src32/task/process.cpp:dispatchSyscall → src32/object.cpp；同步 user/platform/include/sdk.h | `regression.ps1 -Suite policy`；契约 docs/os-interface.md |
+
+SYS_FILE_CONDITION=0x167，目录查询 16 字节 VolumeStamp，条件请求 32 字节。仅封装原文件操作，保留原授权，核对 policy 与 VFS 条件修改组合。

@@ -2,7 +2,26 @@
 
 namespace vfs {
 using namespace detail;
+Status mutation_stamp(const NodeRef& ref, MutationStamp& out) {
+  if (!ref.valid()) { return Status::BadHandle; }
+  Mount& mount=*Access::get(ref)->mount;
+  Lock lock(mount.commit_mutex);
+  if (!lock) { return Status::Closed; }
+  out={mount.id,mount.mutations};
+  return Status::Ok;
+}
 namespace {
+// commit_mutex covers both the comparison and the backend effect. Even an
+// uncertain failure consumes the serial. Never rebase a stale request.
+Status begin_mutation(Mount& mount,const BackendCallContext* call) {
+  if (call && call->expected) {
+    if (call->expected->mount!=mount.id) { return Status::CrossDevice; }
+    if (call->expected->sequence!=mount.mutations) { return Status::Changed; }
+  }
+  if (mount.mutations==~0ull) { return Status::Limit; }
+  ++mount.mutations;
+  return Status::Ok;
+}
 // These guards only return already-owned metadata/references. They never
 // allocate, wait, flush or start device cleanup in their destructors.
 struct CallContext {
@@ -94,6 +113,8 @@ static IoResult write_locked(const NodeRef& ref, u64 offset, const void* buffer,
   if (status != Status::Ok) { return {status, 0}; }
   Node* node = Access::get(ref);
   CallContext context(node->mount, call);
+  const Status condition=begin_mutation(*node->mount,call);
+  if (condition!=Status::Ok) { return {condition,0}; }
   WriteResult result = node->mount->ops->write_at(node->mount->context, node->key, offset, buffer, bytes, intent, context.value);
   // A failed transfer may have altered bytes even without a confirmed prefix.
   if (result.changed || result.bytes || result.status != Status::Ok) { node->mount->discard(node->key); }
@@ -144,6 +165,8 @@ Status create(const ParentPath& target, NodeKind kind, NodeReservation& reservat
   if (status != Status::Ok) { return status; }
   CreatedNode created{};
   CallContext context(&mount, call);
+  const Status condition=begin_mutation(mount,call);
+  if (condition!=Status::Ok) { return condition; }
   MutationResult result = mount.ops->create(mount.context, Access::get(target.parent.node)->key,
                                            target.name(), kind, created, context.value);
   // Invalidate before any validation/adoption failure can leave a reused
@@ -174,6 +197,8 @@ Status truncate(const NodeRef& ref, u64 length, BackendCallContext* call) {
   if (status != Status::Ok) { return status; }
   Node* node = Access::get(ref);
   CallContext context(node->mount, call);
+  const Status condition=begin_mutation(*node->mount,call);
+  if (condition!=Status::Ok) { return condition; }
   MutationResult result = node->mount->ops->truncate(node->mount->context, node->key, length, context.value);
   node->mount->discard(node->key);
   changes.finish(result.changed); return changed_result(result);
@@ -199,6 +224,8 @@ Status remove(const ParentPath& target, NodeKind expected, BackendCallContext* c
   AncestryChange topology_change(expected == NodeKind::Directory ? Access::get(node.ref) : nullptr);
   if (expected == NodeKind::Directory && !topology_change) { return Status::Limit; }
   CallContext context(&mount, call);
+  const Status condition=begin_mutation(mount,call);
+  if (condition!=Status::Ok) { return condition; }
   MutationResult result = mount.ops->remove(mount.context, Access::get(target.parent.node)->key,
                                            target.name(), expected, context.value);
   if (result.changed && expected == NodeKind::Directory) { Access::get(node.ref)->deleted = true; }
@@ -247,6 +274,8 @@ Status rename(const ParentPath& source, const ParentPath& destination, BackendCa
   AncestryChange topology_change(kind == NodeKind::Directory ? Access::get(node.ref.node) : nullptr);
   if (kind == NodeKind::Directory && !topology_change) { return Status::Limit; }
   CallContext context(&mount, call);
+  const Status condition=begin_mutation(mount,call);
+  if (condition!=Status::Ok) { return condition; }
   MutationResult result = mount.ops->rename(mount.context, Access::get(source.parent.node)->key, source.name(),
                                            Access::get(destination.parent.node)->key, destination.name(), context.value);
   changes.finish(result.changed); return changed_result(result);
@@ -329,6 +358,8 @@ Status publish(Stage& stage, BackendCallContext* call) {
   status = check_observation_locked(observation);
   if (status != Status::Ok) { return status; }
   CallContext context(node->mount, call);
+  const Status condition=begin_mutation(*node->mount,call);
+  if (condition!=Status::Ok) { return condition; }
   PublishResult result = node->mount->ops->publish(node->mount->context, Access::get(parent)->key,
                                                   Access::name(observation), node->key, context.value);
   const bool published = result.binding == PublishBinding::Published;

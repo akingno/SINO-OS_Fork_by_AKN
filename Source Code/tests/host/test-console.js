@@ -942,16 +942,42 @@ async function main(arg) {
             const snapshot = () => require('../support/ext2-snapshot')(path.join(directory,'data.img'));
             await until(()=>log().includes('CONSOLE SHELL ready'),'Shell ready');
             await check(cases[0],async()=>{
+                const history='/home/user/.pvsh_history';
+                assert(!snapshot().has(history));
+                await command('history on','');
+                await command('echo $HOME','/home/user');
+                await command(' echo private','\nprivate\n');
+                await command('history save','');
+                const first=snapshot().get(history).data.toString();
+                assert(first.includes('echo $HOME\n') && !first.includes('private'));
+                // Another writer publishes one complete record before this session exits.
+                await command('echo external >> .pvsh_history','');
+                await command('echo local','\nlocal\n');
+                const offset=log().length;
+                await type('exit\n');
+                await until(()=>log().slice(offset).includes('CONSOLE SHELL restarting'),'history exit');
+                await until(async()=> (await screen()).endsWith('pvsh:~ $'),'restarted shell');
+                const merged=snapshot().get(history).data.toString();
+                assert(merged.includes('\nexternal\n') && merged.includes('echo local\n'));
+                assert.equal(merged.split('echo $HOME\n').length,2);
                 await command('mkdir work persist-dir','');
                 await command('echo original > work/file','');
                 await command('echo alpha > persist-dir/file.txt','');
                 await command('touch kept.txt','');
+                await command('cp -r persist-dir backup','');
                 assert.equal(snapshot().get('/home/user/persist-dir/file.txt')?.data.toString(),'alpha\n');
                 assert(snapshot().has('/home/user/kept.txt'));
                 await command('mkdir -p work/a work/file/b work/c','mkdir: file error -18: work/file/b');
                 await command('status','status code=1 ');
                 await reboot();
+                await command('history','echo $HOME');
+                await command('history clear','');
+                assert.equal(snapshot().get(history).data.length,14);
+                await command('history off','');
+                assert(snapshot().get(history).data.toString().startsWith('PVH1-'));
                 const tree=snapshot();
+                assert.equal(tree.get('/home/user/backup/file.txt')?.data.toString(),'alpha\n');
+                await command('rm -r backup','');
                 assert(tree.get('/home/user/work/a')?.dir && tree.get('/home/user/work/c')?.dir);
                 assert.equal(tree.get('/home/user/work/file')?.data.toString(),'original\n');
                 assert(!tree.has('/home/user/work/file/b'));
@@ -962,7 +988,11 @@ async function main(arg) {
                 await command('mv persist-dir/file.txt persist-dir/moved.txt','');
                 const saved=snapshot();assert(!saved.has('/home/user/persist-dir/file.txt'));
                 assert.equal(saved.get('/home/user/persist-dir/moved.txt')?.data.toString(),'alpha\nbeta\n');
-                await reboot();await command('cat persist-dir/moved.txt','\nalpha\nbeta\n');
+                await command('echo corrupt > .pvsh_history','');
+                await reboot();
+                assert(!snapshot().has('/home/user/backup'));
+                assert.equal(snapshot().get('/home/user/.pvsh_history').data.toString(),'corrupt\n');
+                await command('cat persist-dir/moved.txt','\nalpha\nbeta\n');
             });
             await check(cases[2],async()=>{
                 await command('rm persist-dir/moved.txt work/file','');

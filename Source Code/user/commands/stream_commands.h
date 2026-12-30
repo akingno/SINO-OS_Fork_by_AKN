@@ -270,6 +270,23 @@ static int execute(const CommandView& cli,u32 input,Writer write=nullptr,const S
   u32 i=inputs.first;
   do {
     const char* path=i<inputs.end ? cli.argv[i] : "-";
+    if (inputs.recursive && !filter_args::stdinOperand(path)) {
+      using namespace pavonis::walk;
+      auto visit=[&](const Visit& v) {
+        int error=v.error;
+        if (v.event==Event::Entry) { error=consume(out,input,*info,inputs,v.path,result); }
+        if (out.error) { return Action::Stop; }
+        if (error) {
+          failed=true;
+          if (report && report(v.path,error)<0) { return Action::Stop; }
+        }
+        return Action::Continue;
+      };
+      int status=file_commands::walkTree(StartDirectory(),"",path,visit);
+      if (out.error) { return out.error; }
+      if (status) { failed=true; }
+      continue;
+    }
     int rc=inputs.command==filter_args::Kind::Stat ? statPath(out,path)
                                                   : consume(out,input,*info,inputs,path,result);
     if (out.error) return out.error;

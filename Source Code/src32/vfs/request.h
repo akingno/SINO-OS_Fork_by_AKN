@@ -78,6 +78,7 @@ struct RequestAdapter {
   // transfers it to the caller's cleanup owner; neither callback may sleep.
   Status (*reserve_reclaim)(void*, ReleaseFence*&) = nullptr;
   void (*finish_reclaim)(void*, ReleaseFence*) = nullptr;
+  const MutationStamp* expected = nullptr;
 };
 // Every return destroys the per-call PreparedRequest. Preparation failures
 // precede execution; post-execution output failures never authorize replay.

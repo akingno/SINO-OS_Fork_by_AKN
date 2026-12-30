@@ -24,11 +24,12 @@ struct Inputs {
   bool hasFiles() const { return files; }
   bool files;
   u32 lines=10;
-  bool number=false, ignoreCase=false, invert=false, count=false, reverse=false, append=false;
+  bool number=false, ignoreCase=false, invert=false, count=false, reverse=false, append=false, recursive=false;
   u32 columns=0;
-  bool multiple() const { return end-first>1; }
+  bool multiple() const { return recursive || end-first>1; }
 };
 inline bool option(Inputs& inputs,char c) {
+  if (inputs.command==Kind::Grep && c=='r') { inputs.recursive=true; return true; }
   if (inputs.command==Kind::Tee && c=='a') { inputs.append=true; return true; }
   if (inputs.command==Kind::Uniq && c=='c') { inputs.count=true; return true; }
   if (inputs.command==Kind::Sort && c=='r') { inputs.reverse=true; return true; }

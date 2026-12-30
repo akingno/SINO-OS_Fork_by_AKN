@@ -4,7 +4,7 @@
 namespace listing {
 struct Options {
   u32 path=1;
-  bool all=false, longForm=false, human=false, size=false, reverse=false;
+  bool all=false, longForm=false, human=false, size=false, reverse=false, recursive=false;
 };
 
 inline bool parse(u32 argc,const char* const* argv,Options& opts,u32 first=1) {
@@ -16,6 +16,7 @@ inline bool parse(u32 argc,const char* const* argv,Options& opts,u32 first=1) {
     if (!*p) return false;
     for (;*p;++p) {
       switch (*p) {
+        case 'R': opts.recursive=true; break;
         case 'a': opts.all=true; break;
         case 'l': opts.longForm=true; break;
         case 'h': opts.human=true; break;

@@ -26,3 +26,5 @@
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
 | 时钟与 RTC | src32/rtc.cpp、src32/task/process.cpp:SYS_TIME | `regression.ps1 -Suite rtc-driver` |
+
+15.5 格式、月历与整秒等待见 user/commands/daily.h，time 使用系统快照计时。选测见 TESTING.md 日用工具组合。

@@ -28,6 +28,15 @@ static void checkChain(Command& command,int directory) {
   require(streq(shell_output,"canceled\n") && OpenAtV2(directory,"blocked",FS_READ)==S_NOTFOUND,"interrupt prevented side effects");
   command("status\n","status code=130 reason=3");
   command("find logs -type f -name '*.txt' | wc -l\n","5\n");
+  command("ls -R logs\n","logs/sub:\n");
+  require(includes(shell_output,"a1.txt") && !includes(shell_output,".hidden.txt"),"recursive listing");
+  command("grep -rin OK logs\n","/home/user/logs/sub/a1.txt:1:ok\n");
+  require(includes(shell_output,".hidden.txt:1:ok"),"recursive hidden grep");
+  command("grep -r missing logs || echo $?\n","1\n");
+  command("grep -r ok logs absent 2>issues || echo $?\n","2\n");
+  command("du -b logs/sub/a1.txt\n","3\tlogs/sub/a1.txt\n");
+  command("du logs\n","\tlogs/sub\n");
+  require(includes(shell_output,"\tlogs\n"),"directory totals");
   command("find logs -type d -maxdepth 0\n","logs\n");
   require(streq(shell_output,"logs\n"),"prune at start");
   command("find logs/sub/a1.txt\n","logs/sub/a1.txt\n");

@@ -571,3 +571,9 @@ Stage 10.2 C: SystemInfo.max_file is reserved zero. File v2 retains its
 65536-byte per-request I/O limit and u64 offsets. image_bytes reports the executable address window. All builds use ext2; see ext2-startup.md.
 
 `SYS_UI_LANGUAGE` retains its historical number and returns `S_INVALID` under both compatibility and strict policies. The GUI language table and `UiLanguage()` SDK wrapper have been removed.
+
+## Conditional file operations
+
+SYS_FILE_CONDITION (0x167) takes an explicit handle, a user address and a byte size. With 16 bytes, a directory with FS_LOOKUP returns VolumeStamp (u64 mount, u64 sequence). With 32 bytes the kernel copies ConditionalFileRequest (the stamp followed by u32 operation, arg, bytes and zero reserved), then dispatches the original OPEN_AT, FILE_WRITE_AT, FILE_PUBLISH or REMOVE_AT request using the supplied handle and two arguments. CWD pseudo-handles are rejected. The original result and grant rules still apply.
+
+The [volume condition](vfs-core.md) is checked only on a mutation. A successful no-op, such as opening an existing directory without exclusivity, does not establish a successor. Use SDK Conditional only for exclusive creation, positive-length writes, initial publication and removal. A conflict yields S_CHANGED, a different mount S_CROSSDEV and sequence exhaustion S_LIMIT. Stop on any failure.

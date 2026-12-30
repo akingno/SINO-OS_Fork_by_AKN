@@ -2052,7 +2052,7 @@ namespace task {
     case SYS_PROCESS_RESULT:
     case SYS_CLI_INFO: case SYS_STREAM_READ: case SYS_STREAM_WRITE:
     case SYS_CHDIR: case SYS_GETCWD:
-    case SYS_START_DIRECTORY: case SYS_OPEN_AT:
+    case SYS_FILE_CONDITION: case SYS_START_DIRECTORY: case SYS_OPEN_AT:
     case SYS_FILE_READ_AT: case SYS_FILE_WRITE_AT: case SYS_FILE_STAT:
     case SYS_DIR_READ: case SYS_REMOVE_AT: case SYS_RENAME_AT:
     case SYS_FILE_STAGE: case SYS_FILE_PUBLISH: case SYS_FILE_COMMIT:
@@ -2090,7 +2090,7 @@ namespace task {
     if (current->policy == PROCESS_STRICT && !strict_call(f->eax)) {
       return f->eax >= SYS_EXIT && f->eax < SYS_CALL_END ? S_DENIED : S_INVALID;
     }
-    if ((f->eax >= SYS_DIR_GRANT && f->eax <= SYS_FILE_COMMIT && f->eax != SYS_START_DIRECTORY) || f->eax==SYS_DIRECTORY_COMMIT) {
+    if ((f->eax >= SYS_DIR_GRANT && f->eax <= SYS_FILE_COMMIT && f->eax != SYS_START_DIRECTORY) || f->eax==SYS_DIRECTORY_COMMIT || f->eax==SYS_FILE_CONDITION) {
       return filesys_call(current->handles, current->cwd, current->directory, current->caps, f->eax, a, b, c,
         user_pd);
     }

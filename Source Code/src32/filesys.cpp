@@ -329,6 +329,36 @@ int filesys_call(HandleTable& owner, vfs::WorkingDirectory* cwd, u32 root, u32 c
     if(!result){result=grant_directory(owner,caps,path,b);}kfree(path);return result;
   }
   filesys_adapter::Context context{owner, user_pd, nullptr};
+  vfs::MutationStamp expected{};
+  const bool conditional=call==SYS_FILE_CONDITION;
+  if (conditional) {
+    using namespace vfs;
+    if (a==FS_AT_CWD) { return S_BADHANDLE; }
+    if (c==sizeof(VolumeStamp)) {
+      RequestBinding binding{};
+      Status status=filesys_adapter::acquire(&context,a,binding);
+      if (status!=Status::Ok) { return (int)status; }
+      AuthorityContext authority;
+      const NodeRef* node=nullptr;
+      status=binding.directory ? authority_context(*binding.directory,binding.rights,authority) : Status::BadHandle;
+      if (status==Status::Ok) { status=authority_node(authority,Operation::Lookup,node); }
+      if (status==Status::Ok) { status=mutation_stamp(*node,expected); }
+      filesys_adapter::drop(&context,binding);
+      if (status!=Status::Ok) { return (int)status; }
+      VolumeStamp stamp{expected.mount,expected.sequence};
+      return copy_to_user(user_pd,b,&stamp,sizeof(stamp));
+    }
+    ConditionalFileRequest request{};
+    if (c!=sizeof(request)) { return S_INVALID; }
+    UACCESS_TRY(copy_from_user(user_pd,&request,b,sizeof(request)));
+    if (request.reserved) { return S_INVALID; }
+    call=request.operation;
+    if (call!=SYS_OPEN_AT && call!=SYS_REMOVE_AT && call!=SYS_FILE_WRITE_AT &&
+        call!=SYS_FILE_PUBLISH) { return S_INVALID; }
+    expected={request.expected.mount,request.expected.sequence};
+    b=request.arg;
+    c=request.bytes;
+  }
   if (call == SYS_RENAME_AT || ((call == SYS_OPEN_AT || call == SYS_REMOVE_AT || call == SYS_FILE_STAGE) && a == FS_AT_CWD)) {
     context.cwd = vfs::share_cwd(cwd);
     context.root = root;
@@ -355,6 +385,6 @@ int filesys_call(HandleTable& owner, vfs::WorkingDirectory* cwd, u32 root, u32 c
   const vfs::RequestAdapter adapter{&context, filesys_adapter::prepare, filesys_adapter::copy_path,
     filesys_adapter::decode, filesys_adapter::encode, filesys_adapter::acquire, filesys_adapter::drop,
     filesys_adapter::reserve, filesys_adapter::cancel, filesys_adapter::publish,
-    filesys_adapter::reserve_reclaim, filesys_adapter::finish_reclaim};
+    filesys_adapter::reserve_reclaim, filesys_adapter::finish_reclaim, conditional ? &expected : nullptr};
   return vfs::file_result(input.kind, vfs::execute_request(input, adapter));
 }

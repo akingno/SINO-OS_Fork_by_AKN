@@ -16,13 +16,13 @@ The production image contains conhost, pvsh, gcmd and edit. `user/commands/shell
 | find | Walk one tree in directory order with name, type and depth filters. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, in-place truncation for > and append for >>. |
-| touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files and rmdir removes empty directories. |
-| cp | Stream to a new file or stage replacement, including /boot sources. Same-file copies are rejected. |
+| touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files, rm -r descends and rmdir removes empty directories. |
+| cp | Stage each file before publication, including /boot sources for ordinary cp. Same-file copies are rejected. |
 | mv | Rename within the same mount; existing targets are not overwritten. |
 | pavofetch | Display system information and a 16-color terminal palette. |
 | uptime | Show elapsed kernel timer time in days and HH:MM:SS. |
 | free | Show total, used and free managed memory in KiB. |
-| date | Print the RTC calendar as `YYYY-MM-DD HH:MM:SS`. |
+| date | By default print the RTC calendar as `YYYY-MM-DD HH:MM:SS`. |
 | ps | Show processes in the session. |
 | dmesg | Show the last 20 log lines or specify a positive count. See [crash reports](crash-reports.md). |
 | calc | Evaluate a quoted expression with 15 significant digits. See [floating-point SDK and examples](floating-point.md). |
@@ -48,6 +48,23 @@ architecture. Shell appears when launched by PavoShell. CPU uses the CPUID
 brand when available, falling back to vendor and architecture. Terminal
 reports session columns and rows. Memory shows used and total managed KiB
 from the same snapshot as Uptime. Separate runs can observe different usage.
+
+## Recursive commands
+
+- `ls -R` lists each directory on entry. Hidden names and sorting are controlled per directory. Subtree order follows directory enumeration.
+- `grep -r [-ivnc] TEXT [PATH ...]` defaults to the working directory, uses literal matching and prefixes hits with the file path. Line numbers restart per file. Counts replace matched lines. Exit codes are 0 for a match, 1 for none and 2 for an input error.
+- `du [-b] [--] [PATH ...]` reports allocated bytes, or logical bytes with -b. It counts the directory itself and each hard-link name, prints children before totals and suppresses incomplete totals on an error or u64 overflow.
+- `cp -r [--] SOURCE TARGET` creates a missing target or merges under TARGET/basename(SOURCE) for an existing directory. Overlapping directories and same-file copies fail. Each file becomes visible at Stage publication. There is no tree rollback.
+- `rm -r [--] PATH ...` refuses the mount and home roots, the current directory and its ancestors, and final dot components. Successful child deletion restarts the parent scan at zero. On stable trees each restart has one fewer entry.
+
+Both recursive writes stay on the data mount. The [volume condition](vfs-core.md) aborts on concurrent writes, including unrelated ones. Failure or cancellation can leave earlier work visible. The Shell commits the volume at group completion. A stopped job can still have its changes committed by another session. Retry an uncertain commit separately, never replay a removal automatically.
+
+## Everyday commands
+
+- `date +FORMAT` supports %Y %m %d %H %M %S and %%. `cal [MONTH YEAR]` uses Gregorian dates in 1900..9999 with Sunday first. `sleep SECONDS` converts whole seconds to a checked u32 tick count and waits in chunks of at most 1000 ticks.
+- `seq [FIRST [STEP]] LAST` accepts signed 32-bit integers. FIRST and STEP default to 1. Zero steps are invalid. `basename PATH` and `dirname PATH` operate on text, discard trailing slashes and preserve the root. For empty input they print an empty line and a dot respectively.
+- `which NAME` checks active aliases, builtins, command workers and PATH. It tries the exact name before adding .xqtb to extensionless names. It checks the resolved system mount without running or validating the image.
+- Literal `time` at the start of a foreground pipeline reports real elapsed seconds to Shell stderr, including launch and foreground wait through completion or the first stop. A later fg starts a separate wait. The measured status is preserved. Pipe data and command redirections exclude the timing line.
 
 ## Uptime and memory
 
@@ -83,11 +100,11 @@ date >stamp
 date | wc -c
 ```
 
-`date` takes no arguments. It reads one complete calendar sample, uses a
+`date` without arguments reads one complete calendar sample, uses a
 24-hour clock and writes exactly 20 bytes including the final LF. It does
 not set the clock, convert time zones or label the time as UTC. An
 unavailable, stale or invalid sample produces a diagnostic on stderr and
-status 1 with no timestamp. Extra arguments produce usage status 2.
+status 1 with no timestamp. Unsupported formats or extra arguments produce usage status 2.
 
 The SDK's `Calendar` calls `SYS_CALENDAR` once. On success the 32-byte
 version 1 record contains eight u32 fields in order, size, version, year,
@@ -114,7 +131,7 @@ or unknown option returns 2 before any paths are changed.
   `md -` and press Tab to complete `-p`.
 - `touch [--] path [path ...]` creates missing files and preserves existing
   file contents.
-- `rm [--] path [path ...]` removes files. It never descends into a directory.
+- `rm [--] path [path ...]` removes files. Only explicit -r enables recursion.
 - `rmdir [--] path [path ...]` removes empty directories. List children
   before their parents.
 
@@ -156,7 +173,7 @@ ls -Sr reports | head -n 5
 ls -l -- -archive
 ```
 
-`ls [-alhSr] [--] [path ...]` defaults to the current directory. Files are printed by name and directories are listed in operand order. Combine
+`ls [-alhSrR] [--] [path ...]` defaults to the current directory. Files are printed by name and directories are listed in operand order. Combine
 flags or pass them separately. Use `-a` to include hidden names and `-l`
 to print kind and logical byte length. Directory names end in a slash.
 Names escape backslashes and bytes outside printable ASCII as `\xNN`.
@@ -179,7 +196,7 @@ without printing a partial listing. Omit `-S` to list a larger directory.
 
 ## Filter inputs
 
-Use `cat [-n] [--] [file ...]`, `grep [-ivnc] [--] text [file ...]` or
+Use `cat [-n] [--] [file ...]`, `grep [-rivnc] [--] text [file ...]` or
 `wc [-lwc] [--] [file ...]`. Short options can be combined or repeated.
 With no file operands the command reads stdin. Each standalone `-` reads
 from the current position of that same stream. For example, `cat a - b <c`

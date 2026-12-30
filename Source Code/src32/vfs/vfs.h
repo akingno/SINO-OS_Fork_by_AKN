@@ -34,6 +34,8 @@ struct NodeStat {
 struct IoResult { Status status; u32 bytes; };
 struct BackendOps;
 struct BackendCallContext;
+struct MutationStamp { u64 mount, sequence; };
+
 namespace detail { struct Mount; struct Node; struct Access; }
 
 // Explicit ownership: never copy a reference. retain(src, empty_dst) can fail;
@@ -53,6 +55,7 @@ using MountRef = Reference<detail::Mount>;
 using NodeRef = Reference<detail::Node>;
 // Position in a mounted namespace. The walker keeps its parent/name stack per
 // request; neither this pair nor a node invents a unique name for a hard link.
+Status mutation_stamp(const NodeRef&, MutationStamp&);
 struct PathRef { MountRef mount; NodeRef node; };
 Status retain(const MountRef&, MountRef&);
 Status retain(const NodeRef&, NodeRef&);

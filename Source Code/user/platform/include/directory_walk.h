@@ -1,11 +1,11 @@
 #pragma once
 #include "fs_client.h"
 
-// Read-only depth-first traversal. No operation changes cwd or reopens a
+// Depth-first traversal. Rescan is only for confirmed conditional removals. No operation changes cwd or reopens a
 // closed frame by name. Entries, paths and handles are borrowed for one call.
 namespace pavonis::walk {
 enum class Event : u8 { Enter, Entry, Leave, Pruned, Error, Cancel };
-enum class Action : u8 { Continue, Prune, Stop };
+enum class Action : u8 { Continue, Prune, Stop, Rescan };
 struct Visit {
   Event event;
   const char* path;
@@ -70,6 +70,23 @@ int tree(Client& files,int root,const char* cwd,const char* start,Workspace& w,C
     return st.mount_id==frame.mount && st.object_key==frame.key && st.change==frame.change
         ? S_OK : S_CHANGED;
   };
+  auto resume=[&](Frame& parent,bool removed) {
+    if (removed) {
+      FileStatV2 now{};
+      int status=files.stat(parent.handle,&now);
+      if (status) { error(status,w.path,w.path+parent.name); canceled=true; return; }
+      parent.change=now.change;
+      parent.cookie=0;
+    }
+    int status=current(parent);
+    if (status) { error(status,w.path,w.path+parent.name); canceled=true; }
+    reader.reset(parent.cookie);
+  };
+  bool rescan=false;
+  auto entryAction=[&](Action action) {
+    canceled=action==Action::Stop;
+    rescan=action==Action::Rescan;
+  };
   auto enter=[&](DirectoryKindV2 kind) {
     FileStatV2 st{};
     int h=open(count ? w.path : start,st);
@@ -78,7 +95,7 @@ int tree(Client& files,int root,const char* cwd,const char* start,Workspace& w,C
       if (file<=0) { error(file ? file : S_CORRUPT,w.path,w.path+name); return; }
       int closed=files.close(file);
       if (closed) { error(closed,w.path,w.path+name); return; }
-      canceled=visit(Visit{Event::Entry,w.path,w.path+name,count,count?w.stack[count-1].handle:root,0,DirectoryKindV2::Regular})==Action::Stop;
+      entryAction(visit(Visit{Event::Entry,w.path,w.path+name,count,count?w.stack[count-1].handle:root,0,DirectoryKindV2::Regular}));
       return;
     }
     if (h<0) { error(h,w.path,w.path+name); return; }
@@ -121,7 +138,12 @@ int tree(Client& files,int root,const char* cwd,const char* start,Workspace& w,C
         frame.cookie=reader.position();
         enter(entry.kind);
       } else {
-        canceled=visit(Visit{Event::Entry,w.path,w.path+name,count,frame.handle,0,entry.kind})==Action::Stop;
+        entryAction(visit(Visit{Event::Entry,w.path,w.path+name,count,frame.handle,0,entry.kind}));
+      }
+      if (rescan) {
+        rescan=false;
+        w.path[frame.length]=0;
+        resume(frame,true);
       }
       continue;
     }
@@ -129,9 +151,11 @@ int tree(Client& files,int root,const char* cwd,const char* start,Workspace& w,C
       rc=current(frame);
       if (rc) { error(rc,w.path,w.path+frame.name); }
     }
+    bool removed=false;
     if (canceled || !frame.incomplete) {
       const auto action=visit(Visit{canceled ? Event::Cancel : Event::Leave,w.path,
                                     w.path+frame.name,count-1,frame.handle,0});
+      removed=action==Action::Rescan;
       canceled=canceled || action==Action::Stop;
     }
     const int closed=files.close(frame.handle);
@@ -141,9 +165,7 @@ int tree(Client& files,int root,const char* cwd,const char* start,Workspace& w,C
       auto& parent=w.stack[count-1];
       if (frame.incomplete) { parent.incomplete=true; }
       w.path[parent.length]=0;
-      rc=current(parent);
-      if (rc) { error(rc,w.path,w.path+parent.name); canceled=true; }
-      reader.reset(parent.cookie);
+      resume(parent,removed);
     }
   }
   return first ? first : canceled ? S_INTERRUPTED : S_OK;

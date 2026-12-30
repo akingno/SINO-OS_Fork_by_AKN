@@ -314,10 +314,16 @@ Shell 词法与整行检查用 `node 'Source Code/tests/host/test-pvsh.js'` 2 �
 
 Shell 执行专项均先用 --list 预览，入口相对 `Source Code/tests/host/`。一次 ShellBridge 构建共用以下两个私有卷专项。
 
-- `test-shell-chain.js <ShellBridge 目录>` 5 项。条件短路、find 与跨页文件名展开、歧义重定向和选项边界、交接取消、展示内建、管道合流、回滚复用、三个会话中九个后台作业加九段重定向链的句柄峰值及退出故障。原 test-shell-lists.js 已并入。输出 chain-handles.json，按组记录建链、放行、逐成员退出、返回提示符的池占用与清理前后快照。
+- `test-shell-chain.js <ShellBridge 目录>` 5 项。条件短路、find、ls -R、grep -r、du 后序汇总与跨页文件名展开、歧义重定向和选项边界、交接取消、展示内建、管道合流、回滚复用、三个会话中九个后台作业加九段重定向链的句柄峰值及退出故障。原 test-shell-lists.js 已并入。输出 chain-handles.json，按组记录建链、放行、逐成员退出、返回提示符的池占用与清理前后快照。
 - `test-shell-redirect.js <ShellBridge 目录>` 9 项。单段绑定与诊断、cat/grep/wc 多文件与跨块过滤、stat 元数据与替换身份、uniq/sort 字节分组与预算、tee 双路写入与冲突、打开顺序、head/tail 截取与提前关闭、自追加与文件输出测量、磁盘满和提交故障。输出 redirect-measurements.csv 和 tail-measurements.json。过滤命令选该组、test-pvsh.js 2、shell-commands 2、普通 `test-console.js --pipeline` 5，共 18 项。stat 路径与补全加 test-vfs.js client 3，共 21 项。grep 条件状态在过滤命令基础上加 test-shell-chain.js 5，共 23 项。
 - 内建或重定向改动选上述两组、shell-commands 2、普通 `test-console.js --pipeline` 5，共 21 项。多段作业退出另选 test-jobs.js 5、普通 --chain-exit 1（前台取消与确认退出后的冷启动）。
 - `test-tee-commit.js <ShellBridge 目录>` 1 项，独立私有盘在 tee 发布后注入提交失败。tee 选过滤组合 18、该专项 1，涉及作业保存责任加 test-shell-chain.js 5，涉及文件与持久化加 files 2、persistence 4，共 30 项。普通 --pipeline 含 tee 覆盖和追加后冷启动读回。
 - 普通 `test-console.js <普通目录> --lists` 4 项（--list --lists），覆盖状态、编辑中后台通知与 UTF-8 显示降级、CSI 定位与 VGA 属性、cat/tee 的 ESC 文件隔离、暂停恢复、清屏、退出、补全和历史。行编辑组合普通控制台 9、--namespace 4，共 17 项。条件执行组合 test-shell-chain.js 5、shell-commands 和 shell-waits 6、test-jobs.js 5、普通 --lists 4、--pipeline 5、--jobs 4，共 29 项。
 
 Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pipe-waits 9、create 4、files 2、jobs 5、shell-waits 4、shell-commands 2、普通控制台 9、普通启动 1，共 44 项。对象表容量调整时加 policy 2 项。
+
+15.5 条件修改用 test-vfs.js concurrency 12（deleted-directory 含移走父目录、发布前写源、条件删除后继）、range 6、prepare 3、cleanup 3、authority 3、path 4、sdk 5、client 3、dirabi 3，另选 policy 2、files 2、persistence 4，共 50 项。
+
+15.5 递归命令选 shell-commands 2（同卷子树、空文件、合并和保护）、files 2、persistence 4、test-pvsh.js 2、test-vfs.js client 3、test-shell-chain.js 5、test-shell-redirect.js 9、普通 test-console.js --persistence 3，共 30 项。
+
+15.5 日用工具和历史同轮选 rtc-driver 1、policy 2、shell-commands 2、files 2、persistence 4、test-pvsh.js 2、test-vfs.js client 3、test-shell-chain.js 5、test-shell-redirect.js 9、普通 test-console.js --pipeline 5、--lists 4、--persistence 3、--chain-exit 1，共 43 项。持久化检查包括默认关闭、原文合并、退出与重启、清空和关闭、损坏文件保护及递归复制删除冷启动。

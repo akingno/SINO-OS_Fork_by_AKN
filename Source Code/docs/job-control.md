@@ -84,3 +84,9 @@ pvsh编辑和创建作业时使用0；终端在交接给命令时恢复7。原�
 ## 验证
 
 按修改范围在 tests/TESTING.md 选择对应组合。test-job-stop.js 6 项和 test-job-events.js 4 项（另有 --background 1 项）分别覆盖停放安全点与会话事件。test-jobs.js的5项覆盖整组Ctrl+C、原始按键、组长先退、多个成员读等待、持卷锁等待慢磁盘期间取消。普通console9内检查空提示符/草稿/运行命令的Ctrl+C。回收9内仅用ShellBridge的mmtest-reclaim-harness保护无会话brokerqa控制器，Shell和命令均使用生产评分及选择规则。构建仍检查8KiB内核栈的6KiB预算。
+
+## Recursive commands and history
+
+A recursive copy or removal sets the group's write flag. A forced termination may leave a published prefix of the work. The Shell warns on abnormal termination and never replays recursive operations. Stopping leaves the group alive. Another session can commit the same volume before the group resumes.
+
+Local history publication on normal exit runs after job cleanup and before the final directory commit. A failed commit leaves pendingSave set. A plain repeated exit or history save skips recording the retry, so it can confirm an already published change without replacing the history file again. See [history](user-shell.md#interactive-history).

@@ -54,6 +54,19 @@ static void fileError(const char* name,int rc) {
     diagnostic("ls: metadata error -",code,": ",name," (",StatusText(rc),")");
     return;
   }
+  static char safe[4*FILE_V2_PATH_BYTES];
+  if ((streq(cli.argv[0],"cp") || streq(cli.argv[0],"rm")) && strlen(name)<FILE_V2_PATH_BYTES) {
+    const char hex[]="0123456789ABCDEF";
+    char* dst=safe;
+    for (const char* p=name;*p;++p) {
+      const u8 ch=(u8)*p;
+      if (ch<32 || ch>=127 || ch=='\\') {
+        *dst++='\\'; *dst++='x'; *dst++=hex[ch>>4]; *dst++=hex[ch&15];
+      } else { *dst++=*p; }
+    }
+    *dst=0;
+    name=safe;
+  }
   // A rejected operand can itself exceed the normal diagnostic buffer.
   const char* parts[]={cli.argv[0],": file error -",code,": ",*name?name:"''"," (",StatusText(rc),")\n"};
   for (const char* part:parts)
@@ -163,6 +176,7 @@ static int systemCommand(const char* command) {
   line.add("\n");
   return put(line.data)<0 ? 1 : 0;
 }
+#include "daily.h"
 static int run(int argc,char** argv) {
   u32 input;
   if (const auto* d=StartupVector()) { cli={(u32)argc,d->out,argv}; input=d->in; errorStream=d->err; }
@@ -188,15 +202,11 @@ static int run(int argc,char** argv) {
   if (streq(command,"uptime") || streq(command,"free") || streq(command,"pavofetch")) {
     return systemCommand(command);
   }
-  if (streq(command,"date")) {
-    if (cli.argc!=1) { diagnostic("usage: date"); return 2; }
-    char line[21];
-    if (clock_text::dateLine(Calendar,line)!=S_OK) {
-      diagnostic("date: RTC calendar unavailable or invalid");
-      return 1;
-    }
-    return put(line)<0 ? 1 : 0;
-  }
+  if (streq(command,"date")) { return daily::date(); }
+  if (streq(command,"cal")) { return daily::calendar(); }
+  if (streq(command,"sleep")) { return daily::sleepSeconds(); }
+  if (streq(command,"seq")) { return daily::sequence(); }
+  if (streq(command,"basename") || streq(command,"dirname")) { return daily::pathText(streq(command,"dirname")); }
   const auto kind=filter_args::kind(command);
   if (kind==filter_args::Kind::Tee) return tee_command::execute(cli,input,outputInfo);
   const bool filter=kind!=filter_args::Kind::Other;

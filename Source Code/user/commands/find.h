@@ -8,9 +8,6 @@ inline int run(const CommandView& cli,int root,file_commands::Report report) {
   const bool base=cli.argc>=3 && streq(cli.argv[1],"--cwd");
   Options opts;
   if (!parse(cli.argc,cli.argv,opts,base?3:1)) { return S_INVALID; }
-  static pavonis::walk::Workspace workspace;
-  pavonis::file_v2::NativeTransport transport;
-  pavonis::file_v2::Client client(transport);
   using namespace pavonis::walk;
   bool failed=false;
   auto visit=[&](const Visit& item) {
@@ -28,7 +25,7 @@ inline int run(const CommandView& cli,int root,file_commands::Report report) {
     }
     return dir && item.depth>=opts.depth ? Action::Prune : Action::Continue;
   };
-  const int rc=tree(client,root,base?cli.argv[2]:"",opts.path,workspace,visit);
+  const int rc=file_commands::walkTree(root,base?cli.argv[2]:"",opts.path,visit);
   return failed ? file_commands::Partial : rc;
 }
 }

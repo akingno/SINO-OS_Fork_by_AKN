@@ -53,3 +53,5 @@ ShellBridge 的 SlotProbe 只在命令链测试中按 QuerySystemInfo 填表。c
 | Shell 作业、列表和重定向 | user/shell/shell_jobs.h、pvsh.cpp、shell_redirect.h、output.h | ShellBridge 下 test-jobs.js 5、test-shell-chain.js 5、test-shell-redirect.js 9，按模块选择，普通控制台 --jobs 4、--pipeline 5，先 --list |
 | 常用命令与欢迎文本 | user/shell/pvsh.cpp、gcmd.cpp、shell_commands.h、shell_banner.h | shell-commands（2 项，真实 pvsh/gcmd）；契约 docs/shell-tools.md |
 | 用户配置、配色与别名 | user/platform/include/config.h、shell_config.h、shell_colors.h、shell_aliases.h、shell_alias_load.h、shell_highlight.h、pvsh.cpp | 新增 .conf 先读 [配置约定](../../Source%20Code/docs/config-files.md)。配置管理、别名展开与命令分派联动时按选测指南“配置与别名”组合预览。仅配色选 test-pvsh.js --colors 4 和普通 test-console.js --colors 5 |
+
+15.5 只读遍历见 du.h、list_directory.h 和 stream_commands.h，递归修改见 recursive.h、path_args.h 和 SDK conditional_file.h。日用命令见 daily.h、pvsh.cpp，历史见 shell_history.h、shell_jobs.h。按 TESTING.md 的递归命令及日用工具组合选测。

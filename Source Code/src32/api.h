@@ -145,6 +145,7 @@ enum {
   SYS_KLOG_READ,
   SYS_FILE_STREAM, SYS_STREAM_INFO,
   SYS_SYSTEM_SNAPSHOT,
+  SYS_FILE_CONDITION,
   SYS_CALL_END /* Append future calls before this sentinel. */
 };
 
@@ -282,6 +283,12 @@ enum {
 enum { OPEN_CREATE = 1, OPEN_EXCLUSIVE = 2, OPEN_TRUNCATE = 4,
        OPEN_DIRECTORY = 8 };
 enum { FILE_REGULAR = 1, FILE_DIRECTORY = 2, FILE_STAGING = 3 };
+struct VolumeStamp { u64 mount, sequence; };
+struct ConditionalFileRequest {
+  VolumeStamp expected;
+  u32 operation, arg, bytes, reserved;
+};
+static_assert(sizeof(VolumeStamp)==16 && sizeof(ConditionalFileRequest)==32, "conditional file ABI");
 typedef struct { u32 path, rights, flags; } OpenRequest;
 
 

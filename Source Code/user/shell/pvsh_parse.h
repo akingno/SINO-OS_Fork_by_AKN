@@ -1,6 +1,6 @@
 #ifndef PAVONIS_PVSH_PARSE_H
 #define PAVONIS_PVSH_PARSE_H
-#include "../../src32/types.h"
+#include "../commands/integer.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -216,26 +216,6 @@ inline int shell_parse(const char* input,u32 size,ShellWords* w) {
     if(rc) return rc;
     w->used=sink.used;
   }
-  return 0;
-}
-inline int shell_integer(const char *text, i32 *out) {
-  u32 value = 0, limit = 2147483647u;
-  int negative = *text == '-';
-  if (negative) {
-    text++;
-    limit++;
-  }
-  if (!*text)
-    return -1;
-  for (; *text; text++) {
-    if (*text < '0' || *text > '9')
-      return -1;
-    u32 digit = (u32)(*text - '0');
-    if (value > (limit - digit) / 10)
-      return -1;
-    value = value * 10 + digit;
-  }
-  *out = (i32)(negative ? 0u - value : value);
   return 0;
 }
 #ifdef __cplusplus

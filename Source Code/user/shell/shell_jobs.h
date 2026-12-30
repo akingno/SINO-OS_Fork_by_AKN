@@ -3,7 +3,7 @@
 struct ShellJob {
   u32 group;
   int handle;
-  bool save, redirected, pipeline, stopped, notice;
+  bool save, redirected, pipeline, stopped, notice, recursive;
   u64 order;
   int saveError;
   ProcessCompletion result;
@@ -38,6 +38,9 @@ void ShellDisplay::job(const ShellJob& j) {
   else if (j.result.reason==PROCESS_EXITED) { put("exit "); integer(j.result.code); }
   else { put("ended reason="); integer(j.result.reason); }
   put(" "); put(j.command); put("\n");
+  if (j.recursive && !j.handle && j.result.reason!=PROCESS_EXITED) {
+    put("recursive operation may be partially complete\n");
+  }
 }
 // Only publishing a terminal notification consumes it. A jobs snapshot
 // must never steal a completion from the prompt.
@@ -127,9 +130,12 @@ static void requestExit(int code,bool confirmed) {
     notices();
     put("exit: job cleanup failed "); integer(failure); put("; retry exit\n");
   } else {
+    int historyError=writable ? recall_store::sync(recall_store::Mode::Merge,pendingSave) : S_OK;
+    if (historyError<0) { put("history: "); put(StatusText(historyError)); put("\n"); }
     int rc=pendingSave && writable ? saveWorkspace() : S_OK;
+    if (rc<0) { saveFailure(rc); }
+    if (rc>=0) { rc=historyError; }
     if (rc>=0) Exit(code);
-    saveFailure(rc);
     if (confirmed && exitSaveFailed) {
       put("exit: leaving with unconfirmed changes\n");
       Exit(code);
@@ -177,6 +183,9 @@ static void waitForeground(ShellJob& j) {
     }
     else { put("task ended reason="); integer((i32)reason); put("\n"); }
   }
+  if (j.recursive && reason!=PROCESS_EXITED && reason!=PROCESS_STOPPED) {
+    put("recursive operation may be partially complete\n");
+  }
   if (j.saveError<0) {
     saveFailure(j.saveError);
     put("command status "); integer(code); put("\n");
@@ -219,7 +228,7 @@ struct PipelineLaunch {
   const ShellPipeline* plan;
   u32 group, count, writer;
   int leader;
-  bool save, needsInput, dirty, checking, valid;
+  bool save, needsInput, dirty, checking, valid, recursive;
   int deferredError;
   const char* deferredName;
   const ShellStage* redirects;
@@ -361,6 +370,7 @@ struct PipelineLaunch {
     j.group=group;
     j.handle=leader;
     j.save=save;
+    j.recursive=recursive;
     j.redirected=dirty;
     dirty=false;
     j.pipeline=pipeline.count>1;

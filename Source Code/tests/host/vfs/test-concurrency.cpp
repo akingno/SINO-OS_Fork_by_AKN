@@ -158,7 +158,44 @@ void open_create() {
     assert(f.backend.script.creates==1); host_sync::reset(); release(a.node); release(b.node); release(path);
   }
 }
+void conditional_changes() {
+  Fixture f;
+  auto dir=f.backend.script.add(1,"tree",NodeKind::Directory);
+  f.backend.script.add(dir,"keep",NodeKind::Regular);
+  NodeRef file;
+  open("/tree/keep",file);
+  ParentPath from,to,child,keep;
+  target("/tree",from); target("/moved",to);
+  target("/tree/new",child); target("/tree/keep",keep);
+  Stage staged;
+  OK(stage(child,Expectation::Absent,nullptr,0,staged));
+  ReclaimSink sink(Access::get(f.backend.mount)->background_reclaim);
+  MutationStamp stamp{};
+  BackendCallContext guarded{sink,nullptr,&stamp};
+  OK(mutation_stamp(file,stamp));
+  IO(write_at(file,0,"a",1),Status::Ok,1);
+  EXPECT(publish(staged,&guarded),Status::Changed);
+  OK(mutation_stamp(file,stamp));
+  OK(rename(from,to));
+  NodeReservation reservation;
+  NodeRef output;
+  OK(reserve_node(child.parent.node,NodeKind::Directory,reservation));
+  EXPECT(create(child,NodeKind::Directory,reservation,output,true,nullptr,&guarded),Status::Changed);
+  release(reservation);
+  EXPECT(remove(keep,NodeKind::Regular,&guarded),Status::Changed);
+  EXPECT(publish(staged,&guarded),Status::Changed);
+  assert(!f.backend.script.publications && !output.valid());
+  release(staged);
+  OK(mutation_stamp(file,stamp));
+  OK(remove(keep,NodeKind::Regular,&guarded));
+  MutationStamp next{};
+  OK(mutation_stamp(file,next));
+  assert(next.sequence==stamp.sequence+1);
+  EXPECT(remove(to,NodeKind::Directory,&guarded),Status::Changed);
+  release(file); release(from); release(to); release(child); release(keep);
+}
 void deleted_directory() {
+  conditional_changes();
   Fixture f; f.backend.script.add(1,"opened",NodeKind::Directory);
   NodeRef opened; open("/opened",opened); ParentPath from,to;
   target("/opened",from); target("/moved",to); OK(rename(from,to)); release(from);

@@ -182,7 +182,9 @@ int main(int argc,char** argv) {
         assert(!path_args::parse(k,1,operands,pathOptions));
       }
       operands[1]="-r";
-      assert(!path_args::parse(path_args::kind("rm"),5,operands,pathOptions));
+      assert(path_args::parse(path_args::kind("rm"),5,operands,pathOptions) && pathOptions.recursive);
+      assert(path_args::parse(path_args::kind("cp"),5,operands,pathOptions) && pathOptions.recursive);
+      assert(!path_args::parse(path_args::kind("cp"),4,operands,pathOptions));
       listing::Options ls;
       const char* options[]={"ls","-al","-hSr","--","-folder","extra"};
       assert(listing::parse(5,options,ls) && ls.path==4 && ls.all && ls.longForm && ls.human && ls.size && ls.reverse);
@@ -202,6 +204,10 @@ int main(int argc,char** argv) {
       const char* mixed[]={nick::active.find("CAT")->command,"--","-","-name","./-"};
       assert(filter_args::parse(5,mixed,inputs) && inputs.first==2 && inputs.hasFiles());
       assert(filter_args::parse(3,mixed,inputs) && !inputs.hasFiles());
+      const char* recursive[]={"grep","-rinc","key","logs"};
+      assert(filter_args::parse(4,recursive,inputs) && inputs.recursive && inputs.multiple());
+      const char* tree[]={"ls","-Ral","logs"};
+      assert(listing::parse(3,tree,ls) && ls.recursive && ls.all && ls.longForm);
       const char* pattern[]={"grep","--","-x","-","-"};
       assert(filter_args::parse(5,pattern,inputs) && inputs.first==3 && !inputs.hasFiles());
       assert(!strcmp(inputs.pattern,"-x") && !filter_args::parse(2,pattern,inputs));

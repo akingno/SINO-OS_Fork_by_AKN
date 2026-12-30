@@ -170,7 +170,33 @@ inline int list(const CommandView& cli,int root,Report report) {
     const char* name=i<cli.argc ? cli.argv[i] : ".";
     auto* path=file_commands::target;
     int rc=file_commands::resolve(base?cli.argv[2]:"",name,path);
-    if (!rc) { rc=one(root,path,name,opts,report); }
+    if (!rc && opts.recursive) {
+      using namespace pavonis::walk;
+      int fatal=S_OK;
+      auto visit=[&](const Visit& v) {
+        if (v.event==Event::Error) {
+          if (report) { report(v.path,v.error); }
+          failed=true;
+        } else if (v.event==Event::Enter || (v.event==Event::Entry && !v.depth)) {
+          if (v.depth && !opts.all && v.name[0]=='.') { return Action::Prune; }
+          if (v.event==Event::Enter && (put(v.depth?file_commands::displayPath(v.path,name,base?cli.argv[2]:""):name)<0 || put(":\n")<0)) {
+            fatal=S_IO;
+            return Action::Stop;
+          }
+          int status=one(root,v.path,v.depth?v.path:name,opts,report);
+          if (status==Full || status==S_IO || status==S_CLOSED) {
+            fatal=status;
+            return Action::Stop;
+          }
+          if (status<0 && report) { report(v.path,status); }
+          failed|=status!=S_OK;
+        }
+        return Action::Continue;
+      };
+      rc=file_commands::walkTree(root,"",path,visit);
+      if (fatal) { return fatal; }
+      if (rc) { failed=true; continue; }
+    } else if (!rc) { rc=one(root,path,name,opts,report); }
     if (rc==Full || rc==S_IO || rc==S_CLOSED) { return rc; }
     if (rc<0 && opts.path+1>=cli.argc) { return rc; }
     if (rc<0 && report) { report(name,rc); }

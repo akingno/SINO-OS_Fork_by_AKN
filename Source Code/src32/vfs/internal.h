@@ -44,6 +44,7 @@ struct Mount {
   void* context;
   u64 id, root_key;
   Sequence changes;
+  u64 mutations = 0;
   ReferenceCount refs;
   Node* nodes;
   WaitQueue loaded;
