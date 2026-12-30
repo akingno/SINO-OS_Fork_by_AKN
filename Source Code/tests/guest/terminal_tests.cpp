@@ -6,7 +6,7 @@ static int call(u32 op,u32 h,const void* b,u32 n,u32 v,u32 x){Request r={op,h,(u
 static void check(int ok,const char* why){if(!ok){Log("TERMINAL SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}}
 static u8 bytes[256];
 static u8 large[TERMINAL_IO_MAX];
-static u32 info[8];
+static u32 info[9];
 static int start(const char* mode,int control){return TestSpawn("/boot/termtest.xqtb",mode,control);}
 static int replacement;
 static u32 leader;
@@ -350,7 +350,7 @@ static int blocking_parent(const char* args) {
 
   if (streq(mode, "raw") || streq(mode, "sdk-read")) {
     if (streq(mode, "raw")) {
-      check(TerminalFeed(control, TERM_RESIZE, 0, 0, (100u << 16) | 30) == S_OK,
+      check(TerminalResize(control,1,100,30) == S_OK,
             "publish event without readable bytes");
       begin = StreamTicks();
       while ((result = TerminalDrain(control, bytes, 4)) == S_AGAIN &&
@@ -460,13 +460,17 @@ int main(void){
  int third=TerminalCreate(90,31), fourth=TerminalCreate(91,32);
  check(third>0 && fourth>0 && !Close(third),"remove middle session");
  int newControl=TerminalCreate(92,33);
- check(newControl>0 && call(5,third,info,32,0,0)==S_BADHANDLE,"retired control");
- check(!call(5,fourth,info,32,0,0) && info[2]==91 && info[3]==32,"independent dimensions");
- check(!call(5,newControl,info,32,0,0) && info[2]==92,"replacement session");
+ check(newControl>0 && call(5,third,info,sizeof(info),0,0)==S_BADHANDLE,"retired control");
+ check(!call(5,fourth,info,sizeof(info),0,0) && info[2]==91 && info[3]==32,"independent dimensions");
+ check(!call(5,newControl,info,sizeof(info),0,0) && info[2]==92,"replacement session");
  check(call(TERM_FEED_INPUT,newControl,nullptr,info[7]+1,TERM_TEXT,'x')==S_CHANGED,"obsolete input");
+ check(!TerminalResize(newControl,1,160,50) && !TerminalResize(newControl,2,92,33) &&
+       TerminalResize(newControl,1,80,25)==S_CHANGED &&
+       !call(5,newControl,info,sizeof(info),0,0) && info[8]==3 && info[2]==92,
+       "layout ABA and stale resize");
  check(!Close(fourth) && !Close(newControl),"extra session cleanup");
  check(call(99,0,0,0,0,0)==S_INVALID&&call(TERM_RETIRED_FOREGROUND,a,0,0,0,0)==S_INVALID&&call(4,a,0,0,99,0)==S_INVALID,"unknown or retired operation and unknown event rejected before state checks");
- check(call(5,a,info,32,0,0)==0&&info[0]==32&&info[2]==80&&info[3]==25&&info[4]==7,"default mode size");
+ check(call(5,a,info,sizeof(info),0,0)==0&&info[0]==sizeof(info)&&info[1]==2&&info[2]==80&&info[3]==25&&info[4]==7,"default mode size");
  check(call(5,a,(void*)USER_BASE,32,0,0)==S_INVALID&&call(5,a,info,31,0,0)==S_INVALID&&call(4,a,0,0,6,0)==S_INVALID,"query memory and resize validation");
  check(call(7,a,bytes,1,0,0)==S_BADHANDLE,"controller cannot impersonate program");
  check(call(4,a,bytes,257,1,0)==S_INVALID,"input bound");
@@ -476,24 +480,24 @@ int main(void){
  check(n==5,"raw checkpoint");check(call(9,b,bytes,5,0,0)==S_AGAIN,"session output isolation");
  check(call(4,a,"a\0b",3,1,0)==0,"raw input feed");
  begin=StreamTicks();while((n=call(9,a,bytes,4,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==4,"line checkpoint");
- check(call(4,a,"xy\bz\n",5,1,0)==0&&call(4,a,0,0,6,(100u<<16)|30)==0&&call(4,a,0,0,3,0)==0,"canonical resize EOF input");
+ check(call(4,a,"xy\bz\n",5,1,0)==0&&TerminalResize(a,1,100,30)==0&&call(4,a,0,0,3,0)==0,"canonical resize EOF input");
  ProcessCompletion previous;
  check(ProcessWaitFor(p, &previous, 600) == S_OK &&
        previous.reason == PROCESS_EXITED && !previous.code,
        "foreground target completes");
- check(call(5,a,info,32,0,0)==0&&info[4]==7&&!info[5],"exit restores mode and foreground");
+ check(call(5,a,info,sizeof(info),0,0)==0&&info[4]==7&&!info[5],"exit restores mode and foreground");
  call(9,a,bytes,256,0,0);
  fresh_session(a);
  int replacement = start("fault",a);
  check(replacement > 0 && Close(p) == S_OK, "new session root after the first target completes");
  done(replacement, PROCESS_FAULTED);
- check(call(5,a,info,32,0,0)==0&&info[4]==7&&!info[5],"fault restores mode");call(9,a,bytes,256,0,0);
+ check(call(5,a,info,sizeof(info),0,0)==0&&info[4]==7&&!info[5],"fault restores mode");call(9,a,bytes,256,0,0);
  fresh_session(a); p=start("spin",a);check(p>0,"bound cancel target");
  begin=StreamTicks();while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5,"raw special key checkpoint");
  for(int i=0;i<64;i++)check(call(4,a,0,0,2,32u+(u32)i)==0,"bounded key events");
- check(call(4,a,0,0,2,9)==S_AGAIN&&call(4,a,0,0,6,(120u<<16)|40)==S_AGAIN&&call(5,a,info,32,0,0)==0&&info[2]==100,"event backpressure preserves size");
+ check(call(4,a,0,0,2,9)==S_AGAIN&&TerminalResize(a,1,120,40)==S_AGAIN&&call(5,a,info,sizeof(info),0,0)==0&&info[2]==100,"event backpressure preserves size");
  check(call(4,a,0,0,5,0)==0,"session Ctrl C authority");done(p,PROCESS_CANCELED);
- check(call(5,a,info,32,0,0)==0&&!info[5]&&info[4]==7,"cancel resets session");
+ check(call(5,a,info,sizeof(info),0,0)==0&&!info[5]&&info[4]==7,"cancel resets session");
  fresh_session(a); int old=start("background",a);check(old>0,"bound root before job");
  begin=StreamTicks();while((n=call(9,a,bytes,5,0,0))==S_AGAIN&&StreamTicks()-begin<100)Yield(1);check(n==5,"background ready");
  done(old,PROCESS_EXITED);

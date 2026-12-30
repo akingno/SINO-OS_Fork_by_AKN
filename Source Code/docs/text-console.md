@@ -9,23 +9,24 @@ pvsh 在 `/home/user` 启动，直接创建 gcmd 或显式路径、PATH 搜索�
 内核init线程等待conhost完整清理后重新启动；存活不足100 tick或启动失败时，先阻塞100 tick。正常存活期间不轮询、不周期唤醒。
 
 SYS_CONSOLE 只允许内核专门启动的 conhost 使用。程序路径相同、从可写文件复制或严格启动均不能获得屏幕/键盘权限。
-conhost 可读取解码按键、提交固定尺寸文字帧，并阻塞等候终端工作。用户页校验与进程隔离继续有效。
+conhost 可读取解码按键、查询并绑定设备、提交逻辑区域，并阻塞等候终端工作。用户页校验与进程隔离继续有效。
 ShellBridge 测试镜像不自动启动 conhost/pvsh，保持原有进程槽、句柄和终端资源基线。
 
 ## 逻辑屏幕和设备帧
 
 `user/platform/services/conhost/terminal_model.h` 按流解码 UTF-8，维护折行、滚动和光标。每个 TerminalCell
 由 u32 码点、两个 u8 颜色索引（默认前景 7、背景 0）和 u16 属性组成。
-非 ASCII 标量仍占三格，后两格码点为 0、属性位 0 为 1，其余属性位为 0。
-128×120 个单元占 120 KiB。模型和单行编辑备份都在 conhost 的静态存储区。
+src32/terminal_cells.h 定义保守的一格和两格宽度。宽字符的第二格码点为 0、属性为 1，普通格属性为 0。单列视口用问号替代放不下的宽字符。终端和编辑器保留原文字节或码点，显示替代不写回文件。
 
-`terminal_edit_model.h` 保存预览的锚点、解码状态及从锚点到底部的已有行。通常只复制一行（960 字节），光标上移时可使用静态预留的 35 行。
-新输出先撤下预览，整批写完后重画。普通流不需要编辑帧。滚屏时末行固定显示光标所在行。
-`terminal_model_visible` 返回只读行，模型发生修改后须重新取行。
+逻辑尺寸以列和行为单位，范围 1–240 × 1–100，设备能力另查。每个模型按列宽分配总共 128 行，含可见区。terminal_edit_model.h 另存完整环、折行标记和解码状态，允许极窄屏上的输入预览覆盖多圈。160×50 可见区 64000 字节，两套单元共 327680 字节，另计元数据。后台输出先撤预览再重画。重排按历史顺序处理软折行和滚动位置，先准备两份新存储，失败保留原模型。切换期间新旧存储同时计费。
 
-`console_view.h` 把可见区转换为 80×25 的 ConsoleFrame，单元仍为 u16。
-低字节为可打印 ASCII、替代问号或续格空格。高字节的低四位为前景色、高四位为背景色。内核初始化 VGA 属性控制器时关闭闪烁，让最高位表示亮背景，原样保留 0x00 黑字黑底。
-光标位置 0–1999，2000 表示隐藏。渲染不修改历史、编辑数据和文件。
+### SYS_CONSOLE 逻辑区域协议 v1
+
+ECX 指向结构，EDX 为精确长度。EBX=6 查询 ConsoleView（28 字节），7 用查询结果绑定本地会话，control=0 时创建会话。重绑须提供已有本地控制句柄、当前布局和设备参数。同尺寸重绑也更换 binding。无显示会话不能借此取得显示权。旧操作 1 已移除。
+
+EBX=8 提交 ConsoleRegion（56 字节）。size、version 后是 control、binding、layout。x、y 是左上角起算的零基列行，width、height 非零且完全位于视口内。stride 按单元计且至少为 width。address 指向单元数组，bytes 必须恰为 ((height−1)×stride+width)×8。每片 stride×height 最多 512 格，暂存占一个 4 KiB 页。颜色索引 0–15，矩形不得切断新旧双宽字形。final 为 0 或 1，仅末片设置光标，cursor 是视口行优先索引，0xffffffff 表示隐藏，非末片须填隐藏值。
+
+内核复制并验证每片数据，写设备前重验授权、布局和绑定。失败片不写，已完成的片仍可见。conhost 按整行分片，重试时从首行重画，不保证整屏原子性。VGA 后端将可打印 ASCII、替代问号和续格空格编码为低字节，前景和背景各占高字节四位。关闭闪烁以支持亮背景。物理像素、字体和边距由设备后端处理。
 
 ## 屏幕控制和颜色
 
@@ -58,7 +59,7 @@ pvsh 和 gcmd 在终端输出端把除 LF、TAB 外的 C0 字节及 DEL 替换�
 `SYS_CONSOLE` 的操作 2 接收 24 字节请求，六个 `u32` 依次为控制句柄、兴趣掩码、
 根 Shell 完成句柄、保留零、待投递的输入类型和值。位 0、1、2、4 分别等待键盘、
 待投递输入可重试、输出或编辑帧、根 Shell 完成。位 3 和 5 已退役，未使用的字段填零。
-每次交接清空已提交输入和事件，递增 TerminalInfo.input_epoch，末代 0xffffffff 永久挂断。conhost 对单键使用 TERM_FEED_INPUT（25），控制句柄、buffer=0、bytes=期望代次、value=TERM_TEXT/KEY/EOF、extra=单字节/键值/零。内核在投递时核对代次，S_CHANGED 表示废弃该键。包括 ORDERED 在内的 S_AGAIN 保留单键，等待可重试，不提前消费下一键。批量文本与无代次绑定的控制请求仍用 TERM_FEED。
+每次交接清空已提交输入和事件，递增 TerminalInfo.input_epoch，末代 0xffffffff 永久挂断。conhost 对单键使用 TERM_FEED_INPUT（25），控制句柄、buffer=0、bytes=期望代次、value=TERM_TEXT/KEY/EOF、extra=单字节/键值/零。内核在投递时核对代次，S_CHANGED 表示废弃该键。包括 ORDERED 在内的 S_AGAIN 保留单键，等待可重试，普通输入不提前消费下一键。受阻时的作业控制例外见下文。批量文本与无代次绑定的控制请求仍用 TERM_FEED。
 位 0 和位 1 互斥，位 1 使用 `TERM_TEXT`、`TERM_KEY`、`TERM_EOF` 或 `TERM_CANCEL`。
 
 就绪返回 `S_OK`，调用方继续使用原接口消费。非法参数、无效句柄、权限拒绝、
@@ -78,7 +79,7 @@ node 'Source Code/tests/host/test-console.js' --list
 node 'Source Code/tests/host/test-console.js' 'Build Output/dev/runs/<普通构建编号>'
 ```
 
-追加 `--sdk`（先 `--list --sdk`）运行 7 项前台应用检查。私有盘加入 screenqa，核对正常退出、故障、强制取消、跨命令解析边界、暂停后自动重绘、按键接管与输入拥塞。ORDERED 队列满时 conhost 丢弃新到普通键，继续取键以便 Ctrl+Z 仍能暂停。交还后光标右边或下方有内容时，将提示符移到最后一行正文下方。
+追加 `--sdk`（先 `--list --sdk`）运行 7 项前台应用检查。私有盘加入 screenqa，核对正常退出、故障、强制取消、跨命令解析边界、暂停后自动重绘、按键接管与输入拥塞。ORDERED 队列满时保留普通键，作业控制键按下面的规则处理。交还后光标右边或下方有内容时，将提示符移到最后一行正文下方。
 
 追加 `--persistence`（预览为 `--list --persistence`）运行 3 项：console.persist-create、console.persist-update、console.persist-delete。专项不发送 sync，在创建/追加/改名/删除后直接停止 QEMU，再使用同一私有盘启动，核对字节、路径及删除结果。
 
@@ -90,7 +91,7 @@ node 'Source Code/tests/host/test-console.js' 'Build Output/dev/runs/<普通构�
 
 Shift+PageUp / Shift+PageDown 每次移动 23 行（历史区域为 24 行，保留一行重叠），最多保留 128 行。
 普通 PageUp/PageDown 继续传给前台程序。浏览时新输出保持原视口；最早历史被覆盖时夹紧到仍保留的内容。
-输入行平常保持自然位置，不足 25 行时不强制置底；浏览历史时将当前输入光标所在的那一行固定到第 25 行，光标继续可见。
+输入行平常保持自然位置，不足一屏时不强制置底；浏览历史时将当前输入光标所在的那一行固定到视口末行，光标继续可见。
 长输入的其他折行保留在历史中。普通输入或编辑键先返回当前输入位置，再交给 Shell；Ctrl+C / Ctrl+D 的原有行为不变。
 Shell 的 clear（cls）、pavoshell、成功的配色重载或重置以及 Ctrl+L 复用清屏编辑帧，重置显示历史与滚动位置。Ctrl+L 同帧重画当前输入与光标，命令先提交空帧并等待确认，再输出后续内容。pavoshell 和首次进入共用欢迎画面，首次进入保留磁盘提示。命令历史独立保留。全屏应用继续使用 Screen.clear() 擦除可见区，另用 move(0,0) 归位。conhost 管理历史和输入视图，内核提交字符及颜色。早期启动和 panic 保持单色。
 
@@ -109,3 +110,9 @@ conhost 用 TERM_DISPLAY 读取。遇到 S_CHANGED 时清除未完成的 CSI 与
 ## 后台输出与行编辑
 
 conhost 在输出前收起编辑行，保留输出解码状态，并在输出后恢复编辑内容和光标。提交编辑请求时记录当时排队的输出字节数，排完这部分后先处理编辑请求，避免连续写入阻塞键盘回显。
+
+## 本地输入背压与作业控制
+
+参考 Linux 1.0 tty_io.c 在 ISIG 下区分 INTR 和 SUSP。这里使用已有的前台组切换和取消机制，不引入信号 ABI。普通输入阻塞时只等待应用排空会让停读的作业无法暂停。仅当前绑定的本地 PROCESSED 作业允许在 INPUT_RETRY 期间识别 Ctrl+Z，以及未 CAPTURE 的 Ctrl+C。尺寸请求、Shell、远程和无设备会话不使用这条路径。
+
+只查当前键盘环的已入队区间，扫描上限随 KeyboardQueue::Capacity 变化。就绪查询不消费，实际重试先核对输入代次，仍然受阻才消费至首个作业控制键。该键之前的旧输入随作业中断丢弃，之后的键仍按原序处理。没有控制键时保留全部已入队按键，硬件环溢出仍按原规则计数。conhost 继续使用原有的等待和投递入口，不另设设备读取接口。

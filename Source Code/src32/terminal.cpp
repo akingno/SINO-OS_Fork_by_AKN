@@ -2,6 +2,7 @@
    client handles. No ambient keyboard, screen or command-evaluator authority.
  */
 #include "terminal.h"
+#include "console.h"
 #include "mm/uaccess.h"
 #include "task/task.h"
 #include "task/wait.h"
@@ -35,7 +36,8 @@ struct Terminal {
     }
     return nullptr;
   }
-  u32 refs, width, height, mode, foreground;
+  u32 refs, width, height, mode, foreground, layout;
+  bool local;
   u32 foreground_object, control_object; /* Object index + 1. */
   u32 input_size, output_size, line_size, events;
   u8 *input, *output;
@@ -458,7 +460,7 @@ void terminal::release(const Object& object) {
   } else { unref((Terminal*)object.value); }
 }
 static int dimensions(u32 w, u32 h) {
-  return w && w <= 240 && h && h <= 100;
+  return terminal_dimensions(w,h);
 }
 static int create(HandleTable& owner, u32 pid, u32 w, u32 h) {
   if (!dimensions(w, h))
@@ -478,6 +480,7 @@ static int create(HandleTable& owner, u32 pid, u32 w, u32 h) {
   t->refs = 1;
   t->width = w;
   t->height = h;
+  t->layout=1;
   reset(t);
   t->next = sessions;
   sessions = t;
@@ -491,6 +494,41 @@ static int create(HandleTable& owner, u32 pid, u32 w, u32 h) {
   if (handle < 0)
     object_unref(o);
   return handle;
+}
+// Only SYS_CONSOLE can create a local control. TerminalCreate and remote
+// sessions never acquire a physical view, even in a trusted process.
+static u32 displayIdentity,displayBinding;
+u32 terminal::binding() { return displayBinding; }
+int terminal::bindDisplay(HandleTable& owner,u32 pid,const ConsoleView& view) {
+  if (view.binding!=displayBinding) { return S_CHANGED; }
+  if (displayBinding==~0u) { return S_LIMIT; }
+  if (!view.control && view.layout) { return S_INVALID; }
+  int h=view.control ? (int)view.control : create(owner,pid,view.columns,view.rows);
+  if (h<0) { return h; }
+  auto* object=handle_get(owner,h,ObjType::TERM_CONTROL,1);
+  if (!object) { return S_BADHANDLE; }
+  auto* t=(Terminal*)object->value;
+  if (view.control && (!t->local || t->manager!=pid)) { return S_DENIED; }
+  if (t->closed) { return S_CLOSED; }
+  if (view.control && (t->layout!=view.layout || t->width!=view.columns || t->height!=view.rows)) {
+    return S_CHANGED;
+  }
+  t->local=true;
+  displayIdentity=t->identity;
+  ++displayBinding;
+  return h;
+}
+int terminal::validateDisplay(HandleTable& owner,u32 pid,const ConsoleRegion& region) {
+  auto* object=handle_get(owner,region.control,ObjType::TERM_CONTROL,1);
+  if (!object) { return S_BADHANDLE; }
+  auto* t=(Terminal*)object->value;
+  if (!t->local || t->manager!=pid) { return S_DENIED; }
+  if (t->closed) { return S_CLOSED; }
+  if (t->identity!=displayIdentity || displayBinding!=region.binding || t->layout!=region.layout) {
+    return S_CHANGED;
+  }
+  return region.width<=t->width && region.x<=t->width-region.width &&
+         region.height<=t->height && region.y<=t->height-region.height ? S_OK : S_INVALID;
 }
 static Client* client(HandleTable& owner, u32 h, u32 pid) {
   Object* o = handle_get(owner, h, ObjType::TERM_CLIENT, 0);
@@ -532,7 +570,19 @@ static int feed_status(const Terminal& t, u32 type, u32 bytes, u32 value = 0) {
     if (!t.foreground) { return S_AGAIN; }
     return (t.mode & TERM_PROCESSED) || t.editing || t.events < TERM_EVENT_LIMIT ? S_OK : S_AGAIN;
   }
-  if (type == TERM_HANGUP || type == TERM_RESIZE) {
+  if (type==TERM_RESIZE) {
+    const u32 w=value>>16,h=value&65535;
+    if (!dimensions(w,h)) { return S_INVALID; }
+    if (t.width==w && t.height==h) { return S_OK; }
+    if (t.layout==~0u) { return S_LIMIT; }
+    if (t.local) {
+      const auto device=console_viewport(displayBinding);
+      if (t.identity!=displayIdentity || w!=device.columns || h!=device.rows) { return S_CHANGED; }
+    }
+    if (t.local && (t.output_size || t.boundary() || t.edit_pending)) { return S_AGAIN; }
+    return t.events==TERM_EVENT_LIMIT ? S_AGAIN : S_OK;
+  }
+  if (type == TERM_HANGUP) {
     return S_OK;
   }
   if (!t.foreground) {
@@ -597,6 +647,11 @@ static int prepare_text(const Terminal& t, const u8* text, u32 bytes, TextInput&
   }
   return S_OK;
 }
+static int blockedJobKey(const Terminal& t,bool consume) {
+  if (!t.local || t.identity!=displayIdentity || !(t.mode&TERM_PROCESSED) ||
+      !t.foreground || t.foreground==t.shell || t.closed) { return 0; }
+  return key_job_control((t.mode&TERM_CAPTURE)!=0,consume);
+}
 int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& request,
                            u32 shellPid, u32 completed) {
   const auto& t = *reinterpret_cast<const Terminal*>(control.value);
@@ -623,7 +678,7 @@ int terminal::consoleReady(const Object& control, const ConsoleWaitRequest& requ
       if((t.mode&TERM_LINE)&&!backspace&&byte!='\n'&&t.line_size>=sizeof(t.line)-1){status=S_LIMIT;}
       else if(committed>BufferBytes-t.input_size||((t.mode&TERM_ECHO)&&echoed>BufferBytes-t.output_size)){status=S_AGAIN;}
     }
-    if (status != S_AGAIN) {
+    if (status!=S_AGAIN || (request.input_type!=TERM_RESIZE && blockedJobKey(t,false))) {
       return S_OK;
     }
   }
@@ -645,6 +700,11 @@ void terminal::consoleSelfTest() {
   const int full = consoleReady(control, request, shell, 0);
   t->events--;
   const int eventSpace = consoleReady(control, request, shell, 0);
+  ConsoleWaitRequest resize{0,CONSOLE_INPUT_RETRY,0,0,TERM_RESIZE,(160u<<16)|50};
+  if (consoleReady(control,resize,shell,0)!=S_OK) { panic("Resize space",0,0); }
+  ++t->events;
+  if (consoleReady(control,resize,shell,0)!=S_AGAIN) { panic("Resize backpressure",0,0); }
+  --t->events;
   t->input_size--;
   const int bothSpaces = consoleReady(control, request, shell, 0);
   t->mode = TERM_LINE | TERM_ECHO | TERM_PROCESSED;
@@ -729,8 +789,10 @@ static int feed(Terminal* t, const TerminalRequest* r) {
     if (!dimensions(w, h)) {
       return S_INVALID;
     }
-    const int queued = event(t, TERM_RESIZE, 0, w, h);
+    if (w==t->width && h==t->height) { return S_OK; }
+    const int queued = event(t, TERM_RESIZE,t->layout+1,w,h);
     if (queued == S_OK) {
+      ++t->layout;
       t->width = w;
       t->height = h;
       wake_events(t);
@@ -937,6 +999,13 @@ int terminal_call(HandleTable& owner, u32 pid, u32 policy, const TerminalRequest
   }
   if (r->op == TERM_FEED_INPUT) {
     if (!control) { return S_BADHANDLE; }
+    if (r->value==TERM_RESIZE) {
+      if (r->buffer) { return S_INVALID; }
+      if (r->bytes!=t->layout) { return S_CHANGED; }
+      TerminalRequest input=*r;
+      input.bytes=0;
+      return feed(t,&input);
+    }
     if (r->buffer || (r->value != TERM_TEXT && r->value != TERM_KEY && r->value != TERM_EOF) ||
         (r->value == TERM_TEXT && r->extra > 255) || (r->value == TERM_EOF && r->extra)) {
       return S_INVALID;
@@ -951,7 +1020,14 @@ int terminal_call(HandleTable& owner, u32 pid, u32 policy, const TerminalRequest
       input.bytes = 1;
       input.extra = 0;
     }
-    return feed(t, &input);
+    const int rc=feed(t,&input);
+    if (rc!=S_AGAIN) { return rc; }
+    const int key=blockedJobKey(*t,true);
+    if (!key) { return S_AGAIN; }
+    input.buffer=input.bytes=0;
+    input.value=TERM_KEY;
+    input.extra=(u32)key;
+    return feed(t,&input);
   }
   if (r->op == TERM_FEED) {
     if (!control)
@@ -962,7 +1038,7 @@ int terminal_call(HandleTable& owner, u32 pid, u32 policy, const TerminalRequest
       UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, r->bytes, UserAccess::READ));
     if (r->value != TERM_TEXT && r->buffer)
       return S_INVALID;
-    if (r->value != TERM_KEY && r->value != TERM_RESIZE && r->extra)
+    if (r->value==TERM_RESIZE || (r->value!=TERM_KEY && r->extra))
       return S_INVALID;
     return feed(t, r);
   }
@@ -1002,8 +1078,8 @@ int terminal_call(HandleTable& owner, u32 pid, u32 policy, const TerminalRequest
   if (r->op == TERM_INFO || r->op==TERM_FOREGROUND_INFO) {
     if (r->value || r->extra || r->bytes < sizeof(TerminalInfo)) return S_INVALID;
     UACCESS_TRY(uaccess_prepare(user_pd, r->buffer, sizeof(TerminalInfo), UserAccess::WRITE));
-    TerminalInfo info = {sizeof(info),  1,         t->width, t->height, t->mode,
-                         t->foreground, t->closed, t->inputEpoch};
+    TerminalInfo info = {sizeof(info),  2,         t->width, t->height, t->mode,
+                         t->foreground, t->closed, t->inputEpoch,t->layout};
     memcpy((void*)r->buffer, &info, sizeof(info));
     return 0;
   }
@@ -1051,7 +1127,8 @@ int terminal_call(HandleTable& owner, u32 pid, u32 policy, const TerminalRequest
   }
   const bool jobs = r->op == TERM_WAIT_INPUT && r->value == TERM_WAIT_JOBS;
   const bool display=r->op==TERM_DRAIN && r->value==TERM_DISPLAY;
-  if ((!jobs && !display && r->value) || r->extra) { return S_INVALID; }
+  const bool drawing=r->op==TERM_WRITE && r->value && r->extra;
+  if (!drawing && ((!jobs && !display && r->value) || r->extra)) { return S_INVALID; }
   if (r->op == TERM_WAIT_INPUT) {
     if (jobs && c->pid != t->shell) return S_DENIED;
     if (r->buffer || r->bytes) {
@@ -1100,6 +1177,9 @@ int terminal_call(HandleTable& owner, u32 pid, u32 policy, const TerminalRequest
   if (r->op == TERM_WRITE) {
     if (t->closed)
       return S_CLOSED;
+    if (drawing && (t->foreground!=c->group || t->inputEpoch!=r->extra || t->layout!=r->value)) {
+      return S_CHANGED;
+    }
     u32 n = BufferBytes - t->output_size;
     if (n > r->bytes)
       n = r->bytes;

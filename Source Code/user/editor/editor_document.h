@@ -1,12 +1,22 @@
 #pragma once
-#include "../../src32/types.h"
+#include "../../src32/terminal_cells.h"
 
 namespace editor {
-constexpr u32 Limit=8u<<20, Columns=80, Rows=24;
+constexpr u32 Limit=8u<<20;
 struct Glyph { u32 bytes,width; char first,second; };
 enum class Match : u8 { Found, Wrapped, Only, Missing };
 
 struct Document {
+  u32 columns=TerminalMaxColumns,bodyRows=TerminalMaxRows-1;
+  bool layout(u32 width,u32 height) {
+    // The longest prompt needs 12 cells, plus input and a visible caret.
+    if (!terminal_dimensions(width,height) || width<16 || height<3) { return false; }
+    columns=width;
+    bodyRows=height-1;
+    top=back(pos,bodyRows/2);
+    vertical=false;
+    return true;
+  }
   u8* data=nullptr;
   u32 size=0,gap=0,pos=0,line=1,lines=1,goal=0,top=0;
   bool vertical=false,crlf=false;
@@ -28,14 +38,9 @@ struct Document {
     if (b=='\t') { return {1,4-col%4,' ',' '}; }
     if (b<32 || b==127) { return {1,2,'^',(char)(b^64)}; }
     if (b<128) { return {1,1,(char)b,0}; }
-    const u32 n=b<194?1:b<224?2:b<240?3:b<245?4:1;
-    if (n>1 && p+n<=size) {
-      u8 c=at(p+1);
-      bool valid=!(b==224 && c<160) && !(b==237 && c>=160) &&
-                 !(b==240 && c<144) && !(b==244 && c>=144);
-      for (u32 i=1;i<n;i++) { valid &= (at(p+i)&192)==128; }
-      if (valid) { return {n,1,'?',0}; }
-    }
+    u32 cp=0;
+    const u32 n=text_cell::decode([&](u32 i){ return at(p+i); },size-p,cp);
+    if (n) { return {n,text_cell::width(cp),'?',' '}; }
     return {1,1,'?',0};
   }
   u32 previous(u32 p) const {
@@ -69,21 +74,21 @@ struct Document {
   // even at EOF or immediately before a newline.
   u32 next(u32 p) const {
     u32 x=0;
-    while (p<size && x<Columns) {
+    while (p<size && x<columns) {
       const auto g=glyph(p,x);
       if (!g.width) { return p+g.bytes; }
-      if (x+g.width>Columns) { return p; }
+      if (x+g.width>columns) { return p; }
       x+=g.width; p+=g.bytes;
     }
-    return x==Columns?p:size+1;
+    return x==columns?p:size+1;
   }
   u32 back(u32 p,u32 rows) const {
     // Scan each logical line once, remembering the most recent wraps.
-    u32 trail[Rows+1];
+    u32 trail[TerminalMaxRows+1];
     while (true) {
       u32 first=start(p),count=0;
-      for (u32 i=first;i<=p;i=next(i)) { trail[count++%(Rows+1)]=i; }
-      if (count>rows) { return trail[(count-1-rows)%(Rows+1)]; }
+      for (u32 i=first;i<=p;i=next(i)) { trail[count++%(bodyRows+1)]=i; }
+      if (count>rows) { return trail[(count-1-rows)%(bodyRows+1)]; }
       if (!first) { return 0; }
       rows-=count; p=previous(first);
     }
@@ -96,15 +101,15 @@ struct Document {
   int row() const {
     if (top>pos) { return -1; }
     u32 p=top;
-    for (u32 y=0;y<Rows;y++) {
+    for (u32 y=0;y<bodyRows;y++) {
       p=next(p);
       if (pos<p) { return (int)y; }
     }
-    return Rows;
+    return bodyRows;
   }
   void reveal(bool center=false) {
     int y=row();
-    if (y<0 || y>=(int)Rows) { top=back(pos,center?Rows/2:y<0?0:Rows-1); }
+    if (y<0 || y>=(int)bodyRows) { top=back(pos,center?bodyRows/2:y<0?0:bodyRows-1); }
   }
   void step(int delta) {
     const int old=row();
@@ -116,11 +121,11 @@ struct Document {
       if (q>size) { break; }
       p=q;
     }
-    if ((delta>1 || delta<-1) && old>=0 && old<(int)Rows) { top=back(p,(u32)old); }
+    if ((delta>1 || delta<-1) && old>=0 && old<(int)bodyRows) { top=back(p,(u32)old); }
     u32 x=0;
     while (p<size) {
       auto g=glyph(p,x);
-      if (!g.width || x+g.width>goal || x+g.width>=Columns) { break; }
+      if (!g.width || x+g.width>goal || x+g.width>=columns) { break; }
       p+=g.bytes; x+=g.width;
     }
     move(p); vertical=true; reveal();

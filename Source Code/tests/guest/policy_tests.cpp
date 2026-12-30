@@ -252,6 +252,7 @@ int main(void) {
     require(TestList("/home/user",items,1)>=0,"explicit v2 directory grant works");
     Log("POLICY LEGACY PASS\n"); return 0;
   }
+  require(api(SYS_CONSOLE,(u32)ConsoleOp::Region,0,0)==S_DENIED,"ordinary process cannot paint");
   require(api(SYS_CONSOLE,0,0,0)==S_DENIED,"console requires explicit authority");
   require(TestRead("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&
           TestRead("/boot/readme.txt",buffer,sizeof(buffer))==S_DENIED,"no ambient file read");

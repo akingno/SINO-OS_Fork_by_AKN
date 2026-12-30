@@ -1,6 +1,6 @@
 #ifndef PAVONIS_CONSOLE_H
 #define PAVONIS_CONSOLE_H
-#include "types.h"
+#include "api.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -11,7 +11,8 @@ void con_clear(void);
 void con_put(char);
 void con_write(const char *);
 void con_flush(void);
-void console_present(const u16*, u32);
+ConsoleView console_viewport(u32 binding);
+int console_region(const ConsoleRegion&,const TerminalCell*);
 void console_panic(const char*, u32, u32, const u32*, u32);
 #ifdef __cplusplus
 }

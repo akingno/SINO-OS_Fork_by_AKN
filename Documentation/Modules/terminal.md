@@ -1,6 +1,6 @@
 # 控制台、终端与键盘
 
-会话和活跃组按需分配，入口为 terminal.cpp 的 create、reserveJob、processFinished 和 unref。keyboard.h 的 KeyboardQueue 存放 512 个已解码按键，conhost 用 TERM_FEED_INPUT（25）按代次投递并在背压时等待。测试覆盖见 tests/TESTING.md 的键盘、terminal、terminal-waits 与交互组合。
+会话和活跃组按需分配，入口为 terminal.cpp 的 create、reserveJob、processFinished 和 unref。keyboard.h 的 KeyboardQueue 存放 512 个已解码按键，conhost 用 TERM_FEED_INPUT（25）按代次投递并在背压时等待。当前本地 PROCESSED 作业阻塞时，KeyboardQueue::jobKey 让 Ctrl+Z 和未接管的 Ctrl+C 仍可中断。扫描只覆盖已入队的按键，验证用键盘宿主与 test-console.js --sdk。测试覆盖见 tests/TESTING.md 的键盘、terminal、terminal-waits 与交互组合。
 
 [开发总纲](../../AGENTS.md) · [按模块选测](../../Source%20Code/tests/TESTING.md)
 
@@ -29,7 +29,9 @@ SGR 100–107 亮背景经 terminal_control.h、console_view.h 和 src32/console
 
 ## 开发约束与补充说明
 
-前台组收尾期间重复取消不结束 conhost。全屏应用使用 pavonis::terminal::Screen，TERM_FOREGROUND_INFO/MODE=23/24，按 input_epoch 校验，ORDERED 只与 PROCESSED 联用，可加 CAPTURE=16 接管 Ctrl+C/D，队列 64 项，fg 后收到 Key::Resume 并由应用重绘。conhost 用 TERM_DISPLAY 在排完旧输出后处理 S_CHANGED 交接标记。绘制由 conhost 的 64 位逻辑单元转换到 VGA，应用不访问设备。
+前台组收尾期间重复取消不结束 conhost。全屏应用使用 pavonis::terminal::Screen，TERM_FOREGROUND_INFO/MODE=23/24，按 input_epoch 校验，ORDERED 只与 PROCESSED 联用，可加 CAPTURE=16 接管 Ctrl+C/D，队列 64 项，fg 后收到 Key::Resume 并由应用重绘。conhost 用 TERM_DISPLAY 在排完旧输出后处理 S_CHANGED 交接标记。绘制由 conhost 提交 8 字节逻辑格，内核负责 VGA 转换，应用不访问设备。
+
+15.6 的 TerminalInfo v2 为 36 字节。布局代次 layout 独立于 input_epoch。TERM_FEED_INPUT 发送 RESIZE 时 bytes 为预期布局。模型按列宽分配两个 128 行环，协议上限 240×100。调整时同步检查 terminal_cells.h、terminal_model.h、编辑器和单页提交预算。SYS_CONSOLE 的 View、Bind、Region 见 text-console.md，校验入口为 task/process.cpp 和 console_region.h。选测见 TESTING.md 的 15.6 组合。
 
 ## 任务与验证
 

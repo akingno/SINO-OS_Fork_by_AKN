@@ -87,3 +87,11 @@ to flush before a blocking wait. `bind` enables explicit batching for
 screen drawing. The first output error remains until a new bind or open.
 Flush confirms writes to the stream. File commit remains the caller's job.
 Use `StatusText` from `status_text.h` alongside the numeric error code.
+
+## 15.6 设计边界
+
+参考 Linux 1.0 drivers/char/console.c 的 vc_cons、独立 origin 和光标。硬件地址和 VGA 属性编码留在内核适配器，用户进程不持有显存映射。逻辑上限 240×100 是终端协议和资源预算，VGA 视口由设备提供。模型按实际列宽存储总共 128 行（含可见区），另备一份环以便在极窄屏恢复覆盖多圈的编辑预览。修改容量要一起审查最大行数、编辑器行索引、乘积和分页提交预算。
+
+TerminalInfo v2 的 layout 与 input_epoch 独立；控制端按预期布局提交尺寸，满队列不发布，排空旧输出后再切换。代次耗尽拒绝修改。已进入流的字节按序消费，未提交绘图在布局变化或前台交接时失效。Screen 和 edit 重新查询后重绘，pvsh 保持原字节和字节光标。字形只支持一格和两格的保守映射，不承诺完整 Unicode 排版。
+
+受信 conhost 取得设备能力、创建并绑定控制句柄、按整行条带提交；区域按页限制，每次校验完整矩形才写设备，最后一片更新光标。绑定代次独立于布局。旧整帧操作退役，VGA 与下一阶段像素后端消费同一种逻辑格。普通应用仍使用标准流，远程会话不绑定设备。

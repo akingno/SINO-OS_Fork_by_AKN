@@ -6,10 +6,9 @@
 extern "C" {
 #endif
 typedef struct {
-  u32 active, redraw, line, column, used, below, max_rows, caret_line, caret_column;
+  u32 active, redraw, line, column, used, below, caret_line, caret_column;
   u32 pending, minimum, need;
-  u8 wrapped[TERMINAL_ROWS];
-  TerminalCell saved[TERMINAL_ROWS][TERMINAL_COLUMNS];
+  u8 wrapped[TERMINAL_HISTORY];
 } TerminalEditView;
 static TerminalCursor terminal_edit_cursor(const TerminalModel* m,const TerminalEditView* v) {
   return v->active ? TerminalCursor{v->caret_line,v->caret_column} : terminal_model_cursor(m);
@@ -17,16 +16,12 @@ static TerminalCursor terminal_edit_cursor(const TerminalModel* m,const Terminal
 static void terminal_edit_restore(TerminalModel* m, const TerminalEditView* v) {
   m->line = v->line;
   m->column = v->column > m->columns ? m->columns : v->column;
-  u32 evicted = v->used + v->max_rows > TERMINAL_HISTORY
-                    ? v->used + v->max_rows - TERMINAL_HISTORY
-                    : 0;
-  m->used = v->used > evicted ? v->used - evicted : 1;
+  m->used=v->used;
   m->below=v->below;
   m->pending=v->pending; m->minimum=v->minimum; m->need=v->need;
-  for (u32 y=0;y<=v->below;y++) {
-    const u32 row=(m->line+y)%TERMINAL_HISTORY;
-    m->wrapped[row]=v->wrapped[y];
-    for (u32 x=0;x<TERMINAL_COLUMNS;x++) m->cells[row][x]=v->saved[y][x];
+  for (u32 row=0;row<TERMINAL_HISTORY;row++) {
+    m->wrapped[row]=v->wrapped[row];
+    for (u32 x=0;x<m->columns;x++) m->cells[row][x]=m->saved[row][x];
   }
 }
 // Called only at the stream position following the previous foreground.
@@ -72,11 +67,9 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
     v->column = m->column;
     v->used = m->used;
     v->below=m->below;
-    v->max_rows = 0;
-    for (u32 y=0;y<=m->below;y++) {
-      const u32 row=(m->line+y)%TERMINAL_HISTORY;
-      v->wrapped[y]=m->wrapped[row];
-      for (u32 x=0;x<TERMINAL_COLUMNS;x++) v->saved[y][x]=m->cells[row][x];
+    for (u32 row=0;row<TERMINAL_HISTORY;row++) {
+      v->wrapped[row]=m->wrapped[row];
+      for (u32 x=0;x<m->columns;x++) m->saved[row][x]=m->cells[row][x];
     }
     v->active = 1;
   }
@@ -98,7 +91,10 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
   terminal_model_finish(m);
   v->caret_line = m->line;
   v->caret_column = m->column;
-  for (u32 i=e->cursor;i<e->bytes;i++) { draw(i); }
+  for (u32 i=e->cursor;i<e->bytes;i++) {
+    if (e->action!=1 && (m->line+TERMINAL_HISTORY-v->caret_line)%TERMINAL_HISTORY>=m->rows) { break; }
+    draw(i);
+  }
   terminal_model_finish(m);
   if (e->runs) {
     for (u32 x=m->column;x<m->columns;++x) {
@@ -111,9 +107,6 @@ static void terminal_edit_apply(TerminalModel *m, TerminalEditView *v,
     }
   }
   m->colors=colors;
-  u32 rows = (m->line + TERMINAL_HISTORY - v->line) % TERMINAL_HISTORY;
-  if (rows > v->below + v->max_rows)
-    v->max_rows = rows-v->below;
   if (e->action == 1) {
     terminal_model_codepoint(m, '\n');
     v->active = 0;

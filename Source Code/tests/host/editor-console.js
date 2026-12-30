@@ -47,7 +47,7 @@ async function run({check,key,type,screen,until,command,report,guestMemory,snaps
         assert(!snapshot().has('/home/user/+new'));
     });
     await check(cases[2],async()=>{
-        for(const [name,text] of [['/boot/about.txt','Read only'],['crlf','CRLF'],['utf','?a?'],['exact',samples.exact],['plain','abc']]){
+        for(const [name,text] of [['/boot/about.txt','Read only'],['crlf','CRLF'],['utf','? a?'],['exact',samples.exact],['plain','abc']]){
             await open(name);await wait(text);
             if(name==='exact'){await key('end');await wait('col 81');}
             await leave();

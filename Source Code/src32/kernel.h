@@ -15,6 +15,7 @@ void arch_init(void);
 void arch_double_fault_gate(u16 selector);
 int key_read(void);
 bool key_pending(void);
+int key_job_control(bool capture,bool consume);
 void test_page_fault(void);
 void test_invalid_opcode(void);
 void shell_bridge_init(void);

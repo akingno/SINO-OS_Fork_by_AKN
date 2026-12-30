@@ -179,6 +179,10 @@ static inline int TerminalWaitInput(int t, u32 timeout, u32 flags=0) {
 static inline int TerminalWrite(int t,const void* b,u32 n){return TerminalCall(TERM_WRITE,t,(void*)b,n,0,0);}
 static inline int TerminalDrain(int t,void* b,u32 n){return TerminalCall(TERM_DRAIN,t,b,n,0,0);}
 static inline int TerminalNextEvent(int t,TerminalEvent* e){return TerminalCall(TERM_EVENT,t,e,sizeof(*e),0,0);}
+static inline int TerminalResize(int t,u32 layout,u32 width,u32 height) {
+  if (!terminal_dimensions(width,height)) { return S_INVALID; }
+  return TerminalCall(TERM_FEED_INPUT,t,nullptr,layout,TERM_RESIZE,(width<<16)|height);
+}
 static inline int TerminalFeed(int t,u32 type,const void* b,u32 n,u32 value){return TerminalCall(TERM_FEED,t,(void*)b,n,type,value);}
 /* Compatibility launchers acquire grants; strict children use only handed-in
    directory handles. Close/Dup retain their existing ownership rules. */

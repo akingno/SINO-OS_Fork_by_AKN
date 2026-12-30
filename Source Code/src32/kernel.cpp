@@ -190,6 +190,7 @@ void arch_init(void) {
 }
 bool key_pending(void) { return keyboard.pending(); }
 int key_read(void) { return keyboard.read(); }
+int key_job_control(bool capture,bool consume) { return keyboard.jobKey(capture,consume); }
 
 void kernel_tests(void) {
   mmtest::page_allocator_test();

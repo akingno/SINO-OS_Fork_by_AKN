@@ -64,7 +64,7 @@ function build(selection,{dir=path.join(root,'apps'),out,action='build'}={}) {
         // A standalone application must build without command, service or kernel implementations.
         const appOnly = !batch && plan[0][1][0].startsWith('apps/');
         const sources = appOnly
-            ? ['user/platform/include','user/platform/runtime','src32/api.h','src32/types.h',
+            ? ['user/platform/include','user/platform/runtime','src32/api.h','src32/terminal_cells.h','src32/types.h',
                'src32/calendar_day.h','src32/task/xqtb.h']
             : ['user','src32'];
         for (const f of [...sources,'tools/xqtb','tools/build-xqtb.js','tools/user-programs.js'])

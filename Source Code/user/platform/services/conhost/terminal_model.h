@@ -1,35 +1,31 @@
 #ifndef PAVONIS_TERMINAL_MODEL_H
 #define PAVONIS_TERMINAL_MODEL_H
-#include "../../../../src32/types.h"
-#ifdef __cplusplus
-extern "C" {
+#include "../../../../src32/terminal_cells.h"
+#if __STDC_HOSTED__
+#include <stdlib.h>
+#else
+#include "../../include/sdk.h"
 #endif
-#define TERMINAL_COLUMNS 120u
-#define TERMINAL_ROWS 35u
-#define TERMINAL_HISTORY 128u
-enum { TERMINAL_CELL_CONTINUATION = 1 };
-typedef struct {
-  u32 codepoint;
-  u8 foreground, background;
-  u16 attributes;
-} TerminalCell;
-static_assert(sizeof(TerminalCell)==8,"logical text cell");
+constexpr u32 TERMINAL_HISTORY=128;
+static_assert(TERMINAL_HISTORY>=TerminalMaxRows,"history includes live rows");
+struct CellRows {
+  TerminalCell* data;
+  u32 stride;
+  TerminalCell* operator[](u32 row) { return data+row*stride; }
+  const TerminalCell* operator[](u32 row) const { return data+row*stride; }
+};
 struct TerminalColors { u8 foreground, background; };
 static constexpr TerminalColors terminal_default={7,0};
-static bool terminal_continuation(const TerminalCell& cell) {
-  return (cell.attributes & TERMINAL_CELL_CONTINUATION)!=0;
-}
-
 struct TerminalCSI {
   u16 args[8];
   u8 state, length, count;
   bool privateMode;
 };
-/* Frontend-owned history and streaming UTF-8 decoder. Non-ASCII occupies
- * three model cells. Only the leading cell carries a scalar. */
-typedef struct {
-  TerminalCell cells[TERMINAL_HISTORY][TERMINAL_COLUMNS];
-  u8 wrapped[TERMINAL_HISTORY];
+// The second ring backs an edit preview, even when a single input wraps
+// around the history on a one-column terminal.
+struct TerminalModel {
+  CellRows cells,saved;
+  u8 wrapped[TERMINAL_HISTORY]; // 0 hard, 1 soft, 2 soft with one unused cell
   u32 columns, rows, line, column, used, scroll;
   u32 pending, minimum, need;
   u32 below; // live rows following the write cursor, independent of scrollback
@@ -37,7 +33,7 @@ typedef struct {
   TerminalColors colors;
   u8 editBackground;
   TerminalCSI csi;
-} TerminalModel;
+};
 static TerminalCell terminal_cell(const TerminalModel* m,u32 cp,u16 attributes=0) {
   return {cp,m->colors.foreground,m->colors.background,attributes};
 }
@@ -47,40 +43,34 @@ static TerminalCursor terminal_model_cursor(const TerminalModel* m) {
 }
 
 static void terminal_model_blank(TerminalModel *m, u32 row) {
-  for (u32 i = 0; i < TERMINAL_COLUMNS; i++)
+  for (u32 i = 0; i < m->columns; i++)
     m->cells[row][i] = terminal_cell(m,' ');
 }
-static void terminal_model_resize(TerminalModel *m, u32 columns, u32 rows) {
-  if (columns < 4)
-    columns = 4;
-  if (columns > TERMINAL_COLUMNS)
-    columns = TERMINAL_COLUMNS;
-  if (!rows)
-    rows = 1;
-  if (rows > TERMINAL_ROWS)
-    rows = TERMINAL_ROWS;
-  m->columns = columns;
-  m->rows = rows;
-  if (m->below>=rows) {
-    m->line=(m->line+m->below-rows+1)%TERMINAL_HISTORY;
-    m->below=rows-1;
-  }
-  if (m->column > columns)
-    m->column = columns;
-  u32 maximum = m->used > rows ? m->used - rows : 0;
-  if (m->scroll > maximum)
-    m->scroll = maximum;
+static inline void terminal_model_release(TerminalModel* m) {
+  free(m->cells.data);
+  *m={};
 }
-static void terminal_model_init(TerminalModel *m, u32 columns, u32 rows) {
-  u8 *bytes = (u8 *)m;
-  for (u32 i = 0; i < sizeof(*m); i++)
-    bytes[i] = 0;
+using CellAllocator=void* (*)(u32);
+static inline void* terminal_allocate(u32 size) { return malloc(size); }
+static bool terminal_model_init(TerminalModel* m,u32 columns,u32 rows,CellAllocator allocate=terminal_allocate) {
+  if (!terminal_dimensions(columns,rows)) { return false; }
+  const u64 bytes=(u64)columns*TERMINAL_HISTORY*sizeof(TerminalCell)*2;
+  if (bytes>~0u) { return false; }
+  auto* data=m->cells.data;
+  if (!data || columns!=m->columns) {
+    data=static_cast<TerminalCell*>(allocate((u32)bytes));
+    if (!data) { return false; }
+    free(m->cells.data);
+  }
+  *m={};
+  m->columns=columns;
+  m->rows=rows;
+  m->cells={data,columns};
+  m->saved={data+columns*TERMINAL_HISTORY,columns};
   m->colors=terminal_default;
-  m->editBackground=0;
-  for (u32 i = 0; i < TERMINAL_HISTORY; i++)
-    terminal_model_blank(m, i);
-  m->used = 1;
-  terminal_model_resize(m, columns, rows);
+  for (u32 i=0;i<TERMINAL_HISTORY;++i) { terminal_model_blank(m,i); }
+  m->used=1;
+  return true;
 }
 static void terminal_model_newline(TerminalModel *m, int wrapped) {
   m->line = (m->line + 1) % TERMINAL_HISTORY;
@@ -101,7 +91,7 @@ static void terminal_model_erase(TerminalModel *m, u32 column) {
     column--;
   do {
     row[column++] = terminal_cell(m,' ');
-  } while (column < TERMINAL_COLUMNS && terminal_continuation(row[column]));
+  } while (column < m->columns && terminal_continuation(row[column]));
 }
 static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
   if (cp == '\r') {
@@ -114,10 +104,11 @@ static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
   }
   if (cp == '\b') {
     if (!m->column && m->wrapped[m->line] && m->below+1<m->rows && m->used>m->below+1) {
+      const bool padded=m->wrapped[m->line]==2;
       m->line = (m->line + TERMINAL_HISTORY - 1) % TERMINAL_HISTORY;
       if (m->below) ++m->below;
       else --m->used;
-      m->column = m->columns;
+      m->column = m->columns - (padded && m->cells[m->line][m->columns-1].codepoint==' ' ? 1u : 0u);
     }
     if (m->column) {
       m->column--;
@@ -135,9 +126,11 @@ static void terminal_model_codepoint(TerminalModel *m, u32 cp) {
   }
   if (cp < 32 || cp == 127 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
     cp = '?';
-  u32 width = cp >= 128 ? 3 : 1;
-  if (m->column + width > m->columns)
-    terminal_model_newline(m, 1);
+  u32 width=text_cell::width(cp);
+  if (width>m->columns) { cp='?'; width=1; }
+  if (m->column + width > m->columns) {
+    terminal_model_newline(m,m->column==m->columns ? 1 : 2);
+  }
   for (u32 i = 0; i < width; i++)
     terminal_model_erase(m, m->column + i);
   m->cells[m->line][m->column++] = terminal_cell(m,cp);
@@ -159,22 +152,11 @@ static void terminal_model_byte(TerminalModel *m, u8 byte) {
     m->need = 0;
     terminal_model_codepoint(m, '?');
   }
-  if (byte < 128)
-    terminal_model_codepoint(m, byte);
-  else if (byte >= 0xc2 && byte <= 0xdf) {
-    m->pending = byte & 31;
-    m->need = 1;
-    m->minimum = 128;
-  } else if (byte >= 0xe0 && byte <= 0xef) {
-    m->pending = byte & 15;
-    m->need = 2;
-    m->minimum = 2048;
-  } else if (byte >= 0xf0 && byte <= 0xf4) {
-    m->pending = byte & 7;
-    m->need = 3;
-    m->minimum = 65536;
-  } else
-    terminal_model_codepoint(m, '?');
+  const u32 n=text_cell::bytes(byte);
+  if (n<=1) { terminal_model_codepoint(m,n ? byte : '?'); return; }
+  m->pending=text_cell::initial(byte,n);
+  m->need=n-1;
+  m->minimum=text_cell::minimum(n);
 }
 static void terminal_model_finish(TerminalModel *m) {
   if (m->need) {
@@ -198,18 +180,59 @@ static u32 terminal_model_row(const TerminalModel *m, u32 visible) {
 // the last row follows the live caret, even for a wrapped preview.
 struct TerminalVisibleRow {
   const TerminalCell* cells;
-  u32 cursor; // TERMINAL_COLUMNS when hidden
+  u32 cursor; // m->columns when hidden
 };
 static TerminalVisibleRow terminal_model_visible(const TerminalModel* m,TerminalCursor caret,u32 y) {
-  if (y>=m->rows || y>=m->used) return {nullptr,TERMINAL_COLUMNS};
+  if (y>=m->rows || y>=m->used) return {nullptr,m->columns};
   const bool pinned=m->scroll && y==m->rows-1;
   const u32 row=pinned ? caret.line : terminal_model_row(m,y);
-  if (row>=TERMINAL_HISTORY) return {nullptr,TERMINAL_COLUMNS};
+  if (row>=TERMINAL_HISTORY) return {nullptr,m->columns};
   const bool show=!m->hidden && (pinned || (!m->scroll && row==caret.line)) && caret.column<m->columns;
-  return {m->cells[row],show ? caret.column : TERMINAL_COLUMNS};
+  return {m->cells[row],show ? caret.column : m->columns};
+}
+// Build an independent candidate. Preserve hard breaks, join soft-wrapped
+// rows, and track the write cursor and scroll anchor in chronological order.
+static inline bool terminal_model_prepare(const TerminalModel& old,TerminalModel& next,
+                                          u32 width,u32 height,CellAllocator alloc=terminal_allocate) {
+  if (&next==&old || next.cells.data || !terminal_model_init(&next,width,height,alloc)) { return false; }
+  const u32 oldest=(old.line+old.below+TERMINAL_HISTORY+1-old.used)%TERMINAL_HISTORY;
+  const u32 anchor=terminal_model_row(&old,0);
+  u32 y=0,caretY=0,caretX=0,anchorY=0;
+  for (u32 i=0;i<old.used;++i) {
+    const u32 r=(oldest+i)%TERMINAL_HISTORY;
+    if (i && !old.wrapped[r]) { terminal_model_newline(&next,0); ++y; }
+    if (r==anchor) { anchorY=y; }
+    const auto* row=old.cells[r];
+    u32 end=old.columns;
+    const u32 keep=r==old.line ? old.column : 0;
+    const u8 wrap=i+1==old.used ? 0 : old.wrapped[(r+1)%TERMINAL_HISTORY];
+    if (wrap==2 && end>keep && row[end-1].codepoint==' ') { --end; }
+    if (!wrap) {
+      while (end>keep && row[end-1].codepoint==' ' && !row[end-1].background) { --end; }
+    }
+    for (u32 x=0;x<=end;++x) {
+      if (r==old.line && x==old.column) { caretY=y; caretX=next.column; }
+      if (x==end || terminal_continuation(row[x])) { continue; }
+      next.colors={row[x].foreground,row[x].background};
+      const u32 before=next.line;
+      terminal_model_codepoint(&next,row[x].codepoint);
+      if (before!=next.line) {
+        ++y;
+        if (x==0 && r==anchor) { anchorY=y; }
+        if (r==old.line && x==old.column) { caretY=y; caretX=0; }
+      }
+    }
+  }
+  next.below=y-caretY<height ? y-caretY : height-1;
+  next.line=(next.line+TERMINAL_HISTORY-next.below)%TERMINAL_HISTORY;
+  next.column=caretX;
+  if (old.scroll && y+1>height+anchorY) {
+    const u32 offset=y+1-height-anchorY;
+    next.scroll=offset>next.used-height ? next.used-height : offset;
+  }
+  next.colors=old.colors; next.hidden=old.hidden; next.editBackground=old.editBackground;
+  next.pending=old.pending; next.need=old.need; next.minimum=old.minimum; next.csi=old.csi;
+  return true;
 }
 #include "terminal_control.h"
-#ifdef __cplusplus
-}
-#endif
 #endif

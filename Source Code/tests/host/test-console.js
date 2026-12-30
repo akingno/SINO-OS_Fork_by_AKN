@@ -433,7 +433,7 @@ async function main(arg) {
                 const b=await guestMemory(0xb8000,4000,'returned.bin');
                 const pos=b.filter((_,i)=>!(i%2)).toString().lastIndexOf(prompt);
                 assert(pos>=0);
-                for(let i=0;i<prompt.length;i++) assert.equal(b[2*(pos+i)+1],i>=4 && i<prompt.length-2?11:10);
+                for(let i=0;i<prompt.length;i++) assert.equal(b[2*(pos+i)+1],i>="pvsh:".length && i<prompt.length-2?11:10);
                 assert.deepEqual(pids('pvsh.xqtb'),original);
             }
             await check(cases[2],async()=>{
@@ -552,7 +552,7 @@ async function main(arg) {
                     const draft='pvsh:~ $ cat "no', notice='[1] done a notify &';
                     const editing=await screen();
                     assert(editing.endsWith(draft) && !editing.includes('utf8:'),'editing before output');
-                    await until(async()=> (await screen()).endsWith('utf8:?  !\n'+notice+'\n'+draft),
+                    await until(async()=> (await screen()).endsWith('utf8:? !\n'+notice+'\n'+draft),
                         'notice then restored draft');
                     const restored=await screen();
                     for(const text of [notice,draft]) assert.equal(restored.split(text).length-1,1,text);

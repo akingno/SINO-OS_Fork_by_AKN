@@ -17,6 +17,7 @@
 #include "../pipe.h"
 #include "../terminal.h"
 #include "../console.h"
+#include "../console_region.h"
 #include "../lib/kstring.h"
 #include "../mm/page.h"
 #include "../mm/page_cache.h"
@@ -1958,6 +1959,7 @@ namespace task {
     switch (request.input_type) {
       case TERM_TEXT: return request.input_value <= 255;
       case TERM_KEY: return request.input_value != 0;
+      case TERM_RESIZE: return terminal_dimensions(request.input_value>>16,request.input_value&65535);
       case TERM_EOF:
       case TERM_CANCEL: return !request.input_value;
       default: return false;
@@ -2147,7 +2149,8 @@ namespace task {
           }
           r = consoleWaitReady(*control, request);
           if (r == S_AGAIN) {
-            if ((request.interests & CONSOLE_KEY) && !terminal::armConsoleKeyboard(key)) {
+            const bool retryKey=(request.interests&CONSOLE_INPUT_RETRY) && request.input_type!=TERM_RESIZE;
+            if (((request.interests&CONSOLE_KEY) || retryKey) && !terminal::armConsoleKeyboard(key)) {
               return S_BUSY;
             }
             Thread& thread = *threads[currentThread];
@@ -2157,16 +2160,35 @@ namespace task {
           }
           return r == S_AGAIN ? waitRegistered(f, r) : r;
         }
-        if (a != (u32)ConsoleOp::Present || c != sizeof(ConsoleFrame)) {
-          return S_INVALID;
+        if (a==(u32)ConsoleOp::View && c==sizeof(ConsoleView)) {
+          const auto view=console_viewport(terminal::binding());
+          return copy_to_user(user_pd,b,&view,sizeof(view));
         }
-        UACCESS_TRY(uaccess_prepare(user_pd, b, c, UserAccess::READ));
-        const ConsoleFrame* frame = (const ConsoleFrame*)b;
-        if (frame->cursor > CONSOLE_COLUMNS * CONSOLE_ROWS) {
-          return S_INVALID;
+        if (a==(u32)ConsoleOp::Bind && c==sizeof(ConsoleView)) {
+          ConsoleView view{};
+          UACCESS_TRY(copy_from_user(user_pd,&view,b,sizeof(view)));
+          if (view.size!=sizeof(view) || view.version!=ConsoleVersion) { return S_INVALID; }
+          const auto device=console_viewport(terminal::binding());
+          if (view.columns!=device.columns || view.rows!=device.rows) { return S_CHANGED; }
+          return terminal::bindDisplay(current->handles,current->pid,view);
         }
-        console_present(frame->cells, frame->cursor);
-        return S_OK;
+        if (a!=(u32)ConsoleOp::Region || c!=sizeof(ConsoleRegion)) { return S_INVALID; }
+        ConsoleRegion region{};
+        UACCESS_TRY(copy_from_user(user_pd,&region,b,sizeof(region)));
+        const auto device=console_viewport(terminal::binding());
+        if (!display::valid(region,device.columns,device.rows)) { return S_INVALID; }
+        static_assert(ConsoleCellBudget*sizeof(TerminalCell)<=PAGE_SIZE);
+        auto* data=static_cast<TerminalCell*>(kpage_alloc());
+        if (!data) { return S_NOMEM; }
+        int rc=copy_from_user(user_pd,data,region.address,region.bytes);
+        if (!rc && !display::validCells(region,data)) { rc=S_INVALID; }
+        if (!rc) {
+          sync::IrqGuard guard;
+          rc=terminal::validateDisplay(current->handles,current->pid,region);
+          if (!rc) { rc=console_region(region,data); }
+        }
+        kpage_free(data);
+        return rc;
       }
     case SYS_MPROTECT:
       return startRange(mm::TransactionKind::Protect, a, b, c);
@@ -2218,7 +2240,11 @@ namespace task {
         TerminalRequest request;
         UACCESS_TRY(copy_from_user(user_pd, &request, a, sizeof(request)));
         WaitReason waitOp = WaitReason::NONE; u32 timeout = request.extra;
-        if (request.op == TERM_READ && request.value == TERM_READ_BLOCK) {
+        const bool drawing=request.op==TERM_WRITE && request.value && request.extra;
+        if (drawing) {
+          waitOp=WaitReason::TERM_WRITE;
+          timeout=0;
+        } else if (request.op == TERM_READ && request.value == TERM_READ_BLOCK) {
           waitOp = WaitReason::TERM_READ;
           request.value = 0;
         } else if (request.op == TERM_MODE && !request.extra) {
@@ -2234,7 +2260,7 @@ namespace task {
           if (timeout > STREAM_WAIT_MAX) {
             return S_INVALID;
           }
-          request.extra = 0;
+          if (!drawing) { request.extra=0; }
         }
         threads[currentThread]->deferMemory = waitOp != WaitReason::NONE;
         r = terminal_call(current->handles, current->pid, current->policy, &request, user_pd, waitOp == WaitReason::TERM_READ);

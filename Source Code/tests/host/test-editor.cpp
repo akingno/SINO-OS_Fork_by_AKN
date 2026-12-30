@@ -16,6 +16,7 @@ static void load(const char* s) {
 }
 int main(int argc,char** argv) {
   assert(argc==2);
+  assert(d.layout(80,25));
   auto test=[&](const char* s){ return !strcmp(argv[1],s); };
   History h;
   auto insert=[&](const char* s){ return h.change(d,d.pos,0,(const u8*)s,strlen(s),Action::Type); };
@@ -26,7 +27,9 @@ int main(int argc,char** argv) {
     assert(d.glyph(2).second=='M' && d.glyph(3).second=='@' && d.glyph(4).second=='?');
   } else if (test("utf8")) {
     load("中🙂\xed\xa0\x80\xc0\x80\xe0\x80\x80\xe2\x82");
-    assert(d.glyph(0).bytes==3 && d.previous(7)==3);
+    assert(d.glyph(0).bytes==3 && d.glyph(0).width==2 && d.previous(7)==3);
+    d.move(7);
+    assert(!d.layout(1,1) && d.columns==80 && d.layout(160,50) && d.bodyRows==49 && d.pos==7);
     for (u32 p=7;p<d.size;++p) { assert(d.glyph(p).bytes==1); }
   } else if (test("exact")) {
     memset(buffer,'x',81); d.load(buffer,80);

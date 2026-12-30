@@ -5,9 +5,9 @@ namespace screen_tests {
 using namespace pavonis::terminal;
 struct Sink : Native {
   static inline int failure, modes, sent, writes;
-  static inline u32 epoch, flags;
+  static inline u32 epoch, flags, layout;
   static inline u8 data[4096];
-  static void init(int f) { failure=f; modes=sent=writes=0; epoch=1; flags=7; }
+  static void init(int f) { failure=f; modes=sent=writes=0; epoch=layout=1; flags=7; }
   static int current() { return failure==1 ? S_NOTFOUND : 1; }
   static int stream(int handle,StreamInfo& s) {
     s.type=handle==3 ? STREAM_FILE : STREAM_TERMINAL;
@@ -16,8 +16,12 @@ struct Sink : Native {
   }
   static int info(int,TerminalInfo& t) {
     if (failure==2) { return S_DENIED; }
-    t={sizeof(t),1,80,25,flags,42,0,epoch};
+    t={sizeof(t),2,layout==1 ? 80u : 90u,25,flags,42,0,epoch,layout};
     if (failure==5) t.height=0;
+    return S_OK;
+  }
+  static int event(int,TerminalEvent& e) {
+    e={TERM_RESIZE,layout,90,25};
     return S_OK;
   }
   static int mode(int,u32 value,u32 generation) {
@@ -25,7 +29,7 @@ struct Sink : Native {
     if (failure==3) { return S_BUSY; }
     ++modes; flags=value; return S_OK;
   }
-  static int send(int,const void* p,u32 n) {
+  static int send(int,const void* p,u32 n,u32,u32) {
     ++writes;
     if (failure==4 && writes==2) { return S_IO; }
     if (n>2) { n=2; }
@@ -62,6 +66,12 @@ static void exercise() {
         m.cells[24][0].codepoint=='Y' && m.cells[24][79].codepoint=='Z' &&
         m.cells[24][79].foreground==12 && m.cells[24][79].background==1 &&
         m.hidden && m.cells[3][0].codepoint=='?' && m.cells[3][3].codepoint=='J',"SDK model");
+  const int beforeResize=Sink::sent;
+  check(!s.text("discard"),"SDK pending drawing");
+  ++Sink::layout;
+  Event resize{};
+  check(!s.next(resize) && resize.key==Key::Resize && s.width()==90 &&
+        Sink::sent==beforeResize,"SDK drops stale drawing before resize");
   check(!s.leave() && !s.leave() && Sink::modes==2 && Sink::flags==7,"SDK leave twice");
   check(!s.enter(1,2),"SDK reenter");
   const int sent=Sink::sent;
@@ -155,7 +165,7 @@ static void live() {
     check(!TerminalFeed(control,TERM_TEXT,"a",1,0) &&
           !TerminalFeed(control,TERM_KEY,nullptr,0,331) &&
           !TerminalFeed(control,TERM_TEXT,"b\b",2,0) &&
-          !TerminalFeed(control,TERM_RESIZE,nullptr,0,(90u<<16)|27) &&
+          !TerminalResize(control,1,90,27) &&
           !TerminalFeed(control,TERM_EOF,nullptr,0,0),"SDK mixed feed");
     done(process,PROCESS_EXITED);
     check(!Close(control),"close SDK control");

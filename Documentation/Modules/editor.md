@@ -2,7 +2,7 @@
 
 [开发总纲](../../AGENTS.md) · [按模块选测](../../Source%20Code/tests/TESTING.md)
 
-先分清文本内容、光标状态和屏幕视口。保存失败时保留可编辑内容，验证原文件与发布结果。
+先分清文本内容、光标状态和屏幕视口。Document.layout 接受至少 16×3 的视口，末行为状态栏。Resize 和 Resume 共用重排入口，小视口只显示提示并等待恢复或退出。字节位置与逻辑列转换见 editor_document.h 和 src32/terminal_cells.h。保存失败时保留可编辑内容，验证原文件与发布结果。
 
 ## 阅读入口
 

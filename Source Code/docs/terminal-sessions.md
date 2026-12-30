@@ -73,7 +73,14 @@ ignores its data pointer and queries ignore capacity beyond the defined output.
 Handles are local and opaque. Wrong/stale/type/rights handles return S_BADHANDLE;
 invalid memory, dimensions, operation, event, mode or reserved arguments
 S_INVALID, quota S_LIMIT, allocation S_NOMEM. Operations 12 through 16 are retired.
-The final TerminalInfo word is the input epoch, incremented on session input reset.
+TerminalInfo v2 separates input_epoch (input reset) from layout (initially 1).
+Only FEED_INPUT can resize. Pass the expected layout in bytes and packed
+dimensions in extra. A stale layout returns S_CHANGED. Equal dimensions are
+a no-op. A changed size publishes the successor layout as the RESIZE event
+value, or returns S_LIMIT at exhaustion. Local display changes wait for old
+output and pending edits to drain. Retry S_AGAIN via CONSOLE_INPUT_RETRY.
+Screen writes carry both guards and revalidate on wake. Stale drawing returns
+S_CHANGED. Already accepted stream bytes are consumed in order.
 
 Decoded blocking requests retain their normalized TerminalRequest across
 buffer-preparation OOM and resume through the existing object-wait retry. Memory
@@ -89,16 +96,17 @@ keeps its existing error contract. See [memory waits](mm-access.md#对象等待�
 | 2 | CURRENT | 0 | 0 / 0 | 0 / 0; returns client or S_NOTFOUND |
 | 3 | retired | — | — | S_INVALID |
 | 4 | FEED | control | TEXT bytes / length, otherwise 0 / 0 | event type / event value |
-| 5 | INFO | either | TerminalInfo* / capacity >=32 | 0 / 0 |
+| 5 | INFO | either | TerminalInfo* / capacity >=36 | 0 / 0 |
 | 6 | MODE | client | 0 / 0 | mode flags / 0 |
 | 7 | READ | client | data / capacity <=4096 | 0 / 0, or TERM_READ_BLOCK / timeout ticks |
-| 8 | WRITE | client | data / length <=4096 | 0 / 0 |
+| 8 | WRITE | client | data / length <=4096 | 0 / 0 or expected layout / input epoch |
 | 9 | DRAIN | control | data / capacity <=4096 | 0 or TERM_DISPLAY / 0 |
 | 10 | EVENT | client | TerminalEvent* / capacity >=16 | 0 / 0 |
 | 11 | READY | client | 0 / 0 | 0 / 0; returns stream readiness mask |
 | 22 | WAIT_INPUT | primary foreground client | 0 / 0 | 0 / timeout ticks |
-| 23 | FOREGROUND_INFO | primary foreground client | TerminalInfo* / capacity >=32 | 0 / 0 |
+| 23 | FOREGROUND_INFO | primary foreground client | TerminalInfo* / capacity >=36 | 0 / 0 |
 | 24 | FOREGROUND_MODE | primary foreground client | 0 / 0 | mode flags / expected input epoch |
+| 25 | FEED_INPUT | control | 0 / expected input epoch or layout for RESIZE | TEXT, KEY, EOF or RESIZE / event value |
 
 The [screen SDK](terminal-sdk.md) uses 23 and 24 to reject background
 access immediately (S_DENIED). A stale epoch returns S_CHANGED. Operation 24
@@ -126,8 +134,8 @@ share a marker. Each session starts with an empty set.
 
 Event types: TEXT=1, KEY=2, EOF=3, HANGUP=4, CANCEL=5, RESIZE=6. RESUME=7 is generated only by the kernel when an ordered-input job regains foreground. Its value is the new input epoch and its dimensions describe the resumed terminal. FEED rejects this type. Alt with a printable US key uses 0x400 OR the unshifted ASCII byte, independent of Shift and Caps Lock. KEY uses extra
 as its opaque key value; RESIZE uses (width<<16)|height. Others require extra=0.
-Modes: LINE=1, ECHO=2, PROCESSED=4; zero is raw without echo. TerminalInfo: size=32, version=1,
-width, height, mode, foreground group ID, closed, input_epoch. TerminalEvent: type,
+Modes: LINE=1, ECHO=2, PROCESSED=4; zero is raw without echo. TerminalInfo: size=36, version=2,
+width, height, mode, foreground group ID, closed, input_epoch, layout. TerminalEvent: type,
 value, width, height. INFO/EVENT failure leaves output unchanged; query tails
 remain untouched. Nonblocking empty reads/event/drain return S_AGAIN while live.
 

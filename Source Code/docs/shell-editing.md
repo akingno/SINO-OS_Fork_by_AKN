@@ -59,7 +59,7 @@ draining a batch of output. It then applies the incoming frame or redraws
 the saved preview without replaying a clear or sending another ACK. Only
 a newly received frame is acknowledged after presentation. The display
 takes a read-only model and a cursor, with no dependency on Shell state. It redraws the
-current preview in the 80-column model and positions the caret on the wrapped
+current preview at the current session width and positions the caret on the wrapped
 row. The VGA display renders printable ASCII and substitutes `?` for other
 characters.
 

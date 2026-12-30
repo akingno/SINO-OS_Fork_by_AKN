@@ -24,11 +24,15 @@ struct Output {
     return error;
   }
   int flush() {
+    return flushWith([&](int h,const void* data,u32 n) {
+      return sink ? sink(h,data,n) : StreamWriteBlocking(h,data,n,0);
+    });
+  }
+  template<class Send> int flushWith(Send send) {
     while (!error && confirmed<used) {
       const u32 left=used-confirmed;
       const u32 n=left>STREAM_IO_MAX ? STREAM_IO_MAX : left;
-      const int rc=sink ? sink(handle,buffer+confirmed,n) :
-                          StreamWriteBlocking(handle,buffer+confirmed,n,0);
+      const int rc=send(handle,buffer+confirmed,n);
       if (rc<=0 || (u32)rc>n) { error=rc<0 ? rc : S_IO; }
       else confirmed+=(u32)rc;
     }

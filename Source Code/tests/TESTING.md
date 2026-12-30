@@ -190,7 +190,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 系统只读快照、uptime、free | policy 2、rtc-driver 1（含 KiB 边界）、shell-commands 2、普通 test-boot.js 1 和 test-console.js --pipeline 5，共 11 项 | policy 核对两种策略、旧布局、跨页与受控触页。真实 pvsh 核对两次时间及内存守恒，普通镜像验证管道。 |
 | RTC 采样、解码、缓存、date 与计时换算 | `.\regression.ps1 -Suite rtc-driver`；1 项 | date 接入选 shell-commands 2、policy 2、普通 test-console.js --pipeline 5。PIT 进位加 process 8、普通 test-boot.js 1，共 19 项。回绕用局部样本 |
 | 测试计划、ID、去重或数量限制 | `node 'Source Code/tests/host/test-regression-plan.js'`；12 项，先 --list，按本轮 plan-report.json 取摘要 | 报告选择变化加 `test-report-summary.js --group selections`；4 项；报告文件读取变化加 `io` 组，12 项；报告契约变化选 `contracts` 组，18 项 |
-| 键盘扫描码解码与满环、计数绕回、丢键后修饰键恢复 | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需启动镜像；不启动 VM |
+| 键盘扫描码解码与满环、计数绕回、丢键后修饰键恢复、背压下 Ctrl+Z 与 CAPTURE | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需启动镜像；不启动 VM |
 
 `dev.ps1 -VerifyOnly` 运行 `process` 套件（8 项）。`verify-system.js` 运行宿主键盘检查。
 
@@ -327,3 +327,5 @@ Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pip
 15.5 递归命令选 shell-commands 2（同卷子树、空文件、合并和保护）、files 2、persistence 4、test-pvsh.js 2、test-vfs.js client 3、test-shell-chain.js 5、test-shell-redirect.js 9、普通 test-console.js --persistence 3，共 30 项。
 
 15.5 日用工具和历史同轮选 rtc-driver 1、policy 2、shell-commands 2、files 2、persistence 4、test-pvsh.js 2、test-vfs.js client 3、test-shell-chain.js 5、test-shell-redirect.js 9、普通 test-console.js --pipeline 5、--lists 4、--persistence 3、--chain-exit 1，共 43 项。持久化检查包括默认关闭、原文合并、退出与重启、清空和关闭、损坏文件保护及递归复制删除冷启动。
+
+15.6 终端模型与接口选 infrastructure 8、terminal 1、terminal-waits 11、interactive 1、policy 2、shell-waits 4、test-editor.js 16、test-pvsh.js --colors 4。设备与前台验收用普通 test-console.js --root 4（含矩形拒绝、重绑与恢复）、--sdk 7、--edit 11、--lists 4、--jobs 4、普通 9、--colors 5、--audit 5。各命令先预览。

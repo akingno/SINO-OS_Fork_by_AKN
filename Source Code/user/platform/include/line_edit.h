@@ -1,6 +1,6 @@
 #ifndef PAVONIS_LINE_EDIT_H
 #define PAVONIS_LINE_EDIT_H
-#include "../../../src32/types.h"
+#include "../../../src32/terminal_cells.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,35 +38,10 @@ static int line_insert(LineEditor *e, const char *s, u32 n) {
   if (n > LINE_EDIT_BYTES-1 - e->length)
     return -1;
   for (u32 at = 0; at < n;) {
-    u8 b = (u8)s[at++];
-    u32 need = 0, value = 0, minimum = 0;
-    if (b >= 32 && b < 127)
-      continue;
-    if (b >= 0xc2 && b <= 0xdf) {
-      need = 1;
-      value = b & 31;
-      minimum = 128;
-    } else if (b >= 0xe0 && b <= 0xef) {
-      need = 2;
-      value = b & 15;
-      minimum = 2048;
-    } else if (b >= 0xf0 && b <= 0xf4) {
-      need = 3;
-      value = b & 7;
-      minimum = 65536;
-    } else
-      return -1;
-    if (need > n - at)
-      return -1;
-    while (need--) {
-      b = (u8)s[at++];
-      if ((b & 0xc0) != 0x80)
-        return -1;
-      value = (value << 6) | (b & 63);
-    }
-    if (value < minimum || value > 0x10ffff ||
-        (value >= 0xd800 && value <= 0xdfff))
-      return -1;
+    u32 cp=0;
+    const u32 bytes=text_cell::decode([&](u32 i){ return (u8)s[at+i]; },n-at,cp);
+    if (!bytes || cp<32 || cp==127) { return -1; }
+    at+=bytes;
   }
   for (u32 i = e->length + 1; i > e->cursor; i--)
     e->text[i + n - 1] = e->text[i - 1];

@@ -24,6 +24,12 @@ int main(void){
  keyboard_decode(42);assert(key(43)==(0x400|'\\'));keyboard_decode(170);
  key(58);assert(key(22)==(0x400|'u'));key(58);keyboard_decode(184);assert(key(22)=='u');
  KeyboardQueue q{};
+ q.head=q.tail=~0u-1;
+ assert(q.push(30) && !q.push(29) && q.push(46));
+ assert(!q.jobKey(true,false) && q.jobKey(false,false)==3);
+ assert(q.push(44) && !q.push(157) && q.push(31));
+ assert(q.jobKey(true,false)==26 && q.read()=='a' && q.jobKey(true,true)==26);
+ assert(q.read()=='s' && !q.pending());
  assert(!q.pending() && !q.read());
  q.head=q.tail=~0u-2;
  assert(q.push(30) && q.pending() && q.read()=='a' && !q.pending());

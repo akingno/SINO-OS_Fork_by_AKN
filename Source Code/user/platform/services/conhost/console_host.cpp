@@ -6,7 +6,8 @@
 static TerminalModel model;
 static TerminalEditView view;
 static TerminalEdit edit;
-static ConsoleFrame frame;
+static ConsoleView viewport;
+static TerminalCell stripe[ConsoleCellBudget];
 static int control, directory, shell;
 #if PAVONIS_REMOTE
 #include "remote.h"
@@ -21,19 +22,23 @@ static int startShell() {
 }
 
 static int present(void) {
-  console_view_frame(&model, terminal_edit_cursor(&model,&view), &frame);
-  return ConsolePresent(&frame);
+  return console_view_draw(model,terminal_edit_cursor(&model,&view),viewport,stripe,ConsoleSubmit);
 }
 static void cleanup(void) {
   if (control > 0) Close(control); /* Session close cancels every member, including descendants. */
   if (shell > 0) Close(shell);
   if (directory > 0) Close(directory);
   control = directory = shell = 0;
+  terminal_model_release(&model);
 }
 static int start(void) {
   memset(&view, 0, sizeof(view));
-  terminal_model_init(&model, CONSOLE_COLUMNS, CONSOLE_ROWS);
-  control = TerminalCreate(CONSOLE_COLUMNS, CONSOLE_ROWS);
+  if (ConsoleQuery(viewport)<0 || !terminal_model_init(&model,viewport.columns,viewport.rows)) { return 1; }
+  control=ConsoleBind(viewport);
+  if (control<=0) { return 1; }
+  ++viewport.binding;
+  viewport.control=control;
+  viewport.layout=1;
   directory = WorkspaceDirectory();
   if (control < 0 || directory < 0) return 1;
   int diskStatus=api(SYS_CONSOLE,(u32)ConsoleOp::WorkspaceStatus,0,0);
@@ -63,6 +68,39 @@ static int start(void) {
   shell = startShell();
   return shell < 0;
 }
+// A resize never overtakes a retained key or undrained display boundary.
+// Prepare from the base ring, without withdrawing a live preview on failure.
+static int refresh(const TerminalInfo& state,ConsoleView device) {
+  const bool resize=state.width!=device.columns || state.height!=device.rows;
+  if (!resize && state.layout==viewport.layout && device.binding==viewport.binding) { return S_OK; }
+  TerminalModel next{};
+  TerminalModel base=model;
+  if (view.active) {
+    base.cells=base.saved;
+    base.line=view.line; base.column=view.column; base.used=view.used; base.below=view.below;
+    base.need=view.need; base.pending=view.pending; base.minimum=view.minimum;
+    memcpy(base.wrapped,view.wrapped,sizeof(base.wrapped));
+  }
+  if (!terminal_model_prepare(base,next,device.columns,device.rows)) { return S_NOMEM; }
+  if (resize) {
+    int rc=TerminalResize(control,state.layout,device.columns,device.rows);
+    if (rc) { terminal_model_release(&next); return rc; }
+  }
+  device.control=control;
+  device.layout=state.layout+(resize?1u:0u);
+  if (device.binding!=viewport.binding) {
+    int rc=ConsoleBind(device);
+    if (rc<0) { terminal_model_release(&next); return rc; }
+    ++device.binding;
+  }
+  terminal_model_release(&model);
+  model=next;
+  const bool preview=view.active || view.redraw;
+  view={};
+  view.redraw=preview;
+  viewport=device;
+  return 1;
+}
 struct PendingInput {
   u32 type, value;
 };
@@ -81,6 +119,7 @@ int main(void) {
     if(pavonis::thread::create(remote::worker)<0) { cleanup(); return 1; }
     #endif
     int pending = 0, dirty = 0;
+    bool awaitingPresentation=false;
     u32 pendingEpoch = 0;
     u32 presentedAt = (u32)api(SYS_TICKS, 0, 0, 0) - 1;
     for (;;) {
@@ -90,13 +129,23 @@ int main(void) {
       TerminalInfo state{};
       if (!shell_done && TerminalGetInfo(control, &state) != S_OK) break;
       if (pending && pendingEpoch != state.input_epoch) pending = 0;
-      for (int i = 0; !shell_done && i < 8; i++) {
+      ConsoleView device{};
+      bool resizing=false;
+      if (!shell_done && !pending) {
+        if (ConsoleQuery(device)<0) { cleanup(); return 1; }
+        const int rc=refresh(state,device);
+        if (rc==S_CHANGED) { continue; }
+        if (rc==S_AGAIN) { resizing=true; }
+        else if (rc==1) { dirty=1; }
+        else if (rc<0 && rc!=S_NOMEM) { cleanup(); return 1; }
+      }
+      for (int i = 0; !shell_done && !resizing && i < 8; i++) {
         if (!pending) pending = ConsoleReadKey();
         if (pending < 0) { cleanup(); return 1; }
         if (!pending) break;
         inputChanged = true;
         if (pending == KEY_SHIFT_PAGE_UP || pending == KEY_SHIFT_PAGE_DOWN) {
-          int page = (int)model.rows - 2;
+          int page=model.rows>2 ? (int)model.rows-2 : 1;
           terminal_model_scroll(&model, pending == KEY_SHIFT_PAGE_UP ? page : -page);
           dirty = 1; pending = 0; continue;
         }
@@ -124,23 +173,29 @@ int main(void) {
         dirty = 1;
       }
       const bool edited = TerminalCall(TERM_EDIT_VIEW, control, &edit, sizeof(edit), TERM_DISPLAY, 0) == S_OK;
-      if (terminal_edit_flush(&model,&view,&edit,edited)) dirty = 1;
+      // Retrying a failed stripe must not commit the same line twice.
+      if (terminal_edit_flush(&model,&view,&edit,edited && !awaitingPresentation)) { dirty=1; }
+      awaitingPresentation=edited;
       if (dirty && !edited && !inputChanged &&
           presentedAt == (u32)api(SYS_TICKS, 0, 0, 0)) {
         Yield(1); continue;
       }
       if (dirty) {
-        if (present() < 0) { cleanup(); return 1; }
+        const int rc=present();
+        if (rc<0 && rc!=S_CHANGED && rc!=S_NOMEM) { cleanup(); return 1; }
+        if (rc<0) { Yield(1); continue; }
         dirty = 0; presentedAt = (u32)api(SYS_TICKS, 0, 0, 0);
         if (!announced && view.active) { Log("CONSOLE SHELL ready\n"); announced = 1; }
       }
       if (edited && TerminalCall(TERM_EDIT_ACK, control, 0, 0, edit.serial, 0) < 0) {
         cleanup(); return 1;
       }
+      awaitingPresentation=false;
       if (shell_done) { break; }
-      const PendingInput retry = pending ? classify_input(pending) : PendingInput{};
+      const PendingInput retry = resizing ? PendingInput{TERM_RESIZE,(device.columns<<16)|device.rows} :
+                                 pending ? classify_input(pending) : PendingInput{};
       u32 interests = CONSOLE_OUTPUT | CONSOLE_SHELL_DONE |
-                      (pending ? CONSOLE_INPUT_RETRY : CONSOLE_KEY);
+                      ((pending || resizing) ? CONSOLE_INPUT_RETRY : CONSOLE_KEY);
       const ConsoleWaitRequest wait{(u32)control, interests, (u32)shell, 0,
                                     retry.type, retry.value};
       const int waited = ConsoleWait(&wait);

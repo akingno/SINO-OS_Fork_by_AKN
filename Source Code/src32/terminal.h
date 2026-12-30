@@ -12,6 +12,9 @@ int terminal_call(HandleTable&, u32, u32, const TerminalRequest*, u32* user_pd, 
 }
 #endif
 namespace terminal {
+int bindDisplay(HandleTable&,u32 pid,const ConsoleView&);
+int validateDisplay(HandleTable&,u32 pid,const ConsoleRegion&);
+u32 binding();
 int reserveJob(u32 session, u32 shell, u32 join, void*& binding);
 void abortJob(void* binding);
 int startJob(u32 session, u32 shell, u32 group, bool foreground);

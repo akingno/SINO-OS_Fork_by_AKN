@@ -108,11 +108,29 @@ static void edit_failure(const char *stage, int error) {
 enum class EditAction : u32 { Preview=0, Commit=1, Clear=2 };
 enum class ClearContent : u8 { Empty, Input };
 
+static u32 terminalColumns() {
+  TerminalInfo info{};
+  return TerminalGetInfo(terminal,&info)==S_OK ? info.width : 1;
+}
 static void compose_input(TerminalEdit& frame) {
   const bool home = path_prefix(cwd,"home/user");
   copy(frame.text, home ? "pvsh:~" : "pvsh:/");
   const char* display=home ? cwd+9 : cwd;u32 bytes=strlen(display);
-  if(bytes>80){display+=bytes-80;while(((u8)*display&0xc0)==0x80){++display;}copy(frame.text+strlen(frame.text),"...");}
+  const u32 width=terminalColumns();
+  const u32 available=width>12 ? width-12 : 0;
+  // Reserve all input bytes, prompt punctuation, ellipsis and NUL.
+  const u32 budget=sizeof(frame.text)-SHELL_LINE-12;
+  u32 used=0,tail=bytes;
+  while (tail && bytes-tail<budget) {
+    u32 first=tail-1;
+    while (first && ((u8)display[first]&192)==128) { --first; }
+    u32 cp=0;
+    const u32 n=text_cell::decode([&](u32 i){ return (u8)display[first+i]; },tail-first,cp);
+    used+=n ? text_cell::width(cp) : tail-first;
+    if (used>available || bytes-first>budget) { break; }
+    tail=first;
+  }
+  if (tail) { display+=tail; copy(frame.text+strlen(frame.text),"..."); }
   copy(frame.text + strlen(frame.text), display);
   copy(frame.text + strlen(frame.text), " $ ");
   u32 prefix = strlen(frame.text);
@@ -165,7 +183,7 @@ static int welcome(Welcome mode) {
     const int rc=StreamWriteAll(cli.out,fill,sizeof(fill)-1);
     if (rc<0) { return rc; }
   }
-  if (display.width>=branding::BANNER_WIDTH) { show_banner(); }
+  if (display.width>=branding::BANNER_WIDTH && display.height>=branding::eyeHeight+4) { show_banner(); }
   put(branding::shell,shade::Text);
   put("\n",shade::Text);
   put(branding::product,shade::Text);
@@ -287,6 +305,7 @@ namespace nick=pavonis::aliases;
 #include "shell_display.h"
 #include "shell_jobs.h"
 void ShellDisplay::catalog() {
+  const u32 width=terminalColumns();
   put("Commands: help NAME for purpose, parameters and options.\n");
   const u32 kinds[] = {0, 1, 2, 5, 6};
   const char *labels[] = {"Shell", "Text/system", "Read files",
@@ -299,7 +318,7 @@ void ShellDisplay::catalog() {
       const ShellCommand *item = shell_commands + i;
       if (item->kind != kinds[group]) continue;
       u32 count = strlen(item->name);
-      if (columns + count + 1 > 76) { put("\n  "); columns = 2; }
+      if (columns>2 && columns+count+1>width) { put("\n  "); columns = 2; }
       put(item->name); put(" "); columns += count + 1;
     }
     put("\n");
@@ -1128,10 +1147,7 @@ int main(int argc,char** argv) {
       result = line_insert(&editor, &ch, 1);
     } else {
       if (!utf_used)
-        utf_need = c >= 0xc2 && c <= 0xdf   ? 2
-                   : c >= 0xe0 && c <= 0xef ? 3
-                   : c >= 0xf0 && c <= 0xf4 ? 4
-                                            : 1;
+        utf_need=text_cell::bytes(c) ? text_cell::bytes(c) : 1;
       utf[utf_used++] = (char)c;
       if (utf_used == utf_need) {
         result = line_insert(&editor, utf, utf_used);

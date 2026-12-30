@@ -12,8 +12,8 @@ struct Native {
   static int mode(int h,u32 flags,u32 epoch) {
     return TerminalCall(TERM_FOREGROUND_MODE,h,nullptr,0,flags,epoch);
   }
-  static int send(int h,const void* data,u32 size) {
-    return StreamWriteBlocking(h,data,size,0);
+  static int send(int h,const void* data,u32 size,u32 layout,u32 epoch) {
+    return TerminalCall(TERM_WRITE,h,(void*)data,size,layout,epoch);
   }
   static int event(int h,TerminalEvent& e) { return TerminalNextEvent(h,&e); }
   static int wait(int h) { return TerminalWaitInput(h,0); }
@@ -38,6 +38,11 @@ class Session {
     if (rc<0) { return rc; }
     if (now.closed) { return S_CLOSED; }
     return now.foreground==saved.foreground && now.input_epoch==saved.input_epoch ? S_OK : S_CHANGED;
+  }
+  int deliver(u32 layout) {
+    return batch.flushWith([&](int handle,const void* data,u32 size) {
+      return Device::send(handle,data,size,layout,saved.input_epoch);
+    });
   }
   int append(const char* p,u32 n) {
     if (!active) { return S_CLOSED; }
@@ -73,12 +78,12 @@ public:
     rc=Device::info(terminal,saved);
     if (rc<0) { return rc; }
     if (saved.closed) { return S_CLOSED; }
-    if (!saved.foreground || !saved.width || !saved.height) { return S_INVALID; }
+    if (saved.size!=sizeof(saved) || saved.version!=2 || !saved.foreground || !saved.layout || !terminal_dimensions(saved.width,saved.height)) { return S_INVALID; }
     requested=TERM_PROCESSED|TERM_ORDERED|(capture ? TERM_CAPTURE : 0);
     rc=Device::mode(terminal,requested,saved.input_epoch);
     if (rc<0) { return rc; }
     active=true; eof=false; w=saved.width; h=saved.height; out=output;
-    batch.bind(out,storage,sizeof(storage),Device::send);
+    batch.bind(out,storage,sizeof(storage));
     reset();
     cursor(true);
     rc=flush();
@@ -89,7 +94,9 @@ public:
     if (batch.error) { return batch.error; }
     TerminalInfo now{};
     int rc=owner(now);
-    return rc<0 ? rc : batch.flush();
+    if (!rc) { rc=now.layout==saved.layout ? deliver(saved.layout) : S_CHANGED; }
+    if (rc==S_CHANGED) { batch.bind(out,storage,sizeof(storage)); }
+    return rc;
   }
   int leave() {
     if (!active) { return S_OK; }
@@ -99,10 +106,10 @@ public:
     if (rc<0) { return rc; }
     // Discard unfinished drawing and use a fresh buffer even after an I/O error.
     const int first=batch.error;
-    batch.bind(out,storage,sizeof(storage),Device::send);
+    batch.bind(out,storage,sizeof(storage));
     const char cleanup[]="\033[0m\033[?25h";
     batch.write(cleanup,sizeof(cleanup)-1);
-    rc=batch.flush();
+    rc=deliver(now.layout);
     const int restored=Device::mode(terminal,saved.mode,saved.input_epoch);
     return first<0 ? first : rc<0 ? rc : restored;
   }
@@ -149,8 +156,12 @@ public:
     int rc=flush();
     // A stop can also land between drawing and next(). Only a kernel
     // resume record may renew the epoch, never an ordinary ownership check.
-    const bool changed=rc==S_CHANGED;
-    if (rc<0 && !changed) { return rc; }
+    bool changed=rc==S_CHANGED;
+    if (changed) {
+      TerminalInfo now{};
+      if (owner(now)==S_OK && now.layout!=saved.layout) { changed=false; }
+    }
+    if (rc<0 && rc!=S_CHANGED) { return rc; }
     for (;;) {
       TerminalEvent e{};
       rc=Device::event(terminal,e);
@@ -192,14 +203,18 @@ public:
           if (now.foreground!=saved.foreground || now.input_epoch!=e.value ||
               now.mode!=requested) { return S_CHANGED; }
           saved.input_epoch=e.value;
-          batch.bind(out,storage,sizeof(storage),Device::send);
-          w=e.width; h=e.height;
+          saved.layout=now.layout;
+          batch.bind(out,storage,sizeof(storage));
+          w=now.width; h=now.height;
           result={Key::Resume,0,w,h};
           break;
         }
         case TERM_RESIZE:
-          result={Key::Resize,0,e.width,e.height};
-          w=e.width; h=e.height; break;
+          if (e.value<=saved.layout) { continue; }
+          saved.layout=e.value;
+          batch.bind(out,storage,sizeof(storage));
+          w=e.width; h=e.height;
+          result={Key::Resize,0,w,h}; break;
         case TERM_EOF: result.key=Key::Eof; eof=true; break;
         case TERM_HANGUP: result.key=Key::Closed; return S_CLOSED;
       }

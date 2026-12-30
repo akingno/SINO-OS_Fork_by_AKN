@@ -24,17 +24,17 @@ static const char* message;
 static u32 caretX,caretY;
 
 struct Bar {
-  char bytes[Columns+1]{};
+  char bytes[TerminalMaxColumns+1]{};
   u32 used=0;
   void put(const char* s) {
-    while (*s && used<Columns) { bytes[used++]=*s++; }
+    while (*s && used<doc.columns) { bytes[used++]=*s++; }
   }
   void number(u32 n) {
     if (n>=10) { number(n/10); }
-    if (used<Columns) { bytes[used++]=(char)('0'+n%10); }
+    if (used<doc.columns) { bytes[used++]=(char)('0'+n%10); }
   }
 };
-static char target[sizeof(path)],notice[Columns+1];
+static char target[sizeof(path)],notice[TerminalMaxColumns+1];
 static bool finish=false,ensureNewline=false,stale=false,unconfirmed=false;
 static bool dirty() { return unconfirmed || history.dirty(); }
 
@@ -192,9 +192,9 @@ static void status() {
   Bar bar;
   if (mode==Mode::Search || mode==Mode::Goto || mode==Mode::SaveAs) {
     bar.put(mode==Mode::SaveAs?"Save as: ":mode==Mode::Search?"Search: ":"Go to line: ");
-    const u32 room=Columns-bar.used-1;
+    const u32 room=doc.columns-bar.used-1;
     const u32 left=input.cursor>room?input.cursor-room:0;
-    caretY=Rows; caretX=bar.used+input.cursor-left;
+    caretY=doc.bodyRows; caretX=bar.used+input.cursor-left;
     bar.put(input.text+left);
   } else if (mode==Mode::Help) { bar.put("Help   Press any key to return"); }
   else if (mode==Mode::Quit) { bar.put("* Save changes? Y/N  ^C Cancel"); }
@@ -213,31 +213,37 @@ static void status() {
     if (version.readonly) { bar.put(" Read only"); }
     if (first) { bar.put("  ^G Help  ^X Exit"); }
   }
-  screen.move(Rows,0); screen.colors(0,7);
-  while (bar.used<Columns) { bar.bytes[bar.used++]=' '; }
-  screen.text(bar.bytes,Columns); screen.reset();
+  screen.move(doc.bodyRows,0); screen.colors(0,7);
+  while (bar.used<doc.columns) { bar.bytes[bar.used++]=' '; }
+  screen.text(bar.bytes,doc.columns); screen.reset();
 }
 static int draw() {
+  if (screen.width()<16 || screen.height()<3) {
+    screen.clear(); screen.cursor(false); screen.move(0,0);
+    const char msg[]="Need 16x3";
+    screen.text(msg,screen.width()<sizeof(msg)-1 ? screen.width() : sizeof(msg)-1);
+    return screen.flush();
+  }
   screen.cursor(false); screen.reset();
   u32 p=doc.top;
   const char* help=shell_command("edit")->details;
-  for (u32 y=0;y<Rows;y++) {
+  for (u32 y=0;y<doc.bodyRows;y++) {
     screen.move(y,0);
-    char row[Columns];
-    memset(row,' ',Columns);
-    u32 x=0,from=Columns,to=Columns;
+    char row[TerminalMaxColumns];
+    memset(row,' ',doc.columns);
+    u32 x=0,from=doc.columns,to=doc.columns;
     if (mode==Mode::Help) {
-      while (*help && *help!='\n' && x<Columns) { row[x++]=*help++; }
+      while (*help && *help!='\n' && x<doc.columns) { row[x++]=*help++; }
       if (*help=='\n') { ++help; }
     } else if (p<=doc.size) {
-      while (x<Columns) {
+      while (x<doc.columns) {
         auto g=doc.glyph(p,x);
-        if (x+g.width>Columns) { break; }
+        if (x+g.width>doc.columns) { break; }
         if (p==doc.pos) { caretY=y; caretX=x; }
         if (p==doc.size) { ++p; break; }
         if (!g.width) { p+=g.bytes; break; }
         if (highlight && p>=doc.pos && p<doc.pos+query.length) {
-          if (from==Columns) { from=x; }
+          if (from==doc.columns) { from=x; }
           to=x+g.width;
         }
         row[x]=g.first;
@@ -246,9 +252,9 @@ static int draw() {
       }
     }
     screen.text(row,from);
-    if (from<Columns) {
+    if (from<doc.columns) {
       screen.colors(15,1); screen.text(row+from,to-from); screen.reset();
-      screen.text(row+to,Columns-to);
+      screen.text(row+to,doc.columns-to);
     }
   }
   status();
@@ -273,7 +279,14 @@ static void answer(Event e) {
 }
 static bool navigate(Event e,u32 ctrl);
 static bool handle(Event e) {
-  if (e.key==Key::Resume) { screen.pushScreen(); return true; }
+  if (e.key==Key::Resume || e.key==Key::Resize) {
+    if (e.key==Key::Resume) { screen.pushScreen(); }
+    doc.layout(screen.width(),screen.height());
+    return true;
+  }
+  if (screen.width()<16 || screen.height()<3) {
+    return dirty() || e.key!=Key::Ctrl || e.value!=24;
+  }
   first=false; message=nullptr; highlight=false;
   const u32 ctrl=e.key==Key::Ctrl?e.value:0;
   if (mode==Mode::Help) { mode=Mode::Body; return true; }
@@ -324,6 +337,7 @@ static bool handle(Event e) {
   return true;
 }
 static bool navigate(Event e,u32 ctrl) {
+  const u32 page=doc.bodyRows>2 ? doc.bodyRows-2 : 1;
   switch (e.key) {
     case Key::Left: doc.move(doc.previous(doc.pos)); break;
     case Key::Right: doc.move(doc.pos+doc.glyph(doc.pos).bytes); break;
@@ -331,8 +345,8 @@ static bool navigate(Event e,u32 ctrl) {
     case Key::End: doc.move(doc.end(doc.pos)); break;
     case Key::Up: doc.step(-1); break;
     case Key::Down: doc.step(1); break;
-    case Key::PageUp: doc.step(-22); break;
-    case Key::PageDown: doc.step(22); break;
+    case Key::PageUp: doc.step(-(int)page); break;
+    case Key::PageDown: doc.step((int)page); break;
     case Key::Alt:
       switch (e.value&255) {
         case '\\': doc.jump(1); doc.reveal(true); break;
@@ -364,7 +378,7 @@ static int run(const StartupInfo& args) {
   if (rc<0) { return rc; }
   rc=readFile();
   if (rc>=0) {
-    doc.jump(line); doc.reveal(true);
+    doc.jump(line); doc.layout(screen.width(),screen.height()); doc.reveal(true);
     screen.pushScreen();
     for (;;) {
       rc=draw();

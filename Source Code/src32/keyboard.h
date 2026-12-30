@@ -30,6 +30,19 @@ struct KeyboardQueue {
     head = pos + 1;
     return true;
   }
+  // Inspect only the published prefix. A job interruption discards the
+  // blocked job's input through this key, leaving subsequent keys intact.
+  int jobKey(bool capture,bool consume) {
+    const unsigned end=head;
+    for (unsigned pos=tail;pos!=end;++pos) {
+      const int key=keys[pos & (Capacity-1)];
+      if (key==26 || (key==3 && !capture)) {
+        if (consume) { tail=pos+1; }
+        return key;
+      }
+    }
+    return 0;
+  }
   bool pending() const { return head != tail; }
   int read() {
     const unsigned pos = tail;

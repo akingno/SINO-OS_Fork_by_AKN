@@ -18,6 +18,9 @@ static void background_output() {
     assert(terminal_edit_flush(&m,&v,&f,true));
   };
   preview();
+  // A layout change reads the saved ring directly, in physical row order.
+  assert(m.saved[0][0].codepoint=='o' && m.saved[1][0].codepoint=='t' &&
+         m.saved[2][0].codepoint==' ');
   terminal_edit_write(&m,&v,(const u8*)"[1] ",4);
   terminal_edit_write(&m,&v,(const u8*)"done\n",5);
   assert(!v.active && m.column==0 && m.line==3);
@@ -46,7 +49,7 @@ static void restore_cells() {
          m.cells[1][0].codepoint=='s' && m.cells[2][0].codepoint=='t' && m.below==2 &&
          m.cells[0][0].foreground==4 && m.cells[1][0].foreground==4);
   v={};
-  static_assert(sizeof(m.cells)==120*1024 && sizeof(v.saved[0])==960);
+  assert(m.cells.stride==8 && m.saved.stride==8);
   static_assert(sizeof(m)<124*1024 && sizeof(v)<34*1024);
   terminal_model_init(&m,80,25);
   for (u32 i=0;i<135;i++) terminal_model_write(&m,(const u8*)"x\n",2);
@@ -54,26 +57,26 @@ static void restore_cells() {
   terminal_model_write(&m,(const u8*)"\xa0\r",2);
   terminal_model_scroll(&m,23);
   const u32 top=terminal_model_row(&m,0);
-  auto& row=m.cells[m.line];
+  auto* row=m.cells[m.line];
   assert(row[0].codepoint==0x4f60 && !row[0].attributes);
-  for (int i=1;i<3;i++)
+  for (int i=1;i<2;i++)
     assert(!row[i].codepoint && row[i].attributes==TERMINAL_CELL_CONTINUATION);
-  for (const auto& c:row) assert(c.foreground==7 && !c.background);
+  for (u32 i=0;i<m.columns;++i) { assert(row[i].foreground==7 && !row[i].background); }
   row[0].foreground=2; row[1].background=4; // distinct data to catch partial copies
-  TerminalCell original[TERMINAL_COLUMNS];
-  memcpy(original,row,sizeof(row));
+  TerminalCell original[80];
+  memcpy(original,row,sizeof(original));
   TerminalEdit f{};
   f.bytes=f.cursor=1; f.text[0]='A';
   terminal_edit_apply(&m,&v,&f);
   assert(row[0].codepoint=='A' && row[1].codepoint==' ' && row[2].codepoint==' ');
   for (int i=0;i<3;i++) assert(row[i].foreground==7 && !row[i].background && !row[i].attributes);
   terminal_edit_restore(&m,&v);
-  assert(!memcmp(original,row,sizeof(row)) && top==terminal_model_row(&m,0));
+  assert(!memcmp(original,row,sizeof(original)) && top==terminal_model_row(&m,0));
   v={};
   terminal_model_write(&m,(const u8*)"\xf0\x9f",2);
   terminal_edit_apply(&m,&v,&f);
   terminal_edit_write(&m,&v,(const u8*)"\x98\x80",2);
-  assert(row[0].codepoint==0x1f600 && !m.need && m.column==3);
+  assert(row[0].codepoint==0x1f600 && !m.need && m.column==2);
   v={};
 }
 static void handoff() {
@@ -125,7 +128,7 @@ static void positions() {
 }
 int main(void){positions();handoff();prompt_after_cancel();background_output();restore_cells();terminal_model_init(&m,8,3);TerminalEdit f={0};
  memcpy(f.text,"$ ab你cd",9);f.bytes=9;f.cursor=4;
- terminal_edit_apply(&m,&v,&f);assert(v.active&&v.caret_line==0&&v.caret_column==4);assert(m.line==1);
+ terminal_edit_apply(&m,&v,&f);assert(v.active&&v.caret_line==0&&v.caret_column==4);assert(m.line==0 && m.column==8);
  memcpy(f.text,"$ a",3);f.bytes=f.cursor=3;terminal_edit_apply(&m,&v,&f);assert(m.line==0&&m.column==3&&m.used==1);
  f.action=1;terminal_edit_apply(&m,&v,&f);assert(!v.active&&m.line==1&&m.used==2);
  f.action=2;terminal_edit_apply(&m,&v,&f);assert(v.active&&m.line==0&&m.used==1);

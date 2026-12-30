@@ -2,6 +2,7 @@
 #define PAVONIS_API_H
 /* Values are shared with separately linked Ring 3 programs. */
 #include "types.h"
+#include "terminal_cells.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -153,10 +154,19 @@ enum { PROCESS_COMPAT = 0, PROCESS_STRICT = 1 };
 enum class ReclaimScoreOp : u32 { Query = 0, Set = 1 };
 enum class AnonPurgeableOp : u32 { Clear = 0, Mark = 1, Query = 2 };
 
-#define CONSOLE_COLUMNS 80u
-#define CONSOLE_ROWS 25u
-typedef struct { u32 cursor; u16 cells[CONSOLE_COLUMNS * CONSOLE_ROWS]; } ConsoleFrame;
-enum class ConsoleOp : u32 { ReadKey = 0, Present = 1, Wait = 2, WorkspaceStatus = 3, WorkspaceCandidates = 4, StopOnExit = 5,
+constexpr u32 ConsoleVersion=1, ConsoleCellBudget=4096/sizeof(TerminalCell);
+constexpr u32 ConsoleHidden=~0u;
+struct ConsoleView {
+  u32 size,version,columns,rows,binding,control,layout;
+};
+struct ConsoleRegion {
+  u32 size,version,control,binding,layout;
+  u32 x,y,width,height,stride,address,bytes;
+  u32 final,cursor;
+};
+static_assert(sizeof(ConsoleView)==28 && sizeof(ConsoleRegion)==56,"console region ABI");
+enum class ConsoleOp : u32 { ReadKey = 0, // 1 retired (packed VGA frame)
+  View=6, Bind=7, Region=8, Wait = 2, WorkspaceStatus = 3, WorkspaceCandidates = 4, StopOnExit = 5,
   RemoteReceive = 100, RemoteTransmit = 101, RemoteBuildId = 102, RemoteBuildSize = 103 };
 enum ConsoleInterest : u32 {
   CONSOLE_KEY = 1u << 0, CONSOLE_INPUT_RETRY = 1u << 1, CONSOLE_OUTPUT = 1u << 2,
@@ -251,7 +261,8 @@ static inline bool terminal_edit_valid(const TerminalEdit* e) {
 #define TERMINAL_LINE_BYTES 1024u
 #define TERMINAL_IO_MAX 4096u
 typedef struct { u32 op, handle, buffer, bytes, value, extra; } TerminalRequest;
-typedef struct { u32 size, version, width, height, mode, foreground, closed, input_epoch; } TerminalInfo;
+typedef struct { u32 size, version, width, height, mode, foreground, closed, input_epoch, layout; } TerminalInfo;
+static_assert(sizeof(TerminalInfo)==36,"terminal info v2");
 typedef struct { u32 type, value, width, height; } TerminalEvent;
 #define RUN_ARGC 16u
 #define RUN_ARGS 3072u

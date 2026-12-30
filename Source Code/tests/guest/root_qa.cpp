@@ -35,7 +35,24 @@ static void completed(int h,int code) {
 
 int main() {
   if (int root=WorkspaceDirectory(); root>0) {
-    int control=TerminalCreate(CONSOLE_COLUMNS,CONSOLE_ROWS);
+    ConsoleView view{};
+    require(!api(SYS_CONSOLE,(u32)ConsoleOp::View,(u32)&view,sizeof(view)) && view.columns==80 && view.rows==25,"VGA view");
+    auto bind=[&]() { return api(SYS_CONSOLE,(u32)ConsoleOp::Bind,(u32)&view,sizeof(view)); };
+    int control=bind();
+    view.control=control; view.layout=1; ++view.binding;
+    static TerminalCell pair[2]={{0x4f60,7,0,0},{0,7,0,TERMINAL_CELL_CONTINUATION}};
+    ConsoleRegion r{sizeof(r),ConsoleVersion,(u32)control,view.binding,1,0,0,2,1,2,(u32)pair,sizeof(pair),1,0};
+    auto submit=[&]() { return api(SYS_CONSOLE,(u32)ConsoleOp::Region,(u32)&r,sizeof(r)); };
+    require(control>0 && !submit() && bind()==control && submit()==S_CHANGED,"rebind invalidates frame");
+    ++r.binding;
+    r.layout=2; require(submit()==S_CHANGED,"stale layout"); r.layout=1;
+    r.address=USER_BASE; require(submit()==S_INVALID,"unmapped source"); r.address=(u32)pair;
+    pair[1].attributes=2; require(submit()==S_INVALID,"bad continuation"); pair[1].attributes=1;
+    r.width=1; r.bytes=8; require(submit()==S_INVALID,"cut source glyph");
+    pair[0].codepoint='A'; require(submit()==S_INVALID,"cut destination glyph");
+    r.width=2; r.bytes=16; pair[1]={'B',7,0,0};
+    r.cursor=2000; require(submit()==S_INVALID,"invalid cursor"); r.cursor=ConsoleHidden;
+    require(!submit() && api(SYS_CONSOLE,1,0,4004)==S_INVALID,"recover and reject retired frame");
     require(root>0 && control>0,"namespace grant");
     completed(launch("boot/pvsh.xqtb",root,control),42);
     Log("ROOT done\n");
