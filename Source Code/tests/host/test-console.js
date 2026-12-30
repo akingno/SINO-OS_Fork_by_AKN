@@ -27,7 +27,9 @@ const editor=process.argv.includes('--edit')?require('./editor-console'):null;
 const sdk=process.argv.includes('--sdk');
 const escapeFile=Buffer.from('log\x1b[2J\x1b[31mDATA\n');
 const pipeline=chainExit || lists || process.argv.includes('--pipeline');
-const cases = colorTest ? ['init','reload','input','rollback','restart'].map(n=>'console.colors.'+n) : editor ? editor.cases : sdk ? ['input','ownership','handoff','boundary','resume','capture','stuck'].map(n=>'console.sdk.'+n)
+const profile=process.argv.includes('--read-vga') || process.argv.includes('--read-vbe') ?
+    require('./read-console')(process.argv.includes('--read-vbe')) : null;
+const cases = profile ? profile.cases : colorTest ? ['init','reload','input','rollback','restart'].map(n=>'console.colors.'+n) : editor ? editor.cases : sdk ? ['input','ownership','handoff','boundary','resume','capture','stuck'].map(n=>'console.sdk.'+n)
     : lists ? ['status','cancel-stop','clear-exit','completion-history'].map(n=>'console.lists.'+n)
     : chainExit ? ['console.pipeline.exit-save']
     : pipeline ? ['filters','early','rollback','control','slow'].map(n=>'console.pipeline.'+n)
@@ -64,7 +66,15 @@ async function main(arg) {
         assert(Number.isInteger(scheduleStats) && Number.isInteger(ticksAddress),'scheduler inspection symbols');
     }
     const rootProbe=roots && fs.readFileSync(path.join(buildDir,'rootqa.xqtb'));
-    if (roots) {
+    if (profile) {
+        const fixture=name=>{
+            const data=fs.readFileSync(path.join(buildDir,name+'.xqtb'));
+            assert.equal(createHash('sha256').update(data).digest('hex'),build.consoleFixtures[name]);
+            return data;
+        };
+        bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,
+            {'CONHOST.XQTB':fixture('conaudit')},null,{'a.xqtb':fixture('outaudit')});
+    } else if (roots) {
         assert.equal(createHash('sha256').update(rootProbe).digest('hex'),build.consoleFixtures.rootqa);
         bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,{'CONHOST.XQTB':rootProbe,'PVSH.XQTB':rootProbe});
     } else if (background || jobs || jobOOM || pipeline || sdk) {
@@ -87,7 +97,7 @@ async function main(arg) {
         {const changed={};for(const [target,name] of replacements){const bytes=fs.readFileSync(path.join(buildDir,name+'.xqtb'));assert.equal(createHash('sha256').update(bytes).digest('hex'),build.consoleFixtures[name]);changed[target+'.XQTB']=bytes;}bootDisk=require('../support/boot-fixture')(bootDisk,buildDir,directory,changed);}
     }
     fs.writeFileSync(path.join(directory,'PAVONIS.img'), bootDisk);
-    {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:(editor?24:64)*1024*1024,entries:editor?editor.entries():namespace?[{path:'/user/existing',data:Buffer.from('old contents\n')}]:roots?[
+    {require('../../tools/ext2-image').generate({output:path.join(directory,'data.img'),capacityBytes:(editor?24:64)*1024*1024,entries:profile?profile.entries:editor?editor.entries():namespace?[{path:'/user/existing',data:Buffer.from('old contents\n')}]:roots?[
         {path:'/user/program.xqtb',mode:0o755,data:rootProbe},
         {path:'/user/box/local',data:Buffer.from('local')}
     ]:[...(lists?[{path:'/user/esc',data:escapeFile}]:[]),
@@ -101,7 +111,7 @@ async function main(arg) {
     function launch() {
     error = null;
     const stderr = fs.openSync(path.join(directory,'qemu-stderr.log'),'a');
-    child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(memoryMiB),'-vga','cirrus',
+    child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(memoryMiB),'-vga',profile?.pixel?'std':'cirrus',
         '-nic','none','-display','none','-serial','none','-monitor','none','-no-reboot',
         ...require('../../tools/vm-volumes').bootArgs('PAVONIS.img'),
         '-drive','file=data.img,format=raw,if=ide,index=0',
@@ -179,7 +189,9 @@ async function main(arg) {
     try {
         await until(async()=>{try{q=await new QMP(port).connect();return true;}catch{return false;}},'QMP');
         report.profile = await vm.verify(q,memoryMiB);
-        if(roots) {
+        if(profile) {
+            await profile.run({report,check,log,type,key,until,sleep});
+        } else if(roots) {
             await until(()=>log().includes('ROOT done'),'root process completion');
             assert(log().includes('PAVONIS BUILD ID: '+build.buildId));
             assert(!log().includes('PAVONIS SHELL BRIDGE'));

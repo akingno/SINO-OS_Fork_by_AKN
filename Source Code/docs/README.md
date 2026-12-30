@@ -9,6 +9,7 @@
 | 用户配置 | [config-files.md](config-files.md) | .conf v1 语法、Shell 配色、刷新和应用隔离 |
 | 总览与开发 | [architecture.md](architecture.md) | 架构、模块与硬边界 |
 | 总览与开发 | [app-dev-guide.md](app-dev-guide.md) | Ring 3 应用构建、SDK 与入口 |
+| 构建与验证 | [读性能测量](read-performance.md) | 页缓存、CLI 并发与终端计时口径 |
 | 构建与验证 | [testing.md](testing.md) | 环境、构建、执行和读取结果 |
 | 构建与验证 | [模块选测指南](../tests/TESTING.md) | 日常修改应选择哪些测试 |
 | 构建与验证 | [test-catalog.md](test-catalog.md) | 系统、宿主、框架、探针和辅助文件分类 |

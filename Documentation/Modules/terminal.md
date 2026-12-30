@@ -48,3 +48,7 @@ SGR 100–107 亮背景经 terminal_control.h、console_view.h 和 src32/console
 | 前台终端 SDK | user/platform/include/terminal_sdk.h、output.h、src32/terminal.cpp；docs/terminal-sdk.md | terminal 1，普通 test-console.js --sdk 7（先 --list --sdk），等待及前台改动按 TESTING.md 追加 |
 | 行编辑与文本模型 | user/shell/pvsh.cpp、line_edit.h、terminal_edit_model.h、terminal_model.h | tests/host/test-line-edit.cpp / test-line-model.cpp / test-terminal-model.cpp；契约 docs/shell-editing.md |
 | 键盘解码 | src32/keyboard.cpp | tests/host/test-keyboard.js（宿主逻辑） |
+
+## CLI 并发测量
+
+普通构建使用 `node "Source Code/tests/host/test-console.js" --read-vga --list` 或 `--read-vbe --list`，各 7 项。将 --list 换为本轮普通构建目录，依次运行。私有 conaudit 在 Ctrl+Y 后计时，outaudit 生成负载。只采集来宾事件，不读取像素显存。[测量口径和摘要](../../Source%20Code/docs/read-performance.md)。

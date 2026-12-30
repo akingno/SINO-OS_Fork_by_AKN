@@ -1,5 +1,6 @@
 // Private gcmd replacement, never installed in a production image.
 #include "stream.h"
+#include "read_load.h"
 int main() {
   CliInfo info{}; char* argv[32 + 1];
   if(CliArguments(&info,argv,32 + 1)<0) return 1;
@@ -7,6 +8,8 @@ int main() {
   if (info.argc==2 && TerminalCurrent()>0) {
     static u8 bytes[4096];
     const char* mode=argv[1];
+    const int load=read_load::load(mode,info.in);
+    if (load>=0) { return load; }
     if (streq(mode,"paint")) {
       StreamInfo out{};
       if (QueryStreamInfo(info.out,&out)<0 || out.type!=STREAM_TERMINAL) return 1;

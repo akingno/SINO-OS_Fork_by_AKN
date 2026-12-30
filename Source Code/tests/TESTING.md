@@ -331,3 +331,7 @@ Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pip
 15.6 终端模型与接口选 infrastructure 8、terminal 1、terminal-waits 11、interactive 1、policy 2、shell-waits 4、test-editor.js 16、test-pvsh.js --colors 4。设备与前台验收用普通 test-console.js --root 4（含矩形拒绝、重绑与恢复）、--sdk 7、--edit 11、--lists 4、--jobs 4、普通 9、--colors 5、--audit 5。各命令先预览。
 
 15.7 像素显示按 infrastructure 8（model.terminal 含栅格、映射与写入量）和 terminal 1 选测。普通 test-boot.js 1 验证标准 VGA 的 VBE 1280×800 与首帧。读取 0xb8000 的专项使用 Cirrus 强制走不支持 32 bpp 时的 VGA 回退，含 test-console.js 默认 9、--sdk 7、--edit 11，test-boot.js --disk 8 与 test-release.js 2。各组先按上文预览。物理屏幕观感及按住 Shift 的救援启动另验，不使用 QMP 读取像素。
+
+15.8 读放大和热点保留用 ShellBridge 构建，先 node "Source Code/tests/host/mm/page-cache/read-patterns.js" --list，再以构建目录替换 --list，3 项。512 字节早退、分散读取和独立热页与 16 MiB 扫描各三轮。先用 test-summary.ps1 -ReportFile 核验精确报告，再用同一 JSON 路径执行 node "Source Code/tests/host/mm/page-cache/read-summary.js" 输出测量摘要。large-read 的三元组顺序为中位数、最小值、最大值。
+
+普通 BuildOnly 经 node "Source Code/tests/host/test-console.js" --list --read-vga 或 --list --read-vbe 预览，各 7 项，用普通构建目录替换 --list 执行。私盘 conaudit 记录提交与提示符时刻，outaudit 提供后台负载和双进程版本验证，真实命令走 pvsh/gcmd。计时两组串行，不与其他 QEMU 并跑。对应夹具变更追加 --audit 5 与 --pipeline 5。用 test-summary.ps1 -ReportFile 检查每份精确报告后可运行 read-summary.js。

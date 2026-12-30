@@ -27,6 +27,7 @@
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
 | 可写文件缓存 | src32/vfs/io.cpp、mount.cpp、fs/ext2/mount.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/writable.js' <ShellBridge 目录>` 7 项，先 --list，组合 39 项见 TESTING.md |
+| 部分读取与热点保留 | src32/vfs/read_benchmark.inc | tests/host/mm/page-cache/read-patterns.js 先 --list，再传 ShellBridge 构建目录，3 项。[测量和摘要](../../Source%20Code/docs/read-performance.md) |
 | 大文件顺序读取测量 | src32/vfs/read_benchmark.inc | 按需 `node 'Source Code/tests/host/mm/page-cache/large-read.js' <ShellBridge 目录>` 1 项，先 --list |
 | 文件缓存回收 | src32/mm/page_cache.cpp、task/scheduler.cpp、process.cpp | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/pressure.js' <ShellBridge 目录>` 6 项，先 --list，组合 43 项见 TESTING.md |
 | 文件页缓存基础 | src32/mm/page_cache.h/.cpp、page.cpp:tryCacheFrame | 稳定专项 `node 'Source Code/tests/host/mm/page-cache/test.js' <ShellBridge 目录>` 6 项，先 --list，页归属组合 34 项见 TESTING.md |

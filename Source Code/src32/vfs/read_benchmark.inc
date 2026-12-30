@@ -7,31 +7,41 @@ u64 readClock() {
   return ((u64)high << 32) | low;
 }
 }
-u32 measure_read(u32 chunk, bool bypass, u32* report) {
-  constexpr char name[] = "/home/user/scan.bin";
+// 0 and 1 retain the original sequential measurement and wire format.
+enum class Scan : u32 { Sequential, Direct, Prefix, Scatter, Hotspot };
+u32 measure_read(u32 chunk, u32 pattern, u32* report) {
+  const Scan mode=static_cast<Scan>(pattern);
+  const bool hot=mode==Scan::Hotspot;
+  const char* name=hot ? "/home/user/hot.bin" : "/home/user/scan.bin";
   constexpr u32 span = 2 * 1024 * 1024;
   PathRef file;
   NodeStat st{};
-  if (chunk >= 8 || resolve(ResolveMode::KernelAbsolute, nullptr, {name,sizeof(name)-1}, file) != Status::Ok) {
+  if (chunk >= 8 || resolve(ResolveMode::KernelAbsolute, nullptr, {name,(u32)strlen(name)}, file) != Status::Ok) {
     return __LINE__;
   }
   u8* buf = static_cast<u8*>(kmalloc(IoMax));
-  if (!buf || stat(file.node, st) != Status::Ok || st.size != 8 * span || !task_cycles_per_tick) {
+  if (!buf || stat(file.node, st) != Status::Ok || st.size != (hot ? PAGE_SIZE : 8 * span) || !task_cycles_per_tick || task_cycles_per_tick>~0u) {
     kfree(buf); release(file); return __LINE__;
   }
-  if (bypass) { benchmarkBypass = st.identity; }
+  if (mode==Scan::Direct) { benchmarkBypass = st.identity; }
   // The scan fixture occupies IDE slot 1. Exclude system-volume traffic.
   const auto startDisk = disk_reads[1];
   const auto before = snapshot();
   u64 elapsed = 0;
   u32 checksum = 2166136261u;
   u32 error = 0;
-  for (u32 pos = 0; pos < span; pos += IoMax) {
+  const u32 request=hot ? PAGE_SIZE : mode==Scan::Prefix || mode==Scan::Scatter ? 512 : IoMax;
+  const u32 count=hot || mode==Scan::Prefix ? 1 : mode==Scan::Scatter ? 64 : span/IoMax;
+  for (u32 i=0;i<count;++i) {
+    // An odd stride permutes 4096 pages without duplicates.
+    const u32 offset=mode==Scan::Scatter ? ((i*1597+17)%4096)*PAGE_SIZE : chunk*span+i*request;
     const u64 start = readClock();
-    const auto r = read_at(file.node, chunk * span + pos, buf, IoMax);
-    elapsed += readClock() - start;
-    if (!transferred(r, IoMax)) { error = __LINE__; break; }
-    for (u32 i = 0; i < IoMax; ++i) { checksum = (checksum ^ buf[i]) * 16777619u; }
+    const auto r = read_at(file.node,offset,buf,request);
+    const u64 finish=readClock();
+    if (finish<=start) { error=__LINE__; break; }
+    elapsed+=finish-start;
+    if (!transferred(r, request)) { error = __LINE__; break; }
+    for (u32 i = 0; i < request; ++i) { checksum = (checksum ^ buf[i]) * 16777619u; }
   }
   benchmarkBypass = {};
   const auto after = snapshot();

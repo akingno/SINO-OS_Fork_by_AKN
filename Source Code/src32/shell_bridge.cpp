@@ -15,7 +15,7 @@
 #include "mm/maintenance.h"
 #include "mm/kmap.h"
 extern "C" u32 disk_io_counts[3], system_read_counts[4];
-namespace vfs { u32 measure_read(u32 offset, bool bypass, u32* report); u32 test_immutable(u32 id); u32 test_writable(u32 id, u32* report); }
+namespace vfs { u32 measure_read(u32 offset, u32 pattern, u32* report); u32 test_immutable(u32 id); u32 test_writable(u32 id, u32* report); }
 #endif
 #include "mm/test_fault.h"
 #define LINE_SIZE 256
@@ -198,9 +198,9 @@ static int command(Context* c,int argc,char** argv) {
     return 0;
   }
   if (streq(cmd, "mmtest-cache-scan")) {
-    u32 offset, bypass, sample[20]{};
-    if (argc != 3 || !parse_number(argv[1], &offset) || !parse_number(argv[2], &bypass) || bypass > 1) { return 1; }
-    num(out, vfs::measure_read(offset, bypass, sample));
+    u32 offset, pattern, sample[20]{};
+    if (argc != 3 || !parse_number(argv[1], &offset) || !parse_number(argv[2], &pattern) || pattern > 4) { return 1; }
+    num(out, vfs::measure_read(offset, pattern, sample));
     for (u32 word : sample) { put(out, " "); num(out, word); }
     put(out, "\n");
     return 0;
