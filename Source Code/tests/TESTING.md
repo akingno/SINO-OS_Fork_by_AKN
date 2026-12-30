@@ -190,7 +190,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 系统只读快照、uptime、free | policy 2、rtc-driver 1（含 KiB 边界）、shell-commands 2、普通 test-boot.js 1 和 test-console.js --pipeline 5，共 11 项 | policy 核对两种策略、旧布局、跨页与受控触页。真实 pvsh 核对两次时间及内存守恒，普通镜像验证管道。 |
 | RTC 采样、解码、缓存、date 与计时换算 | `.\regression.ps1 -Suite rtc-driver`；1 项 | date 接入选 shell-commands 2、policy 2、普通 test-console.js --pipeline 5。PIT 进位加 process 8、普通 test-boot.js 1，共 19 项。回绕用局部样本 |
 | 测试计划、ID、去重或数量限制 | `node 'Source Code/tests/host/test-regression-plan.js'`；12 项，先 --list，按本轮 plan-report.json 取摘要 | 报告选择变化加 `test-report-summary.js --group selections`；4 项；报告文件读取变化加 `io` 组，12 项；报告契约变化选 `contracts` 组，18 项 |
-| 键盘扫描码解码 | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需启动镜像；不启动 VM |
+| 键盘扫描码解码与满环、计数绕回、丢键后修饰键恢复 | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需启动镜像；不启动 VM |
 
 `dev.ps1 -VerifyOnly` 运行 `process` 套件（8 项）。`verify-system.js` 运行宿主键盘检查。
 
@@ -216,7 +216,7 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 后台终端用 `test-job-events.js <ShellBridge 目录> --background` 和 `test-console.js <普通目录> --background` 各 1 项，先 --list --background，覆盖后台读与改模式、输入隔离、编辑重画与持续输出。
 
-作业表、Ctrl+Z 和等待任意结果用 `node "Source Code/tests/host/test-job-events.js" <ShellBridge 目录>`，先 --list，4 项。覆盖按键、单次暂停通知、组长先退出、作业上限和子进程等待。
+作业表、Ctrl+Z 和等待任意结果用 `node "Source Code/tests/host/test-job-events.js" <ShellBridge 目录>`，先 --list，4 项。覆盖按键、单次暂停通知、组长先退出、多进程占满对象池、作业与完成记录耗尽、释放后重建和子进程等待。
 
 作业暂停与返回用户态边界用 `node "Source Code/tests/host/test-job-stop.js" <ShellBridge 目录>`，先 --list，6 项。覆盖计算和阻塞、文件写入、新成员、退出回收、睡眠期限与范围事务。
 
@@ -296,7 +296,7 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 
 pvsh 的 `kill PID` 内建选 shell-commands 2、test-shell-chain.js 5（参数、条件链与拒绝副作用）、test-shell-redirect.js 9、test-jobs.js 5、普通启动 1 和普通 test-console.js --jobs 4（实际 PID、授权、暂停、组长先退、通知及槽位复用），共 26 项。
 
-Shell 作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 42 项。
+Shell 两位数作业号与作业控制用 `test-console.js <普通目录> --jobs` 4 项和 `--job-oom` 1 项（1012 MiB），先 --list 加对应选项。组合 shell-waits 4、shell-commands 2、普通控制台 9、process 8、persistence 4、reclaim 9、普通启动 1，共 42 项。
 
 配置与别名选 shell-commands 2、test-shell-chain.js 5、test-shell-redirect.js 9、test-pvsh.js 常规 2 与 --colors 4、test-vfs.js client 3、普通 test-console.js --colors 5、--pipeline 5、--lists 4、--fallback 1、普通启动 1、远程 --case=commands 1，共 42 项。覆盖配置独立加载与重启、别名链和参数、兼容层、帮助补全、失败回滚与自动化隔离。
 
@@ -314,7 +314,7 @@ Shell 词法与整行检查用 `node 'Source Code/tests/host/test-pvsh.js'` 2 �
 
 Shell 执行专项均先用 --list 预览，入口相对 `Source Code/tests/host/`。一次 ShellBridge 构建共用以下两个私有卷专项。
 
-- `test-shell-chain.js <ShellBridge 目录>` 5 项。条件短路与交接取消、展示内建、管道合流、回滚复用、句柄峰值及退出故障。原 test-shell-lists.js 已并入。输出 chain-handles.json。
+- `test-shell-chain.js <ShellBridge 目录>` 5 项。条件短路与交接取消、展示内建、管道合流、回滚复用、三个会话中九个后台作业加九段重定向链的句柄峰值及退出故障。原 test-shell-lists.js 已并入。输出 chain-handles.json，按组记录建链、放行、逐成员退出、返回提示符的池占用与清理前后快照。
 - `test-shell-redirect.js <ShellBridge 目录>` 9 项。单段绑定与诊断、cat/grep/wc 多文件与跨块过滤、stat 元数据与替换身份、uniq/sort 字节分组与预算、tee 双路写入与冲突、打开顺序、head/tail 截取与提前关闭、自追加与文件输出测量、磁盘满和提交故障。输出 redirect-measurements.csv 和 tail-measurements.json。过滤命令选该组、test-pvsh.js 2、shell-commands 2、普通 `test-console.js --pipeline` 5，共 18 项。stat 路径与补全加 test-vfs.js client 3，共 21 项。grep 条件状态在过滤命令基础上加 test-shell-chain.js 5，共 23 项。
 - 内建或重定向改动选上述两组、shell-commands 2、普通 `test-console.js --pipeline` 5，共 21 项。多段作业退出另选 test-jobs.js 5、普通 --chain-exit 1（前台取消与确认退出后的冷启动）。
 - `test-tee-commit.js <ShellBridge 目录>` 1 项，独立私有盘在 tee 发布后注入提交失败。tee 选过滤组合 18、该专项 1，涉及作业保存责任加 test-shell-chain.js 5，涉及文件与持久化加 files 2、persistence 4，共 30 项。普通 --pipeline 含 tee 覆盖和追加后冷启动读回。

@@ -47,7 +47,9 @@ pvsh 和 gcmd 在终端输出端把除 LF、TAB 外的 C0 字节及 DEL 替换�
 
 ## 键盘和会话
 
-键盘使用 US 布局，提供 ASCII 输入。
+控制会话由 TerminalCreate 按需创建，持有两页输入输出缓存、终端元数据及控制对象。最后一个控制端关闭触发挂断，客户端与作业引用全部释放后摘链。扩容受内存、对象和持有者句柄预算限制，独立会话不授予物理键盘权限。
+
+键盘使用 US 布局，提供 ASCII 输入。IRQ 单生产者先解码，再将有效键送入 KeyboardQueue。原始扫描码环的 128 槽可用 127 项，现用 1 KiB 保存 512 个 16 位键。无符号生产与消费计数之差区分空满，容量须为二次幂。满时丢弃新键并饱和计数，仍处理修饰键释放及扩展前缀。
 方向键、历史、Tab、退格、Ctrl+C 取消、Ctrl+D EOF 使用现有 Shell/终端机制。
 文字屏幕仅支持 ASCII，其他 Unicode 字符显示为问号；文件内容和 UTF-8 文件名不会被改写。
 输入背压S_AGAIN时保留当前按键，暂停继续取键；模式拒绝S_INVALID或容量拒绝S_LIMIT时丢弃该键，不能退出设备服务。不存在无限输入队列。
@@ -56,7 +58,7 @@ pvsh 和 gcmd 在终端输出端把除 LF、TAB 外的 C0 字节及 DEL 替换�
 `SYS_CONSOLE` 的操作 2 接收 24 字节请求，六个 `u32` 依次为控制句柄、兴趣掩码、
 根 Shell 完成句柄、保留零、待投递的输入类型和值。位 0、1、2、4 分别等待键盘、
 待投递输入可重试、输出或编辑帧、根 Shell 完成。位 3 和 5 已退役，未使用的字段填零。
-终端重置时递增 TerminalInfo.input_epoch。conhost 重试按键前检查代数，丢弃旧前台积压的按键。
+每次交接清空已提交输入和事件，递增 TerminalInfo.input_epoch，末代 0xffffffff 永久挂断。conhost 对单键使用 TERM_FEED_INPUT（25），控制句柄、buffer=0、bytes=期望代次、value=TERM_TEXT/KEY/EOF、extra=单字节/键值/零。内核在投递时核对代次，S_CHANGED 表示废弃该键。包括 ORDERED 在内的 S_AGAIN 保留单键，等待可重试，不提前消费下一键。批量文本与无代次绑定的控制请求仍用 TERM_FEED。
 位 0 和位 1 互斥，位 1 使用 `TERM_TEXT`、`TERM_KEY`、`TERM_EOF` 或 `TERM_CANCEL`。
 
 就绪返回 `S_OK`，调用方继续使用原接口消费。非法参数、无效句柄、权限拒绝、

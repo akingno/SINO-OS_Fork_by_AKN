@@ -8,7 +8,7 @@ static u32 ticks() { return StreamTicks(); }
 static void require(bool ok, const char* why) { if (!ok) { Log("USER PROBE FAIL: job "); Log(why); Log("\n"); Exit(1); } }
 static u32 pidOf(int handle) { for (const auto& c : test_children) { if (c.handle == handle) { return c.pid; } } return 0; }
 static ProcessCompletion done(int h) { ProcessCompletion r{}; require(WaitProcess(h,&r,2000)==S_OK && Close(h)==S_OK,"completion cleanup"); return r; }
-static int start(int control, const char* mode, bool job, int directory) {
+static int start(int control, const char* mode, bool job, int directory, bool allowLimit=false) {
   ProcessCreateSpec s{}; u32 pid=0, offset=0;
   s.size=sizeof(s); s.version=1; s.policy=PROCESS_STRICT;
   s.image_directory=StartDirectory(); s.path=(u32)"boot/probe.xqtb";
@@ -16,7 +16,9 @@ static int start(int control, const char* mode, bool job, int directory) {
   s.directory_rights=directory ? FS_RIGHTS : FS_READ|FS_LOOKUP|FS_ENUM|FS_EXECUTE|FS_DELEGATE;
   if(job) { s.job=PROCESS_NEW_JOB; s.in=cli.in; s.out=cli.out; s.err=cli.err; }
   s.argc=1; s.argv_bytes=strlen(mode)+1; s.argv=(u32)mode; s.offsets=(u32)&offset;
-  int h=CreateProcess(&s,&pid); require(h>0,"bound creation"); return TestRemember(h,pid);
+  int h=CreateProcess(&s,&pid);
+  if (allowLimit && h==S_LIMIT) { require(!pid,"no failed identity"); return h; }
+  require(h>0,"bound creation"); return TestRemember(h,pid);
 }
 static int child(const char* mode, int directory=0) {
   u32 offset=0; int h=TestCreate("/boot/probe.xqtb",1,strlen(mode)+1,mode,&offset,

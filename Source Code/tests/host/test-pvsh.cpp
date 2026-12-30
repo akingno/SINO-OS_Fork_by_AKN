@@ -255,7 +255,7 @@ int main(int argc,char** argv) {
       assert(p.pipes[0].next==Op::Or && p.pipes[1].next==Op::And && p.pipes[2].next==Op::Sequence);
       assert(p.pipes[1].first==1 && p.pipes[1].count==2 && p.pipes[3].first==4);
       assert(p.tokens[1].begin==1 && p.tokens[1].end==3 && p.tokens[p.stages[4].first].begin==11);
-      assert(parse("a|b|c|d|e|f|g|h; i;") && p.pipes[0].count==8);
+      assert(parse("a|b|c|d|e|f|g|h|i; j;") && p.pipes[0].count==9);
       assert(parse("a|b>f") && parse(">f && echo ok") && parse("echo ok && #"));
       assert(parse("cmd 0<i 1>o 1>>a 2>e 2>>f 2>&1|b"));
       assert(p.tokens[11].op==Op::Merge && p.tokens[11].end-p.tokens[11].begin==4);
@@ -263,7 +263,7 @@ int main(int argc,char** argv) {
       assert(!parse("a | | b") && p.error==4);
       assert(!parse("a; b ${}") && p.error==5);
       const char* invalid[]={"|a","a|","a|&","a & b","a;b&","a && b &","a||","a;;b","a; ;pwd",
-        "a|b|c|d|e|f|g|h|i","a|>f",">f &","a 12>f","a 3>f","a 1<f","a 0>f","a >&1",
+        "a|>f",">f &","a 12>f","a 3>f","a 1<f","a 0>f","a >&1",
         "a 2>&1x","a 2>&10","a 2>&1''","a 2>&2","a <<f","a >","a > | b","a || 'b","a; b ${x","a && $("};
       for(auto* input:invalid) assert(!parse(input));
       std::string full="x";

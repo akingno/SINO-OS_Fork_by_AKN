@@ -35,8 +35,7 @@ u64 kernel_ticks64(void) {
   return pit::combine(ticks,tickHigh);
 }
 u32 fault_resume, fault_expected, fault_count;
-static volatile u8 keys[128];
-static volatile u32 key_head, key_tail;
+static KeyboardQueue keyboard;
 typedef struct PACKED {
   u16 low, selector;
   u8 zero, flags;
@@ -97,10 +96,7 @@ static bool keyboard_command(u8 cmd) {
       u8 v = inb(0x60);
       if (!(s & 0x20)) {
         keyboard_irqs++;
-        u32 next = (key_head + 1) & 127;
-        if (next != key_tail) {
-          keys[key_head] = v;
-          key_head = next;
+        if (keyboard.push(v)) {
           // 目前唯一会唤醒线程的中断。终止进程和内存服务都在关中断段内交接线程，
           // 所以这里可以直接唤醒。
           terminal::keyboardQueued();
@@ -192,19 +188,8 @@ void arch_init(void) {
   outb(0xa1, 0xff);
   pr_debug("IDT 256 gates, PIC remapped, PIT 100 Hz\n");
 }
-bool key_pending(void) {
-  return key_head != key_tail;
-}
-int key_read(void) {
-  while (key_pending()) {
-    u8 v = keys[key_tail];
-    key_tail = (key_tail + 1) & 127;
-    int key = keyboard_decode(v);
-    if (key)
-      return key;
-  }
-  return 0;
-}
+bool key_pending(void) { return keyboard.pending(); }
+int key_read(void) { return keyboard.read(); }
 
 void kernel_tests(void) {
   mmtest::page_allocator_test();

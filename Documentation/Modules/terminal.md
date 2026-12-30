@@ -1,5 +1,7 @@
 # 控制台、终端与键盘
 
+会话和活跃组按需分配，入口为 terminal.cpp 的 create、reserveJob、processFinished 和 unref。keyboard.h 的 KeyboardQueue 存放 512 个已解码按键，conhost 用 TERM_FEED_INPUT（25）按代次投递并在背压时等待。测试覆盖见 tests/TESTING.md 的键盘、terminal、terminal-waits 与交互组合。
+
 [开发总纲](../../AGENTS.md) · [按模块选测](../../Source%20Code/tests/TESTING.md)
 
 按物理按键、终端事件和前台应用三段定位。显示错误先区分逻辑单元、重绘和 VGA 输出。

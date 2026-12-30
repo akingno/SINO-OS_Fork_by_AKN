@@ -73,13 +73,6 @@ static PendingInput classify_input(int key) {
   }
   return {TERM_KEY, (u32)key};
 }
-static int input(PendingInput pending) {
-  if (pending.type == TERM_TEXT) {
-    const char c = (char)pending.value;
-    return TerminalFeed(control, TERM_TEXT, &c, 1, 0);
-  }
-  return TerminalFeed(control, pending.type, 0, 0, pending.value);
-}
 int main(void) {
   int announced = 0;
   for (;;) {
@@ -108,11 +101,9 @@ int main(void) {
           dirty = 1; pending = 0; continue;
         }
         if (model.scroll) { model.scroll = 0; dirty = 1; }
-        int status = input(classify_input(pending));
-        if (status==S_AGAIN && (state.mode&TERM_ORDERED)) {
-          pending=0;
-          continue;
-        }
+        const auto key = classify_input(pending);
+        const int status = TerminalCall(TERM_FEED_INPUT, control, nullptr, state.input_epoch, key.type, key.value);
+        if (status == S_CHANGED) { pending = 0; break; }
         if (status == S_AGAIN) { pendingEpoch = state.input_epoch; break; }
         if (status == S_CLOSED) { pending = 0; break; }
         if (status == S_NOMEM) { Log("CONSOLE input rejected: not enough memory\n"); pending = 0; continue; }

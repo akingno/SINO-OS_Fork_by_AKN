@@ -2654,6 +2654,28 @@ namespace task {
   }
 
 #ifdef PAVONIS_SHELL_BRIDGE
+  // ShellBridge only. Sample synchronously, without allocating or opening handles.
+  void testJobPools(const char* phase, u32 shell, u32 group, u32 members) {
+    u32 live=0, retiring=0, records=0, occupied=0, pipes=0, handles=0;
+    for (auto& p : processes) {
+      if (p.life==ProcessLife::Empty) { continue; }
+      ++live;
+      if (p.life==ProcessLife::Terminating || p.life==ProcessLife::Cleaning) { ++retiring; }
+      if (p.pid==shell) {
+        for (u32 i=p.handles.nextSlot(0); i<HANDLES; i=p.handles.nextSlot(i+1)) { ++handles; }
+      }
+    }
+    for (const auto& c : completions) { if (c.used) { ++records; } }
+    for (const auto& o : objects) {
+      if (!o.refs) { continue; }
+      ++occupied;
+      if (o.type==ObjType::PIPE_READ || (o.type==ObjType::PIPE_WRITE && !pipe_peer(&o))) { ++pipes; }
+    }
+    const u32 values[]={group,members,handles,live,retiring,records,occupied,pipes,free_pages};
+    pr_debug("CHAIN POOLS "); pr_debug(phase);
+    for (u32 value : values) { pr_debug(" "); pr_debug_hex(value); }
+    pr_debug("\n");
+  }
   int list(ProcessSnapshot* out, u32 cap) {
     u32 count = 0;
     for (int i = 0; i < MaxProcesses && count < cap; i++) {

@@ -655,7 +655,7 @@ async function main(arg) {
                     assert((await screen()).endsWith('echo x|wc > out\npvsh:~ $'));
                     await command('cat out','\n1 1 2\n');
                     await command('echo x|wc >','syntax error');
-                    await command('echo x|wc|wc|wc|wc|wc|wc|wc|wc','pipeline limit (8 stages)');
+                    await command('echo x|cat|cat|cat|cat|cat|cat|cat|wc','\n1 1 2\n');
                     await command('date | wc -c','\n20\n');
                     await command('pavofetch | cat','\nTerminal: 80 x 25\n');
                     assert((await screen()).includes('\nShell: PavoShell\nCPU: '));
@@ -708,7 +708,7 @@ async function main(arg) {
                 await check(cases[4],async()=>{
                     await command('echo first|tee saved|wc -c','\n6\n');
                     await command('echo last|tee -a saved','\nlast\n');
-                    await type('a send|cat|a slow\n');
+                    await type('a send|cat|cat|cat|cat|cat|cat|cat|a slow\n');
                     await until(async()=>log().includes('PIPE SLOW OK') && await prompt(),'slow consumer',30000);
                     await reboot();
                     await command('cat saved','\nfirst\nlast\n');
@@ -802,8 +802,10 @@ async function main(arg) {
                 });
                 await check(cases[3],async()=>{
                     await repeatCommand('echo ok','ok',25);
-                    for(let i=1;i<=8;i++) await command('a &','['+i+'] running a &');
-                    await command('a &','job limit (8)');
+                    for(let i=1;i<=10;i++) await command('a &','['+i+'] running a &');
+                    await command('jobs','[10] running a &');
+                    await type('fg 10\n'); await cancel();
+                    await command('a &','[10] running a &');
                     const before=shells();
                     await command('exit','repeat exit'); assert.equal(shells(),before);
                     await command('pwd','\n/home/user\n');

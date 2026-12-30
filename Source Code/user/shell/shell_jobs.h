@@ -7,10 +7,17 @@ struct ShellJob {
   u64 order;
   int saveError;
   ProcessCompletion result;
-  char command[SHELL_LINE];
-  char executable[SHELL_PATH_BYTES];
+  char* command;
+  char* executable;
+
+  void release() {
+    free(command);
+    free(executable);
+    *this = {};
+  }
 };
-static ShellJob jobs[8];
+// Stable job numbers, variable-length strings only for occupied slots.
+static ShellJob jobs[SESSION_JOB_LIMIT];
 static u64 jobOrder;
 static bool background, exitWarning;
 
@@ -39,7 +46,7 @@ static void showJob(ShellJob& j) {
   display.job(j);
   if (display.flush()<0) Exit(1);
   j.notice=false;
-  if (!j.handle) j.group=0;
+  if (!j.handle) { j.release(); }
 }
 static void notices() {
   for (auto& j : jobs) if (j.notice) showJob(j);
@@ -140,7 +147,6 @@ static void waitForeground(ShellJob& j) {
     if (WaitJob(0,&result,0)<0) Exit(1);
   } while (&collectJob(result)!=&j);
   j.notice=false;
-  if (!j.stopped) j.group=0;
   u32 reason = result.reason;
   i32 code = result.code;
   if (result.detail & JOB_INPUT_CANCELED) {
@@ -164,7 +170,7 @@ static void waitForeground(ShellJob& j) {
       for (int i=0;i<8;++i) address[9-i]="0123456789ABCDEF"[(result.fault_eip>>(4*i))&15];
       put("crashed: "); put(why); put(" at "); put(address);
       char name[128];
-      if (!j.pipeline && symbols::resolve(j.executable,result.fault_eip,name)) {
+      if (!j.pipeline && j.executable && symbols::resolve(j.executable,result.fault_eip,name)) {
         put(" in "); put(name);
       }
       put(" (details: dmesg)\n");
@@ -178,6 +184,7 @@ static void waitForeground(ShellJob& j) {
   }
   status(code, reason, 0);
   last_completion=result;
+  if (!j.stopped) { j.release(); }
   notices();
 }
 static void resumeJob(bool foreground) {
@@ -185,11 +192,11 @@ static void resumeJob(bool foreground) {
   ShellJob* selected=nullptr;
   if (words.argc==2) {
     i32 id;
-    if (!shell_integer(args[1],&id) && id>=1 && id<=8 && jobs[id-1].group)
+    if (!shell_integer(args[1],&id) && id>=1 && (u32)id<=SESSION_JOB_LIMIT && jobs[id-1].handle)
       selected=&jobs[id-1];
   } else {
     for (auto& j : jobs)
-      if (j.group && (!selected || j.order>selected->order)) selected=&j;
+      if (j.handle && (!selected || j.order>selected->order)) selected=&j;
   }
   if (!selected) { put("no such job\n"); status(1,PROCESS_EXITED,0); return; }
   ShellJob& j=*selected;
@@ -209,7 +216,8 @@ static void resumeJob(bool foreground) {
 // Reverse construction keeps only the leader WAIT and one upstream writer
 // between stages. All children are parked until the final ContinueJob.
 struct PipelineLaunch {
-  u32 pids[8], count, writer;
+  const ShellPipeline* plan;
+  u32 group, count, writer;
   int leader;
   bool save, needsInput, dirty, checking, valid;
   int deferredError;
@@ -229,12 +237,13 @@ struct PipelineLaunch {
   void rollback() {
     if (writer) Close(writer);
     if (count) {
-      int rc=CancelJob(pids[0]);
+      int rc=CancelJob(group);
       if (rc<0 && rc!=S_CLOSED) Exit(1);
       ProcessCompletion ignored{};
       if (WaitJob(leader,&ignored,0)<0) Exit(1);
       Close(leader);
     }
+    if (slot) { slot->release(); }
     if (deferredError) ShellBindings{}.launchError(deferredError,deferredName);
     finishRedirects();
   }
@@ -246,8 +255,22 @@ struct PipelineLaunch {
       if (checking) { valid=true; return; }
     }
     if (!slot) {
-      for (auto& j : jobs) if (!j.group) { slot=&j; break; }
-      if (!slot) { put("job limit (8)\n"); status(1,PROCESS_EXITED,S_LIMIT); return; }
+      u32 budget = SESSION_JOB_LIMIT;
+#ifdef PAVONIS_SHELL_BRIDGE
+      // Isolate Shell admission from the lower global process ceiling.
+      if (streq(shellMode,"shell-chain-test") && getenv("FILL_JOBS")) { budget = 9; }
+#endif
+      for (u32 i=0;i<budget;++i) {
+        if (!jobs[i].group) { slot=&jobs[i]; break; }
+      }
+      if (!slot) { put("job table full\n"); status(1,PROCESS_EXITED,S_LIMIT); return; }
+      const auto& last = parsed.stages[plan->first + plan->count - 1];
+      const u32 begin = parsed.tokens[parsed.stages[plan->first].first].begin;
+      const u32 end = background ? parsed.tokens[last.end].end : parsed.tokens[last.end-1].end;
+      slot->command = static_cast<char*>(malloc(end - begin + 1));
+      if (!slot->command) { start_error(S_NOMEM); return; }
+      memcpy(slot->command, line + begin, end - begin);
+      slot->command[end - begin] = 0;
     }
     PipePair pipe{};
     if (needsInput) {
@@ -264,7 +287,7 @@ struct PipelineLaunch {
     spec.size = sizeof(spec);
     spec.version = 1;
     spec.policy = PROCESS_STRICT;
-    spec.job = count ? pids[0] : PROCESS_NEW_JOB;
+    spec.job = count ? group : PROCESS_NEW_JOB;
     spec.image_directory = FS_AT_CWD;
     spec.path = (u32)(image ? image : "/boot/gcmd.xqtb");
     spec.in = streams.in;
@@ -306,25 +329,28 @@ struct PipelineLaunch {
     }
     if (!count) {
       leader=handle;
-      // Only the immutable system mount permits execution. Save the winning
-      // absolute spelling before PATH, cwd or the pipeline buffer changes.
-      const char* selected=(const char*)spec.path;
-      slot->executable[0]=0;
-      if (*selected=='/' && strlen(selected)<sizeof(slot->executable))
-        copy(slot->executable,selected);
-      else if (*selected!='/' && strlen(cwd)+strlen(selected)+2<=sizeof(slot->executable)) {
-        copy(slot->executable,cwd);
-        u32 at=strlen(cwd);
-        if (!at || cwd[at-1]!='/') slot->executable[at++]='/';
-        copy(slot->executable+at,selected);
+      group = pid;
+    } else {
+      Close(handle);
+    }
+    ++count;
+    if (plan->count == 1) {
+      const char* selected = (const char*)spec.path;
+      const u32 prefix = *selected == '/' ? 0 : strlen(cwd);
+      const u32 slash = prefix && cwd[prefix - 1] != '/' ? 1u : 0u;
+      const u32 bytes = prefix + slash + strlen(selected) + 1;
+      if (bytes <= SHELL_PATH_BYTES) {
+        slot->executable = static_cast<char*>(malloc(bytes));
+        if (!slot->executable) { deferredError = S_NOMEM; return; }
+        if (prefix) { memcpy(slot->executable, cwd, prefix); }
+        if (slash) { slot->executable[prefix] = '/'; }
+        copy(slot->executable + prefix + slash, selected);
       }
     }
-    else Close(handle);
-    pids[count++]=pid;
     save |= writable && !commitsOwnFile && (image || (rights & (FS_WRITE | FS_CREATE | FS_REMOVE)));
   }
-  void start(const ShellPipeline& plan) {
-    const int rc=ContinueJob(pids[0],background ? 0 : PROCESS_FOREGROUND);
+  void start(const ShellPipeline& pipeline) {
+    const int rc=ContinueJob(group,background ? 0 : PROCESS_FOREGROUND);
     if (rc<0) {
       rollback();
       if (rc==S_INTERRUPTED) cancelLine();
@@ -332,19 +358,14 @@ struct PipelineLaunch {
       return;
     }
     ShellJob& j=*slot;
-    j.group=pids[0];
+    j.group=group;
     j.handle=leader;
     j.save=save;
     j.redirected=dirty;
     dirty=false;
-    j.pipeline=plan.count>1;
+    j.pipeline=pipeline.count>1;
     j.saveError=0;
     j.stopped=false;
-    const auto& last=parsed.stages[plan.first+plan.count-1];
-    u32 begin=parsed.tokens[parsed.stages[plan.first].first].begin;
-    u32 end=background ? parsed.tokens[last.end].end : parsed.tokens[last.end-1].end;
-    memcpy(j.command,line+begin,end-begin);
-    j.command[end-begin]=0;
     if (background) {
       j.order=++jobOrder;
       showJob(j);

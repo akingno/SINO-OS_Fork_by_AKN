@@ -214,6 +214,8 @@ enum { TERM_EDIT=17, TERM_EDIT_VIEW, TERM_EDIT_STATUS, TERM_EDIT_ACK };
 #define TERM_WAIT_JOBS 2u
 #define TERM_DISPLAY 1u // DRAIN and EDIT_VIEW opt into ordered display boundaries.
 enum { TERM_DESKTOP_RUN=21, TERM_WAIT_INPUT=22, TERM_FOREGROUND_INFO=23, TERM_FOREGROUND_MODE=24 };
+// Scalar console input: bytes carries the expected epoch, value the type, extra the key.
+#define TERM_FEED_INPUT 25u
 // Only the epoch-checked mode operation accepts this opt-in with TERM_PROCESSED.
 #define TERM_ORDERED 8u
 #define TERM_CAPTURE 16u
@@ -411,7 +413,8 @@ enum class ProcessManageOp : u32 { Cancel = 0, Continue = 1, CancelJob = 2, Take
 enum { PROCESS_EXITED = 1, PROCESS_FAULTED, PROCESS_CANCELED, PROCESS_KILLED,
        /* 5 retired */ PROCESS_TIMEOUT = 6, PROCESS_STOPPED };
 enum { STOP_CTRL_Z = 1, STOP_BACKGROUND_INPUT = 2 };
-#define SESSION_JOB_LIMIT 8u
+// Each live group owns one completion, including after its leader exits.
+#define SESSION_JOB_LIMIT PROCESS_COMPLETIONS
 enum { PROCESS_WAIT = 1 };
 typedef struct {
   u32 size, version, pid, reason;

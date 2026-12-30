@@ -456,7 +456,15 @@ int main(void){
   check(n==0,"EOF distinct from hangup");return 0;
  }
  int a=call(1,0,0,0,80,25),b=call(1,0,0,0,40,20);
- check(a>0&&b>0,"session creation");check(call(1,0,0,0,80,25)==S_LIMIT,"bounded session quota");
+ check(a>0&&b>0,"session creation");
+ int third=TerminalCreate(90,31), fourth=TerminalCreate(91,32);
+ check(third>0 && fourth>0 && !Close(third),"remove middle session");
+ int newControl=TerminalCreate(92,33);
+ check(newControl>0 && call(5,third,info,32,0,0)==S_BADHANDLE,"retired control");
+ check(!call(5,fourth,info,32,0,0) && info[2]==91 && info[3]==32,"independent dimensions");
+ check(!call(5,newControl,info,32,0,0) && info[2]==92,"replacement session");
+ check(call(TERM_FEED_INPUT,newControl,nullptr,info[7]+1,TERM_TEXT,'x')==S_CHANGED,"obsolete input");
+ check(!Close(fourth) && !Close(newControl),"extra session cleanup");
  check(call(99,0,0,0,0,0)==S_INVALID&&call(TERM_RETIRED_FOREGROUND,a,0,0,0,0)==S_INVALID&&call(4,a,0,0,99,0)==S_INVALID,"unknown or retired operation and unknown event rejected before state checks");
  check(call(5,a,info,32,0,0)==0&&info[0]==32&&info[2]==80&&info[3]==25&&info[4]==7,"default mode size");
  check(call(5,a,(void*)USER_BASE,32,0,0)==S_INVALID&&call(5,a,info,31,0,0)==S_INVALID&&call(4,a,0,0,6,0)==S_INVALID,"query memory and resize validation");

@@ -44,6 +44,7 @@ bool groupReadyToStart(u32 session, u32 group, u32 members);
 void setGroupStopped(u32 session, u32 group, bool stopped);
 int cancelGroup(u32 session, u32 group, bool input);
 #ifdef PAVONIS_SHELL_BRIDGE
+void testJobPools(const char* phase, u32 shell, u32 group, u32 members);
 bool testContinueReady();
 bool testStopGroup(u32 pid, bool stop);
 bool testProtectReclaimHarness(u32 pid);

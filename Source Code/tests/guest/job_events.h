@@ -60,21 +60,75 @@ static int events(const char* kind,bool strict) {
       checkpoint('P');
       for (;;) Yield(10);
     }
+    if (streq(kind,"objects")) {
+      SystemInfo limits{};
+      require(!QuerySystemInfo(&limits) && limits.max_handles>32,"event holder capacity");
+      for (u32 i=0;i<limits.max_handles-32;++i) {
+        require(pavonis::event::create()>0,"worker event");
+      }
+      // A background read stops only this holder. The parent waits for that
+      // notification before admitting the next one, without timing guesses.
+      char byte;
+      StreamReadBlocking(cli.in,&byte,1,0);
+      require(false,"holder unexpectedly resumed");
+    }
     if (streq(kind,"many")) {
+      SystemInfo limits{};
+      require(!QuerySystemInfo(&limits) && limits.max_handles>32,"pool limits");
+      const u32 workers=limits.max_objects/(limits.max_handles-32);
+      int holder[SESSION_JOB_LIMIT]{};
+      require(workers && workers<SESSION_JOB_LIMIT,"holder budget");
+      for (u32 i=0;i<workers;++i) {
+        holder[i]=start(0,"/j17-zobjects",true,0);
+        require(!ContinueJob(pidOf(holder[i]),0) && !WaitJob(holder[i],&r,2000) &&
+                r.reason==PROCESS_STOPPED && r.detail==STOP_BACKGROUND_INPUT,"holder ready");
+      }
+      auto* pins=static_cast<int*>(malloc(limits.max_handles*sizeof(int)));
+      require(pins!=nullptr,"event handle storage");
+      u32 pinned=0;
+      while (pinned<limits.max_handles) {
+        const int event=pavonis::event::create();
+        if (event==S_LIMIT) { break; }
+        require(event>0,"pin shared object");
+        pins[pinned++]=event;
+      }
+      require(pinned && pinned+workers+16<limits.max_handles,"objects exhausted before handles");
+      require(start(0,"/j17-zexit",true,0,true)==S_LIMIT,"no object for new job");
+      while (pinned) { require(!Close(pins[--pinned]),"release pin"); }
+      free(pins);
+      for (u32 i=0;i<workers;++i) {
+        require(!CancelJob(pidOf(holder[i])) && !WaitJob(holder[i],&r,2000) &&
+                r.reason==PROCESS_CANCELED && !Close(holder[i]),"holder teardown");
+      }
       int h[SESSION_JOB_LIMIT]; bool reported[SESSION_JOB_LIMIT]{};
-      for(int& v:h) v=start(0,"/j17-zexit",true,0);
-      ProcessCreateSpec extra{}; u32 ignored=0;
-      extra.size=sizeof(extra); extra.version=1; extra.policy=PROCESS_STRICT;
-      extra.job=PROCESS_NEW_JOB; extra.image_directory=StartDirectory(); extra.path=(u32)"boot/hello-fixture.xqtb";
-      require(CreateProcess(&extra,&ignored)==S_LIMIT && !ignored,"ninth job rejected");
-      for(int v:h) require(!ContinueJob(pidOf(v),0),"background start");
-      for(u32 i=0;i<SESSION_JOB_LIMIT;++i) {
-        require(!WaitJob(0,&r,500) && r.code==21,"any job exits");
-        u32 j=0; while(j<SESSION_JOB_LIMIT && pidOf(h[j])!=r.pid) ++j;
-        require(j<SESSION_JOB_LIMIT && !reported[j],"unique job"); reported[j]=true;
+      u32 count=0;
+      while (count<SESSION_JOB_LIMIT) {
+        int handle=start(0,"/j17-zexit",true,0,true);
+        if (handle==S_LIMIT) { break; }
+        h[count++]=handle;
+      }
+      require(count>=10 && count<SESSION_JOB_LIMIT,"shared pool exhaustion");
+      for (u32 i=0;i<count;++i) { require(!ContinueJob(pidOf(h[i]),0),"background start"); }
+      for (u32 i=0;i<count;++i) {
+        require(!WaitJob(0,&r,2000) && r.code==21,"any job exits");
+        u32 j=0;
+        while (j<count && pidOf(h[j])!=r.pid) { ++j; }
+        require(j<count && !reported[j],"unique job");
+        reported[j]=true;
       }
       require(WaitJob(0,&r,1)==S_NOTFOUND,"all changes consumed");
-      for(int v:h) require(!Close(v),"close job");
+      // Processes have exited. Pin remaining completions until admission fails again.
+      while (count<SESSION_JOB_LIMIT) {
+        int handle=start(0,"/j17-zexit",true,0,true);
+        if (handle==S_LIMIT) { break; }
+        h[count++]=handle;
+        require(!ContinueJob(pidOf(handle),0) && !WaitJob(handle,&r,2000),"retain completion");
+      }
+      require(count<SESSION_JOB_LIMIT,"completion exhaustion");
+      for (u32 i=0;i<count;++i) { require(!Close(h[i]),"close job"); }
+      const int fresh=start(0,"/j17-zexit",true,0);
+      require(!ContinueJob(pidOf(fresh),0) && !WaitJob(fresh,&r,2000) &&
+              r.code==21 && !Close(fresh),"job after recovery");
       return 0;
     }
     bool leader=streq(kind,"orphan");

@@ -29,7 +29,6 @@ struct ShellPlan {
   ShellStage stages[SHELL_WORDS];
   ShellPipeline pipes[SHELL_WORDS];
   u32 count,error;
-  bool tooMany;
 };
 inline bool shell_space(char c) { return c==' ' || c=='\t'; }
 inline bool shell_operator(char c) {
@@ -142,7 +141,7 @@ inline bool shell_lex(const char* s,u32 size,u32& at,ShellToken& t,bool editing=
 }
 inline bool shell_plan(const char* s,u32 size,ShellPlan& p) {
   using Op=ShellOp;
-  p.count=p.error=0; p.tooMany=false;
+  p.count=p.error=0;
   if(size>=SHELL_LINE) { p.error=SHELL_LINE-1; return false; }
   u32 at=0;
   u16 n=0,stages=0;
@@ -152,7 +151,6 @@ inline bool shell_plan(const char* s,u32 size,ShellPlan& p) {
     auto& pipe=p.pipes[p.count++];
     pipe={stages,0,Op::End};
     do {
-      if(pipe.count==8) { p.tooMany=true; p.error=at; return false; }
       ++pipe.count;
       auto& stage=p.stages[stages++];
       stage={n,n,0};

@@ -1,5 +1,7 @@
 # PavoShell 与命令工具
 
+作业编号预算跟随全局完成池（当前 64）。管道解析取消八段上限，实际准入逐段受进程、管道、完成记录、对象和句柄约束。查 shell_jobs.h 的组长 WAIT、通知和回滚。选测 test-job-events.js、test-shell-chain.js 以及普通控制台 --jobs、--pipeline，详见 TESTING.md。
+
 [开发总纲](../../AGENTS.md) · [按模块选测](../../Source%20Code/tests/TESTING.md)
 
 先区分内建与独立命令。语法、选项和输出格式通常只需要用户态代码。

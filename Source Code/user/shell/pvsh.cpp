@@ -26,7 +26,7 @@ static pavonis::file_v2::NativeTransport transport;
 static pavonis::file_v2::Client<pavonis::file_v2::NativeTransport> files(transport);
 static int raw_path(const char* base,const char* input,char* out) {return pavonis::fs_client::join_path(base,input,out,SHELL_PATH_BYTES);}
 static CliInfo cli;
-#if PAVONIS_REMOTE
+#if PAVONIS_REMOTE || defined(PAVONIS_SHELL_BRIDGE)
 static bool batch;
 #endif
 static ShellWords words,targets;
@@ -133,7 +133,7 @@ static void render_edit(EditAction action=EditAction::Preview) {
 }
 // Commands clear before any subsequent output. Ctrl+L redraws in the same frame.
 static int clear_display(ClearContent content=ClearContent::Empty) {
-#if PAVONIS_REMOTE
+#if PAVONIS_REMOTE || defined(PAVONIS_SHELL_BRIDGE)
   if (batch) { return S_OK; } // A one-shot command has no local edit surface.
 #endif
   return submit_edit(EditAction::Clear,content);
@@ -418,7 +418,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   }
   const ShellCommand *entry = shell_command(words.bytes);
   const char *command = entry ? entry->name : words.bytes;
-#if PAVONIS_REMOTE
+#if PAVONIS_REMOTE || defined(PAVONIS_SHELL_BRIDGE)
   if (batch && streq(command,"pavoshell")) {
     const char msg[]="Remote shell does not support pavoshell\n";
     StreamWriteAll(cli.err,msg,sizeof(msg)-1);
@@ -639,6 +639,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
     return rc ? rc : nick::active.expand(line,parsed,cmd,words,STARTUP_MAX);
   };
   PipelineLaunch build{};
+  build.plan = &plan;
   auto prepare=[&](u32 i) {
     const auto& cmd=parsed.stages[plan.first+i];
     build.redirects=cmd.end-cmd.first==cmd.argc?nullptr:&cmd;
@@ -646,8 +647,9 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
     return expand(plan.first+i);
   };
   // Validate all stages before reserving a job. Reuse the expansion buffer
-  // on the launch pass so eight stages do not require eight startup arenas.
+  // on the launch pass regardless of the number of stages.
   if (plan.count>1) {
+    bool display = false;
     build.checking=true;
     for (u32 i=0;i<plan.count;++i) {
       int rc=prepare(i);
@@ -656,7 +658,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
       }
       const auto* entry=shell_command(words.bytes);
       if (entry && !entry->kind) {
-        if (!i && !background && !build.redirects && displayCommand(entry->name)) continue;
+        if (!i && !background && !build.redirects && displayCommand(entry->name)) { display = true; continue; }
         put("Shell builtins cannot run in pipelines\n"); status(2,PROCESS_EXITED,0); return;
       }
       build.valid=false;
@@ -665,6 +667,15 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
     }
     build.checking=false;
     if (interrupted()) return;
+    // A display builtin can supply the first pipe without a child.
+    const u32 children = plan.count - (display ? 1u : 0u);
+    SystemInfo info{};
+    if (QuerySystemInfo(&info) < 0 || children >= info.max_processes ||
+        children > PROCESS_COMPLETIONS || plan.count - 1 > PIPE_COUNT) {
+      put("pipeline exceeds system capacity\n");
+      status(2,PROCESS_EXITED,S_LIMIT);
+      return;
+    }
   }
 #ifdef PAVONIS_SHELL_BRIDGE
   SlotProbe pressure;
@@ -698,7 +709,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
       break;
     }
     stage(build,plan.count>1,confirmed);
-    if (build.count!=plan.count-i) { build.rollback(); return; }
+    if (build.deferredError || build.count!=plan.count-i) { build.rollback(); return; }
   }
 #ifdef PAVONIS_SHELL_BRIDGE
   if (streq(shellMode,"shell-chain-test") && peakHandles) {
@@ -727,11 +738,11 @@ static void executeLine(void) {
   if (!confirmed) exitSaveFailed=false;
   exitWarning=false;
   if (!shell_plan(line,length,parsed)) {
-    put(parsed.tooMany ? "pipeline limit (8 stages)" : "syntax error");
+    put("syntax error");
     put(" at byte "); integer(parsed.error+1); put("\n");
     status(2,PROCESS_EXITED,0); return;
   }
-#if PAVONIS_REMOTE
+#if PAVONIS_REMOTE || defined(PAVONIS_SHELL_BRIDGE)
   if(batch) for(u32 i=0;i<parsed.count;i++) if(parsed.pipes[i].next==ShellOp::Background) {
     const char msg[]="Remote shell does not support background jobs (&)\n";
     StreamWriteAll(cli.err,msg,sizeof(msg)-1);
@@ -902,7 +913,7 @@ int main(int argc,char** argv) {
   shellMode=startup ? (argc==1?argv[0]:"") : (cli.argc==1?cli.bytes:"");
   colorConsole=streq(shellMode,"shell-write-color");
   writable = colorConsole || streq(shellMode,"shell-write");
-#if PAVONIS_REMOTE
+#if PAVONIS_REMOTE || defined(PAVONIS_SHELL_BRIDGE)
   batch=startup && argc==2 && streq(argv[0],"remote-once");
   if(batch) writable=true;
 #endif
@@ -917,7 +928,7 @@ int main(int argc,char** argv) {
   for (const auto& domain:settings::domains) {
     if (colorConsole || streq(domain.name,"colors")) { settings::update(domain,"reload",true); }
   }
-#if PAVONIS_REMOTE
+#if PAVONIS_REMOTE || defined(PAVONIS_SHELL_BRIDGE)
   if(batch) {
     length=strlen(argv[1]);
     if(!length || length>=sizeof(line)) return 2;

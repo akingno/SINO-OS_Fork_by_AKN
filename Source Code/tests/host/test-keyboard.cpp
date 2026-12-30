@@ -23,5 +23,16 @@ int main(void){
  keyboard_decode(56);assert(key(22)==(0x400|'u'));assert(key(7)==(0x400|'6'));
  keyboard_decode(42);assert(key(43)==(0x400|'\\'));keyboard_decode(170);
  key(58);assert(key(22)==(0x400|'u'));key(58);keyboard_decode(184);assert(key(22)=='u');
+ KeyboardQueue q{};
+ assert(!q.pending() && !q.read());
+ q.head=q.tail=~0u-2;
+ assert(q.push(30) && q.pending() && q.read()=='a' && !q.pending());
+ for(unsigned i=0;i<q.Capacity;++i) { assert(q.push(30)); }
+ assert(!q.push(42) && !q.push(31) && !q.push(31) && !q.push(170));
+ assert(q.dropped==2 && q.read()=='a' && q.push(31));
+ q.dropped=~0u;
+ assert(!q.push(30) && q.dropped==~0u);
+ for(unsigned i=1;i<q.Capacity;++i) { assert(q.read()=='a'); }
+ assert(q.read()=='s' && !q.read() && !q.pending());
  puts("PASS keyboard: US symbols, held dual modifiers, fake shifts, locks, keypad, extended Enter/navigation, Pause isolation");return 0;
 }

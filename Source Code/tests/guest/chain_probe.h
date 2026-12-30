@@ -104,16 +104,66 @@ static void checkChain(Command& command,int directory) {
   command("unset FILL_SLOTS\n",nullptr);
   command("cat <src | cat | wc >out\n",nullptr);
   contents("out","2 3 11\n");
+  PipePair held[PIPE_COUNT]{};
+  u32 used=0;
+  while (used<PIPE_COUNT && PipeCreate(64,&held[used])==S_OK) { ++used; }
+  auto releasePipe=[&]() {
+    const auto& p=held[--used];
+    require(!Close(p.read) && !Close(p.write),"release pressure pipe");
+  };
+  require(used>2,"pipe budget");
+  releasePipe();
+  releasePipe();
+  command("cat <src|cat|cat|wc >out\n","start failed -8",false,true);
+  while (used) { releasePipe(); }
+  command("cat <src|cat|cat|wc >out\n",nullptr);
+  contents("out","2 3 11\n");
   Log("CHAIN ROLLBACK PASS\n");
 
   command("export MEASURE_SLOTS=1\n",nullptr);
   command("export EXIT_TIMEOUT=1\n",nullptr);
-  for (int i=0;i<7;++i) command("cat &\n","running cat");
-  command("cat <src|cat|cat|cat|cat|cat|cat|wc >out\n","handles peak");
+  const int remote=TerminalCreate(80,25), extra=TerminalCreate(100,30);
+  require(remote>0 && extra>0,"parallel controls");
+  // Use the remote Shell entry with a gated stdin so both sessions have
+  // a job numbered 1 throughout the measured local pipeline.
+  ProcessCreateSpec spec{};
+  spec.size=sizeof(spec); spec.version=1; spec.policy=PROCESS_STRICT;
+  spec.control=remote; spec.image_directory=spec.directory=StartDirectory();
+  spec.directory_rights=FS_RIGHTS; spec.path=(u32)"boot/pvsh.xqtb";
+  const char* argv[]={"remote-once","cat | wc"};
+  u32 pid=0;
+  const int child=CreateProcessVector(&spec,&pid,2,argv);
+  require(child>0,"remote root");
+  TerminalInfo view{};
+  const u32 begin=StreamTicks();
+  do {
+    Yield(1);
+    require(StreamTicks()-begin<1000 && !TerminalGetInfo(remote,&view),"remote foreground");
+  } while (!view.foreground || view.foreground==pid);
+  const u32 epoch=view.input_epoch;
+  for (int i=0;i<9;++i) command("cat &\n","running cat");
+  command("export FILL_JOBS=1\n",nullptr);
+  command("cat <src|wc >out\n","job table full",false,true);
+  command("unset FILL_JOBS\n",nullptr);
+  command("jobs\n","[9] ");
+  require(includes(shell_output,"[1] ") && includes(shell_output,"cat &"),"original jobs preserved");
+  command("cat <src|cat|cat|cat|cat|cat|cat|cat|wc >out\n","handles peak");
   contents("out","2 3 11\n");
   command("exit\n","repeat exit");
   command("exit\n","job cleanup failed -13");
   command("echo alive\n","alive\n");
+  require(!TerminalGetInfo(remote,&view) && view.input_epoch==epoch,"remote still active");
+  // Only the real workspace frontend may override all three root streams.
+  // ShellBridge owns a control handle, so deliver EOF through this terminal.
+  require(!TerminalFeed(remote,TERM_TEXT,"R\n",2,0) &&
+          !TerminalFeed(remote,TERM_EOF,nullptr,0,0),"remote EOF");
+  ProcessCompletion result{};
+  require(!WaitProcess(child,&result,2000) && result.reason==PROCESS_EXITED &&
+          !result.code && !Close(child),"remote done");
+  char sample[128]{};
+  require(TerminalDrain(remote,sample,sizeof(sample)-1)>0 && includes(sample,"1 1 2\n"),
+          "isolated remote output");
+  require(!Close(remote) && !Close(extra),"parallel cleanup");
   Log("CHAIN SLOTS PASS\n");
 }
 
