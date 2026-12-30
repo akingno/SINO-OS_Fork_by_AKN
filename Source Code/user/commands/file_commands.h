@@ -70,8 +70,21 @@ inline int replace(int root,const char* path,int source) {
   if(s<0){return s;}
   CommitInfoV2 result{};return FilePublishV2(stage.value,&result);
 }
+inline int resolve(const char* cwd,const char* name,char* target,u32* start=nullptr) {
+  const char* base=cwd;
+  if (name[0]=='~' && (!name[1] || name[1]=='/')) {
+    base="";
+    const char* rest=name+1;
+    while (*rest=='/') ++rest;
+    if (!*rest) name="/home/user";
+    else { base="home/user"; name=rest; }
+  }
+  if (start) { *start=(*name=='/' || !*base) ? 0 : strlen(base)+1; }
+  return pavonis::fs_client::join_path(base,name,target,FILE_V2_PATH_BYTES);
+}
 }
 #include "list_directory.h"
+#include "find.h"
 namespace file_commands {
 // The root handle stays the anchor for every prefix. Opening relative to
 // the previous child instead would reject ".." at each new grant boundary.
@@ -93,19 +106,11 @@ inline int changePath(int root,path_args::Kind op,bool recursiveParents,const ch
   using path_args::Kind;
   // Keep the operand spelling for errors. Never normalize components
   // before the VFS has resolved them, even for paths containing file/..
-  const char* base=cwd;
-  if (name[0]=='~' && (!name[1] || name[1]=='/')) {
-    base="";
-    const char* rest=name+1;
-    while (*rest=='/') ++rest;
-    if (!*rest) name="/home/user";
-    else { base="home/user"; name=rest; }
-  }
-  int rc=pavonis::fs_client::join_path(base,name,target,sizeof(target));
+  u32 start=0;
+  int rc=resolve(cwd,name,target,&start);
   if (rc<0) return rc;
   if (op==Kind::Remove || op==Kind::Rmdir) return RemoveAt(root,target,op==Kind::Rmdir);
   if (recursiveParents) {
-    u32 start=(*name=='/' || !*base) ? 0 : strlen(base)+1;
     return parents(root,target,start);
   }
   const bool dir=op==Kind::Mkdir;
@@ -135,10 +140,11 @@ inline int execute(const CommandView& cli,Report report=nullptr) {
   const char* cmd=arg(cli,0);int root=StartDirectory();
   bool cp=streq(cmd,"cp"),mv=streq(cmd,"mv");
   const auto op=path_args::kind(cmd);
-  bool recognized=cp||mv||streq(cmd,"ls")||op!=path_args::Kind::Other;
+  bool recognized=cp||mv||streq(cmd,"find")||streq(cmd,"ls")||op!=path_args::Kind::Other;
   if(!recognized){return NotAFileCommand;}
   if(root<=0){return root<0?root:S_BADHANDLE;}
   if(op!=path_args::Kind::Other) return changePaths(cli,root,op,report);
+  if (streq(cmd,"find")) { return finding::run(cli,root,report); }
   if(streq(cmd,"ls")){return listing::list(cli,root,report);}
   if(cli.argc!=3) return S_INVALID;
   const char* path=arg(cli,1);

@@ -171,25 +171,16 @@ class Session {
     completion_ready_ = false; return S_OK;
   }
   template<typename Client, typename Visit> int scan_open(Client& client, int directory, Visit& visit) {
-    u64 cursor = 0; u32 examined = 0;
-    for (u32 batch = 0; batch < policy_.batches; ++batch) {
-      DirPageV2 page = client.directory_page(page_, policy_.directory_bytes, cursor);
-      int status = client.directory(directory, page, page_, policy_.directory_bytes);
-      if (status != S_OK) { return status; }
-      directory_v2::Iterator iterator;
-      status = iterator.reset(page, page_, policy_.directory_bytes, cursor);
-      if (status != S_OK) { return status; }
+    directory_v2::Reader reader;
+    for (u32 examined=0;;++examined) {
       directory_v2::EntryView entry{};
-      while (iterator.next(entry)) {
-        if (examined == policy_.entries) { return S_LIMIT; }
-        ++examined; status = visit(directory, entry);
-        if (status != S_OK) { return status; }
-      }
-      if (iterator.status() != S_OK) { return iterator.status(); }
-      if (page.done) { return S_OK; }
-      cursor = page.cursor;
+      bool present;
+      int status=reader.next(client,directory,page_,policy_.directory_bytes,entry,present,policy_.batches);
+      if (status!=S_OK || !present) { return status; }
+      if (examined==policy_.entries) { return S_LIMIT; }
+      status=visit(directory,entry);
+      if (status!=S_OK) { return status; }
     }
-    return S_LIMIT;
   }
 public:
   Session() = default;

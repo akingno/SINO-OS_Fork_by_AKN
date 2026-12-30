@@ -7,8 +7,9 @@ struct Options {
   bool all=false, longForm=false, human=false, size=false, reverse=false;
 };
 
-inline bool parse(u32 argc,const char* const* argv,Options& opts) {
+inline bool parse(u32 argc,const char* const* argv,Options& opts,u32 first=1) {
   opts={};
+  opts.path=first;
   while (opts.path<argc && argv[opts.path][0]=='-') {
     const char* p=argv[opts.path++]+1;
     if (*p=='-' && !p[1]) break;
@@ -24,7 +25,7 @@ inline bool parse(u32 argc,const char* const* argv,Options& opts) {
       }
     }
   }
-  return argc<=opts.path+1 && (!opts.human || opts.longForm) && (!opts.reverse || opts.size);
+  return (!opts.human || opts.longForm) && (!opts.reverse || opts.size);
 }
 
 // Round the fractional part only. At the largest unit (2^60), ten

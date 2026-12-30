@@ -13,6 +13,7 @@ The production image contains conhost, pvsh, gcmd and edit. `user/commands/shell
 | tee | Copy stdin to stdout and one file. Use -a to append. |
 | uniq, sort | Group adjacent lines or sort all lines by unsigned byte value. |
 | stat | Report file or directory metadata, one record per successful path. |
+| find | Walk one tree in directory order with name, type and depth filters. |
 | ls | List entries and resolve paths under one root including /boot, /apps and /home. ls preserves directory `/` suffixes, escapes names and continues after an entry metadata error. |
 | echo | Text output, -n/-e, in-place truncation for > and append for >>. |
 | touch, mkdir, rmdir, rm | Process paths in order. mkdir -p creates missing parents. rm removes files and rmdir removes empty directories. |
@@ -129,6 +130,23 @@ failure. A separate save error means durability was not confirmed.
 For example, when work/file is a regular file, `mkdir -p work/a work/file/b work/c`
 creates both work/a and work/c and reports only work/file/b.
 
+## Finding paths
+
+`find [path] [-type f|d] [-name pattern] [-maxdepth N]` visits the starting
+path (default `.`) at depth zero. Use `--` before a path beginning with a dash.
+Tests are combined. Filtering a directory never hides its descendants.
+`-maxdepth 0` inspects only the start. A quoted pattern matches a single
+basename including hidden names. Example commands follow.
+
+    find logs -name '*.txt' -type f
+    find . -maxdepth 1 -type d
+    find /home/user -type f | wc -l
+
+Output follows the directory's own order, depth first. Each match contributes
+a path and newline to stdout. A successful empty selection returns zero.
+A read error goes to stderr and makes the result incomplete. Traversal can
+cross mounts within the granted root. See [directory traversal](fs-client.md).
+
 ## Listing directories
 
 ```sh
@@ -138,7 +156,7 @@ ls -Sr reports | head -n 5
 ls -l -- -archive
 ```
 
-`ls [-alhSr] [--] [path]` defaults to the current directory. Combine
+`ls [-alhSr] [--] [path ...]` defaults to the current directory. Files are printed by name and directories are listed in operand order. Combine
 flags or pass them separately. Use `-a` to include hidden names and `-l`
 to print kind and logical byte length. Directory names end in a slash.
 Names escape backslashes and bytes outside printable ASCII as `\xNN`.

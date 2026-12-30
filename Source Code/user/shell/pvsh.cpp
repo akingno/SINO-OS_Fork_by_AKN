@@ -9,6 +9,7 @@
 #include "../commands/shell_echo.h"
 #include "../commands/filter_args.h"
 #include "../commands/ls_options.h"
+#include "../commands/find_args.h"
 #include "../commands/path_args.h"
 #include "../commands/shell_banner.h"
 #include "../platform/include/line_edit.h"
@@ -31,7 +32,7 @@ static bool batch;
 #endif
 static ShellWords words,targets;
 static ShellPlan parsed;
-static const char* args[SHELL_WORDS+2];
+static const char** args;
 static char* expanded;
 static int path_prefix(const char*, const char*);
 static int terminal, root, writable, homeDirectory;
@@ -274,6 +275,7 @@ static int writable_session(void) {
 namespace settings=pavonis::settings;
 namespace nick=pavonis::aliases;
 #include "shell_redirect.h"
+#include "shell_glob.h"
 #include "shell_display.h"
 #include "shell_jobs.h"
 void ShellDisplay::catalog() {
@@ -297,7 +299,7 @@ void ShellDisplay::catalog() {
   put("echo text > path / >> path: truncate / append to a file.\n");
   put("Redirect pwd, help, env, history, status, jobs, colors or aliases with >, >>, 2> or 2>&1.\n");
   put("Display builtins can start a foreground pipeline. Try history | grep ls.\n");
-  put("Connect up to eight workers with |. Try ps | wc.\n");
+  put("Use | for pipelines. Paths expand * and ? outside quotes. Try ls *.txt.\n");
   put("Use ; for sequence, && on success, || on failure. $? is the last status.\n");
   put("cmd & runs a worker in background. Ctrl+Z stops the foreground job.\n");
   put("Type aliases to list active shortcuts. ~ = /home/user\n");
@@ -408,7 +410,6 @@ static void killProcess() {
   status(rc==S_OK?0:1,PROCESS_EXITED,0);
 }
 static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
-  for (u32 i=0;i<words.argc;++i) args[i]=words.bytes+words.offsets[i];
   if (!words.argc) {
     if (build.redirects) {
       ShellBindings streams;
@@ -462,7 +463,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   }
   if (streq(command,"export") || streq(command,"unset")) {
     if (usage(2,2)) return;
-    char* name=words.bytes+words.offsets[1];
+    char* name=const_cast<char*>(args[1]);
     u32 n=0;
     while (shell_name_char(name[n],!n)) ++n;
     bool assign=streq(command,"export");
@@ -480,7 +481,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
       return;
     i32 code = last_code;
     if (words.argc == 2 &&
-        (shell_integer(words.bytes + words.offsets[1], &code) || code < 0 ||
+        (shell_integer(args[1], &code) || code < 0 ||
          code > 255)) {
       put("exit expects 0..255\n");
       status(2, PROCESS_EXITED, 0);
@@ -554,7 +555,7 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     }
     build.launch(FS_LOOKUP | FS_CREATE | (streq(command,"mv") ? FS_REMOVE : FS_READ|FS_WRITE));
     return;
-  } else if (entry && entry->kind == 2 && !streq(command,"ls")) {
+  } else if (entry && entry->kind == 2 && !streq(command,"ls") && !streq(command,"find")) {
     filter_args::Inputs inputs{};
     if (!filter_args::parse(words.argc,args,inputs)) {
       put("usage: "); put(entry->usage); put("\n");
@@ -592,33 +593,22 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
     return;
   } else if (entry && entry->kind == 2) {
     listing::Options options;
-    if (!listing::parse(words.argc,args,options) || options.path>=SHELL_WORDS) {
-      put("usage: ");
-      put(entry->usage);
-      put("\n");
-      status(2, PROCESS_EXITED, 0);
+    finding::Options find;
+    if (!(streq(command,"ls") ? listing::parse(words.argc,args,options)
+                                : finding::parse(words.argc,args,find))) {
+      put("usage: "); put(entry->usage); put("\n");
+      status(2,PROCESS_EXITED,0);
       return;
     }
-    static char path[SHELL_PATH_BYTES];
-    const u32 index=options.path;
-    const char *target = index == words.argc ? "." : argument(index);
-    if (shell_path(target, path)) {
-      put("path outside grant or too long\n");
-      status(1, PROCESS_EXITED, 0);
-      return;
+    if (streq(command,"find") && path_prefix(find.path,"~")) {
+      const u32 index=streq(args[1],"--") ? 2 : 1;
+      args[index]=expand_home(find.path);
+      if (!args[index]) { start_error(S_NAMETOOLONG); return; }
     }
-    if (!*path)
-      copy(path, ".");
-    /* Replace the path with a raw grant-relative argument, preserving
-     * command/options. No ambient cwd or global path enters the worker. */
-    if (*path=='-') {
-      const u32 n=strlen(path)+1;
-      if (n+2>sizeof(path)) { put("path too long\n"); status(1,PROCESS_EXITED,0); return; }
-      for (u32 i=n;i;--i) path[i+1]=path[i-1];
-      path[0]='.'; path[1]='/';
-    }
-    args[index]=path;
-    words.argc=index+1;
+    for (u32 i=words.argc;i>1;--i) { args[i+1]=args[i-1]; }
+    args[1]="--cwd";
+    args[2]=cwd;
+    words.argc+=2;
     build.launch(FS_READ | FS_LOOKUP | FS_ENUM);
     return;
   } else {
@@ -630,32 +620,22 @@ static void stage(PipelineLaunch& build,bool pipeline,bool confirmed) {
   }
   status(0, PROCESS_EXITED, 0);
 }
-static void executePipeline(const ShellPipeline& plan,bool confirmed) {
+static void launchPipeline(const ShellPipeline& plan,bool confirmed,globbing::Snapshot* stages) {
   background=plan.next==ShellOp::Background;
-  const i32 previous=last_code;
-  auto expand=[&](u32 i) {
-    const auto& cmd=parsed.stages[i];
-    const int rc=shell_expand(line,parsed,cmd,words,targets,expanded,expanded+STARTUP_MAX,STARTUP_MAX,getenv,previous);
-    return rc ? rc : nick::active.expand(line,parsed,cmd,words,STARTUP_MAX);
-  };
   PipelineLaunch build{};
   build.plan = &plan;
   auto prepare=[&](u32 i) {
     const auto& cmd=parsed.stages[plan.first+i];
     build.redirects=cmd.end-cmd.first==cmd.argc?nullptr:&cmd;
     build.needsInput=i!=0;
-    return expand(plan.first+i);
+    stages[i].select();
   };
-  // Validate all stages before reserving a job. Reuse the expansion buffer
-  // on the launch pass regardless of the number of stages.
+  // Check rewritten startup vectors and rights before reserving a job.
   if (plan.count>1) {
     bool display = false;
     build.checking=true;
     for (u32 i=0;i<plan.count;++i) {
-      int rc=prepare(i);
-      if (rc || !words.argc) {
-        put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
-      }
+      prepare(i);
       const auto* entry=shell_command(words.bytes);
       if (entry && !entry->kind) {
         if (!i && !background && !build.redirects && displayCommand(entry->name)) { display = true; continue; }
@@ -687,15 +667,10 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
   }
 #endif
   for (u32 i=plan.count;i--;) {
-    int rc=prepare(i);
-    if (rc) {
-      build.rollback();
-      put(rc==-2?"argument limit\n":"syntax error\n"); status(2,PROCESS_EXITED,0); return;
-    }
+    prepare(i);
     if (!i && plan.count>1 && displayCommand(words.bytes)) {
       // No reader runs until ContinueJob. A full pipe must never block pvsh.
       ShellDisplay display(build.writer,cli.err,true);
-      for (u32 k=0;k<words.argc;k++) args[k]=words.bytes+words.offsets[k];
       display.run(words.bytes);
       Close(build.writer);
       build.writer=0;
@@ -719,6 +694,18 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
   }
 #endif
   build.start(plan);
+}
+static void executePipeline(const ShellPipeline& plan,bool confirmed) {
+  auto* stages=static_cast<globbing::Snapshot*>(calloc(plan.count,sizeof(globbing::Snapshot)));
+  if (!stages) { start_error(S_NOMEM); return; }
+  const i32 previous=last_code;
+  u32 i=0;
+  for (;i<plan.count;++i) {
+    if (!stages[i].capture(parsed.stages[plan.first+i],previous)) { break; }
+  }
+  if (i==plan.count && !interrupted()) { launchPipeline(plan,confirmed,stages); }
+  while (i) { free(stages[--i].data); }
+  free(stages);
 }
 static void executeLine(void) {
   struct Diagnostics {
@@ -901,10 +888,12 @@ int main(int argc,char** argv) {
     [](void*,u32 bytes)->void*{u32 p=AnonMap(bytes);return AnonMapStatus(p)==S_OK?(void*)p:nullptr;},
     [](void*,void* p){AnonUnmap(p);}};
   if(filesystem.initialize(root,memory)<0 || Chdir("/home/user")<0 || GetCwd(cwd,sizeof(cwd))<0){return 1;}
-  // Two lazy ranges, one for the command and one for the redirection target.
-  expanded=(char*)AnonMap(2*STARTUP_MAX);
+  // Lazy decode, provenance and match storage for argv and redirects,
+  // then a pointer table. Each argument needs at least a NUL and a pointer.
+  expanded=(char*)AnonMap(6*STARTUP_MAX+(STARTUP_MAX/5+3)*sizeof(*args));
   if (AnonMapStatus((u32)expanded) || setenv("HOME","/home/user",0) ||
       setenv("PATH","/boot:/apps",0) || setenv("PWD",cwd,1)) return 1;
+  args=reinterpret_cast<const char**>(expanded+6*STARTUP_MAX);
   filesystem.sync_cwd(cwd);
   copy(cwd,filesystem.cwd());
   u32 historyAddress=AnonMap(16*SHELL_LINE);

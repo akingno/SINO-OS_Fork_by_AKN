@@ -8,6 +8,10 @@ runSpecialty({
     volumes(folder) {
         const file=path.join(folder,'chain.img');
         generate({output:file,capacityBytes:16*1024*1024,entries:[
+            ...['logs/b.txt','logs/a b.txt','logs/.hidden.txt','logs/sub/a1.txt',
+                'logs/sub/a2.txt','logs/sub/x;y','operands/-r','operands/--','operands/tree/sentinel']
+                .map(name=>({path:'/user/'+name,data:Buffer.from('ok\n')})),
+            ...Array.from({length:530},(_,i)=>({path:'/user/wide/f'+i,data:Buffer.alloc(0)})),
             {path:'/user/src',data:Buffer.from('key x\nskip\n')},
             {path:'/lost+found',directory:true,reserveBytes:12288}
         ]});
@@ -18,7 +22,7 @@ runSpecialty({
         const pid=await api.launch('brokerqa','chain');
         for(const name of names) await api.check(name,async()=>{
             const marker='CHAIN '+name.toUpperCase()+' PASS';
-            await api.until(()=>api.guestLog().includes(marker),marker,30000);
+            await api.until(()=>api.guestLog().includes(marker),marker,name==='lists'?90000:30000);
             if(name==='lists') assert(api.guestLog().includes('LIST INTERRUPT QUEUED'));
             if(name!=='slots') return;
             await api.gone(pid);

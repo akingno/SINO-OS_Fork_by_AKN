@@ -286,7 +286,7 @@ A 审计修正：write 19 包含尾字节、发布状态/已写前缀、分资�
 
 10.2 B 收尾选测：`tests/host/ext2-system/matrix.js <本轮构建>` 8 项；只读策略构建 `PAVONIS_EXT2_READONLY=1` 用 `matrix.js readonly <构建>` 2 项，`lifecycle.js cold <本轮构建>` 2 项，`lifecycle.js performance <本轮构建>` 3 项；均先把构建目录替换为 --list。performance 为显式 1280 MiB 复制基线，最长 90 分钟，保存复制 tick、镜像、完整 SHA256、冷启动及 Debian fsck 证据。非全量回归。
 
-10.2 B 复查命令：`ext2-system/review.js <本轮 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。ls 选 review 6（含跨页排序、单位、属性失败与预算）、test-pvsh.js 2、shell-commands 2、普通 test-console.js --pipeline 5、test-vfs.js client 3 和 dirabi 3，共 21 项。普通控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
+10.2 B 复查命令：`ext2-system/review.js <本轮 ShellBridge>` 6 项；调用者边界、特殊文件、无类型目录和 boot 写保护。ls 与共享目录迭代选 review 6（含跨页排序、单位、属性失败与预算）、test-pvsh.js 2、shell-commands 2、普通 test-console.js --pipeline 5、test-vfs.js client 3 和 dirabi 3，共 21 项。普通控制台夹具用 `test-console.js --audit/--oom/--oom-large-shell` 分别 5/1/1 项，`test-scheduling-console.js` 1 项；先 --list，性能相关独占运行。
 
 宿主 ext2 检查变更选 `tests/host/ext2-system/host-check.js` 11 项，先 --list；Shell 提交错误提示选同目录 `commit-failure.js <本轮构建>` 1 项。数据盘检查只在明确恢复入口运行，普通正常磁盘验收禁止自动修复。
 
@@ -310,11 +310,11 @@ Shell 清屏与 pavoshell 欢迎画面改动选下方内建组合 21 项、test-
 
 Shell 配色与编辑帧合用 `test-pvsh.js --colors` 4 项（映射、配置、词法、布局），先追加 --list。命令帮助改动用常规 `test-pvsh.js` 2 项检查目录及语法，按内容选普通控制台 --colors 5 或 --edit 11。
 
-Shell 词法与整行检查用 `node 'Source Code/tests/host/test-pvsh.js'` 2 项（先 --list），路径及补全加 `test-vfs.js client` 3 项。接入 pvsh 时加 shell-commands 2 项和 `test-console.js <普通目录> --pipeline` 5 项（先 --list --pipeline），共 12 项。mkdir -p 与多路径修改选这 12 项，追加 files 2、persistence 4、普通 test-console.js --persistence 3，共 21 项。shell-commands 含逐路径错误、授权、补全与删除边界，普通控制台核对部分成功后的冷启动目录树。
+Shell 词法与整行检查用 `node 'Source Code/tests/host/test-pvsh.js'` 2 项（先 --list），路径、补全及遍历剪枝、取消、同名重建与深树句柄不足加 `test-vfs.js client` 3 项。接入 pvsh 时加 shell-commands 2 项和 `test-console.js <普通目录> --pipeline` 5 项（先 --list --pipeline），共 12 项。mkdir -p 与多路径修改选这 12 项，追加 files 2、persistence 4、普通 test-console.js --persistence 3，共 21 项。shell-commands 含逐路径错误、授权、补全与删除边界，普通控制台核对部分成功后的冷启动目录树。
 
 Shell 执行专项均先用 --list 预览，入口相对 `Source Code/tests/host/`。一次 ShellBridge 构建共用以下两个私有卷专项。
 
-- `test-shell-chain.js <ShellBridge 目录>` 5 项。条件短路与交接取消、展示内建、管道合流、回滚复用、三个会话中九个后台作业加九段重定向链的句柄峰值及退出故障。原 test-shell-lists.js 已并入。输出 chain-handles.json，按组记录建链、放行、逐成员退出、返回提示符的池占用与清理前后快照。
+- `test-shell-chain.js <ShellBridge 目录>` 5 项。条件短路、find 与跨页文件名展开、歧义重定向和选项边界、交接取消、展示内建、管道合流、回滚复用、三个会话中九个后台作业加九段重定向链的句柄峰值及退出故障。原 test-shell-lists.js 已并入。输出 chain-handles.json，按组记录建链、放行、逐成员退出、返回提示符的池占用与清理前后快照。
 - `test-shell-redirect.js <ShellBridge 目录>` 9 项。单段绑定与诊断、cat/grep/wc 多文件与跨块过滤、stat 元数据与替换身份、uniq/sort 字节分组与预算、tee 双路写入与冲突、打开顺序、head/tail 截取与提前关闭、自追加与文件输出测量、磁盘满和提交故障。输出 redirect-measurements.csv 和 tail-measurements.json。过滤命令选该组、test-pvsh.js 2、shell-commands 2、普通 `test-console.js --pipeline` 5，共 18 项。stat 路径与补全加 test-vfs.js client 3，共 21 项。grep 条件状态在过滤命令基础上加 test-shell-chain.js 5，共 23 项。
 - 内建或重定向改动选上述两组、shell-commands 2、普通 `test-console.js --pipeline` 5，共 21 项。多段作业退出另选 test-jobs.js 5、普通 --chain-exit 1（前台取消与确认退出后的冷启动）。
 - `test-tee-commit.js <ShellBridge 目录>` 1 项，独立私有盘在 tee 发布后注入提交失败。tee 选过滤组合 18、该专项 1，涉及作业保存责任加 test-shell-chain.js 5，涉及文件与持久化加 files 2、persistence 4，共 30 项。普通 --pipeline 含 tee 覆盖和追加后冷启动读回。

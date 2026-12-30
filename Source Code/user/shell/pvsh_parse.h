@@ -39,8 +39,10 @@ struct ShellExpansion {
   u32 capacity,used;
   char* (*lookup)(const char*);
   i32 status;
-  bool put(char c) {
+  u8* mask=nullptr;
+  bool put(char c,bool active=false) {
     if (used>=capacity) return false;
+    if (mask) { mask[used]=active; }
     bytes[used++]=c;
     return true;
   }
@@ -63,6 +65,7 @@ inline int shell_word(const char* s,u32 size,u32& at,ShellExpansion* sink=nullpt
     char c=s[at];
     if (!quote && (shell_space(c) || shell_operator(c))) break;
     if ((u8)c<32 && c!='\t') return -1;
+    const bool active=!quote && (c=='*' || c=='?');
     u32 source=at++;
     if (marks && quote) { marks[source]=ShellMark::Quoted; }
     if (c=='\\' && quote!='\'') {
@@ -104,10 +107,10 @@ inline int shell_word(const char* s,u32 size,u32& at,ShellExpansion* sink=nullpt
         for (u32 i=source;i<at;++i) { marks[i]=ShellMark::Variable; }
       }
       continue;
-    } else if (!quote && (c=='\x60' || c=='*' || c=='?')) {
+    } else if (!quote && c=='\x60') {
       at=source; return -1;
     }
-    if (sink && source<cursor && !sink->put(c)) return -2;
+    if (sink && source<cursor && !sink->put(c,active)) return -2;
   }
   if (quote && !editing) return -1;
   return sink && !sink->put(0) ? -2 : 0;
@@ -180,7 +183,7 @@ inline bool shell_plan(const char* s,u32 size,ShellPlan& p) {
 // Decode argv and targets separately. The target offsets follow source order.
 inline int shell_expand(const char* s,const ShellPlan& p,const ShellStage& stage,
                         ShellWords& args,ShellWords& targets,char* storage,char* paths,u32 capacity,
-                        char* (*lookup)(const char*),i32 status) {
+                        char* (*lookup)(const char*),i32 status,u8* mask=nullptr) {
   args.argc=args.used=targets.argc=targets.used=0;
   args.bytes=storage;
   targets.bytes=paths;
@@ -189,7 +192,7 @@ inline int shell_expand(const char* s,const ShellPlan& p,const ShellStage& stage
     const auto& t=p.tokens[i];
     if(t.op!=ShellOp::Word) { target=t.op!=ShellOp::Merge; continue; }
     auto& w=target?targets:args;
-    ShellExpansion sink{w.bytes,capacity,w.used,lookup,status};
+    ShellExpansion sink{w.bytes,capacity,w.used,lookup,status,mask ? mask+(target?capacity:0) : nullptr};
     u32 at=t.begin;
     int rc=shell_word(s,t.end,at,&sink);
     if(rc) return rc;

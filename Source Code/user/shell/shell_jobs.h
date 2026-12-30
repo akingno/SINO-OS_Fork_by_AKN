@@ -249,7 +249,7 @@ struct PipelineLaunch {
   }
   void launch(u32 rights,const char* image=nullptr,bool search=false,bool commitsOwnFile=false) {
     ShellBindings streams;
-    if (checking || (redirects && !needsInput && !count)) {
+    if (checking || plan->count==1) {
       if (!fitsStartup()) { put("argument limit\n"); status(2,PROCESS_EXITED,0); return; }
       if (redirects && !streams.validate()) return;
       if (checking) { valid=true; return; }

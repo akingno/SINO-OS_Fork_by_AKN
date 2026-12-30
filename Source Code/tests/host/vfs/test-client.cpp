@@ -1,4 +1,5 @@
 #include "sdk-support.h"
+#include "../../../user/platform/include/directory_walk.h"
 #include "../../../user/platform/include/fs_client.h"
 #include "../../../user/shell/pvsh_parse.h"
 #include "../../../user/shell/shell_completion.h"
@@ -213,9 +214,65 @@ static void failure() {
   STATUS(session.initialize(1, heap.memory(), limited), S_OK);
   STATUS(session.complete(h.client, ".", "", result), S_LIMIT); assert(visible(h) == 1); session.release();
   assert(!heap.live && heap.requests == heap.released + 1);
+  using namespace pavonis::walk;
+  static Workspace workspace;
+  int canceled=0,leaves=0,pruned=0,files=0;
+  auto stop=[&](const Visit& v) {
+    if (v.event==Event::Cancel) { ++canceled; }
+    if (v.event==Event::Leave) { ++leaves; }
+    return v.event==Event::Enter && v.depth ? Action::Stop : Action::Continue;
+  };
+  STATUS(tree(h.client,1,"",".",workspace,stop),S_INTERRUPTED);
+  assert(canceled==2 && !leaves && visible(h)==1);
+  auto prune=[&](const Visit& v) {
+    if (v.event==Event::Pruned) { ++pruned; }
+    if (v.event==Event::Entry) { ++files; assert(v.depth==1); }
+    if (v.event==Event::Leave) { ++leaves; }
+    return v.event==Event::Enter && v.depth ? Action::Prune : Action::Continue;
+  };
+  STATUS(tree(h.client,1,"",".",workspace,prune),S_OK);
+  assert(leaves==1 && pruned==1 && files>=2 && visible(h)==1);
+
+}
+static void walkChanges() {
+  using namespace pavonis::walk;
+  static Workspace workspace;
+  // Mutate the backing directory behind a pinned frame. Reusing its old
+  // cookie on the new binding would silently return the wrong subtree.
+  for (bool recreate : {false,true}) {
+    ClientHarness moved;
+    auto& disk=moved.script();
+    u64 parent=disk.add(1,"parent",NodeKind::Directory);
+    disk.add(parent,"child",NodeKind::Directory);
+    int errors=0,normal=0;
+    auto replace=[&](const Visit& v) {
+      if (v.depth==1 && v.event==Event::Leave) {
+        disk.entries[0].name="away";
+        if (recreate) { disk.add(1,"parent",NodeKind::Directory); }
+      }
+      if (v.event==Event::Error) { ++errors; }
+      if (v.depth==0 && v.event==Event::Leave) { ++normal; }
+      return Action::Continue;
+    };
+    STATUS(tree(moved.client,1,"","parent",workspace,replace),recreate?S_CHANGED:S_NOTFOUND);
+    assert(errors && !normal && visible(moved)==1);
+  }
+  ClientHarness deep;
+  u64 key=1;
+  for (unsigned i=0;i<140;++i) { deep.script().add(1,"item"+std::to_string(i)); }
+  for (unsigned i=0;i<70;++i) { key=deep.script().add(key,"d",NodeKind::Directory); }
+  int incomplete=0,normal=0,seen=0;
+  auto inspect=[&](const Visit& v) {
+    if (v.event==Event::Error) { ++incomplete; }
+    if (v.event==Event::Leave) { ++normal; }
+    if (v.event==Event::Entry) { ++seen; }
+    return Action::Continue;
+  };
+  STATUS(tree(deep.client,1,"",".",workspace,inspect),S_LIMIT);
+  assert(incomplete && !normal && seen==140 && visible(deep)==1);
 }
 int main() {
   longnames(); assert(!allocations); std::puts("PASS vfs.client.longnames");
   completion(); assert(!allocations); std::puts("PASS vfs.client.completion");
-  failure(); assert(!allocations); std::puts("PASS vfs.client.failure");
+  failure(); walkChanges(); assert(!allocations); std::puts("PASS vfs.client.failure");
 }

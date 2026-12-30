@@ -56,7 +56,8 @@ logical absolute cwd returned by GetCwd. Changing these strings grants no rights
 | `date` | [Print one RTC calendar sample](shell-tools.md#reading-the-calendar) |
 | `mkdir [-p] [--] path [path ...]` | [Create directories and optionally their parents](shell-tools.md#creating-and-removing-paths) |
 | `touch`, `rm`, `rmdir` followed by `[--] path [path ...]` | Process files or empty directories in order and continue after errors |
-| `ls [-alhSr] [--] [path]` | [List a directory, optionally sorted by size](shell-tools.md#listing-directories) |
+| `find [path] [-type f or d] [-name pattern] [-maxdepth N]` | [Walk a tree](shell-tools.md#finding-paths) |
+| `ls [-alhSr] [--] [path ...]` | [List files or directories, optionally sorted by size](shell-tools.md#listing-directories) |
 | `cat [-n] [--] [file ...]` | Copy inputs in order, optionally numbering lines continuously |
 | `grep [-ivnc] [--] text [file ...]` | Select literal matches. Status 0 for selected lines, 1 for none, 2 for errors |
 | `wc [-lwc] [--] [file ...]` | Select newline, word and byte counts. Multiple inputs include a total |
@@ -82,6 +83,30 @@ quoted names. Up recalls the whole submitted line. Enter expands it again
 using the current environment and status.
 For example, `args "" "a b"` passes two arguments after
 the command name, one empty and one containing a space.
+
+## Filename expansion
+
+Only direct, unquoted and unescaped `*` and `?` in argument words or
+redirect targets are active. A star matches zero or more characters and a
+question mark matches one UTF-8 scalar (one byte for an invalid sequence).
+Neither crosses a slash. A leading dot must be written explicitly.
+Command names, alias prefixes and variable values remain literal. For example,
+`echo "$dir"/*.txt` uses the value of dir as data. `*.xqtb arg` tries the
+literal command name. Use `find logs -name '*.txt'` to pass a pattern to find.
+
+Each word produces matches in unsigned byte order. Spaces, pipes and semicolons
+inside names stay in one argument. A pattern with no matches stays literal in
+argv. An unreadable search directory is an error. Redirects require exactly
+one match. For instance, `echo x >first >*.txt` leaves first untouched if
+the last pattern is ambiguous. An executed pipeline freezes all expansions
+before opening its first file. A skipped branch does no directory reads.
+A later open or launch failure can still leave earlier redirections in place.
+
+For path commands such as `rm` and `mkdir`, pvsh encodes generated names
+beginning with a dash as relative paths (`./-r`, `./--`). This protects the
+shared option parser even through aliases. External commands receive the
+original matches and are responsible for parsing their own options.
+Use `--` or `./` explicitly when writing potentially ambiguous literal names.
 
 ## Command lists
 
@@ -173,7 +198,7 @@ status. Background jobs report save errors in their completion notices.
 
 ## Pipelines
 
-Use up to eight stages, for example `ls | grep txt | wc` or `ps | wc &`.
+Stages share the process, completion and pipe budgets. Examples include `ls | grep txt | wc` or `ps | wc &`.
 Quote or escape literal operators. Only display builtins may start a foreground pipeline.
 Each stage accepts file redirects. For example, `cat <in | grep key 2>err | wc >out`
 sends the count to out and grep diagnostics to err. The Shell validates
@@ -218,7 +243,7 @@ Display output shares one terminal stream. Commands write data to stdout and dia
 ## Job control
 
 A trailing unquoted, unescaped `&` starts a worker or external program in the
-background. Shell builtins run synchronously. Each of eight slots holds one
+background. Shell builtins run synchronously. Each active job in the 64-slot table holds one
 WAIT handle until the group ends. Ctrl+Z in processed mode returns the prompt
 and keeps the stopped job. The job text contains only that pipeline from
 the original line, including a trailing `&` when present.

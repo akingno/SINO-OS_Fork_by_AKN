@@ -381,6 +381,7 @@ static int ext2_shell(const char* mode="ext2-shell") {
     expectShellFile(directory,"listing","");
     command("ls sizes | wc -l\n","183\n");
     command("unset PAVONIS_TEST_LS_SMALL\n",nullptr);
+    command("find special -type d 2>find-errors\n","special/sub\n");
     command("ls special\n","sub/");require(includes(shell_output,"line\\x0abreak"),"escaped control name");
     command("ls -l special\n","zz-last");require(includes(shell_output,"? error -15")&&includes(shell_output,"sub/"),"unsupported entry diagnosed and unknown directory resolved");
     command("cat special/link\n","file error -15",false,true);command("cat special/pipe\n","file error -15",false,true);command("cat special/device\n","file error -15",false,true);

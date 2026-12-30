@@ -46,7 +46,7 @@ struct Table {
   // Compare the original token, never the decoded result of quotes, escapes
   // or environment expansion. Redirect operands have their own arena.
   int expand(const char* line,const ShellPlan& plan,const ShellStage& stage,
-             ShellWords& words,u32 capacity) const {
+             ShellWords& words,u32 capacity,u8* mask=nullptr) const {
     if (!words.argc) { return 0; }
     u32 token=stage.first;
     while (token<stage.end && plan.tokens[token].op!=ShellOp::Word) {
@@ -62,13 +62,14 @@ struct Table {
         total+4*(words.argc+entry->fixed+2)>capacity) { return -2; }
     char* dst=words.bytes;
     if (prefix>old) {
-      for (u32 i=words.used;i>old;--i) { dst[prefix+i-old-1]=dst[i-1]; }
+      for (u32 i=words.used;i>old;--i) { dst[prefix+i-old-1]=dst[i-1]; if (mask) { mask[prefix+i-old-1]=mask[i-1]; } }
     } else if (prefix<old) {
-      for (u32 i=old;i<words.used;++i) { dst[prefix+i-old]=dst[i]; }
+      for (u32 i=old;i<words.used;++i) { dst[prefix+i-old]=dst[i]; if (mask) { mask[prefix+i-old]=mask[i]; } }
     }
     for (u32 i=words.argc;i>1;--i) {
       words.offsets[i-1+entry->fixed]=prefix+words.offsets[i-1]-old;
     }
+    if (mask) { for (u32 i=0;i<prefix;++i) { mask[i]=0; } }
     for (u32 i=0;i<command;++i) { dst[i]=entry->command[i]; }
     // Outer aliases supply the last fixed words. Fill from the end.
     u32 pos=prefix;

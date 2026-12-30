@@ -1,4 +1,6 @@
 #include <assert.h>
+#include "../../user/platform/include/name_match.h"
+#include "../../user/commands/find_args.h"
 #include <stdio.h>
 #include <string.h>
 #include "../../user/shell/pvsh_parse.h"
@@ -151,6 +153,23 @@ int main(int argc,char** argv) {
         assert(!item.usage[n] || item.usage[n]==' ');
         assert(item.details && *item.details);
       }
+      using pavonis::names::match;
+      assert(match("a?b",3,"a你b") && match("?",1,"\xf0\x9f\x98\x80"));
+      assert(!match("?",1,"\xc0\x80") && match("??",2,"\xc0\x80"));
+      assert(match("*a*b?",5,"aaa你bx") && !match("*",1,"a/b"));
+      const char* mixedPattern=R"(echo "*"?\* '$?' *.txt >"?"*)";
+      assert(parse(mixedPattern));
+      ShellWords av{},red{};
+      char bytes[128],redirectBytes[128];
+      u8 mask[256]{};
+      assert(!shell_expand(mixedPattern,p,p.stages[0],av,red,bytes,redirectBytes,128,lookup,0,mask));
+      assert(match(bytes+av.offsets[1],3,"*你*",mask+av.offsets[1]));
+      assert(!match(bytes+av.offsets[1],3,"abc",mask+av.offsets[1]));
+      assert(!mask[128] && mask[129] && mask[av.offsets[3]]);
+      finding::Options find;
+      const char* select[]={"find","logs","-type","f","-name","*.txt","-maxdepth","0"};
+      assert(finding::parse(8,select,find) && !find.depth && find.type=='f');
+      assert(!finding::parse(7,select,find));
       path_args::Options pathOptions{};
       const char* operands[]={"mkdir","-p","--","-one","two"};
       auto mkdirKind=path_args::kind(nick::active.find("md")->command);
@@ -167,7 +186,7 @@ int main(int argc,char** argv) {
       listing::Options ls;
       const char* options[]={"ls","-al","-hSr","--","-folder","extra"};
       assert(listing::parse(5,options,ls) && ls.path==4 && ls.all && ls.longForm && ls.human && ls.size && ls.reverse);
-      assert(!listing::parse(6,options,ls));
+      assert(listing::parse(6,options,ls) && ls.path==4);
       for (const char* bad : {"-h","-r","-lhr","-Sh","-t","-"}) {
         options[1]=bad;
         assert(!listing::parse(2,options,ls));

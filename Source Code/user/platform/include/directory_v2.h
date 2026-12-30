@@ -84,5 +84,50 @@ template<typename Read> int read_page(Read&& read, DirPageV2& page, void* data, 
   }
   return S_AGAIN;
 }
+// One borrowed page per active scan. A caller lending its buffer to another
+// directory saves position() and resets here before resuming the pinned handle.
+class Reader {
+  Iterator entries_;
+  u64 cursor_=0, next_=0;
+  bool done_=false;
+  u32 pages_=0;
+public:
+  void reset(u64 cookie=0) {
+    entries_={};
+    cursor_=next_=cookie;
+    pages_=0;
+    done_=false;
+  }
+  u64 position() const { return next_; }
+  template<class Client>
+  int next(Client& client,int dir,void* buffer,u32 bytes,EntryView& result,bool& present,u32 limit=0) {
+    present=false;
+    for (;;) {
+      if (pages_) {
+        if (entries_.next(result)) {
+          next_=result.next_cookie;
+          present=true;
+          return S_OK;
+        }
+        if (entries_.status()!=S_OK) { return entries_.status(); }
+        next_=cursor_;
+        if (done_) { return S_OK; }
+      }
+      if (limit && pages_==limit) { return S_LIMIT; }
+      auto page=client.directory_page(buffer,bytes,cursor_);
+      int rc=client.directory(dir,page,buffer,bytes);
+      if (rc!=S_OK) { return rc; }
+      rc=entries_.reset(page,buffer,bytes,cursor_);
+      if (rc!=S_OK) { return rc; }
+      ++pages_;
+      cursor_=page.cursor;
+      done_=page.done;
+    }
+  }
+};
+inline bool special(const char* name) {
+  return name[0]=='.' && (!name[1] || (name[1]=='.' && !name[2]));
+}
+
 }
 #endif

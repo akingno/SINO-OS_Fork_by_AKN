@@ -12,6 +12,10 @@
 
 无参数内建 `pavoshell` 在当前会话清屏并重显欢迎画面。修改时查 `pvsh.cpp` 的 welcome、clear_display 和 prompt，配色入口见 shell_config.h。首次进入保留磁盘提示。按[选测指南](../../Source%20Code/tests/TESTING.md)的清屏与欢迎画面组合验收，含普通控制台 --colors、--lists、--fallback 和远程 --case=commands。
 
+## 目录遍历与展开
+
+`user/platform/include/directory_v2.h` 的 Reader 供 ls、补全、find 和文件名展开共用。`directory_walk.h` 提供只读深度优先遍历，`name_match.h` 负责单分量匹配。命令入口见 `user/commands/find_args.h` 和 `find.h`。Shell 通过 `pvsh_parse.h` 标记活动符，在 `shell_glob.h` 中按已选管道固定 argv 和重定向目标。原始行 1023 字节，展开后每个进程受 128 KiB 启动预算约束。选测查 TESTING.md 的 ls、补全、别名、test-shell-chain 和重定向组合。
+
 ## 阅读入口
 
 相关文档按需查阅。[user-shell](../../Source%20Code/docs/user-shell.md)、[shell-tools](../../Source%20Code/docs/shell-tools.md)、[shell-editing](../../Source%20Code/docs/shell-editing.md)、[job-control](../../Source%20Code/docs/job-control.md)、[config-files](../../Source%20Code/docs/config-files.md)、[file-tools](../../Source%20Code/docs/file-tools.md)。

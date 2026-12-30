@@ -96,7 +96,7 @@ inline void format(u64 bytes,bool human,char* text) {
 }
 
 inline int emit(const Item& item,const Options& opts,Report report) {
-  char name[4*FILE_V2_NAME_MAX+1];
+  static char name[4*FILE_V2_PATH_BYTES];
   pavonis::directory_v2::EntryView entry{};
   entry.name=item.name;
   entry.name_bytes=item.bytes;
@@ -114,12 +114,16 @@ inline int emit(const Item& item,const Options& opts,Report report) {
   return S_OK;
 }
 
-inline int list(const CommandView& cli,int root,Report report) {
-  Options opts;
-  if (!parse(cli.argc,cli.argv,opts)) return S_INVALID;
-  Handle dir(OpenAtV2(root,opts.path<cli.argc?cli.argv[opts.path]:".",
-                      FS_READ|FS_ENUM|FS_LOOKUP,OPEN_DIRECTORY));
-  if (dir.value<0) return dir.value;
+inline int one(int root,const char* path,const char* spelling,const Options& opts,Report report) {
+  Handle dir(OpenAtV2(root,path,FS_READ|FS_ENUM|FS_LOOKUP,OPEN_DIRECTORY));
+  if (dir.value==S_NOTDIR) {
+    Item item{0,path,0,(u16)strlen(spelling),false};
+    inspect(root,item);
+    if (item.error) { return item.error; }
+    item.name=spelling;
+    return emit(item,opts,report);
+  }
+  if (dir.value<0) { return dir.value; }
   Table table;
   if (opts.size) {
     int rc=table.init();
@@ -127,31 +131,26 @@ inline int list(const CommandView& cli,int root,Report report) {
   }
   bool failed=false;
   auto* buffer=file_commands::buffer;
-  DirPageV2 page{sizeof(page),DIRECTORY_V2_VERSION};
-  page.buffer=(u32)buffer;
-  page.capacity=4096;
-  do {
-    u64 cursor=page.cursor;
-    int rc=DirectoryReadV2(dir.value,&page);
-    if (rc<0) return rc;
-    pavonis::directory_v2::Iterator entries;
-    rc=entries.reset(page,buffer,4096,cursor);
-    if (rc<0) return rc;
+  pavonis::file_v2::NativeTransport transport;
+  pavonis::file_v2::Client client(transport);
+  pavonis::directory_v2::Reader reader;
+  for (;;) {
     pavonis::directory_v2::EntryView entry{};
-    while (entries.next(entry)) {
-      if (!opts.all && entry.name[0]=='.') continue;
-      Item item{0,entry.name,0,entry.name_bytes,entry.kind==DirectoryKindV2::Directory};
-      if (opts.longForm || opts.size || entry.kind==DirectoryKindV2::Unknown) inspect(dir.value,item);
-      if (item.error) failed=true;
-      if (opts.size) {
-        if (!table.add(item)) return Full;
-      } else {
-        rc=emit(item,opts,report);
-        if (rc<0) return rc;
-      }
+    bool present;
+    int rc=reader.next(client,dir.value,buffer,4096,entry,present);
+    if (rc) { return rc; }
+    if (!present) { break; }
+    if (!opts.all && entry.name[0]=='.') { continue; }
+    Item item{0,entry.name,0,entry.name_bytes,entry.kind==DirectoryKindV2::Directory};
+    if (opts.longForm || opts.size || entry.kind==DirectoryKindV2::Unknown) { inspect(dir.value,item); }
+    if (item.error) { failed=true; }
+    if (opts.size) {
+      if (!table.add(item)) { return Full; }
+    } else {
+      rc=emit(item,opts,report);
+      if (rc<0) { return rc; }
     }
-    if (entries.status()<0) return entries.status();
-  } while (!page.done);
+  }
   if (opts.size) {
     table.sort(opts.reverse);
     for (u32 i=0;i<table.count;++i) {
@@ -159,6 +158,24 @@ inline int list(const CommandView& cli,int root,Report report) {
       if (rc<0) return rc;
     }
   }
+  return failed ? file_commands::Partial : S_OK;
+}
+inline int list(const CommandView& cli,int root,Report report) {
+  const bool base=cli.argc>=3 && streq(cli.argv[1],"--cwd");
+  Options opts;
+  if (!parse(cli.argc,cli.argv,opts,base?3:1)) { return S_INVALID; }
+  bool failed=false;
+  u32 i=opts.path;
+  do {
+    const char* name=i<cli.argc ? cli.argv[i] : ".";
+    auto* path=file_commands::target;
+    int rc=file_commands::resolve(base?cli.argv[2]:"",name,path);
+    if (!rc) { rc=one(root,path,name,opts,report); }
+    if (rc==Full || rc==S_IO || rc==S_CLOSED) { return rc; }
+    if (rc<0 && opts.path+1>=cli.argc) { return rc; }
+    if (rc<0 && report) { report(name,rc); }
+    failed|=rc!=S_OK;
+  } while (++i<cli.argc);
   return failed ? file_commands::Partial : S_OK;
 }
 }
