@@ -669,7 +669,7 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
 #ifdef PAVONIS_SHELL_BRIDGE
   SlotProbe pressure;
   if (streq(shellMode,"shell-chain-test") && plan.count>1) {
-    peakHandles=0;
+    peakHandles=probeIssues=0;
     sampleSlots();
     if (getenv("MEASURE_SLOTS")) { put("handles before "); integer(peakHandles); put("\n"); }
     if (getenv("FILL_SLOTS")) { pressure.fill(); pressure.release(4); }
@@ -703,6 +703,8 @@ static void executePipeline(const ShellPipeline& plan,bool confirmed) {
 #ifdef PAVONIS_SHELL_BRIDGE
   if (streq(shellMode,"shell-chain-test") && peakHandles) {
     put("handles peak "); integer(peakHandles); put("\n");
+    put("handles capacity "); integer(probeCapacity); put("\n");
+    put("probe issues "); integer(probeIssues); put("\n");
   }
 #endif
   build.start(plan);

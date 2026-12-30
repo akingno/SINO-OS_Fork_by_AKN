@@ -3,25 +3,31 @@
 // Only the dedicated session fixture probes free slots. Duplicate an existing
 // object so that filling the local table cannot exhaust the global object pool.
 struct SlotProbe {
-  int handles[24];
+  int handles[0xff];
+  u32 capacity=0;
   u32 n=0;
   void fill() {
+    SystemInfo info{};
+    if (QuerySystemInfo(&info) != S_OK || !info.max_handles || info.max_handles > 0xff) { Exit(1); }
+    capacity = info.max_handles;
     for (;;) {
       int h=api(SYS_DUP,homeDirectory,FS_LOOKUP,0);
       if (h==S_LIMIT) return;
-      if (h<0 || n==24) Exit(1);
+      if (h<0 || n==capacity) Exit(1);
       handles[n++]=h;
     }
   }
   void release(u32 count) { while (count-- && n) Close(handles[--n]); }
   ~SlotProbe() { release(n); }
 };
-static u32 peakHandles;
+static u32 peakHandles, probeCapacity, probeIssues;
 static void sampleSlots() {
   if (!streq(shellMode,"shell-chain-test") || !getenv("MEASURE_SLOTS")) return;
   SlotProbe probe;
   probe.fill();
-  if (24-probe.n>peakHandles) peakHandles=24-probe.n;
+  probeCapacity = probe.capacity;
+  probeIssues += probe.n;
+  if (probe.capacity-probe.n>peakHandles) { peakHandles=probe.capacity-probe.n; }
 }
 #else
 static inline void sampleSlots() {}

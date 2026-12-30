@@ -10,7 +10,7 @@ The non-PAE kernel manages usable E820 memory below 4 GiB. Direct mappings
 cover the low 1 GiB; the kernel maps high pages temporarily. Native XQTB
 programs run in Ring 3 with private page tables and guarded thread stacks.
 There are 64 user process slots plus an independent kernel process,
-1024 global thread slots, 64 thread records per process and 24 handles.
+1024 global thread slots, 64 thread records per process and 255 handles.
 A user-mode fault terminates the affected process.
 
 VFS supports 255-byte names, 4096-byte path buffers and 64-bit file lengths

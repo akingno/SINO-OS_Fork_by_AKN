@@ -70,7 +70,7 @@ SystemInfo and StartInfo fields are little-endian u32, in listed order, aligned 
 
 SystemInfo (48 bytes): size, version, features, ticks_hz, max_processes,
 max_threads, max_handles, max_objects, max_file, image_bytes, stack_bytes, reserved.
-Current values after the first three fields: 100, 64, 64, 24, 512, 0, 1073741824,
+Current values after the first three fields: 100, 64, 64, 255, 1024, 0, 1073741824,
 1048576, 0. stack_bytes describes the main stack reservation. Limits describe current hard maxima, not available capacity or a promise
 that allocation will succeed. ticks_hz is the current PIT frequency.
 

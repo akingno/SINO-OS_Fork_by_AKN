@@ -7,7 +7,7 @@
 #include "klog.h"
 #include "filesys.h"
 #include "lib/kstring.h"
-static Handle owner[HANDLES];
+static HandleTable owner;
 static u32 nonce[2], last_id, lease;
 static int active;
 // Payload and handles belong to the worker until its final publication. Session
@@ -17,7 +17,7 @@ static u32 launch_size,launch_rights,launch_nonce[2];
 static u32 launch_state; // 0 idle, 1 executing, 2 result awaiting the identical retry
 static int launch_status;
 static void run_bridge_launch_thread() {
-  Handle temporary[HANDLES]{};
+  HandleTable temporary{};
   const u32* header=(const u32*)launch_body;
   RunSpec spec={sizeof(RunSpec),1,0,(u32)(launch_body+16),header[1],header[2],
     (u32)(launch_body+208),(u32)(launch_body+144),header[3],(u32)(launch_body+208+header[2]),header[0],0};
@@ -30,7 +30,7 @@ static void run_bridge_launch_thread() {
   bool current=active&&nonce[0]==launch_nonce[0]&&nonce[1]==launch_nonce[1];
   if(current&&result>0){
     Object* object=handle_get(temporary,result,ObjType::PROCESS,0);
-    u32 rights=temporary[((u32)result&255)-1].rights;
+    u32 rights=temporary.rights(result);
     int transferred=handle_open(owner,(int)(object-objects),rights);
     if(transferred>0){++object->refs;}else{process_cancel_owned(temporary,result);}
     result=transferred;
@@ -57,13 +57,14 @@ bool runbridge::hasWork(u32 now) {
   return active && (i32)(now - lease) >= 0;
 }
 static void close_session(void) {
-  for (u32 i = 0; i < HANDLES; i++) if (owner[i].generation)
-    process_cancel_owned(owner, (owner[i].cookie << 8) | (i + 1));
+  for (u32 i = owner.nextSlot(0); i < HANDLES; i = owner.nextSlot(i + 1)) {
+    if (u32 token = owner.tokenAt(i)) { process_cancel_owned(owner, token); }
+  }
   handles_close(owner);
   active = 0;
 }
 void run_bridge_init(void) {
-  memset(owner, 0, sizeof(owner)); active = 0;
+  handles_close(owner); active = 0;
 }
 void run_bridge_abort(void) { close_session(); }
 void run_bridge_tick(void) {

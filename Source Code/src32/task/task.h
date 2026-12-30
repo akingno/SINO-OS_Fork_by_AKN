@@ -19,10 +19,10 @@ void process_pipe_wake(const Object*);
 int process_launch(const char *, u32);
 int process_launch_args(const char *, u32, const char *);
 int process_launch_strict(const char *, const char *);
-int process_run_result(Handle *, u32, RunResult *);
-int process_run_read(Handle *, u32, u32, void *, u32);
-int process_cancel_owned(Handle *, u32);
-int process_run_start(Handle*, const RunSpec*, u32, u32);
+int process_run_result(HandleTable&, u32, RunResult *);
+int process_run_read(HandleTable&, u32, u32, void *, u32);
+int process_cancel_owned(HandleTable&, u32);
+int process_run_start(HandleTable&, const RunSpec*, u32, u32);
 void process_run_limits(RunLimits *);
 int process_list(ProcessSnapshot *, u32);
 int process_kill(u32);
@@ -50,7 +50,7 @@ bool testProtectReclaimHarness(u32 pid);
 bool testTransactionHold(u32 kind, u32 phase);
 bool testCleanupHold(u32 pid);
 #endif
-void handleClosed(Handle* table, u32 handle, u32 object);
+void handleClosed(HandleTable& table, u32 handle, u32 object);
 // Borrow the current process's VMA tree while its address space stays bound.
 mm::AddressSpace* userAddressSpace(const u32* pd);
 u32 userAccessEpoch();

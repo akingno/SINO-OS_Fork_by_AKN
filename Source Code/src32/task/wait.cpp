@@ -54,17 +54,15 @@ void dropTicket(Thread& t) {
   }
 }
 void watchHandle(Thread& thread, u32 value, int result) {
-  const u32 slot = (value & 255) - 1;
-  if (slot >= HANDLES) { panic("Invalid waited handle", value, thread.index); }
-  const auto& handle = thread.process->handles[slot];
-  if (!handle.generation || handle.cookie != (value >> 8)) {
+  const auto* handle = thread.process->handles.lookup(value);
+  if (!handle) {
     panic("Stale waited handle", value, thread.index);
   }
   for (auto& watch : thread.handleWatches) {
     if (watch.handle == value) { return; }
     if (!watch.link.linked()) {
       watch = {{}, &thread, value, result};
-      handleWatches[handle.object].push(watch);
+      handleWatches[handle->object].push(watch);
       return;
     }
   }
@@ -231,16 +229,16 @@ void objectClosed(u32 object) {
     if ((WaitReason)reason != WaitReason::JOIN) { notify(object, (WaitReason)reason, true); }
   }
 }
-void handleClosed(Handle* table, u32 handle, u32 object) {
+void handleClosed(HandleTable& table, u32 handle, u32 object) {
   sync::IrqGuard guard;
-  if (objects[object-1].type == ObjType::PROCESS && current && current->handles == table) {
+  if (objects[object-1].type == ObjType::PROCESS && current && &current->handles == &table) {
     notify((u32)(current-processes)+1, WaitReason::ANY_CHILD, true);
   }
   HandleWatch* matches[MaxThreads];
   u32 count = 0;
   // Finishing a wait can unlink several watches from this same object bucket.
   for (auto* watch = handleWatches[object - 1].front(); watch; watch = watch->link.next) {
-    if (watch->thread->process->handles == table && watch->handle == handle) {
+    if (&watch->thread->process->handles == &table && watch->handle == handle) {
       matches[count++] = watch;
     }
   }
@@ -487,6 +485,13 @@ void waitSelfTest() {
     t.state = ThreadState::RUNNING;
     t.waitConsole = {handles[0], CONSOLE_SHELL_DONE, handles[1], 0, 0, 0};
     t.block((u32)object + 1, WaitReason::CONSOLE, 0);
+#ifdef PAVONIS_SHELL_BRIDGE
+    // Grow through every segment while both watches are linked.
+    for (u32 i = 2; i < HANDLES; ++i) {
+      if (handle_duplicate(p.handles, control, 1) < 0) { panic("Wait growth", i, closed); }
+    }
+    if (handle_duplicate(p.handles, control, 1) != S_LIMIT) { panic("Wait capacity", closed, 0); }
+#endif
     if (closed == 1) { notify((u32)object + 1, WaitReason::CONSOLE); }
     const int expected = closed == 0 ? S_CLOSED : S_BADHANDLE;
     if (handle_close(p.handles, handles[closed]) != S_OK || readyCount() != 1 ||

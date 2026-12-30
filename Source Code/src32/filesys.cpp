@@ -11,7 +11,7 @@
 #include "mm/page.h"
 #include "mm/maintenance.h"
 
-static Object* file_object(Handle* owner, u32 h) {
+static Object* file_object(HandleTable& owner, u32 h) {
   const ObjType types[] = {ObjType::DIRECTORY, ObjType::FILE, ObjType::STAGING};
   for (auto type : types) {
     Object* object = handle_get(owner, h, type, 0); if (object) { return object; }
@@ -24,16 +24,16 @@ bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budge
   auto* file = (vfs::OpenFile*)pointer;
   return vfs::release_open_file_step(file, cursor, budget, error, waiting);
 }
-int filesys_acquire_directory(Handle* owner, u32 h, u32 rights) {
+int filesys_acquire_directory(HandleTable& owner, u32 h, u32 rights) {
   vfs::Status status = vfs::directory_rights(rights);
   if (status != vfs::Status::Ok) { return (int)status; }
   Object* directory = handle_get(owner, h, ObjType::DIRECTORY, 0);
   if (!directory) { return S_BADHANDLE; }
     vfs::RequestBinding binding;
-    status = vfs::open_file_binding(*(vfs::OpenFile*)directory->value, owner[(h & 255)-1].rights, directory, binding);
+    status = vfs::open_file_binding(*(vfs::OpenFile*)directory->value, owner.rights(h), directory, binding);
     if (status != vfs::Status::Ok) { return (int)status; }
   // The binding validated this exact slot/cookie/type/lifetime; kernel work is serial.
-  status = vfs::delegation_rights(owner[(h & 255) - 1].rights, rights);
+  status = vfs::delegation_rights(owner.rights(h), rights);
   if (status != vfs::Status::Ok) { return (int)status; }
   Object* o = handle_get(owner, h, ObjType::DIRECTORY, 0);
   o->refs++;
@@ -79,7 +79,7 @@ int filesys_chdir(vfs::WorkingDirectory*& cwd, u32* pd, u32 address) {
 namespace filesys_adapter {
 using vfs::Status;
 struct Context {
-  Handle* owner; u32* pd; const RenameSpec* rename;
+  HandleTable& owner; u32* pd; const RenameSpec* rename;
   vfs::WorkingDirectory* cwd = nullptr;
   u32 root = 0;
   ~Context() { vfs::drop_cwd(cwd); }
@@ -124,7 +124,7 @@ Status acquire(void* opaque, u32 handle, vfs::RequestBinding& out) {
   Object* object = file_object(c.owner, handle);
   if (!object) { return Status::BadHandle; }
   Status status = vfs::open_file_binding(*(vfs::OpenFile*)object->value,
-      c.owner[(handle & 255)-1].rights, object, out);
+      c.owner.rights(handle), object, out);
   if (status == Status::Ok) {
     if (use_cwd) { out.cwd = c.cwd; }
     ++object->refs;
@@ -191,7 +191,7 @@ struct StreamRequest {
   }
 };
 }
-int filesys_stream(Handle* owner, u32 file, u32 mode) {
+int filesys_stream(HandleTable& owner, u32 file, u32 mode) {
   if (mode!=STREAM_MODE_READ && mode!=STREAM_MODE_WRITE && mode!=STREAM_MODE_APPEND) return S_INVALID;
   const u32 rights = mode==STREAM_MODE_READ ? FS_READ : FS_WRITE;
   Object* source = handle_get(owner,file,ObjType::FILE,rights);
@@ -265,7 +265,7 @@ int filesys_stream_io(Object* object, bool reading, u32* pd, u32 address, u32 by
     UACCESS_TRY(uaccess_prepare(pd,address,retry,UserAccess::WRITE));
   }
 }
-int filesys_root_directory(Handle* owner, const char* path, u32 rights) {
+int filesys_root_directory(HandleTable& owner, const char* path, u32 rights) {
   using namespace vfs;
   Status status = directory_rights(rights);
   if (status != Status::Ok) { return (int)status; }
@@ -282,13 +282,13 @@ int filesys_root_directory(Handle* owner, const char* path, u32 rights) {
   }
   u32 handle = reserved.handle; filesys_adapter::publish(&context, reserved); return (int)handle;
 }
-int filesys_image_node(Handle* owner,u32 h,const char* relative,vfs::NodeRef& out,vfs::WorkingDirectory* cwd) {
+int filesys_image_node(HandleTable& owner,u32 h,const char* relative,vfs::NodeRef& out,vfs::WorkingDirectory* cwd) {
   using namespace vfs;
   Object* object=handle_get(owner,h,ObjType::DIRECTORY,FS_LOOKUP|FS_EXECUTE);
   if(!object){return S_BADHANDLE;}
   ++object->refs;
   RequestBinding binding; AuthorityContext authority; PathRef file;
-  Status s=open_file_binding(*(OpenFile*)object->value,owner[(h&255)-1].rights,object,binding);
+  Status s=open_file_binding(*(OpenFile*)object->value,owner.rights(h),object,binding);
   if(s==Status::Ok){s=authority_context(*binding.directory,binding.rights,authority);}
   auto* snapshot = share_cwd(cwd);
   if(s==Status::Ok){s=authority_resolve(authority,{relative,strlen(relative),snapshot},FS_EXECUTE,file);}
@@ -298,7 +298,7 @@ int filesys_image_node(Handle* owner,u32 h,const char* relative,vfs::NodeRef& ou
   if(s==Status::Ok){s=retain(file.node,out);}
   release(file);object_unref((int)(object-objects));return (int)s;
 }
-static int grant_directory(Handle* owner,u32 caps,const char* path,u32 rights) {
+static int grant_directory(HandleTable& owner,u32 caps,const char* path,u32 rights) {
   using namespace vfs;
   Status s=directory_rights(rights);if(s!=Status::Ok){return (int)s;}
   if(rights&FS_EXECUTE){return S_DENIED;}
@@ -321,7 +321,7 @@ static int grant_directory(Handle* owner,u32 caps,const char* path,u32 rights) {
   if(s!=Status::Ok){if(reserved.token){filesys_adapter::cancel(&context,reserved);}return (int)s;}
   u32 handle=reserved.handle;filesys_adapter::publish(&context,reserved);return (int)handle;
 }
-int filesys_call(Handle* owner, vfs::WorkingDirectory* cwd, u32 root, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
+int filesys_call(HandleTable& owner, vfs::WorkingDirectory* cwd, u32 root, u32 caps, u32 call, u32 a, u32 b, u32 c, u32* user_pd) {
   if (call == SYS_DIR_GRANT) {
     if(c){return S_INVALID;}
     char* path=(char*)kmalloc(vfs::PathBytes);if(!path){return S_NOMEM;}

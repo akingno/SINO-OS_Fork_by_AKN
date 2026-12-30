@@ -55,18 +55,42 @@ template<u32 Count, u32 SlotBits, u32 Limit> struct IdentityPool {
 };
 
 // cookie 按低字节槽号、跨所有句柄表分配。不能按进程重置，否则外来旧句柄可能别名。
+// A table owns occupancy, while cookie issuance is shared across all tables.
+inline constexpr u32 HandleSlotMask = 0xffu;
+inline constexpr u32 HandleCookieLimit = 0x7fffffu;
+inline constexpr u32 HandleSentinel = 0x7fffffffu;
+constexpr u32 handleSlot(u32 value) { return (value & HandleSlotMask) - 1; }
+constexpr u32 handleToken(u32 slot, u32 cookie) { return (cookie << 8) | (slot + 1); }
+
+template<u32 Count> struct Occupancy {
+  static constexpr u32 Words = (Count + 31) / 32;
+  u32 bits[Words];
+  bool contains(u32 slot) const {
+    return slot < Count && (bits[slot / 32] & (1u << (slot % 32)));
+  }
+  void add(u32 slot) { bits[slot / 32] |= 1u << (slot % 32); }
+  void remove(u32 slot) { bits[slot / 32] &= ~(1u << (slot % 32)); }
+};
+
 template<u32 Count, u32 Limit> struct Cookies {
-  static_assert(Count < 32 && Limit <= 0x7fffffu, "unchanged positive handle encoding");
+  static_assert(Count && Count <= HandleSlotMask && Limit && Limit <= HandleCookieLimit,
+                "positive handle encoding");
   Counter<Limit> counters[Count];
-  int choose(u32 freeMask) const {
+  static constexpr u32 last(u32 slot) {
+    return handleToken(slot, Limit) == HandleSentinel ? Limit - 1 : Limit;
+  }
+  int choose(const Occupancy<Count>& used) const {
     int best = -1;
-    for (u32 i = 0; i < Count; i++) {
-      if (!(freeMask & (1u << i)) || !counters[i].available()) { continue; }
+    for (u32 i = 0; i < Count; ++i) {
+      if (used.contains(i) || counters[i].value >= last(i)) { continue; }
       if (best < 0 || counters[i].value < counters[best].value) { best = (int)i; }
     }
     return best;
   }
-  u32 issue(u32 slot) { return slot < Count ? counters[slot].issue() : 0; }
+  u32 issue(u32 slot) {
+    if (slot >= Count || counters[slot].value >= last(slot)) { return 0; }
+    return counters[slot].issue();
+  }
   // Only cancel an unpublished reservation; another table may have issued since.
   bool retract(u32 slot, u32 cookie) {
     if (slot >= Count || !cookie || counters[slot].value != cookie) { return false; }

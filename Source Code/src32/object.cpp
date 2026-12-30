@@ -15,7 +15,10 @@
 #include "sync/irq.h"
 Object objects[OBJECTS];
 extern "C" { ids::Stats identifier_stats; }
-static ids::Cookies<HANDLES, 0x7fffffu> cookies;
+static ids::Cookies<HANDLES, ids::HandleCookieLimit> cookies;
+#ifdef PAVONIS_SHELL_BRIDGE
+static bool failSegmentAllocation;
+#endif
 static constexpr u32 ReservedHandle = 0x80000000u;
 namespace {
 struct CompletionStorage {};
@@ -177,45 +180,89 @@ int object_new(ObjType type, int value) {
   identifier_stats.objectLimits++;
   return S_LIMIT;
 }
-int handle_open(Handle* table, int index, u32 rights) {
-  if (index < 0 || index >= OBJECTS || !objects[index].refs || (rights & ReservedHandle)) { return S_BADHANDLE; }
-  u32 freeMask = 0;
-  for (u32 i = 0; i < HANDLES; i++) {
-    if (!table[i].generation) { freeMask |= 1u << i; }
+Handle* HandleTable::lookup(u32 token, bool reserved) {
+  const u32 slot = ids::handleSlot(token);
+  if (!used.contains(slot)) { return nullptr; }
+  Handle& item = segments[slot / SegmentSlots][slot % SegmentSlots];
+  if (item.cookie != (token >> 8) || !!(item.rights & ReservedHandle) != reserved ||
+      item.object >= OBJECTS) { return nullptr; }
+  const Object& object = objects[item.object];
+  return object.refs && object.generation == item.generation ? &item : nullptr;
+}
+u32 HandleTable::tokenAt(u32 slot) const {
+  if (!used.contains(slot)) { return 0; }
+  const Handle& item = segments[slot / SegmentSlots][slot % SegmentSlots];
+  return item.rights & ReservedHandle ? 0 : ids::handleToken(slot, item.cookie);
+}
+u32 HandleTable::nextSlot(u32 start) const {
+  while (start < HANDLES) {
+    const u32 word = start / SegmentSlots;
+    const u32 live = used.bits[word] & (~0u << (start % SegmentSlots));
+    if (live) { return word * SegmentSlots + (u32)__builtin_ctz(live); }
+    start = (word + 1) * SegmentSlots;
   }
-  int slot = cookies.choose(freeMask);
-  if (slot < 0) { identifier_stats.handleLimits++; return S_LIMIT; }
-  u32 cookie = cookies.issue((u32)slot);
-  table[slot] = Handle{(u32)index, objects[index].generation, rights, cookie};
-  identifier_stats.handles++;
-  return (int)((cookie << 8) | (u32)(slot + 1));
+  return HANDLES;
 }
-int handle_reserve(Handle* table, int index, u32 rights) {
-  int h = handle_open(table, index, rights);
-  if (h >= 0) { table[(h & 255) - 1].rights |= ReservedHandle; }
-  return h;
+u32 HandleTable::rights(u32 token) {
+  const Handle* item = lookup(token);
+  return item ? item->rights : 0;
 }
-void handle_publish(Handle* table, u32 h) {
-  u32 slot = (h & 255) - 1;
-  if (slot >= HANDLES || !table[slot].generation || table[slot].cookie != (h >> 8) ||
-      !(table[slot].rights & ReservedHandle)) { panic("Handle reservation", h, 0); }
-  table[slot].rights &= ~ReservedHandle;
+void HandleTable::release(u32 slot) {
+  const u32 word = slot / SegmentSlots;
+  used.remove(slot);
+  if (!used.bits[word]) {
+    kfree(segments[word]);
+    segments[word] = nullptr;
+  }
 }
-void handle_cancel(Handle* table, u32 h) {
-  handle_publish(table, h);
-  if (cookies.retract((h & 255) - 1, h >> 8)) { --identifier_stats.handles; }
-  handle_close(table, h);
+
+// Slab allocation does not switch tasks. Prepare storage before consuming
+// the global cookie. No IRQ path issues handles or mutates these tables.
+static int insertHandle(HandleTable& table, int index, u32 rights, bool reserved) {
+  if (index < 0 || index >= OBJECTS || !objects[index].refs || (rights & ReservedHandle)) { return S_BADHANDLE; }
+  int chosen = cookies.choose(table.used);
+  if (chosen < 0) { ++identifier_stats.handleLimits; return S_LIMIT; }
+  const u32 slot = (u32)chosen;
+  Handle*& segment = table.segments[slot / HandleTable::SegmentSlots];
+  if (!segment) {
+#ifdef PAVONIS_SHELL_BRIDGE
+    if (failSegmentAllocation) { return S_NOMEM; }
+#endif
+    segment = static_cast<Handle*>(kmalloc(HandleTable::SegmentSlots * sizeof(Handle)));
+    if (!segment) { return S_NOMEM; }
+  }
+  const u32 cookie = cookies.issue(slot);
+  if (!cookie) { panic("Ineligible handle slot", slot, index); }
+  segment[slot % HandleTable::SegmentSlots] =
+      Handle{(u32)index, objects[index].generation, rights | (reserved ? ReservedHandle : 0u), cookie};
+  table.used.add(slot);
+  ++identifier_stats.handles;
+  return (int)ids::handleToken(slot, cookie);
 }
-Object* handle_get(Handle* table, u32 h, ObjType type, u32 rights) {
-  u32 slot = (h & 255) - 1;
-  if (slot >= HANDLES)
-    { return 0; }
-  Handle* r = &table[slot];
-  if ((r->rights & ReservedHandle) || !r->generation || r->cookie != (h >> 8) || r->object >= OBJECTS ||
-      (r->rights & rights) != rights)
-    { return 0; }
-  Object* o = &objects[r->object];
-  return o->refs && o->generation == r->generation && o->type == type ? o : 0;
+int handle_open(HandleTable& table, int index, u32 rights) {
+  return insertHandle(table, index, rights, false);
+}
+int handle_reserve(HandleTable& table, int index, u32 rights) {
+  return insertHandle(table, index, rights, true);
+}
+void handle_publish(HandleTable& table, u32 h) {
+  Handle* item = table.lookup(h, true);
+  if (!item) { panic("Handle reservation", h, 0); }
+  item->rights &= ~ReservedHandle;
+}
+void handle_cancel(HandleTable& table, u32 h) {
+  Handle* item = table.lookup(h, true);
+  if (!item) { panic("Handle cancellation", h, 0); }
+  const u32 slot = ids::handleSlot(h), index = item->object;
+  if (cookies.retract(slot, item->cookie)) { --identifier_stats.handles; }
+  table.release(slot);
+  object_unref(index);
+}
+Object* handle_get(HandleTable& table, u32 h, ObjType type, u32 rights) {
+  const Handle* item = table.lookup(h);
+  if (!item || (item->rights & rights) != rights) { return nullptr; }
+  Object* object = &objects[item->object];
+  return object->type == type ? object : nullptr;
 }
 /* Drop either a handle reference or a kernel execution reference. */
 void object_unref(int index) {
@@ -241,38 +288,28 @@ void object_unref(int index) {
     }
   }
 }
-int handle_close(Handle* table, u32 h) {
-  u32 slot = (h & 255) - 1;
-  if (slot >= HANDLES)
-    { return S_BADHANDLE; }
-  Handle* r = &table[slot];
-  if ((r->rights & ReservedHandle) || !r->generation || r->cookie != (h >> 8))
-    { return S_BADHANDLE; }
-  Object* o = &objects[r->object];
-  if (o->generation != r->generation || !o->refs)
-    { return S_BADHANDLE; }
-  memset(r, 0, sizeof(*r));
-  task::handleClosed(table, h, (u32)(o - objects) + 1);
-  object_unref((int)(o - objects));
-  return 0;
+int handle_close(HandleTable& table, u32 h) {
+  const Handle* item = table.lookup(h);
+  if (!item) { return S_BADHANDLE; }
+  const u32 index = item->object;
+  table.release(ids::handleSlot(h));
+  task::handleClosed(table, h, index + 1);
+  object_unref(index);
+  return S_OK;
 }
-int handle_duplicate(Handle* t, u32 h, u32 rights) {
-  u32 slot = (h & 255) - 1;
-  if (slot >= HANDLES || (t[slot].rights & ReservedHandle) || !t[slot].generation || t[slot].cookie != (h >> 8) ||
-      !rights || (rights & ~t[slot].rights))
-    { return S_BADHANDLE; }
-  Object* o = &objects[t[slot].object];
-  if (!o->refs || o->generation != t[slot].generation)
-    { return S_BADHANDLE; }
-  int result = handle_open(t, (int)t[slot].object, rights);
-  if (result >= 0)
-    { o->refs++; }
+int handle_duplicate(HandleTable& table, u32 h, u32 rights) {
+  const Handle* item = table.lookup(h);
+  if (!item || !rights || (rights & ~item->rights)) { return S_BADHANDLE; }
+  const u32 index = item->object;
+  int result = handle_open(table, index, rights);
+  if (result >= 0) { ++objects[index].refs; }
   return result;
 }
-void handles_close(Handle* t) {
-  for (u32 i = 0; i < HANDLES; i++)
-    { if (t[i].generation)
-      { handle_close(t, (t[i].cookie << 8) | (i + 1)); } }
+void handles_close(HandleTable& table) {
+  for (u32 i = table.nextSlot(0); i < HANDLES; i = table.nextSlot(i + 1)) {
+    const u32 token = table.tokenAt(i);
+    if (!token || handle_close(table, token) != S_OK) { panic("Invalid handle at teardown", i, token); }
+  }
 }
 #ifdef PAVONIS_SHELL_BRIDGE
 static void identifierBoundaryTests() {
@@ -282,17 +319,51 @@ static void identifierBoundaryTests() {
     if (object.refs) { panic("Identifier test needs empty objects", 0, 0); }
   }
   memcpy(saved, objects, sizeof(saved));
-  const auto savedCookies = cookies;
+  static decltype(cookies) savedCookies;
+  savedCookies = cookies;
   const auto savedStats = identifier_stats;
-  Handle table[HANDLES]{};
+  HandleTable table{};
+  // Restrict issuance to one slot to force interleaved reservations in
+  // different tables without relying on the global balancing order.
+  HandleTable peer{};
+  for (auto& counter : cookies.counters) { counter.value = ids::HandleCookieLimit; }
+  cookies.counters[0].value = 0;
+  int left = object_new(ObjType::EVENT, 0);
+  int right = object_new(ObjType::EVENT, 0);
+  int a = handle_reserve(table, left, 1);
+  int b = handle_reserve(peer, right, 1);
+  if (a <= 0 || b <= 0 || a == b || table.lookup(a) || peer.lookup(b)) {
+    panic("Cross-table reservation", a, b);
+  }
+  handle_publish(peer, b);
+  handle_cancel(table, a);
+  if (cookies.counters[0].value != 2 || !peer.lookup(b) || peer.lookup(a) || table.lookup(b)) {
+    panic("Cross-table cancellation", a, b);
+  }
+#if HANDLES > 32
+  // Force a failed expansion of a populated table, then retry the same slot.
+  cookies.counters[32].value = 0;
+  const auto issued = identifier_stats.handles;
+  failSegmentAllocation = true;
+  const int failed = handle_duplicate(peer, b, 1);
+  failSegmentAllocation = false;
+  if (failed != S_NOMEM || identifier_stats.handles != issued || cookies.counters[32].value ||
+      objects[right].refs != 1 || !peer.lookup(b)) { panic("Handle allocation rollback", failed, b); }
+  int retry = handle_duplicate(peer, b, 1);
+  if (retry != (int)ids::handleToken(32, 1)) { panic("Handle segment retry", retry, b); }
+#endif
+  handles_close(peer);
+  for (const auto* segment : peer.segments) {
+    if (segment) { panic("Handle segment leak", a, b); }
+  }
   for (auto& object : objects) { object.generation = 0xffffffffu; }
   objects[0].generation--;
   for (auto& counter : cookies.counters) { counter.value = 0x7fffffu; }
-  cookies.counters[HANDLES - 1].value--;
+  cookies.counters[HANDLES - 1].value = cookies.last(HANDLES - 1) - 1;
   int object = object_new(ObjType::EVENT, 0);
   int handle = handle_open(table, object, 3);
   if (object != 0 || objects[0].generation != 0xffffffffu || handle <= 0 ||
-      (u32)handle != ((0x7fffffu << 8) | HANDLES) ||
+      (u32)handle != ids::handleToken(HANDLES - 1, cookies.last(HANDLES - 1)) ||
       !handle_get(table, (u32)handle, ObjType::EVENT, 1) ||
       handle_duplicate(table, (u32)handle, 1) != S_LIMIT || objects[0].refs != 1 ||
       handle_close(table, (u32)handle) != S_OK ||
@@ -314,8 +385,7 @@ static void identifierBoundaryTests() {
 }
 #endif
 void object_tests(void) {
-  Handle t[HANDLES];
-  memset(t, 0, sizeof(t));
+  HandleTable t{};
   int o = object_new(ObjType::EVENT, 0), h = handle_open(t, o, 3);
   if (h < 0 || !handle_get(t, (u32)h, ObjType::EVENT, 1) ||
       handle_get(t, (u32)h, ObjType::WINDOW, 1) ||

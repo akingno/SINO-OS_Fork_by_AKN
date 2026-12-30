@@ -6,8 +6,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-int terminal_bind_interactive(void*,Handle*,u32,u32,CliInfo*,bool,u32,bool direct = false);
-int terminal_call(Handle*, u32, u32, const TerminalRequest*, u32* user_pd, bool blockingRead = false);
+int terminal_bind_interactive(void*,HandleTable&,u32,u32,CliInfo*,bool,u32,bool direct = false);
+int terminal_call(HandleTable&, u32, u32, const TerminalRequest*, u32* user_pd, bool blockingRead = false);
 #ifdef __cplusplus
 }
 #endif
@@ -18,8 +18,8 @@ int startJob(u32 session, u32 shell, u32 group, bool foreground);
 int cancelJob(u32 session, u32 shell, u32 group);
 int takeInterrupt(u32 session, u32 shell);
 void commitJob(void* binding, u32 group, u32 record);
-int prepareCreate(Handle*, u32 owner, const ProcessCreateSpec&, void*& session, u32& id, u32& manager);
-int prepareChild(Handle*, const ProcessCreateSpec&, u32 session, u32 group, void*& binding, u32& roles);
+int prepareCreate(HandleTable&, u32 owner, const ProcessCreateSpec&, void*& session, u32& id, u32& manager);
+int prepareChild(HandleTable&, const ProcessCreateSpec&, u32 session, u32 group, void*& binding, u32& roles);
 bool isForeground(void* session, u32 group);
 void processStarted(u32 session, u32 group);
 void jobChanged(u32 session, u32 pid);

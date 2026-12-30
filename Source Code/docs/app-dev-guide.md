@@ -34,7 +34,7 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 
 - 使用 freestanding C++17 ，支持 x87 浮点，无 SIMD、宿主 libc、异常或动态链接
 - 64 个用户进程槽，另设内核进程槽；全局 1024 个线程槽，每进程最多 64 条线程记录
-- 每进程 24 个本地句柄
+- 每进程最多 255 个本地句柄，全局 1024 个对象。通过 QuerySystemInfo 读取 max_handles 和 max_objects。新段分配失败返回 S_NOMEM，容量耗尽返回 S_LIMIT。见[编号寿命](identifier-lifetime.md)
 - 用户主栈预留 1 MiB，初始只映射栈顶一页；工作栈默认 16 KiB，可选 4 KiB–1 MiB 并按需填页。两者下方均有 16 KiB 无映射保护区；工作栈由内核选址
 - `pavonis::thread::create` 启动的线程可以直接返回退出码，或通过 `pavonis::thread::exit` 提交退出码
 - 文件访问使用 File/Dir v2；读写先返回已确认字节数，零进展错误返回统一负数状态。旧整文件 Read/Write 已退役

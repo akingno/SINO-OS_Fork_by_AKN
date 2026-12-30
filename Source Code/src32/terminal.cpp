@@ -310,7 +310,7 @@ void terminal::commitJob(void* binding, u32 group, u32 record) {
   *job = {group, 0, record, TERM_LINE | TERM_ECHO | TERM_PROCESSED, false, true};
   ++objects[record - 1].refs;
 }
-int terminal::prepareChild(Handle* owner, const ProcessCreateSpec& spec, u32 session, u32 group,
+int terminal::prepareChild(HandleTable& owner, const ProcessCreateSpec& spec, u32 session, u32 group,
     void*& binding, u32& roles) {
   const u32 handles[] = {spec.in, spec.out, spec.err};
   for (u32 i = 0; i < 3; ++i) {
@@ -415,7 +415,7 @@ void terminal::release(const Object& object) {
 static int dimensions(u32 w, u32 h) {
   return w && w <= 240 && h && h <= 100;
 }
-static int create(Handle* owner, u32 pid, u32 w, u32 h) {
+static int create(HandleTable& owner, u32 pid, u32 w, u32 h) {
   if (!dimensions(w, h))
     return S_INVALID;
   if (count >= 2)
@@ -449,7 +449,7 @@ static int create(Handle* owner, u32 pid, u32 w, u32 h) {
     object_unref(o);
   return handle;
 }
-static Client* client(Handle* owner, u32 h, u32 pid) {
+static Client* client(HandleTable& owner, u32 h, u32 pid) {
   Object* o = handle_get(owner, h, ObjType::TERM_CLIENT, 0);
   if (!o || (!handle_get(owner, h, ObjType::TERM_CLIENT, 1) &&
              !handle_get(owner, h, ObjType::TERM_CLIENT, 8)))
@@ -734,7 +734,7 @@ static int feed(Terminal* t, const TerminalRequest* r) {
   }
   return S_OK;
 }
-int terminal_bind_interactive(void* session, Handle* handles, u32 pid, u32 group,
+int terminal_bind_interactive(void* session, HandleTable& handles, u32 pid, u32 group,
                               CliInfo* cli, bool foreground, u32 roles, bool direct) {
   Terminal* t = (Terminal*)session;
   if (t->closed)
@@ -779,7 +779,7 @@ int terminal_bind_interactive(void* session, Handle* handles, u32 pid, u32 group
   }
   return 0;
 }
-int terminal::prepareCreate(Handle* owner, u32 caller, const ProcessCreateSpec& spec,
+int terminal::prepareCreate(HandleTable& owner, u32 caller, const ProcessCreateSpec& spec,
     void*& session, u32& id, u32& manager) {
   Object* control = handle_get(owner, spec.control, ObjType::TERM_CONTROL, 1);
   if (!control) { return S_BADHANDLE; }
@@ -796,7 +796,7 @@ void terminal::created(void* session, u32 pid) {
   remember_shell_client(t, t->foreground_object);
 }
 
-int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
+int terminal_call(HandleTable& owner, u32 pid, u32 policy, const TerminalRequest* r,
                   u32* user_pd, bool blockingRead) {
   if (r->op < TERM_CREATE || r->op > TERM_FOREGROUND_MODE || r->op == TERM_RETIRED_FOREGROUND ||
       (r->op >= 12 && r->op < TERM_EDIT))
@@ -811,12 +811,12 @@ int terminal_call(Handle* owner, u32 pid, u32 policy, const TerminalRequest* r,
   if (r->op == TERM_CURRENT) {
     if (r->handle || r->buffer || r->bytes || r->value || r->extra)
       return S_INVALID;
-    for (u32 i = 0; i < HANDLES; i++)
-      if (owner[i].generation) {
-        u32 h = (owner[i].cookie << 8) | (i + 1);
-        if (handle_get(owner, h, ObjType::TERM_CLIENT, 1) && client(owner, h, pid))
-          return (int)h;
+    for (u32 i = owner.nextSlot(0); i < HANDLES; i = owner.nextSlot(i + 1)) {
+      const u32 h = owner.tokenAt(i);
+      if (h && handle_get(owner, h, ObjType::TERM_CLIENT, 1) && client(owner, h, pid)) {
+        return (int)h;
       }
+    }
     return S_NOTFOUND;
   }
   u32 prepareBytes = 0;

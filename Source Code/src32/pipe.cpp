@@ -61,7 +61,7 @@ void pipe_limits(PipeLimits* out) {
                       STREAM_WAIT_MAX, 15, 0};
 }
 /* 管道元数据共享 slab 页。字节缓冲按整页分配，数量和容量由固定配额限制。 */
-int pipe_create(Handle* owner, u32 capacity, PipePair* out, const u32* pd) {
+int pipe_create(HandleTable& owner, u32 capacity, PipePair* out, const u32* pd) {
   if (!capacity || capacity > PIPE_MAX_BYTES) return S_INVALID;
   if (pipe_count >= PIPE_COUNT) return S_LIMIT;
   auto* p = static_cast<Pipe*>(kzalloc(sizeof(Pipe)));
@@ -98,7 +98,7 @@ int pipe_create(Handle* owner, u32 capacity, PipePair* out, const u32* pd) {
   *out = (PipePair){(u32)rh, (u32)wh};
   return 0;
 }
-int pipe_acquire(Handle* owner, u32 handle, int writing) {
+int pipe_acquire(HandleTable& owner, u32 handle, int writing) {
   Object* o = handle_get(owner, handle, writing ? ObjType::PIPE_WRITE : ObjType::PIPE_READ,
                          writing ? 2 : 1);
   if (!o) return S_BADHANDLE;

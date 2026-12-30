@@ -113,7 +113,7 @@ namespace task {
   // unbound, terminal-managed, or already installed.
   struct PendingStream {
     u32 reference;
-    int acquire(Handle* owner, u32 handle, u32 role) {
+    int acquire(HandleTable& owner, u32 handle, u32 role) {
       if (auto* file = handle_get(owner,handle,ObjType::FILE_STREAM,role ? FS_WRITE : FS_READ)) {
         ++file->refs;
         reference = (u32)(file-objects)+1;
@@ -124,7 +124,7 @@ namespace task {
       reference = (u32)index + 1;
       return S_OK;
     }
-    int install(Handle* child, u32 role, u32& target) {
+    int install(HandleTable& child, u32 role, u32& target) {
       if (!reference) return S_OK;
       int h = handle_open(child, reference - 1, role ? 2 : 1);
       if (h < 0) return h;
@@ -274,9 +274,14 @@ namespace task {
   }
 #ifdef PAVONIS_SHELL_BRIDGE
   static void testStreamRollback() {
-    Handle owner[HANDLES]{}, child[HANDLES]{};
+    HandleTable owner{}, child{};
     // Leave just one free slot so stderr fails after stdout was transferred.
-    for (u32 i=1; i<HANDLES; ++i) child[i].generation = 1;
+    int event = object_new(ObjType::EVENT, 0);
+    int seed = handle_open(child, event, 1);
+    if (seed < 0) { panic("Rollback seed", seed, 0); }
+    for (u32 i = 2; i < HANDLES; ++i) {
+      if (handle_duplicate(child, seed, 1) < 0) { panic("Rollback pressure", i, 0); }
+    }
     PipePair pair{};
     PendingStream out{}, err{};
     u32 first=0, second=0;
@@ -284,7 +289,7 @@ namespace task {
         err.acquire(owner,pair.write,2) || out.install(child,1,first) ||
         err.install(child,2,second)!=S_LIMIT || second || out.reference || !err.reference)
       panic("Stream installation rollback", first, second);
-    handle_close(child, first);
+    handles_close(child);
     out.release();
     err.release();
     Object* writer = handle_get(owner,pair.write,ObjType::PIPE_WRITE,2);
@@ -522,11 +527,12 @@ namespace task {
           t->cancel(); t->dropJoinRecord(); releaseThread(*t); break;
         }
         case CleanupPhase::Handles:
+          c.slot = p.handles.nextSlot(c.slot);
           if (c.slot == HANDLES) { c.slot = 0; c.phase = CleanupPhase::Interactive; break; }
-          if (auto& h = p.handles[c.slot]; h.generation) {
-            if (!budget.available(64)) { return false; }
-            handle_close(p.handles, (h.cookie << 8) | (c.slot + 1));
-          } else { budget.take(Work::Validate); }
+          if (!budget.available(64)) { return false; }
+          if (handle_close(p.handles, p.handles.tokenAt(c.slot)) != S_OK) {
+            panic("Process handle cleanup", p.pid, c.slot);
+          }
           ++c.slot; break;
         case CleanupPhase::Interactive:
           if (p.cwd) {
@@ -1411,7 +1417,7 @@ namespace task {
   int launchConsole(void) {
     return launch_policy("/boot/conhost.xqtb", 0, "", PROCESS_COMPAT, -1, true);
   }
-  static int tracked_launch(Handle* owner, const char* path, const char* args, RunData* run) {
+  static int tracked_launch(HandleTable& owner, const char* path, const char* args, RunData* run) {
     int slot;
     for (slot = 0; slot < PROCESS_COMPLETIONS && completions[slot].used; slot++){
       ;
@@ -1442,7 +1448,7 @@ namespace task {
   }
   // Use the launch worker's private table only for constructing the pair.
   // The completion owns the read end. The pending end transfers at launch.
-  static int bindRunPipe(Handle* owner,RunData& run,u32 role,const RunSpec& spec) {
+  static int bindRunPipe(HandleTable& owner,RunData& run,u32 role,const RunSpec& spec) {
     PipePair pair{};
     int rc=pipe_create(owner,RUN_PIPE_BYTES,&pair);
     if (rc<0) return rc;
@@ -1461,7 +1467,7 @@ namespace task {
     handle_close(owner,pair.write); // stdin now ends at the supplied prefix
     return rc;
   }
-  int runStart(Handle* owner, const RunSpec* spec, u32 directory, u32 rights) {
+  int runStart(HandleTable& owner, const RunSpec* spec, u32 directory, u32 rights) {
     if (spec->size != sizeof(RunSpec) || spec->version != 1 || spec->flags ||
       spec->reserved || spec->argc > RUN_ARGC || spec->argv_bytes > RUN_ARGS ||
       spec->input_bytes > RUN_PIPE_BYTES || spec->timeout_ticks > RUN_TIMEOUT_MAX ||
@@ -1556,7 +1562,7 @@ namespace task {
       // Use the original cookies, never a recycled slot or a caller-selected directory.
       spec.directory = current->directory;
       if (!handle_get(current->handles, spec.directory, ObjType::DIRECTORY, FS_DELEGATE)) { return S_BADHANDLE; }
-      spec.directory_rights = current->handles[(spec.directory & 255)-1].rights;
+      spec.directory_rights = current->handles.rights(spec.directory);
     }
     auto* data = static_cast<RunData*>(kpage_alloc());
     if (!data) { return S_NOMEM; }
@@ -1645,11 +1651,11 @@ namespace task {
             run->drained[0]+run->tail[0],run->drained[1]+run->tail[1]};
     return 0;
   }
-  int runResult(Handle* owner, u32 handle, RunResult* out) {
+  int runResult(HandleTable& owner, u32 handle, RunResult* out) {
     Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
     return object ? run_result(object, out) : S_BADHANDLE;
   }
-  int runRead(Handle* owner,u32 handle,u32 role,void* out,u32 cap) {
+  int runRead(HandleTable& owner,u32 handle,u32 role,void* out,u32 cap) {
     if (role<1 || role>2 || cap>RUN_PIPE_BYTES) return S_INVALID;
     Object* o=handle_get(owner,handle,ObjType::PROCESS,PROCESS_WAIT);
     if (!o) return S_BADHANDLE;
@@ -1667,7 +1673,7 @@ namespace task {
     }
     return n==S_AGAIN ? 0 : n;
   }
-  int cancelOwned(Handle* owner, u32 handle) {
+  int cancelOwned(HandleTable& owner, u32 handle) {
     Object* object = handle_get(owner, handle, ObjType::PROCESS, PROCESS_WAIT);
     if (!object) {
       return S_BADHANDLE;
@@ -1739,8 +1745,8 @@ namespace task {
     return result;
   }
   bool jobPending() {
-    for (u32 i=0; i<HANDLES; ++i) {
-      const u32 handle = (current->handles[i].cookie << 8) | (i+1);
+    for (u32 i = current->handles.nextSlot(0); i < HANDLES; i = current->handles.nextSlot(i + 1)) {
+      const u32 handle = current->handles.tokenAt(i);
       const Object* o = handle_get(current->handles, handle, ObjType::PROCESS, PROCESS_WAIT);
       if (!o) continue;
       const auto& c = completions[o->value];
@@ -1763,8 +1769,9 @@ namespace task {
     // Preparing the output can sleep. Select and consume only afterwards.
     UACCESS_TRY(uaccess_prepare(current->space.pd, f->ecx, bytes, UserAccess::WRITE));
     int pending = S_NOTFOUND;
-    for (u32 i=0; i<(any ? HANDLES : 1u); ++i) {
-      const u32 handle = any ? (current->handles[i].cookie << 8) | (i+1) : f->ebx;
+    for (u32 i = any ? current->handles.nextSlot(0) : 0; i < HANDLES;
+         i = any ? current->handles.nextSlot(i + 1) : HANDLES) {
+      const u32 handle = any ? current->handles.tokenAt(i) : f->ebx;
       object = handle_get(current->handles, handle, ObjType::PROCESS, PROCESS_WAIT);
       if (!object) { if (any) continue; return S_BADHANDLE; }
       auto& c = completions[object->value];
@@ -2269,7 +2276,7 @@ namespace task {
           info.type=STREAM_PIPE; info.mode=STREAM_MODE_WRITE;
         } else if (handle_get(current->handles,a,ObjType::TERM_CLIENT,0)) {
           info.type=STREAM_TERMINAL;
-          const u32 rights=current->handles[(a&255)-1].rights;
+          const u32 rights=current->handles.rights(a);
           if (rights & (1|2)) info.mode|=STREAM_MODE_READ;
           if (rights & (1|4)) info.mode|=STREAM_MODE_WRITE;
           if (!info.mode) return S_BADHANDLE;

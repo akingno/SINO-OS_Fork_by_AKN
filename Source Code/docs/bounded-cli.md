@@ -14,7 +14,7 @@ CliWriteAll waits for space and resumes after short writes. Raw nonblocking
 StreamWrite callers must still handle S_AGAIN and partial progress.
 
 There is no per-output total quota. Each retained token uses three of the 64
-shared pipes and one of 24 owner handles, allowing at most 21 simultaneous
+shared pipes and one of 255 owner handles, allowing at most 21 simultaneous
 tokens when other users are idle. Process, object and memory limits also apply.
 Releasing a token cancels a live child and drops observation. The last completion
 reference releases its readers, including after cancellation and lease expiry.

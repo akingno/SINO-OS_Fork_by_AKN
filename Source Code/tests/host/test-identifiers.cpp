@@ -1,5 +1,6 @@
 #include "../../src32/identifiers.h"
 #include <cstdio>
+#include <initializer_list>
 #include <cstdlib>
 static void check(bool ok) { if (!ok) { std::abort(); } }
 int main() {
@@ -45,27 +46,42 @@ int main() {
     std::puts("PASS identifiers.pid.stale-malformed-and-positive-boundary");
   }
   {
-    ids::Cookies<24, 2> cookies{};
-    for (u32 round = 1; round <= 2; round++) {
-      for (u32 i = 0; i < 24; i++) {
-        check(cookies.choose(0x00ffffffu) == (int)i && cookies.issue(i) == round);
+    ids::Cookies<65, 2> cookies{};
+    ids::Occupancy<65> used{};
+    for (u32 round = 1; round <= 2; ++round) {
+      for (u32 i = 0; i < 65; ++i) {
+        check(cookies.choose(used) == (int)i && cookies.issue(i) == round);
       }
     }
-    check(cookies.choose(0x00ffffffu) == -1 && !cookies.issue(24) && !cookies.issue(0));
+    check(cookies.choose(used) == -1 && !cookies.issue(65) && !cookies.issue(0));
     std::puts("PASS identifiers.cookie.balanced-global-slot-and-retirement");
   }
   {
-    ids::Cookies<24, 0x7fffffu> cookies{};
-    check(cookies.choose(0) == -1);
-    check(!cookies.retract(24, 1) && !cookies.retract(0, 0));
+    ids::Cookies<255, ids::HandleCookieLimit> cookies{};
+    ids::Occupancy<255> used{};
+    for (u32 i = 0; i < 255; ++i) { used.add(i); }
+    check(cookies.choose(used) == -1 && !used.contains(255));
+    for (u32 i : {0u, 30u, 31u, 32u, 62u, 63u, 64u, 254u}) {
+      used.remove(i);
+      check(cookies.choose(used) == (int)i);
+      used.add(i);
+    }
+    check(!cookies.retract(255, 1) && !cookies.retract(0, 0));
     check(cookies.issue(0) == 1 && cookies.issue(0) == 2);
     check(!cookies.retract(0, 1) && cookies.counters[0].value == 2);
-    check(cookies.retract(0, 2) && cookies.issue(0) == 2);
-    for (auto& c : cookies.counters) { c.value = 0x7fffffu; }
-    cookies.counters[23].value--;
-    check(cookies.choose(1) == -1 && cookies.choose(1u << 23) == 23);
-    check(((cookies.issue(23) << 8) | 24) == 0x7fffff18u);
-    check(cookies.choose(0x00ffffffu) == -1);
+    check(cookies.retract(0, 2) && cookies.retract(0, 1));
+    check(cookies.issue(0) == 1 && cookies.issue(0) == 2);
+    check(!cookies.retract(0, 1) && cookies.retract(0, 2) && cookies.issue(0) == 2);
+    for (auto& c : cookies.counters) { c.value = ids::HandleCookieLimit; }
+    used.remove(254);
+    cookies.counters[254].value = 0x7ffffdu;
+    check(cookies.choose(used) == 254);
+    check(ids::handleToken(254, cookies.issue(254)) == 0x7ffffeffu);
+    check(!cookies.issue(254) && cookies.choose(used) == -1);
+    used.remove(253);
+    --cookies.counters[253].value;
+    check(cookies.choose(used) == 253 && ids::handleToken(253, cookies.issue(253)) == 0x7ffffffeu);
+    check(cookies.choose(used) == -1);
     std::puts("PASS identifiers.cookie.occupied-slots-and-positive-boundary");
   }
   {

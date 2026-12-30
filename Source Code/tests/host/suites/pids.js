@@ -96,12 +96,21 @@ async function run(api) {
                     });
                     assert.equal(shell.processes, 3, 'broker, real pvsh and strict echo worker');
                 }
+                const offset = guestLog().length;
                 const delta = await measured(item.name, () => probe(item.name));
+                let capacity;
+                if (item.name === 'event') {
+                    const match = guestLog().slice(offset).match(/IDENTIFIER HANDLE CAPACITY (\d+)/);
+                    assert(match, 'reported handle capacity');
+                    capacity = Number(match[1]);
+                    assert(capacity >= 65 && capacity <= 255);
+                    report.handleCapacity = capacity;
+                }
                 const expected = {
                     history:{processes:3, objects:3, handles:5, userThreads:3},
                     'shell-file':{processes:1, objects:3, handles:3, userThreads:1},
                     pipe:{processes:1, objects:3, handles:3, userThreads:1},
-                    event:{processes:1, objects:26, handles:26, userThreads:1, handleLimits:1},
+                    event:{processes:1, objects:capacity+2, handles:capacity+2, userThreads:1, handleLimits:1},
                     thread:{processes:1, objects:1, handles:1, userThreads:3}
                 }[item.name];
                 for (const [field, count] of Object.entries(expected)) {

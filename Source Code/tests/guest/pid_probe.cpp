@@ -1,6 +1,7 @@
 #include "file_fixture.h"
 #include "process_create.h"
 #include "sdk.h"
+#include "handle_fixture.h"
 #include "pid_probe.h"
 namespace pidprobe {
 namespace {
@@ -50,11 +51,17 @@ void events() {
   require(handle > 0 && duplicate > 0 && pavonis::event::set(handle, true) == S_OK &&
           pavonis::event::wait(duplicate) == S_OK && Close(handle) == S_OK &&
           Close(duplicate) == S_OK, "Event dup/set/wait/close");
-  // 失败的第 25 次 Event 创建先创建 Object，再因句柄表满回滚，代数照样消耗。
-  int held[23];
-  for (int& h : held) { h = pavonis::event::create(); require(h > 0, "fill handles"); }
+  const u32 limit = handle_fixture::capacity();
+  char capacity[16]{};
+  number(limit, capacity);
+  Log("IDENTIFIER HANDLE CAPACITY "); Log(capacity); Log("\n");
+  int held[handle_fixture::SlotMask];
+  for (u32 i = 0; i < limit - 1; ++i) {
+    held[i] = pavonis::event::create();
+    require(held[i] > 0, "fill handles");
+  }
   require(pavonis::event::create() == S_LIMIT, "object allocation followed by handle rollback");
-  for (int h : held) { require(Close(h) == S_OK, "close full table"); }
+  for (u32 i = 0; i < limit - 1; ++i) { require(Close(held[i]) == S_OK, "close full table"); }
 }
 void threads() {
   ThreadResult result;

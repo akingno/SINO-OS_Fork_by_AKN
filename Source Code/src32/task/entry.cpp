@@ -12,10 +12,10 @@ extern "C" {
   int process_launch(const char * a0, u32 a1) { return task::launch(a0, a1); }
   int process_launch_args(const char * a0, u32 a1, const char * a2) { return task::launchArgs(a0, a1, a2); }
   int process_launch_strict(const char * a0, const char * a1) { return task::launchStrict(a0, a1); }
-  int process_run_result(Handle * a0, u32 a1, RunResult * a2) { return task::runResult(a0, a1, a2); }
-  int process_run_read(Handle * a0, u32 a1, u32 a2, void * a3, u32 a4) { return task::runRead(a0, a1, a2, a3, a4); }
-  int process_cancel_owned(Handle * a0, u32 a1) { return task::cancelOwned(a0, a1); }
-  int process_run_start(Handle* owner, const RunSpec* spec, u32 dir, u32 rights) { return task::runStart(owner, spec, dir, rights); }
+  int process_run_result(HandleTable& a0, u32 a1, RunResult * a2) { return task::runResult(a0, a1, a2); }
+  int process_run_read(HandleTable& a0, u32 a1, u32 a2, void * a3, u32 a4) { return task::runRead(a0, a1, a2, a3, a4); }
+  int process_cancel_owned(HandleTable& a0, u32 a1) { return task::cancelOwned(a0, a1); }
+  int process_run_start(HandleTable& owner, const RunSpec* spec, u32 dir, u32 rights) { return task::runStart(owner, spec, dir, rights); }
   void process_run_limits(RunLimits * a0) { task::runLimits(a0); }
   int process_list(ProcessSnapshot * a0, u32 a1) { return task::list(a0, a1); }
   int process_kill(u32 a0) { return task::kill(a0); }

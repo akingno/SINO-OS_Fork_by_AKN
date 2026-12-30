@@ -22,7 +22,7 @@ PipeCreate is allowed in either policy; it creates only process-local authority.
 PipeLimits is eight u32 words: size=32, version=1, pipes=64, capacity=65536,
 io_bytes=65536, timeout_ticks=60000, ready_flags=15, reserved=0. The pipe pool is
 global. Choose a capacity in 1..65536, including non-powers of two.
-Each pipe holds two of the 512 object slots and allocates 1–16 low-memory
+Each pipe holds two of the 1024 object slots and allocates 1–16 low-memory
 pages at creation. The ring wraps at the requested capacity, including within
 the last page. The 64 largest rings together use 4 MiB plus metadata.
 The Shell default (PIPE_DEFAULT_BYTES) is 65536 bytes. Seven rings in an
@@ -106,11 +106,11 @@ handle table is inherited, and directory delegation still requires DELEGATE.
 
 Each PendingStream holds an object index plus one until installation. A successful
 handle_open clears that entry. On a later failure child cleanup closes installed
-handles and run_free releases only remaining entries. Of 24 child slots, startup
+handles and run_free releases only remaining entries. Of 255 child slots, startup
 uses at most five (directory, primary terminal client and three roles). The
 parent reserves one WAIT slot per creation. A reverse pipeline adds at most five
 slots over the Shell's existing handles (leader WAIT, previous writer, next pair
-and new WAIT). Exhaustion returns S_LIMIT before publication.
+and new WAIT). Slot exhaustion returns S_LIMIT before publication. Segment allocation failure returns S_NOMEM.
 
 CliInfo v2 and its opaque in/out/err roles remain unchanged. Pipe endpoints use owned type/rights checks, so a child can use an explicitly received pipe or
 one it creates locally. Knowing another process's handle number grants nothing.

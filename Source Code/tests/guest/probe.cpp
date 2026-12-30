@@ -1,5 +1,6 @@
 #include "file_fixture.h"
 #include "sdk.h"
+#include "handle_fixture.h"
 #include "scheduler_probe.h"
 #include "event_probe.h"
 #include "thread_probe.h"
@@ -118,13 +119,14 @@ static void contracts_headless(void) {
         "duplicate retains event after original close");
   check(Close(read_only) == 0 && Close(read_only) == S_BADHANDLE,
         "duplicate stale close denied");
-  int handles[23];
-  for (int i = 0; i < 23; i++) {
+  const u32 available = handle_fixture::capacity() - 1;
+  int handles[handle_fixture::SlotMask];
+  for (u32 i = 0; i < available; i++) {
     handles[i] = api(SYS_EVENT_CREATE, 0, 0, 0);
     check(handles[i] > 0, "fill local handle table");
   }
   check(api(SYS_EVENT_CREATE, 0, 0, 0) == S_LIMIT, "local handle limit");
-  for (int i = 0; i < 23; i++)
+  for (u32 i = 0; i < available; i++)
     check(Close(handles[i]) == 0, "handle limit cleanup");
   Log("CONTRACT CHECK handles-rights-limit PASS\n");
   contracts_files(0);

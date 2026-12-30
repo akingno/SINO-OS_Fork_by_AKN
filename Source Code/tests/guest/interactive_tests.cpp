@@ -87,7 +87,7 @@ static int pvsh_smoke(int scenario) {
         if (step==2) next("status\n","status code=42 ");
         if (step==3) next("cd -\n","");
       } else if (prompt_after && scenario == PVSH_REJECT_START) {
-        // Cross the 24-handle limit in one Shell, then prove its job slot is reusable.
+        // Repeat rejected launches in one Shell, then prove its job slot is reusable.
         ++step;
         if (step < 25) next("/boot/x\n", "not found ");
         else if (step == 25) next("status\n", "status code=127 ");

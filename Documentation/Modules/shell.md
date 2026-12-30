@@ -35,6 +35,8 @@
 
 作业控制契约见Source Code/docs/job-control.md；TERM_PROCESSED=4，原始Ctrl+C为TERM_KEY/value3。pvsh 用 ContinueJob 放行、WaitJob 等整组清理，ConsoleWait 只监听设备、终端与根 Shell 完成；test-jobs.js5及按修改范围选择的组合，见TESTING.md。
 
+ShellBridge 的 SlotProbe 只在命令链测试中按 QuerySystemInfo 填表。chain-handles.json 分开记录 before、peak、capacity 和 probeIssues。测量会消耗签发次数，不在普通会话采样。
+
 ## 任务与验证
 
 按改动选择对应行，运行前查选测指南。PowerShell 命令从仓库根目录执行。

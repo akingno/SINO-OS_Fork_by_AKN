@@ -24,7 +24,7 @@ The default profile is 4096 MiB RAM and one virtual CPU.
 
 - 32-bit x86 BIOS with standard VGA and PS/2 in QEMU.
 - ASCII display and US keyboard input. Files and filenames retain their UTF-8 bytes.
-- 64 user process slots plus the kernel process; 1024 global thread slots, 64 thread records and 24 handles per process.
+- 64 user process slots plus the kernel process; 1024 global thread slots, 64 thread records and up to 255 handles per process. The global pool holds 1024 objects.
 - VFS supports 255-byte names, 4096-byte path buffers and 64-bit file lengths and offsets. IDE disks with 512-byte logical sectors can use LBA48 above the 128 GiB boundary. New disks default to 1 GiB sparse ext2.
 - The guest has no network stack. Serial development remains available.
 

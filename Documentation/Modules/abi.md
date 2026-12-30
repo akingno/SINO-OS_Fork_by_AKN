@@ -29,6 +29,8 @@ ABI 1 的 0x117–0x122 已退役。沿用 retiredCall，先于策略与参数�
 
 - 管道读写、完成记录查询、终端字节读取、交互命令结果和手动复位 Event 支持显式线程级阻塞，超时为 0 表示无限等待，有限等待最多 60000 tick；Event 查询保留非阻塞，SDK 为 pavonis::event
 
+句柄表由 object.h 的 HANDLES 与 object.cpp 的段管理控制，当前 255 个本地槽和 1024 个全局对象。提限前查 [编号寿命](../../Source%20Code/docs/identifier-lifetime.md)。FS_AT_CWD 永不签发，预留、撤销、等待和回收共用完整身份。按选测指南的 15.2 和编号寿命条目检查实际影响。
+
 ## 任务与验证
 
 按改动选择对应行，运行前查选测指南。PowerShell 命令从仓库根目录执行。

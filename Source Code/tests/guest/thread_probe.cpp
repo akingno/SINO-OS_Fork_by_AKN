@@ -1,5 +1,6 @@
 #include "process_create.h"
 #include "sdk.h"
+#include "handle_fixture.h"
 #include "thread_probe.h"
 
 static_assert(SYS_THREAD_CREATE == 0x152 && SYS_THREAD_EXIT_CODE == 0x155, "new thread ABI");
@@ -160,8 +161,8 @@ int eventMatchingFirstWorkerSlot() {
   require(sample > 0, "sample global worker slot");
   joined(sample, 0);
   const u32 slot = (u32)sample & 2047u;
-  require(slot <= 24, "collision slot fits a handle slot");
-  int held[24]; u32 count = 0;
+  require(slot <= handle_fixture::capacity(), "collision slot fits a handle slot");
+  int held[handle_fixture::SlotMask]; u32 count = 0;
   for (u32 attempt = 0; attempt < 65536; ++attempt) {
     const int h = event::create();
     require(h > 0, "allocate collision event");

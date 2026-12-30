@@ -3,11 +3,12 @@
 #include "process_create.h"
 /* File object, directory grant, anonymous memory and cold-boot byte checks. */
 #include "sdk.h"
+#include "handle_fixture.h"
 #include "thread_probe.h"
 static_assert(SYS_DIR_GRANT == 0x13b && SYS_FILE_COMMIT == 0x146, "file object wire IDs");
 static_assert(sizeof(ProcessCreateSpec) == 92, "creation ABI");
 static u8 bytes[8192], output[8192];
-static int held[24];
+static int held[handle_fixture::SlotMask];
 static u32 checks;
 static void require(int ok, const char* why) {
   checks++;
@@ -423,8 +424,10 @@ int main(void) {
   int count=entries(dir);stage=FileStageV2(dir,"private",0,0,FILE_STAGE_EXPECT_ABSENT);
   require(stage>0&&FileWriteAtV2(stage,0,"hidden",6)==6&&entries(dir)==count&&TestSync()==0&&OpenAtV2(dir,"private",FS_READ)==S_NOTFOUND,"stage hidden across commit");Close(stage);
   file=OpenAtV2(dir,"child",FS_READ|FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE);require(file>0&&FileWriteAtV2(file,0,"safe",4)==4,"child fixture");Close(file);
-  u32 full=0;while(full<24&&(held[full]=OpenAtV2(dir,"child",FS_READ))>0)++full;
-  require(full<24&&held[full]==S_LIMIT&&OpenAtV2(dir,"no-leak",FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE)==S_LIMIT,"handle reservation before create");
+  const u32 limit = handle_fixture::capacity();
+  u32 full = 0;
+  while (full < limit && (held[full] = api(SYS_DUP,dir,FS_LOOKUP,0)) > 0) { ++full; }
+  require(full<limit&&held[full]==S_LIMIT&&OpenAtV2(dir,"no-leak",FS_WRITE,OPEN_CREATE|OPEN_EXCLUSIVE)==S_LIMIT,"handle reservation before create");
   for(u32 i=0;i<full;++i)Close(held[i]);require(OpenAtV2(dir,"no-leak",FS_READ)==S_NOTFOUND,"no leaked create");
   int narrow = api(SYS_DUP, (u32)dir, FS_READ|FS_LOOKUP|FS_ENUM|FS_DELEGATE, 0);
   require(narrow > 0 && child_run(narrow,FS_WRITE|FS_LOOKUP,"read","/boot/fstest.xqtb") == S_BADHANDLE,"launch cannot amplify grant rights");

@@ -6,8 +6,9 @@
 #define RESULT 0x132u
 using Result = ProcessCompletion;
 static Result output;
-static int held[23];
-static constexpr u32 LocalHandleLimit = 23;
+static int held[handle_fixture::SlotMask];
+// Two other processes retain equal shares. Leave the remainder to this observer.
+static constexpr u32 HolderShare = PROCESS_COMPLETIONS / 3;
 static void require(int ok,const char *why) {
   if(!ok){Log("COMPLETION SELFTEST FAIL: ");Log(why);Log("\n");Exit(1);}
 }
@@ -37,9 +38,10 @@ static void hold_records(u32 count) {
   }
 }
 static int completion_pool_limit() {
-  constexpr u32 remaining = PROCESS_COMPLETIONS - 2 * LocalHandleLimit;
-  static_assert(remaining > 1 && remaining < LocalHandleLimit,
+  constexpr u32 remaining = PROCESS_COMPLETIONS - 2 * HolderShare;
+  static_assert(remaining > 1 && remaining <= handle_fixture::SlotMask,
                 "final observer has space beyond the global record limit");
+  require(remaining + 1 < handle_fixture::capacity(), "global limit before local limit");
   hold_records(remaining);
   require(spawn("exit") == S_LIMIT, "completed record pool exhausted");
   const int old = held[0];
@@ -56,13 +58,17 @@ static int completion_pool_limit() {
   return 0;
 }
 static void fill_handle_table() {
-  for (int& handle : held) {
+  const u32 count = handle_fixture::capacity() - 1;
+  for (u32 i = 0; i < count; ++i) {
+    int& handle = held[i];
     handle = api(SYS_EVENT_CREATE, 0, 0, 0);
     require(handle > 0, "fill handle table");
   }
 }
 static void close_handle_table() {
-  for (int handle : held) {
+  const u32 count = handle_fixture::capacity() - 1;
+  for (u32 i = 0; i < count; ++i) {
+    int handle = held[i];
     require(Close(handle) == S_OK, "release event handle");
   }
 }
@@ -201,7 +207,7 @@ int main(void) {
     return 0;
   }
   if (streq(arg, "hold-completion-records")) {
-    hold_records(LocalHandleLimit);
+    hold_records(HolderShare);
     Log("COMPLETION HOLDER READY\n");
     for (;;) { Yield(100); }
   }

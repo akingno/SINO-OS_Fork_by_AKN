@@ -77,7 +77,9 @@ void broadcast() {
   start(1, h, STREAM_WAIT_MAX);
   until(2, true);
   require(event::set(h, false) == S_OK, "reset while parked");
-  Yield(20);
+  Log("EVENT WAIT HOLD\n");
+  Yield(100);
+  Log("EVENT WAIT RELEASE\n");
   require(!waiters[0].done && !waiters[1].done, "unrelated ticks/reset do not complete");
   require(event::set(h, true) == S_OK && event::set(h, true) == S_OK, "broadcast repeated set");
   until(2, false);

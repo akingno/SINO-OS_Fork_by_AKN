@@ -13,7 +13,7 @@ static u32 checks;
 static u8 data[512], output[512];
 static CliInfo cli;
 static Pair quota[8];
-static int held[24];
+static int held[handle_fixture::SlotMask];
 static void require(int ok, const char* why) {
   checks++;
   if (!ok) { Log("PIPE SELFTEST FAIL: "); Log(why); Log("\n"); Exit(1); }
@@ -406,7 +406,7 @@ int main(void) {
   require(make(1, &pair) == 0 && Close((int)pair.read) == 0 && ready(pair.write) == 8 &&
           transfer(0, pair.write, data, 1) == PEER_CLOSED && transfer(0, pair.write, 0, 0) == 0 &&
           Close((int)pair.write) == 0, "last reader close is explicit peer error");
-  // Exercise the global cap across address spaces without hitting 24 local handles.
+  // Exercise the global cap across address spaces independently of local handle pressure.
   Pair gate{}, signal{};
   require(!make(1,&gate) && !make(8,&signal),"quota synchronization");
   int holders[7];
@@ -421,9 +421,10 @@ int main(void) {
   Close(gate.write); Close(signal.read);
   for (auto h : holders) { wait_result(h,PROCESS_EXITED); Close(h); }
   for (u32 i=0;i<6;++i) { Close(quota[i].read); Close(quota[i].write); }
-  for (u32 i = 0; i < 22; i++) { held[i] = api(SYS_EVENT_CREATE, 0, 0, 0); require(held[i] > 0, "fill local handles"); }
+  const u32 pressure = handle_fixture::capacity() - 2;
+  for (u32 i = 0; i < pressure; i++) { held[i] = api(SYS_EVENT_CREATE, 0, 0, 0); require(held[i] > 0, "fill local handles"); }
   require(make(1, &pair) == S_LIMIT && pair.read == 0xccccccccu, "second endpoint allocation rolls back first");
-  for (u32 i = 0; i < 22; i++) require(Close(held[i]) == 0, "release handle pressure");
+  for (u32 i = 0; i < pressure; i++) require(Close(held[i]) == 0, "release handle pressure");
   require(make(257, &pair) == 0, "pipeline capacity");
   ProcessCreateSpec invalid{}; invalid.size = sizeof(invalid); invalid.version = 2;
   invalid.policy = PROCESS_STRICT; invalid.path = (u32)"boot/pipetest.xqtb"; invalid.image_directory = StartDirectory();

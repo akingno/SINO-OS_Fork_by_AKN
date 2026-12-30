@@ -1,5 +1,7 @@
 # 按模块选择测试
 
+15.2 句柄存储迁移先用旧配置 policy 2 和宿主 test-identifiers.js 6。提限后按编号寿命行核对 pids 8、policy 2、process 8、completion 5、Event 8、线程 8、普通启动 1。改到文件和管道满表夹具时追加 files 2、pipes 1，Shell 句柄测量加 test-shell-chain.js 5，共 48 项。终端继承改动另加 interactive 1，共 49 项。桥接启动自检覆盖跨表撤销、分段分配失败和等待中增长。探针以 SystemInfo 上报容量核算，PID 专项按实际容量校验签发数。
+
 用户态平台目录、公开头和静态构建输入一起迁移时，选 `test-xqtb.js` 10 项、统一 `-Suite 'policy,shell-commands'` 4 项、普通 `test-console.js --pipeline` 5 项与 `--edit` 11 项、远程 `test-boot.js --remote --case=commands` 1 项，共 31 项。统一入口加 `-List`，各专项先用 `--list` 代替目录并保留选项。另用 `node "Source Code/tools/build-xqtb.js" hello` 检查独立应用清单不含服务实现。涉及运行时、装载或终端行为变化时按下方对应模块选测。
 
 产品版本改动选普通 test-boot.js 1（Loader、清单与许可）、普通 test-console.js <目录> --colors 5（欢迎画面与 pavofetch）、串口 --serial 7（内核版本）和远程 --remote <目录> --case=commands 1。共 14 项，先以 --list 替换相应目录。
@@ -165,7 +167,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | 分池丢弃、低端进程选择与延后释放；`reclaimLow / selectPurge / reclaimLowest` | `pools` 5 项、`reclaim` 9 项和 `purgeable` 5 项 | 现有双池用例覆盖页表独占与共享的收益、分池排序及高端解锁重登记。调度接入加 `process,shell-waits` 12 项与普通启动 1 项，共 32 项。匿名落页通知或失败重试变化加 `anonymous` 7 项，通用用户页计数或加载回滚变化加 `images` 7 项 |
 | 进程组继承与回收；`createProcess / terminal::prepareCreate / reclaimLowest` | `.\regression.ps1 -Suite 'process,cli,shell-waits'`；13 项，共用本次镜像执行 `test-memory.js reclaim` 9 项 | 进程生命周期 8 项、显式管道子进程 1 项、交互组继承与结果交付 4 项、回收专项 9 项、普通启动 1 项，共 23 项 |
 | 可丢弃匿名内存；`SYS_ANON_PURGEABLE / SYS_ANON_LOCK / SYS_ANON_UNLOCK / purgeOneRegion` | `node 'Source Code/tests/host/test-memory.js' purgeable '<ShellBridge 构建目录>'`；5 项，先用 `purgeable --list` 预览 | 匿名落页、解除映射和失效重建加 `anonymous` 7 项；水位回收及空闲待办变化加 `reclaim` 9 项、`process` 8 项、`shell-waits` 4 项；普通启动 1 项，共 34 项 |
-| 手动复位 Event、阻塞等待、Set/Reset/Close | `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 调度/等待接入加 process 8；ABI/授权变化加 policy 2；SDK/启动能力位变化加普通启动 1。Event 独立专项不自动加入 core，复用同次构建、共享 VM 工具和私有盘 |
+| 手动复位 Event、阻塞等待、Set/Reset/Close | `node 'Source Code/tests/host/test-event-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 调度/等待接入加 process 8；ABI/授权变化加 policy 2；SDK/启动能力位变化加普通启动 1。广播用例记录全局与用户调度，要求等待中连续至少 15 tick 用户调度为零、整次探针用户调度少于 20。Event 独立专项不自动加入 core，复用同次构建、共享 VM 工具和私有盘 |
 | 线程传参、返回、join/detach 与 TID | `node 'Source Code/tests/host/test-thread-waits.js' '<ShellBridge 构建目录>'`；8 项，先 `--list` | 创建/退出接入加 process 8；用户栈变化加 images 7；新 ABI/授权加 policy 2；公共等待撤销增加 join 占用清理时加 Event 8、completion-waits 6；普通启动 1。线程模式由 probe.xqtb（XQTB）运行，独立专项不自动加入 core |
 | PID 槽位/代数、陈旧标识、Object/cookie/TID 寿命 | `node 'Source Code/tests/host/test-pids.js' '<ShellBridge 构建目录>'`；8 项；`node 'Source Code/tests/host/test-identifiers.js'`；6 项；均先 `--list` | 进程资源变化加 process 8、历史完成记录加 completion 5、终端归属查找加 interactive 1、句柄代数/选槽变化加 policy 2、Event 8、线程 8；普通启动 1，共 47 项。独立专项不自动加入 core。真实负载消耗写入 PID 专项 shell-report 的 identifierAudit；耗尽边界用同一分配器的缩小范围及 ShellBridge 启动自检，不能在运行中重置用户编号 |
 | 完成记录、取消、观察者 | `.\regression.ps1 -Suite completion`；5 项 | 阻塞/超时/唤醒变化加 `completion-waits`；6 项 |
