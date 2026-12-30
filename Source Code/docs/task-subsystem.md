@@ -18,7 +18,7 @@
 | task/kernel_stack.h/.cpp | 每线程内核栈槽、分池分配与回收、保护页及启动自检 |
 | task/kernel_wait.h/.cpp | 独立内核进程槽、内核线程、带代数及期限的内核等待队列、设备退出待办判断 |
 | task/schedule.h、scheduler.cpp | 有界轮转派发、用户中断处理、到期/就绪查询及空闲契约；每次至多运行一个线程 |
-| work.h | RTC、网络和 ShellBridge 的有界待办查询，供主循环空闲复查 |
+| work.h | RTC 和 ShellBridge 的有界待办查询，供主循环空闲复查 |
 | sync/irq.h/.cpp | 短临界区中断状态保护及嵌套恢复自检 |
 | sync/mutex.h/.cpp | 所有者、FIFO 交接、可选取消与 RAII 解锁；IDE 通道及 ext2 卷事务的真实锁 |
 
@@ -35,7 +35,7 @@ UserFrame 保持 60 字节，用户 ESP 位于偏移 52，Frame.cs 位于偏移 
 
 ## 调度与空闲
 
-主循环每轮推进 RTC、ShellBridge（启用时）和网络，再调用 task::step()。
+主循环每轮推进串口日志、RTC 和 ShellBridge（启用时），再调用 task::step()。
 一次 step 从就绪队列取队头，候选预算为本轮队列长度快照，至多派发一个返回 Ring 3 的线程。
 返回的 StepResult::Ran / NoDispatch 只记录本轮是否派发，不能决定能否休眠。
 
@@ -50,7 +50,7 @@ Yield(0) 仍可参与轮转，Yield(n>0) 等待其期限；IRQ 只按现有边�
 idle_halt 为独立 C ABI 汇编函数，调用前 IF 必须为 0，指令严格为 sti、hlt、ret；IRQ 返回后 IF=1。
 关中断后的复查和相邻 sti/hlt 避免检查与休眠之间丢失可屏蔽 IRQ 唤醒。
 
-后台查询只检查可立即推进的状态：RTC 采样到期、网络包/到期重传及关闭收尾、ShellBridge 软件 RX/可写 TX/租约或半帧超时。
+后台查询只检查可立即推进的状态：RTC 采样到期、ShellBridge 软件 RX/可写 TX/租约或半帧超时。
 UART LSR 读取有清除错误位的副作用，TX 就绪检查会保存错误标记供下一轮处理；TX 未就绪时不会因积压 RX 忙等。
 保留周期 PIT 和各服务原有预算；尚未准备好的硬件及未来期限继续由 IRQ/轮询推进，不做 tickless。
 就绪、到期和待回收查询分别读取三类六级的普通/设备唤醒 FIFO 及非空位图、定时堆根和回收队列，均无需遍历进程/线程槽。主动 Yield(0) 或时间片切出后进入就绪队尾。

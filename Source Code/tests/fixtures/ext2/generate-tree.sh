@@ -3,7 +3,7 @@ mount_image() { mount -t "$1" -o "${2:-loop}" "$file" "$work/mnt"; mounted=1; }
 unmount_image() { umount "$work/mnt"; mounted=0; }
 tree() {
   local root="$work/mnt" name deep target
-  printf 'SINO real ext2\n' > "$root/hello"
+  printf 'PAVO real ext2\n' > "$root/hello"
   ln "$root/hello" "$root/alias"; ln -s hello "$root/link"
   mkfifo "$root/fifo"; mknod "$root/device" c 1 3; mknod "$root/block-device" b 7 0
   chown 70000:80000 "$root/hello"; chmod 6751 "$root/hello"

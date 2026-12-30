@@ -1,6 +1,6 @@
 use strict; use warnings; use Fcntl qw(SEEK_SET); use Errno qw(ENXIO);
 open my $in, '<', $ARGV[0] or die $!; binmode $in; binmode STDOUT;
-my $size = -s $in; print "SINOSEG1", pack('Q<', $size);
+my $size = -s $in; print "PAVOSEG1", pack('Q<', $size);
 my $offset=0;
 while ($offset < $size) {
   my $data=sysseek($in,$offset,3);

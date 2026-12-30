@@ -18,6 +18,8 @@ For [interactive Shell settings](../Source%20Code/docs/config-files.md), run `co
 | `.\dev.ps1 -VerifyOnly` | Run the eight process checks in a headless VM with a private disk |
 | `.\test.ps1 -Command 'uptime'` | Send one command to a private ShellBridge VM |
 
+The [product version](../Source%20Code/src32/product-version.h) appears in both build.json and boot-manifest.json. The ordinary build includes Getting Started.txt, Release Notes.md and LICENSE alongside the launcher. Keep the build ID and image SHA-256 when identifying a specific build. Several builds can share a product version.
+
 ## HP 6730b builds
 
 Run these commands at the repository root in Windows PowerShell. Use the exact directory printed by the build.
@@ -66,6 +68,8 @@ if ($LASTEXITCODE) { throw 'Archive verification failed' }
 Use the returned directory for `serial.ps1 -BuildDirectory` or `tools/decode-crash.js`. The saved build.json retains the original bootDisk path as provenance. Capture and update preparation use the image and symbols inside the archive. Archives exclude private VM disks, user data and unrelated reports. They do not replace disk backups or a new regression build.
 
 ## Tools and storage
+
+Before starting an existing workspace, migrate any old SINO_EXT2_READONLY and SINO_EXT2_UUID settings to PAVONIS_EXT2_READONLY and PAVONIS_EXT2_UUID. The old variables no longer restrict writes or select a volume. Use PAVONIS_QEMU_DIR for a custom QEMU installation. See the [offline volume checklist](Stage-14.12-C.md).
 
 - `PAVONIS_TOOLCHAIN` points to the GCC/Binutils bin directory when the tools are outside PATH.
 - `PAVONIS_QEMU_DIR` points to the QEMU directory. The launcher also searches PATH and the standard Windows installation directory.

@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),net=require('node:net'),fs=require('node:fs'),path=require('node:path');
 const {Link,Decoder,frame,crc,limit,T}=require('../../tools/hardware/link');
-const {create}=require('./boot-hp');
+const {create,fixtureSerial}=require('./boot-hp');
 exports.names=['codec','read-only','commands','files','faults'];
 async function target({run,root,build},label,writable,fn,disk,options={}){
     let socket;
@@ -21,7 +21,7 @@ async function target({run,root,build},label,writable,fn,disk,options={}){
             endpoint:'tcp:127.0.0.1:'+server.address().port,
             prepare(folder){if(writable)create(folder,'workspace');},
             drives:writable?['-drive','file=private.qcow2,format=qcow2,if=none,id=fixture',
-                '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial=SINO-PRIVATE-TEST']:[],
+                '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial='+fixtureSerial]:[],
             ...options,
             async observe({execute,type,log,screen,until,q}){
                 await fn(link,{log,q,execute});
@@ -84,6 +84,7 @@ exports.tests=context=>{
             assert.match(defaults.stdout.toString(),/^dir=ls$/m);
             const fetch=await l.request('command','pavofetch');
             assert.equal(fetch.r.exit,0);
+            assert(fetch.stdout.toString().startsWith('OS: PAVONIS '+context.build.version+' x86\n'));
             assert.match(fetch.stdout.toString(),/^OS: PAVONIS .+\nShell: PavoShell\nCPU: .+\nUptime: .+\nMemory: .+ KiB managed\nTerminal: .+\n$/);
             assert(!fetch.stdout.includes(27) && !fetch.stderr.length);
             const fail=await l.request('command','cat missing-hp-file');

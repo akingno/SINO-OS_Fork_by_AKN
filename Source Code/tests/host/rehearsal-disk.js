@@ -70,14 +70,29 @@ function fixture(root){
     sparse(original,capacity);
     sparse(seed,end-p2);
     fs.mkdirSync(path.join(root,'seed','user'),{recursive:true});
+    fs.writeFileSync(path.join(root,'seed','user','preserved'),'before migration');
     linux(root,['/usr/sbin/mke2fs','-q','-t','ext2','-b','4096','-N','65536',
-        '-O','none,filetype,sparse_super,large_file','-E','lazy_itable_init=0','-L','PAVO',
+        '-O','none,filetype,sparse_super,large_file','-E','lazy_itable_init=0','-L','SINO',
         '-U','36801d74-b845-4b93-a92f-39c96308216a','-d','seed','seed.ext2']);
     const mbr=Buffer.alloc(512);
     crypto.randomBytes(4).copy(mbr,440);
     mbr[446]=128;mbr[450]=mbr[466]=131;mbr.writeUInt16LE(0xaa55,510);
     mbr.writeUInt32LE(p1/512,454);mbr.writeUInt32LE((p2-p1)/512,458);
     mbr.writeUInt32LE(p2/512,470);mbr.writeUInt32LE((end-p2)/512,474);
+    // Only this unmounted private seed may be relabelled. Never migrate during deployment.
+    const superblock=()=>access(seed,'r',fd=>read(fd,1024,1024));
+    const before=superblock();
+    assert.throws(()=>checkLayout(mbr,before),/P2 identity/);
+    linux(root,['/usr/sbin/e2fsck','-fn','seed.ext2']);
+    const oldCopy=path.join(root,'pre-migration.ext2');
+    sparse(oldCopy,end-p2);
+    const saved=access(oldCopy,'r+',dst=>access(seed,'r',src=>scan(src,0,end-p2,dst)));
+    assert.equal(access(oldCopy,'r',fd=>scan(fd,0,end-p2)),saved);
+    linux(root,['/usr/sbin/e2label','seed.ext2','PAVO']);
+    linux(root,['/usr/sbin/e2fsck','-fn','seed.ext2']);
+    const after=superblock();
+    checkLayout(mbr,after);
+    assert.deepEqual(after.subarray(104,120),before.subarray(104,120));
     access(original,'r+',fd=>{
         write(fd,0,mbr);
         for(const at of [512,p1-512,p1,p1+700*1024,p2-512,end,capacity-512])write(fd,at,Buffer.alloc(512,71));

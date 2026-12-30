@@ -2,7 +2,6 @@
 #include "object.h"
 #include "identifiers.h"
 #include "task/wait.h"
-#include "net.h"
 #include "task/task.h"
 #include "filesys.h"
 #include "pipe.h"
@@ -232,8 +231,7 @@ void object_unref(int index) {
     jobs[index] = {true, 0, 0, owner};
     if (owner) { ++owner->pending; }
     task::objectClosed((u32)index + 1);
-    if (o->type == ObjType::SOCKET) { net_close(o->value); }
-    else if (o->type == ObjType::DIRECTORY || o->type == ObjType::FILE || o->type == ObjType::STAGING) { filesys_close(o->value); }
+    if (o->type == ObjType::DIRECTORY || o->type == ObjType::FILE || o->type == ObjType::STAGING) { filesys_close(o->value); }
     else if (o->type == ObjType::PIPE_READ || o->type == ObjType::PIPE_WRITE) { pipe_close(o); }
     else if (o->type == ObjType::TERM_CONTROL || o->type == ObjType::TERM_CLIENT) { terminal::close(*o); }
     queueRelease((u32)index);

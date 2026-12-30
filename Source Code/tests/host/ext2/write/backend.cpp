@@ -320,7 +320,7 @@ static void performance(const std::string& dir) {
 }
 int backend_checks(int argc,char** argv) {
   assert(argc==2 || argc==3); std::string dir=argv[1];
-  if(argc==3) { Writable f(dir,"linux-roundtrip"); NodeRef file; OK(lookup(f.root,named("linux-added"),file)); assert(get(file,0,100)=="Linux to SINO\n"); release(file); return 0; }
+  if(argc==3) { Writable f(dir,"linux-roundtrip"); NodeRef file; OK(lookup(f.root,named("linux-added"),file)); assert(get(file,0,100)=="Linux to PAVO\n"); release(file); return 0; }
   ext2_state_checks(argc,argv);
   formats(dir); backend_pass("formats"); sparse(dir); backend_pass("sparse-truncate");
   directories(dir); backend_pass("directories"); replacement(dir); backend_pass("publish");

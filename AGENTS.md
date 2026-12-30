@@ -34,7 +34,6 @@
 | [PavoShell 与命令工具](Documentation/Modules/shell.md) | pvsh、gcmd、解析、执行、作业、补全与配色 |
 | [全屏编辑器](Documentation/Modules/editor.md) | edit、文档模型、撤销、保存与前台恢复 |
 | [时钟与时间](Documentation/Modules/rtc.md) | RTC、IRQ0、系统时间与计时命令 |
-| [网络](Documentation/Modules/net.md) | 回环、网络轮询与用户态接口 |
 | [日志与故障回溯](Documentation/Modules/logs.md) | klog、Panic、串口日志和符号解析 |
 | [HP 真机操作](Documentation/Modules/hp.md) | HP 6730b、串口、Windows 命令与文件传输、恢复介质 |
 | [测试框架与宿主工具](Documentation/Modules/testing.md) | QEMU、QMP、测试注册、报告和临时用例 |

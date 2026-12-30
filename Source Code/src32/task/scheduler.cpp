@@ -1,7 +1,6 @@
 #include "internal.h"
 #include "../crash.h"
 #include "../klog.h"
-#include "../net.h"
 #include "../panic.h"
 #include "../sync/irq.h"
 #include "../lib/kstring.h"
@@ -538,9 +537,6 @@ namespace task {
       t.deferMemory = false;
       sti();
       cancelMemory(t);
-      if (current->caps & CAP_NETWORK) {
-        net_poll();
-      }
       const u32 result = dispatchSyscall(f);
       if (t.heldLocks) { panic("Syscall returns holding mutex", current->pid, t.heldLocks); }
       cancelMemory(t);

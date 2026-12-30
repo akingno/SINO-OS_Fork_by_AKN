@@ -48,6 +48,8 @@ $meta.buildId
 [IO.Ports.SerialPort]::GetPortNames()
 ~~~
 
+刷机前先完成[卷标与恢复介质核验](Stage-14.12-C.md)。P2 卷标被拒时停止部署，禁止通过重新初始化绕过检查。
+
 **需要刷盘时**，请机主把 Debian 恢复盘单独放好，只插入 PAVONIS 实验盘。用下列只读命令核对设备。两只盘都可能显示 Kingston DataTraveler 3.0，不能只认 E 盘、容量或型号。对照本机历史记录 `Build Output\hardware\stage14.4-20261229-163833-preflight\before.json` 中实验盘的序列号。无法唯一确认时先停下，让机主辨认。确认后把镜像绝对路径和目标设备发给机主，等 balenaEtcher 显示 Flash Complete 并通过校验。取消 Windows 格式化提示。
 
 ~~~powershell
@@ -90,6 +92,8 @@ $stderr = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r.stderr)
 if ($stdout.TrimEnd() -ne '/home/user' -or $stderr) { throw $raw }
 $r | Select-Object build,generation,volume,exit,ms
 ~~~
+
+实时连接只接受当前采集器生成的 `PAVONIS-<UUID>` 通道。旧采集记录用于离线回放，重新连接请重新启动采集器。
 
 握手中的卷标识是目标构建预设的 UUID，只有通过内核检查并取得可写工作区后才会返回。它不证明启动介质或物理盘身份，不能替代部署前的离线核对。正常时 `exit` 为 0。可写卷的 `volume` 应为 `36801d74b8454b93a92f39c96308216a`。只读状态为 `readonly`。只有确认目标、卷和本次任务的写入范围后才上传或运行会改文件的命令。
 

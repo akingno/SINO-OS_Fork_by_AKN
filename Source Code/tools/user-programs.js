@@ -27,7 +27,6 @@ const bridge = [
  ['poltest', 'tests/guest/policy_tests.cpp', 0],
  ['probe', 'tests/guest/probe.cpp', 0],
  ['spin', 'tests/guest/spin.cpp', 0],
- ['nettest', 'tests/guest/nettest.cpp', 0],
  ['imageprobe', 'tests/guest/image_probe.cpp', 0]
 ];
 // Additional development programs: [basename, source relative to Source Code/, MODE].
@@ -35,7 +34,7 @@ const hello = ['hello-fixture', 'tests/guest/hello.cpp', 0];
 const development = [hello];
 
 function programs(shellBridge, extras = development) {
-  const names = new Set(['entry', 'runtime', 'file-io-probe', 'nettest-netlib',
+  const names = new Set(['entry', 'runtime', 'file-io-probe',
     'probe-scheduler', 'probe-event', 'probe-thread', 'probe-pid']);
   for (const [name] of [...system, ...fixtures, ...bridge, ...extras]) {
     // Bound the full filename to Process::name[32], including ".xqtb" and NUL.

@@ -187,7 +187,8 @@ int main(int argc, char** argv) {
     Log("CONTRACT PERSISTENCE PASS\n");
     return 0;
   }
-  check(api(SYS_SOCKET, 1, 0, 0) == S_DENIED, "network default deny");
+  check(api(0x117,1,0,0)==S_INVALID && api(0x122,0,0,0)==S_INVALID,
+        "reserved ABI range boundaries");
   for (int i = 0; i < 4; i++)
     time_buffer[i] = 0xccccccccu;
   check(api(SYS_TIME, (u32)time_buffer, 11, 0) == S_INVALID &&

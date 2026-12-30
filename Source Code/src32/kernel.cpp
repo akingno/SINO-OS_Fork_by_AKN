@@ -1,4 +1,5 @@
 #include "klog.h"
+#include "product-version.h"
 #include "serial_log.h"
 #include "rtc.h"
 #include "kernel.h"
@@ -20,7 +21,6 @@
 #include "sync/mutex.h"
 #include "task/kernel_wait.h"
 #include "vfs/reclaim.h"
-#include "net.h"
 #include "keyboard.h"
 #include "fs/ext2/mount.h"
 #include "fs/ext2/startup.h"
@@ -307,7 +307,7 @@ static void init_thread() {
 }
 extern "C" void kmain(void) {
   serial_log::init();
-  pr_debug("PAVONIS 0.10 native 32-bit kernel entered, CS=0x08\n");
+  pr_debug("PAVONIS " PAVONIS_VERSION " native 32-bit kernel entered, CS=0x08\n");
 #ifdef PAVONIS_BUILD_ID
   pr_debug("PAVONIS BUILD ID: " PAVONIS_BUILD_ID "\n");
 #endif
@@ -327,11 +327,8 @@ extern "C" void kmain(void) {
   mm::cache::init();
   KLOG_PHASE("process.init");
   process_init();
-  KLOG_PHASE("net.init");
-  net_init();
   KLOG_PHASE("selftest");
   kernel_tests();
-  net_tests();
   KLOG_PHASE("rtc.init");
   rtc_init();
   serial_log::queueMode();
@@ -362,11 +359,10 @@ extern "C" void kmain(void) {
 #ifdef PAVONIS_SHELL_BRIDGE
     shell_bridge_poll();
 #endif
-    net_poll();
     task::step();
     cli();
     const u32 now = ticks;
-    bool pending = task::hasWork(now) || rtc::hasWork(now) || net::hasWork(now);
+    bool pending = task::hasWork(now) || rtc::hasWork(now);
 #ifdef PAVONIS_SHELL_BRIDGE
     pending = pending || shellbridge::hasWork(now);
 #endif

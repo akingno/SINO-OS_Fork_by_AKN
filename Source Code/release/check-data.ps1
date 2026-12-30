@@ -69,7 +69,7 @@ try {
         $entry=@{offset=$region.offset;bytes=$region.bytes;beforeState=[BitConverter]::ToUInt16($sb,58);result='ignored';exitCode=$null;uuid=(Get-VolumeId $sb);label=(Get-VolumeLabel $sb)}
         $report.volumes+=,$entry
         if($entry.uuid -eq $report.systemUuid -or $entry.label -ceq 'PAVO-SYSTEM'){$entry.result='protected';continue}
-        if($entry.label -cnotin @('PAVO','SINO')){continue}
+        if(![string]::Equals($entry.label, 'PAVO', [StringComparison]::Ordinal)){continue}
         $candidates+=$entry
     }
     if($candidates.Count -gt 1){throw 'Multiple PAVONIS volumes. No repair attempted.'}

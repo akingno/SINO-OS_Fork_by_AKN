@@ -7,7 +7,7 @@ const root = path.resolve(__dirname,'..');
 const builtins = require('./user-programs').programs(true,[]).compile;
 const extra = {
     probe:['scheduler','event','thread','pid'].map(n=>'tests/guest/'+n+'_probe.cpp'),
-    fstest:['tests/guest/file_io_probe.cpp'], nettest:['user/netlib.cpp']
+    fstest:['tests/guest/file_io_probe.cpp']
 };
 
 function valid(name) {

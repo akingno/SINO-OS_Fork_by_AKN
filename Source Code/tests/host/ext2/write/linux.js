@@ -40,7 +40,7 @@ done
 cp "$work/windows/result-ext2-1024.img" "$work/roundtrip.img"
 mount -t ext2 -o loop "$work/roundtrip.img" "$work/mount"
 test "$(wc -c < "$work/mount/pavonis-data")" = 448000
-printf 'Linux to SINO\\n' > "$work/mount/linux-added"
+printf 'Linux to PAVO\\n' > "$work/mount/linux-added"
 sync
 umount "$work/mount"
 e2fsck -fn "$work/roundtrip.img" > "$work/windows/linux-roundtrip-fsck.txt" 2>&1
@@ -68,7 +68,7 @@ e2fsck -fn "$work/default-acl.img" > "$work/windows/default-acl-fsck.txt" 2>&1
 cp "$work/default-acl.img" "$work/windows/default-acl.img"
 cp "$work/windows/stride512.img" "$work/inline.img"
 mount -t ext4 -o loop "$work/inline.img" "$work/mount"
-setfattr -n user.sino -v inline-preserve "$work/mount/hello"
+setfattr -n user.pavo -v inline-preserve "$work/mount/hello"
 getfattr -d "$work/mount/hello" > "$work/windows/inline-evidence.txt"
 umount "$work/mount"
 e2fsck -fn "$work/inline.img" > "$work/windows/inline-fsck.txt" 2>&1

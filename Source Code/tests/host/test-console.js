@@ -228,7 +228,7 @@ async function main(arg) {
                 await until(async()=>(await screen()).endsWith(prompt),'boot');
                 const startup=await screen();
                 const welcome=startup.slice(startup.indexOf('######'));
-                assert(welcome.startsWith('######') && welcome.includes('PavoShell\n') &&
+                assert(welcome.startsWith('######') && welcome.includes('PavoShell\nPAVONIS '+build.version+' x86 | ') &&
                        welcome.includes('80 x 25\n~ = /home/user (read-write)\nType help for commands.'));
                 await command('help pavofetch','managed memory');
                 await command('pavofetch extra','usage: pavofetch');
@@ -307,6 +307,7 @@ async function main(arg) {
                 await command('colors >copy','');
                 const files=require('../support/ext2-snapshot')(path.join(directory,'data.img'));
                 const fetch=files.get('/home/user/fetchlog').data.toString();
+                assert(fetch.startsWith('OS: PAVONIS '+build.version+' x86\n'));
                 assert.match(fetch,/^OS: PAVONIS [^\n]+ x86\nShell: PavoShell\nCPU: .+\nUptime: \d+d \d\d:\d\d:\d\d\nMemory: \d+ \/ \d+ KiB managed\nTerminal: 80 x 25\n$/);
                 assert(!fetch.includes('\x1b'));
                 assert(!files.has('/home/user/blocked'));

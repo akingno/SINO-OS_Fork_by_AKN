@@ -27,7 +27,7 @@
 
 ## 开发约束与补充说明
 
-稳定业务用例在 tests/host/suites/，不互相调用；固定 ID 在 tests/support/regression-cases.json，组合仅放在 regression-suites.js / regression-catalog.js。新增独立专项用 tests/support/specialty.js 启动，不复制启动代码。统一入口保留 24 个功能组 / 95 个固定 ID（core 23 组 / 86 项，stress 1 组 / 9 项）。新增或修改入口时同步更新模块指南；全部数量和其他专项见 [当前测试目录](../../Source%20Code/docs/test-catalog.md)。
+稳定业务用例在 tests/host/suites/，不互相调用；固定 ID 在 tests/support/regression-cases.json，组合仅放在 regression-suites.js / regression-catalog.js。新增独立专项用 tests/support/specialty.js 启动，不复制启动代码。统一入口保留 23 个功能组 / 94 个固定 ID（core 22 组 / 85 项，stress 1 组 / 9 项）。新增或修改入口时同步更新模块指南；全部数量和其他专项见 [当前测试目录](../../Source%20Code/docs/test-catalog.md)。
 
 开发中临时测试放在 [tests/development/](../../Source%20Code/tests/development/README.md)，按模块/功能命名，在 [INDEX.md](../../Source%20Code/tests/development/INDEX.md) 登记命令、数量及启用/收尾条件。只在当前功能需要时运行，不默认加入稳定回归；功能完成必须决定提升稳定覆盖、合并重复、迁入压力专项或删除临时验证，并清理活动登记。
 

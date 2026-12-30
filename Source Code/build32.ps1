@@ -7,9 +7,8 @@ if ($RamOnly -and ($TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildI
 if ($ProbeReadOnly -and ($RamOnly -or !$SerialLog -or $TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'probe-*')) { throw 'Invalid probe build' }
 if ($HpWorkspace -and ($RamOnly -or $ProbeReadOnly -or !$SerialLog -or $TestImage -or $ShellBridge -or !$OutputDirectory -or $BuildId -notlike 'hp-*')) { throw 'Invalid HP workspace build' }
 $taskRoot = $PSScriptRoot
-# Keep an existing workspace selection and read-only setting across the rename.
-$ext2Readonly = if ($env:PAVONIS_EXT2_READONLY) { $env:PAVONIS_EXT2_READONLY } else { $env:SINO_EXT2_READONLY }
-$ext2Id = if ($env:PAVONIS_EXT2_UUID) { $env:PAVONIS_EXT2_UUID } else { $env:SINO_EXT2_UUID }
+$ext2Readonly = $env:PAVONIS_EXT2_READONLY
+$ext2Id = $env:PAVONIS_EXT2_UUID
 $ext2Uuid = ($ext2Id -replace '-', '').ToLowerInvariant()
 if ($HpWorkspace) {
     if ($ext2Readonly -eq '1' -or $ext2Uuid) { throw 'HP requires its dedicated data UUID and writable configuration.' }
@@ -41,6 +40,9 @@ if ($BuildId) {
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
 $debugDefine = @(('-DPAVONIS_REMOTE=' + [int]$Remote.IsPresent),('-DPAVONIS_DEBUG_LOG=' + [int]$DebugLog.IsPresent), ('-DPAVONIS_SERIAL_LOG=' + [int]$SerialLog.IsPresent), ('-DPAVONIS_RAM_ONLY=' + [int]($RamOnly -or $ProbeReadOnly -or $HpWorkspace)), ('-DPAVONIS_HP=' + [int]$HpWorkspace.IsPresent), ('-DPAVONIS_PROBE=' + [int]$ProbeReadOnly.IsPresent))
+$productVersion = & node (Join-Path $taskRoot 'tools/product-version.js')
+if ($LASTEXITCODE -ne 0) { throw 'Cannot read product version' }
+$bootDefines += "-DPAVONIS_VERSION='$productVersion'"
 $bootDefines += $debugDefine
 $bootSources = @('boot','loader')
 foreach ($source in $bootSources) {
@@ -54,7 +56,7 @@ if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }
-$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/page_cache','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','serial_log','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','net','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/cached_read','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
+$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/page_cache','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','serial_log','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/cached_read','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
 foreach ($variant in $variants) {
     # The kernel owns its mapped stack; Windows stack-guard probing is inapplicable.
     # Emit per-function stack reports beside objects for entry-stack audits.

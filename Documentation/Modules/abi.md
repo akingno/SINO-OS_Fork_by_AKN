@@ -4,6 +4,8 @@
 
 从编号、分派、参数校验到 SDK 成对检查。对于退役编号，保留拒绝行为。
 
+ABI 1 的 0x117–0x122 已退役。沿用 retiredCall，先于策略与参数检查返回 S_INVALID。保留能力掩码 0x02 和对象类型号 3。选 policy 2 项检查两种策略和相邻编号。
+
 ## 阅读入口
 
 相关文档按需查阅。[os-interface](../../Source%20Code/docs/os-interface.md)、[identifier-lifetime](../../Source%20Code/docs/identifier-lifetime.md)、[file-objects](../../Source%20Code/docs/file-objects.md)。

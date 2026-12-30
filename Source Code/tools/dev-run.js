@@ -38,7 +38,7 @@ function sources() {
     for (const name of ['src32','user','apps','disk32','tools','tests']) walk(path.join(sourceRoot, name));
     for (const name of fs.readdirSync(sourceRoot)) if (/^build.*\.(js|ps1)$/.test(name)) files.push(path.join(sourceRoot, name));
     files.push(path.join(sourceRoot, 'LICENSE'));
-    for(const name of fs.readdirSync(path.join(sourceRoot,'release')))if(name.endsWith('.ps1'))files.push(path.join(sourceRoot,'release',name));
+    for(const name of fs.readdirSync(path.join(sourceRoot,'release')))if(name.endsWith('.ps1') || ['Getting Started.txt','Release Notes.md'].includes(name))files.push(path.join(sourceRoot,'release',name));
     files.push(path.join(repoRoot, 'dev.ps1'));
     files.push(path.join(repoRoot, 'run.ps1'));
     const inputs = files.sort().map(file => ({path:path.relative(repoRoot,file).replaceAll('\\','/'),sha256:sha(fs.readFileSync(file))}));
@@ -86,13 +86,13 @@ function record(directory) {
     if (!bootDisk.subarray(1048576).equals(fs.readFileSync(path.join(sourceRoot,'build32','system-normal.ext2'))))
         throw Error('Boot system partition mismatch');
     const build = {
-        remote:!!manifest.remote,buildId:prepared.buildId,serialLog:manifest.serialLog,debugLog:manifest.debugLog,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
+        version:manifest.version,remote:!!manifest.remote,buildId:prepared.buildId,serialLog:manifest.serialLog,debugLog:manifest.debugLog,sourceCommit:prepared.sourceCommit,sourceSha256:now.sha256,
         storagePolicy,imageBytes:bootDisk.length,systemUuid:manifest.systemUuid,bootDisk:path.join(directory,manifest.filename),bootImageSha256:sha(bootDisk),
         kernelSha256:sha(fs.readFileSync(path.join(sourceRoot,'build32','kernel-normal.bin'))),
         kernelBytes:manifest.kernelBytes,bssEnd:manifest.bssEnd,node:process.version,
-        ext2Uuid:storagePolicy==='HpWorkspace'?'36801d74b8454b93a92f39c96308216a':(process.env.PAVONIS_EXT2_UUID || process.env.SINO_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
+        ext2Uuid:storagePolicy==='HpWorkspace'?'36801d74b8454b93a92f39c96308216a':(process.env.PAVONIS_EXT2_UUID || '').replaceAll('-', '').toLowerCase() || null,
         ext2System:true,
-        ext2Readonly:['RamOnly','ProbeReadOnly'].includes(storagePolicy)||(process.env.PAVONIS_EXT2_READONLY || process.env.SINO_EXT2_READONLY)==='1',
+        ext2Readonly:['RamOnly','ProbeReadOnly'].includes(storagePolicy)||process.env.PAVONIS_EXT2_READONLY==='1',
         createdAt:new Date().toISOString()
     };
     for (const name of ['boot.bin','loader.bin','kernel-normal.bin'])

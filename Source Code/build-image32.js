@@ -1,4 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const version=require('./tools/product-version');
 const root=__dirname,build=path.join(root,'build32'),variant=process.argv[2]||'normal';
 const destination=path.resolve(process.argv[4]||build);
 const storagePolicy=require('./tools/boot-image').policy(process.argv[7],process.argv[8],process.argv[9]);
@@ -10,6 +11,14 @@ const bss=map.match(/0x([0-9a-f]+)\s+___bss_end/);if(!bss||parseInt(bss[1],16)<0
 
 const bridge = (process.argv[3] || '').toLowerCase() === 'true';
 const entries=['README.TXT','ABOUT.TXT','KERNEL.TXT','SOURCES.TXT'].map(name=>[name,fs.readFileSync(path.join(root,'disk32',name))]);
+// Keep the checked-in text readable both in the source tree and in a release.
+function checkTitle(name,data) {
+    const title=data.toString('utf8').split(/\r?\n/,1)[0];
+    if(!title.split(' ').includes(version))throw Error(name+' must identify Pavonis OS '+version);
+}
+for(const [name,data] of entries)checkTitle(name,data);
+for(const name of ['Getting Started.txt','Release Notes.md'])
+    checkTitle(name,fs.readFileSync(path.join(root,'release',name)));
 // Keep the full project copyright and MIT terms with bootable distributions.
 entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
 const user=path.join(build,'user','all');
@@ -62,5 +71,5 @@ for(const [name,capacityBytes,files] of [
 
 const system=fs.readFileSync(path.join(build,`system-${variant}.ext2`));
 const image=require('./tools/boot-image').publish(targetImage,boot,loader,kernel,system);
-fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({remote:process.argv[10]?.toLowerCase()==='true',storagePolicy,imageBytes:image.length,systemUuid:system.subarray(1128,1144).toString('hex'),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'PAVONIS',version:'0.10',bits:32,interface:'PAVONIS CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
+fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({remote:process.argv[10]?.toLowerCase()==='true',storagePolicy,imageBytes:image.length,systemUuid:system.subarray(1128,1144).toString('hex'),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'PAVONIS',version,bits:32,interface:'PAVONIS CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
 console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, ext2 system image`);

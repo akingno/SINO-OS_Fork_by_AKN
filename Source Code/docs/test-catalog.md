@@ -4,7 +4,19 @@
 
 日常按 [模块选测指南](../tests/TESTING.md) 选择命令；本文是完整目录，无需每次通读。临时开发项独立登记在 [development/INDEX.md](../tests/development/INDEX.md)，不计入下面稳定回归。
 
-统一入口登记 **24 个功能组、95 个固定用例 ID**：`core` 23 组/86 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
+统一入口登记 **23 个功能组、94 个固定用例 ID**：`core` 22 组/85 项，`stress` 1 组/9 项。此数不包括下面独立列出的启动、内存、测试器单元检查和原有系统专项。组合按固定 ID 去重，重复入口不产生新覆盖；内部断言、夹具、兼容转发和辅助文件不额外计数。
+
+## 14.12 B 的用例迁移
+
+| 原入口 | 去向 |
+| --- | --- |
+| `network.loopback-network-runs-in-ring-3-and-releases-its-handles` | 随回环协议、专用启动授权和来宾测试一起删除。通用对象和句柄回收仍由 process 的启动、用户态和故障用例验证。 |
+| `policy.legacy-versioned-queries-preserve-compatibility`、`policy.strict-policy-denies-every-ambient-entry` | 在两种策略下逐一检查 0x117–0x122 返回 S_INVALID，启动能力不含 0x02。保留相邻号、其他能力值及活动调用的权限断言。 |
+| `process.headless-ring-3-abi-permissions-threads-handles-and-binary-vfs` | 将默认拒绝断言改为退役号段两端的检查。 |
+| `memory.wait.earlier-buffer-unmapped` | 删除仅用于收包的 wait-buffers-net 子模式。保留目录和进程创建的两缓冲区重验、进程故障及资源基线检查。 |
+| `memory.wait.unmapped-buffer-releases-reservations` | 在读请求等待内存时写入字节，再解除目标映射。请求失败后仍能读回同一字节，覆盖原本由数据报检查的失败不消费输入语义。 |
+
+其他固定 ID 保持原样。旧报告按其构建版本留档。
 
 ## XQTB 宿主专项
 
@@ -38,7 +50,6 @@
 | `pipes` | 1 | 管道基础与并发传输 |
 | `terminal` | 1 | 文本会话后端与坏指针 |
 | `interactive` | 1 | 根 Shell 直接创建与会话所有权 |
-| `network` | 1 | Ring 3 回环网络 |
 | `pipe-waits` | 9 | 管道阻塞与回收 |
 | `completion-waits` | 6 | 完成记录阻塞等待 |
 | `terminal-waits` | 11 | 字节读取、事件或字节就绪、输出背压及等待撤销 |
@@ -160,7 +171,7 @@
 | --- | --- |
 | `cli_tests.cpp`、`completion_tests.cpp` | clitest / 管道 CLI；comptest / 完成记录及等待 |
 | `file_tests.cpp`、`pipe_tests.cpp`、`terminal_tests.cpp` | fstest / 文件、匿名内存；pipetest / 管道；termtest / 文本会话 |
-| `interactive_tests.cpp`、`policy_tests.cpp`、`nettest.cpp` | brokerqa / 前台作业与 Shell；poltest / 策略与分页；nettest / 回环网络 |
+| `interactive_tests.cpp`、`policy_tests.cpp` | brokerqa / 前台作业与 Shell；poltest / 策略与分页 |
 | `heap_probe.cpp`、`image_probe.cpp` | heaptest / SDK 堆；imageprobe / 宽映像及高页 |
 | `reclaim_probe.cpp` | reclaim / 回收、双池、改权与范围事务；包含 `cleanup_probe.h`、`maintenance_probe.h`、`range_probe.h`、`memory_wait_probe.h` |
 | `probe.cpp`、`spin.cpp` | probe 的 /fault、/iofault、/udfault、/sse、/x87、/mmx 模式；spin 独立编译 |
@@ -192,7 +203,7 @@
 
 独立 `test-task-liveness.js <ShellBridge目录>`：5项，支持 --list；用户门禁/磁盘锁交错、公平性、实际运行周期和慢设备回收。保持统一入口的固定ID数量不变。
 
-工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 95 项注册表。选择组合见 TESTING.md。
+工作栈内存专项：`node 'Source Code/tests/host/test-stack-memory.js' <ShellBridge目录>`，4 项（先 `--list`），报告 `stack-memory-report.json`。独立固定 ID `memory.stack.*`，不加入统一 94 项注册表。选择组合见 TESTING.md。
 
 11.4 的 `tests/host/test-xqtb-system.js` 先用 --list 预览，再传 ShellBridge 构建目录。一台私有 VM 运行 11 项，报告 xqtb-system-report.json。
 
@@ -209,15 +220,15 @@
 
 稳定新增专项：test-console.js --audit5、--oom1、--oom-large-shell1（普通构建目录）；test-memory-performance.js2及--cleanup2（ShellBridge目录）。预览使用--list加相同选项，选测组合见TESTING.md。
 
-只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 95 项。
+只读 ext2 稳定独立专项：`tests/host/test-ext2.js` read 16 / reject 9（各先 --list），实现位于 tests/host/ext2，长期 Linux 镜像、证据及生成脚本位于 tests/fixtures/ext2。不计入统一 94 项。
 
-ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image <本轮构建目录>`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 95 项。
+ext2 镜像与只读内存设备稳定专项：`tests/host/test-ext2.js image <本轮构建目录>`，8 项（先 --list），先 BuildOnly；Windows 原生生成、生产后端完整读取、空数据盘、跨块组/间接块、只读/边界、确定性/溢出/非法输入及 Debian fsck。B0 提升后无临时活动登记，不加入统一 94 项。
 
-VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence、代数等待、失败预算、卷锁和最后引用。不是实际 ext2 磁盘回收验收；不改变统一 95 项。
+VFS 回收基础稳定独立组：test-vfs.js reclaim 5 项，覆盖任务/fence、代数等待、失败预算、卷锁和最后引用。不是实际 ext2 磁盘回收验收；不改变统一 94 项。
 
-可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 19 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 95 项；不替代正式调用者和 PIO 时序验收。
+可写 ext2 稳定独立专项：`tests/host/test-ext2.js` write 19 / write-faults 8 / write-order 14（先 --list）；write 合并原状态基础，write-faults 覆盖 8 类操作的逐读/逐写/flush 故障；write-order 14 类操作穷举逐写前缀与刷新窗口有效写子集，逐状态执行 Linux 检查与只读挂载内容核对。实现位于 tests/host/ext2/write，正常镜像及两个中断场景使用 WSL Debian 独立检查。无临时活动登记，不加入统一 94 项；不替代正式调用者和 PIO 时序验收。
 
-10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（与 shell-commands 二选一，linux 和 lifecycle cold 均复用本轮已停止的 VM 磁盘）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6（含 ls 跨页排序、元数据错误及预算）、commit-failure 1、host-check 11、recovery 2。除 shell-commands 外不加入统一 95 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
+10.2 C 稳定系统专项位于 tests/host/ext2-system：test 4、vm 2（与 shell-commands 二选一，linux 和 lifecycle cold 均复用本轮已停止的 VM 磁盘）、linux 1、matrix 8/readonly 2、faults memory 2/cleanup 2、io 2、lifecycle cold 2/performance 3、review 6（含 ls 跨页排序、元数据错误及预算）、commit-failure 1、host-check 11、recovery 2。除 shell-commands 外不加入统一 94 项；先预览并显式传本轮构建目录。普通 test-console.js --fallback 1；控制台 audit/OOM/调度 8 项使用 ext2 私有替换夹具。固定旧隔离入口已删除，matrix 和 cleanup 承接有效覆盖，见 [卷隔离](volume-isolation.md)。
 
 大盘专项 `node "Source Code/tests/host/ext2-system/large-disk.js" <ShellBridge 目录>` 共 4 项，先 --list，使用私有稀疏镜像验证边界分区、512 GiB 整盘、首次建盘和旧盘扩容。
 

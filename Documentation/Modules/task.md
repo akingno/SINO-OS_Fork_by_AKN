@@ -32,7 +32,7 @@ task 子系统契约见 [task-subsystem.md](../../Source%20Code/docs/task-subsys
 
 - 原地睡眠及终止解栈专项 `test-kernel-sleep.js <ShellBridge 目录>` 3 项，先 `--list`。Terminating 允许内核解栈但禁止返回 Ring 3；最后一个内核调用栈退出后才进入 Cleaning。系统调用保存现场后开 IRQ，内核不可抢占。详见 TESTING.md。
 
-- task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 4 + 普通启动 1，网络/RTC 待办变化各加 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 26 + shell-waits 4 + 普通启动 1 + test-task-queues.js 6（--list），合计 45。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
+- task::step 按三类六级、每级普通/设备唤醒 FIFO 的总长度快照限制候选，至多派发一个线程；设备/锁唤醒仅在剩余时间片非零时优先，睡眠不刷新额度；对象等待按索引/代数/原因定位，Yield/等待/有限运行期限使用可撤销堆，退出进入独立回收队列，不在正常调度/唤醒中全扫线程。主循环 IF=0 复查后调用 idle_halt（sti/hlt/ret）。仅空闲策略变更选 process 8 + shell-waits 4 + 普通启动 1，RTC 待办变化加 rtc-driver 1；就绪、对象等待或定时队列的公共路径变更选 process 8 + 三类 waits 26 + shell-waits 4 + 普通启动 1 + test-task-queues.js 6（--list），合计 45。task_schedule_stats 为 68 字节宿主观察布局，不是用户 ABI。
 
 - 回收优先级独立于 CPU 调度。可信启动 conhost 为 −800，兼容进程默认 200，独立严格进程默认 400，带交互 CliInfo 的进程按终端前后台在 0 与 200 间切换。兼容且至少有一项能力的进程可查询自身评分，并在 0–400 内调高。
 

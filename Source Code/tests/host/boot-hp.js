@@ -3,6 +3,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('n
 const {execFileSync}=require('node:child_process');
 const {qemuPath}=require('../../tools/dev-run');
 const {generate}=require('../../tools/ext2-image');
+const fixtureSerial=exports.fixtureSerial='PAVO-PRIVATE-TEST';
 exports.names=['absent','serial','layout','uuid','dirty','label','partial','raw','workspace','legacy','write-error','flush-error'];
 const uuid='36801d74b8454b93a92f39c96308216a';
 function create(cwd,name) {
@@ -17,7 +18,7 @@ function create(cwd,name) {
     fs.writeFileSync(path.join(cwd,'mbr'),mbr);
     const file=path.join(cwd,'data');
     if(['raw','partial','write-error','flush-error'].includes(name)) {
-        const b=Buffer.alloc(name==='partial'?18*512:512);if(name==='partial')b[17*512]=1;b.write('SINO-RAW-'+uuid);fs.writeFileSync(file,b);
+        const b=Buffer.alloc(name==='partial'?18*512:512);if(name==='partial')b[17*512]=1;b.write('PAVO-RAW-'+uuid);fs.writeFileSync(file,b);
     } else {
         generate({output:file,capacityBytes:16777216,entries:[{path:'/user/origin',data:Buffer.from('persisted\n')}]});
         const fd=fs.openSync(file,'r+');
@@ -33,7 +34,7 @@ function create(cwd,name) {
 exports.create=create;
 exports.tests=({run,root,image})=>Object.fromEntries(exports.names.map(name=>[name,async()=>{
     const fault=name.endsWith('-error');
-    const writable=name==='workspace'||name==='legacy', raw=name==='raw', absent=name==='absent';
+    const writable=name==='workspace', raw=name==='raw', absent=name==='absent';
     for(let round=0;round<((raw||writable)?2:1);round++) {
         await run(name+round,'usb',[],writable?'read-write':'read-only',null,image,{
             prepare(folder){
@@ -43,10 +44,11 @@ exports.tests=({run,root,image})=>Object.fromEntries(exports.names.map(name=>[na
                 else fs.copyFileSync(path.join(root,name+'0','private.qcow2'),path.join(folder,'private.qcow2'));
             },
             drives:absent?[]:['-drive','file='+(fault?'blkdebug:fault.ini:':'')+'private.qcow2,format=qcow2,if=none,id=fixture,werror=report',
-                '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial='+(name==='serial'?'WRONG':'SINO-PRIVATE-TEST')],
+                '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial='+(name==='serial'?'WRONG':fixtureSerial)],
             async observe({log,q,execute,type,screen,until}){
                 assert(log().includes('PAVONIS storage=HpWorkspace'));
                 const why={dirty:['HP P2 unclean','Data disk damaged or unclean'],
+                    legacy:['HP P2 invalid label','P2 data label rejected'],
                     label:['HP P2 invalid label','P2 data label rejected'],
                     uuid:['HP P2 UUID mismatch','Data disk identity, layout or format rejected']}[name];
                 if(why){

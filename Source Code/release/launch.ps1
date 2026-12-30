@@ -10,8 +10,6 @@ try {
     if($env:PAVONIS_QEMU_DIR){$candidates+=$env:PAVONIS_QEMU_DIR}
     $candidates+=Join-Path $packageRoot 'QEMU'
     $candidates+=Join-Path $env:ProgramFiles 'qemu'
-    # Reuse the user's existing development installation when kept beside this release.
-    $candidates+=Join-Path (Split-Path -Parent (Split-Path -Parent $packageRoot)) 'sino\QEMU'
     foreach($name in @('qemu-system-i386w.exe','qemu-system-i386.exe')){
         $found=Get-Command $name -ErrorAction SilentlyContinue
         if($found){$candidates+=Split-Path -Parent $found.Source}

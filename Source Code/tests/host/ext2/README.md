@@ -11,7 +11,7 @@
 
 ## 可写后端
 
-`test-ext2.js write` 19 项（含原状态基础 5 项），`write-faults` 8 项、`write-order` 14 项；均先 `--list`，每组独立运行。实现位于 write/，不依赖 development/，不增加统一 95 项。
+`test-ext2.js write` 19 项（含原状态基础 5 项），`write-faults` 8 项、`write-order` 14 项；均先 `--list`，每组独立运行。实现位于 write/，不依赖 development/，不增加统一注册表的用例数。
 
 生产后端通过正式 mount/选卷/claim 接到 VFS；覆盖 1/2/4 KiB、revision 0、无 sparse_super 的卷、512 字节 inode、三重间接/4 GiB 稀疏偏移、截断再扩展、硬链接替换/旧句柄、删除后写入和有预算回收。外部 ACL/xattr 复制/共享释放、真实默认 ACL 的新建拒绝与改名/替换放行、真实 inode 内属性保留/替换拒绝均有断言。
 

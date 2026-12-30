@@ -17,7 +17,6 @@ const catalog = {
     pipes: {run:leaf('pipes')},
     terminal: {run:leaf('terminal')},
     interactive: {run:leaf('interactive')},
-    network: {run:leaf('network')},
     'managed-cli': {run:leaf('managed-cli')},
     'persistence-write': {run:leaf('persistence', 'write'), snapshot:snapshot('persistence')},
     'persistence-read': {run:leaf('persistence', 'read'), seedFrom:'persistence-write'},

@@ -78,19 +78,8 @@ enum {
   SYS_EVENT_SET,
   SYS_EVENT_WAIT,
   SYS_LEASE, /* Retired. */
-  SYS_SOCKET,
-  SYS_BIND,
-  SYS_LISTEN,
-  SYS_CONNECT,
-  SYS_ACCEPT,
-  SYS_SEND,
-  SYS_RECV,
-  SYS_NET_READY,
-  SYS_NET_INFO,
-  SYS_PING,
-  SYS_SENDTO,
-  SYS_RECVFROM,
-  SYS_MOVE,
+  /* 0x117..0x122 retired. Never renumber later ABI 1 calls. */
+  SYS_MOVE = 0x123,
   SYS_CLIP_GET,
   SYS_CLIP_SET,
   SYS_WINDOW_POLICY,
@@ -452,7 +441,7 @@ static_assert(sizeof(SystemSnapshot)==40 && __builtin_offsetof(SystemSnapshot,ti
 typedef struct {
   u32 size, version, policy, caps, features, reserved;
 } StartInfo;
-enum { CAP_HOME = 1, CAP_NETWORK = 2, CAP_MANAGE = 4 };
+enum { CAP_HOME = 1, /* 0x02 retired */ CAP_MANAGE = 4 };
 typedef struct {
   u32 hour, minute, second;
 } TimeOfDay;

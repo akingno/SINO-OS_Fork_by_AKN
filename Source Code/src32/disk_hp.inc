@@ -7,11 +7,28 @@ namespace {
 constexpr u32 HpStart=2097152, HpEnd=4194304;
 HpIssue hpIssue;
 bool hpIdentified, hpAllowed, hpFault, hpMountedCandidate;
+#if PAVONIS_DEBUG_LOG && !PAVONIS_REMOTE
+bool hpRawFixture;
+constexpr u32 HpBufferSectors=130; // 128 test sectors and both sentinels
+#else
+constexpr u32 HpBufferSectors=4;
+#endif
 void hpIdentity(const u16* w) {
   const u32 serial=digest(reinterpret_cast<const u8*>(w+10),20);
   const bool hp=pciRead(0xfa,0)==0x29288086 && serial==0xcc9d6fc9;
-  const bool fixture=pciRead(0xfa,0)==~0u && pciRead(9,0)==0x70108086 &&
-                     serial==0x4dd667a5;
+  constexpr char fixtureSerial[]="PAVO-PRIVATE-TEST   ";
+  static_assert(sizeof(fixtureSerial)==21);
+  bool fixture=pciRead(0xfa,0)==~0u && pciRead(9,0)==0x70108086;
+  const auto* ataSerial=reinterpret_cast<const u8*>(w+10);
+  for (unsigned i=0;i<20;++i) {
+    if (ataSerial[i^1u]!=fixtureSerial[i]) {
+      fixture=false;
+      break;
+    }
+  }
+#if PAVONIS_DEBUG_LOG && !PAVONIS_REMOTE
+  hpRawFixture=fixture;
+#endif
   hpIdentified=(hp || fixture) && (w[83]&0xd000)==0x5000;
 }
 bool hpLayout() {
@@ -23,11 +40,12 @@ bool hpLayout() {
   return p.index==1 && p.start==2048 && p.type==0x83 && p.sectors==HpStart-2048 &&
          q.index==2 && q.start==HpStart && q.type==0x83 && q.sectors==HpEnd-HpStart;
 }
+#if PAVONIS_DEBUG_LOG && !PAVONIS_REMOTE
 bool hpRaw(u8* bytes) {
   // Explicit one-shot preparation marker from the maintenance environment.
   // Require the complete test range (including both sentinels) to be blank
   // or already contain the entire test pattern. Never resume a partial write.
-  constexpr char marker[]="SINO-RAW-36801d74b8454b93a92f39c96308216a";
+  constexpr char marker[]="PAVO-RAW-36801d74b8454b93a92f39c96308216a";
   for (u32 i=0;i<512;i++) if (bytes[i]!=(i<sizeof(marker)?marker[i]:0)) return false;
   if (disk_read(0,HpStart+1,16,bytes)!=16) return false;
   for (u32 i=0;i<8192;i++) if (bytes[i]) return false;
@@ -56,6 +74,7 @@ bool hpRaw(u8* bytes) {
   pr_debug("HP RAW flushed; cold read required\n");
   return true;
 }
+#endif
 void hpCheck(u8* bytes) {
   Disk& disk=disks[0];
   if(!disk.present) { hpIssue=HpIssue::Missing; pr_debug("HP disk missing\n"); return; }
@@ -71,10 +90,14 @@ void hpCheck(u8* bytes) {
   if(disk_read(0,HpStart,4,bytes)!=4) { hpIssue=HpIssue::Io; pr_debug("HP P2 read failed\n"); return; }
   hpIssue=HpIssue::Identity;
   if (bytes[1080]!=0x53 || bytes[1081]!=0xef) {
-    if (PAVONIS_REMOTE || !hpRaw(bytes)) {
-      if (hpAllowed) hpFault=true;
+#if PAVONIS_DEBUG_LOG && !PAVONIS_REMOTE
+    if (hpRawFixture && !hpRaw(bytes)) {
+      if (hpAllowed) {
+        hpFault=true;
+      }
       pr_debug("HP RAW not prepared or incomplete\n");
     }
+#endif
     hpAllowed=false; return;
   }
   // Check the ext2 identity before opening the write gate. The VFS also
@@ -98,7 +121,7 @@ HpIssue disk_hp_issue() { return hpIssue; }
 void disk_hp_init() {
   hpIssue=HpIssue::Memory;
   disk_init();
-  auto* bytes=static_cast<u8*>(kmalloc(130*512));
+  auto* bytes=static_cast<u8*>(kmalloc(HpBufferSectors*512));
   if (bytes) hpCheck(bytes);
   kfree(bytes);
   if (!hpMountedCandidate) pr_debug("HP workspace disabled\n");

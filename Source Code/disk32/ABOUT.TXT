@@ -1,7 +1,7 @@
-PAVONIS 0.10 / AKN Fork
+PAVONIS 0.14.12 / Development Preview
 
 PAVONIS is a 32-bit x86 BIOS operating system. It boots to an 80x25 VGA text
-console and starts the user-mode Shell automatically. Type help for commands.
+console and starts the user-mode PavoShell automatically. Type help for commands.
 
 The Shell workspace is /home/user. Successful file changes save before the
 next prompt. Commit errors mean persistence is not confirmed.

@@ -1,4 +1,4 @@
-PAVONIS 0.10 / AKN Fork Development Preview
+Pavonis OS 0.14.12 / Development Preview
 
 1. Start PAVONIS
 
@@ -12,15 +12,15 @@ Set PAVONIS_DATA_MIB before first launch to choose 16 to 524288 MiB.
 Existing disks are left in place. A regular file copy may use the full size.
 Close the VM before replacing PAVONIS.img or backing up the disk.
 
-USB boot requires legacy BIOS with extended disk reads. Only QEMU has been
-tested. Use Rufus in DD mode or dd to write PAVONIS.img to the entire USB drive.
+USB boot requires legacy BIOS with extended disk reads. This preview targets
+QEMU. Use Rufus in DD mode or dd to write PAVONIS.img to the entire USB drive.
 WARNING: This destroys all existing partitions and data on the target drive.
 Verify the target device before writing. Copying the file to a partition
 will not create a bootable drive.
 
 2. Use the Shell
 
-PAVONIS opens an 80 by 25 text console. Type help for commands. The US keyboard
+PavoShell opens in an 80 by 25 text console. Type help for commands. The US keyboard
 layout supplies ASCII input. Use arrow keys to edit or recall commands, Tab
 to complete names, and Shift+PageUp or Shift+PageDown to browse output.
 Ctrl+C cancels the foreground command. Ctrl+Z suspends it. Ctrl+D ends input.
@@ -31,6 +31,9 @@ exit or Ctrl+D to confirm ending the session.
 Start in /home/user (~). / is the root. /boot and /apps are read-only.
 Successful file changes are saved
 before the next prompt. Commit errors report unconfirmed persistence. File contents and UTF-8 filenames are preserved.
+
+Run pavofetch for system details or pavoshell to redraw the welcome screen.
+Use help aliases and help colors to configure the Shell.
 
 3. Build from source
 
@@ -49,7 +52,7 @@ See Source Code/docs/testing.md for targeted validation commands.
 Project code is MIT. Bundled NASM uses BSD-2-Clause. See Documentation/Licenses
 and Source Code/SOURCES.md for the notices and source information.
 
-Only a single ext2 volume labelled PAVO (or SINO for existing workspaces) is eligible for repair. PAVO-SYSTEM and copies with the boot system UUID are protected. For an unlabelled ext2 disk, verify its identity offline before assigning the PAVO label with e2label.
+Only a single ext2 volume labelled PAVO is eligible for repair. PAVO-SYSTEM and copies with the boot system UUID are protected. For an older or unlabelled data disk, verify its identity, back it up and check it offline before assigning the PAVO label with e2label.
 
 An existing unclean ext2 data image is checked with WSL Debian e2fsck -p before startup. Clean disks need no WSL. Set PAVONIS_WSL_DISTRO to select another installed distribution. Errors stop startup; inspect Data/disk-check. Automatic -y is never used.
 

@@ -536,7 +536,7 @@ retries db 0
 chunk dw 0
 remaining dd 0
 destination dd 0
-message db 'Loading PAVONIS 0.10 32-bit kernel and PavoShell...', 13, 10, 0
+message db 'Loading PAVONIS ', PAVONIS_VERSION, ' 32-bit kernel and PavoShell...', 13, 10, 0
 digits db '0123456789ABCDEF'
 last_status db 0
 read_error db 'PAVONIS loader failed: disk read',0

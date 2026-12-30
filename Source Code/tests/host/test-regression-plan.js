@@ -3,8 +3,15 @@ const {createPlan, validateCatalog, assertCaseIds} = require('../support/regress
 const {createCaseRecorder} = require('../support/case-recorder');
 const {analyze} = require('./test-summary');
 const catalog = require('../support/regression-catalog');
-let passed = 0;
-async function test(id, action) { await action(); passed++; console.log('PASS ' + id); }
+const list = process.argv[2] === '--list';
+const cases = [];
+async function test(id, action) {
+    if (list) { console.log(id); return; }
+    const item = {id, result:'FAIL'};
+    cases.push(item);
+    await action();
+    item.result = 'PASS';
+}
 (async () => {
     await test('plan.overlap', () => {
         assert.deepEqual(createPlan('files,files').names, createPlan('files').names);
@@ -18,7 +25,7 @@ async function test(id, action) { await action(); passed++; console.log('PASS ' 
     await test('plan.stress-isolation', () => {
         const core = createPlan('core', {full:true});
         assert(!core.names.includes('process-stress'));
-        assert.equal(core.count, 86);
+        assert.equal(core.count, 85);
         assert.equal(createPlan('stress').count, 9);
     });
     await test('plan.total-budget', () => {
@@ -30,7 +37,7 @@ async function test(id, action) { await action(); passed++; console.log('PASS ' 
         assert(Object.values(catalog).every(suite=>suite.checks<=20));
     });
     await test('plan.unknown', () => {
-        for (const selection of ['', 'missing', 'files,', '__proto__', 'terminal-gui',
+        for (const selection of ['', 'network', 'missing', 'files,', '__proto__', 'terminal-gui',
             'files-gui', 'frontend-gui', 'shell-gui', 'file-tools-gui', 'shell-tools-gui',
             'workspace-gui', 'line-edit-gui', 'gui-persistence-write', 'gui-persistence-read'])
             assert.throws(() => createPlan(selection), /Unknown regression/);
@@ -80,5 +87,10 @@ async function test(id, action) { await action(); passed++; console.log('PASS ' 
         const missing = JSON.parse(JSON.stringify(fixture)); missing.suites[0].caseIds.pop();
         assert(!analyze(missing).passed);
     });
-    console.log('PLAN TEST PASS: ' + passed + ' cases');
-})().catch(error => {console.error(error);process.exitCode = 1;});
+})().catch(error => {console.error(error);process.exitCode = 1;}).finally(() => {
+    if (list) return;
+    const file = require('node:path').join(require('../../tools/output').run('regression-plan'), 'plan-report.json');
+    const report = {result:process.exitCode ? 'FAIL' : 'PASS', cases};
+    require('node:fs').writeFileSync(file, JSON.stringify(report,null,2)+'\n');
+    console.log('Report: ' + file);
+});

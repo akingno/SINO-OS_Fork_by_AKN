@@ -1,7 +1,7 @@
-PAVONIS CLI 0.10
+PAVONIS CLI 0.14.12
 
-Boot starts the text console and isolated user Shell automatically.
-Type help for commands. Input uses the US keyboard layout.
+Boot starts the text console and PavoShell automatically.
+Type help for commands. Use pavofetch for system details. Input uses the US keyboard layout.
 Arrow keys move the caret or recall history. Tab completes commands and paths.
 Ctrl+C cancels the foreground command. Ctrl+Z suspends it. Ctrl+D ends input.
 Use jobs, fg and bg to manage jobs. End a command with & to run it in the
@@ -16,6 +16,6 @@ BIOS loads the system volume from PAVONIS.img.
 The host launcher stores personal data in Data/data-ext2.img.
 The VGA text display supports ASCII; UTF-8 file data remains supported.
 
-This custom C/assembly OS is not compatible with Windows, Linux or DOS programs.
+This custom C++/assembly OS is not compatible with Windows, Linux or DOS programs.
 Tools include NASM, GCC/Binutils, Node.js and QEMU; firmware is SeaBIOS/VGA BIOS.
 See /boot/license.txt and /boot/sources.txt for licensing and source information.

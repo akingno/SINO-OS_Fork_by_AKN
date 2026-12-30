@@ -20,7 +20,7 @@ static IoResult cachedFixture(const BackendOps& ops,void* ctx,FileIdentity file,
   return vfs::detail::read_pages(fixture_pages,ops,ctx,file,length,pos,out,n);
 }
 static Media load_segments(const std::string& dir) {
-  std::ifstream in(dir+"/large.segments",std::ios::binary);assert(in.good());u8 header[16];assert(bool(in.read(reinterpret_cast<char*>(header),16)));assert(!std::memcmp(header,"SINOSEG1",8));
+  std::ifstream in(dir+"/large.segments",std::ios::binary);assert(in.good());u8 header[16];assert(bool(in.read(reinterpret_cast<char*>(header),16)));assert(!std::memcmp(header,"PAVOSEG1",8));
   Media m;m.capacity=le64(header+8);u8 record[12];u64 last=0;
   while(in.read(reinterpret_cast<char*>(record),12)) {
     u64 offset=le64(record);u32 length=le(record+8);assert(offset>=last&&!(offset%512)&&length&&!(length%512)&&offset+length<=m.capacity);
@@ -142,7 +142,7 @@ static void advanced(const std::string& dir,Media& a,Media& b,Media& c) {
     auto large=load_segments(dir);assert(large.size()>127ull*1024*1024*1024&&large.size()<128ull*1024*1024*1024);
     tree_check(large,dir,"large");ext::Filesystem f;OK(ext::open(view(large),f));MountRef mount;OK(register_backend(ext::operations(),&f,true,mount));
     auto rows=manifest(dir,"large");bool read=false;
-    for(const auto& row:rows)if(row.type=='f') {NodeRef file;named_node(mount,row.path,file);large.hits.clear();u8 bytes[100];auto r=vfs::read_at(file,0,bytes,sizeof(bytes));OK(r.status);assert(r.bytes==20&&!std::memcmp(bytes,"SINO at the far end\n",20));assert(!large.hits.empty()&&(u64)large.hits.rbegin()->first*512>large.size()*15/16);release(file);read=true;}
+    for(const auto& row:rows)if(row.type=='f') {NodeRef file;named_node(mount,row.path,file);large.hits.clear();u8 bytes[100];auto r=vfs::read_at(file,0,bytes,sizeof(bytes));OK(r.status);assert(r.bytes==20&&!std::memcmp(bytes,"PAVO at the far end\n",20));assert(!large.hits.empty()&&(u64)large.hits.rbegin()->first*512>large.size()*15/16);release(file);read=true;}
     assert(read);OK(unregister_backend(mount));ext::close(f);pass("large-volume");
   }
   if(enabled("child-mount")) {
@@ -151,7 +151,7 @@ static void advanced(const std::string& dir,Media& a,Media& b,Media& c) {
     ext::Mounted root,child;OK(ext::mount(inv,policy,claims,root));PathRef covered;OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/empty-dir",10},covered));
     auto second=c;inv={&second,[](void* p,u32,fs::block::Device& d){d=static_cast<Media*>(p)->device(2);return Status::Ok;},1};
     OK(ext::mount(inv,policy,claims,child,&covered));release(covered);
-    PathRef path;OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/empty-dir/hello",16},path));assert(mount_identity(path.mount)==mount_identity(child.mount));char bytes[20]{};auto result=vfs::read_at(path.node,0,bytes,sizeof(bytes));OK(result.status);assert(result.bytes==15&&!std::memcmp(bytes,"SINO real ext2\n",15));release(path);
+    PathRef path;OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/empty-dir/hello",16},path));assert(mount_identity(path.mount)==mount_identity(child.mount));char bytes[20]{};auto result=vfs::read_at(path.node,0,bytes,sizeof(bytes));OK(result.status);assert(result.bytes==15&&!std::memcmp(bytes,"PAVO real ext2\n",15));release(path);
     OK(resolve(ResolveMode::KernelAbsolute,nullptr,{"/empty-dir/..",13},path));assert(mount_identity(path.mount)==mount_identity(root.mount)&&detail::Access::get(path.node)->key==2);release(path);
     OK(detach_mount(child.mount));OK(unregister_backend(child.mount));ext::close(child.filesystem);OK(claims.release(child.selected.claim));
     OK(detach_mount(root.mount));OK(unregister_backend(root.mount));ext::close(root.filesystem);OK(claims.release(root.selected.claim));pass("child-mount");

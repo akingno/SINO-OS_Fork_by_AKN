@@ -1,6 +1,6 @@
 # Pavonis OS 源码 — AKN Fork
 
-本目录是 Pavonis OS AKN fork 的唯一开发源码目录。基于上游 [Pavonis OS 0.10 / SysBASIC 0.3.0](https://github.com/SkysoftStudio-Felix/SINO-OS)（`bf0cad1`），主要改动集中在内核内存管理、进程隔离和用户态 Shell。
+本目录是 Pavonis OS AKN fork 的唯一开发源码目录。基于上游 [SINO 0.10 / SysBASIC 0.3.0](https://github.com/SkysoftStudio-Felix/SINO-OS)（`bf0cad1`），主要改动集中在内核内存管理、进程隔离和用户态 Shell。
 
 开发时从[模块导航](../AGENTS.md#模块导航)查找相关文档、源码和测试。
 
@@ -99,7 +99,6 @@ docs/                 技术契约文档
 - [启动镜像布局](docs/boot-image.md)
 - [应用开发指南](docs/app-dev-guide.md)
 - [Shell 契约](docs/user-shell.md)
-- [网络](docs/network.md)
 
 ## 许可
 

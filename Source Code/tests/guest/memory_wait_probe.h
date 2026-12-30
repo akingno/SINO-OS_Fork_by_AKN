@@ -23,7 +23,6 @@ int run(void* raw) {
     c.status=api(SYS_DIR_READ,c.handle,(u32)c.output,sizeof(DirPageV2));
   }
   else if (c.kind == 5) { u32 pid; c.status = CreateProcess((const ProcessCreateSpec*)c.output, &pid); }
-  else if (c.kind == 6) { c.status = api(SYS_RECVFROM, c.handle, (u32)c.output, 0); }
   else { c.status = StreamReadBlocking(c.handle, c.output, 1, c.timeout); }
   c.elapsed = StreamTicks() - c.begin;
   c.done = 1;
@@ -72,8 +71,12 @@ int pipe(const char* mode) {
               "notification loses condition before retry");
     }
   } else if (streq(mode, "wait-unmap")) {
+    require(StreamWrite(pair.write,"u",1)==1, "queue input during memory substage");
     require(AnonUnmap(p) == S_OK, "remove buffer during memory substage");
     finished(0, S_INVALID);
+    char byte=0;
+    require(StreamRead(pair.read,&byte,1)==1 && byte=='u',
+            "rejected read preserves queued input");
     require(Close(pair.read) == S_OK && Close(pair.write) == S_OK, "unmapped memory wait cleanup");
     return 0;
   } else if (streq(mode, "wait-peer-close")) {
@@ -194,22 +197,9 @@ int buffers(const char* mode) {
     spec.image_directory = StartDirectory(); spec.path = (u32)"boot/reclaim.xqtb";
     spec.argc = 1; spec.argv_bytes = 1; spec.offsets = (u32)first; spec.argv = (u32)second;
     start(0, 0, &spec, 5);
-  } else {
-    const SockAddress self = {NET_LOOPBACK, 4600, 2};
-    handle = socket(NET_UDP);
-    require(handle > 0 && bind(handle, self.port) == S_OK && sendto(handle, "q", 1, &self) == 1,
-            "queued datagram for a two-buffer call");
-    *(SockMessage*)first = {(u32)second, 1, {0, 0, 0}};
-    start(0, handle, first, 6);
   }
   require(AnonUnmap(first) == S_OK, "remove the checked buffer while the later page is pending");
   finished(0, S_INVALID);
-  if (streq(mode, "wait-buffers-net")) {
-    char data = 0;
-    SockAddress from;
-    require(select_one(handle, 1, 100) > 0 && recvfrom(handle, &data, 1, &from) == 1 && data == 'q',
-            "rejected receive keeps the datagram");
-  }
   require((!handle || Close(handle) == S_OK) && AnonUnmap(second) == S_OK, "two-buffer call cleanup");
   return 0;
 }
@@ -222,7 +212,7 @@ int main(const char* mode) {
     result = terminalChild(streq(mode, "wait-terminal-hard"));
   }
   else if (streq(mode, "wait-terminal-parent")) { result = terminalParent(); }
-  else if (streq(mode, "wait-buffers-dir") || streq(mode, "wait-buffers-run") || streq(mode, "wait-buffers-net")) {
+  else if (streq(mode, "wait-buffers-dir") || streq(mode, "wait-buffers-run")) {
     result = buffers(mode);
   }
   else { result = pipe(mode); }

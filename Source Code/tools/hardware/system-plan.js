@@ -16,7 +16,7 @@ function checkLayout(mbr,sb){
     assert(mbr.subarray(478,510).every(x=>!x),'unexpected partition');
     assert(sb.length===1024 && sb.readUInt16LE(56)===0xef53 && sb.readUInt16LE(58)===1 &&
         sb.readUInt32LE(24)===2 && sb.readUInt32LE(4)*4096===end-p2,'P2 geometry or state');
-    assert(sb.toString('hex',104,120)===uuid && ['PAVO','SINO'].some(label=>sb.subarray(120,136).equals(Buffer.from(label.padEnd(16,'\0')))),'P2 identity');
+    assert(sb.toString('hex',104,120)===uuid && sb.subarray(120,136).equals(Buffer.from('PAVO'.padEnd(16,'\0'))),'P2 identity');
 }
 function plan({image,manifest,build,mbr,sb,bytes,logical,identity,expected,backup,p2Hash}){
     assert(bytes===capacity && logical===sector && expected && identity===expected,'target identity');

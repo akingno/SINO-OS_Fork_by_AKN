@@ -271,11 +271,6 @@ static int command(Context* c,int argc,char** argv) {
     put(out, "\n");
     return 0;
   }
-  if (streq(cmd, "nettest")) {
-    return process_launch("/boot/nettest.xqtb", CAP_HOME | CAP_NETWORK) < 0
-               ? error(out, cmd, "network test cannot start")
-               : 0;
-  }
   if (streq(cmd, "run")) {
     if (argc >= 2 && streq(argv[1], "-s")) {
       if (argc < 3 || argc > 4) return error(out, cmd, "run -s native.xqtb [argument]");

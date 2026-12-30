@@ -84,7 +84,7 @@ static void geometry(Media& m,u32 size,u32 stride,const char* id) {
   ext::Filesystem f; OK(ext::open(view(m),f)); assert(f.block_size==size&&f.inode_size==stride);
   if(f.revision) assert(f.group_count>1);
   volume::ProbeInfo info;OK(ext::inspect(nullptr,view(m),info));assert(info.has_uuid==(f.revision!=0));
-  auto k=lookup(f,"hello");char text[64]{};auto r=ext::operations().read_at(&f,k,0,text,sizeof(text));OK(r.status);assert(r.bytes==15&&!std::memcmp(text,"SINO real ext2\n",15));
+  auto k=lookup(f,"hello");char text[64]{};auto r=ext::operations().read_at(&f,k,0,text,sizeof(text));OK(r.status);assert(r.bytes==15&&!std::memcmp(text,"PAVO real ext2\n",15));
   if(!f.revision) {
     MountRef mount;NodeRef root;OK(register_backend(ext::operations(),&f,true,mount));OK(vfs::root(mount,root));
     u8 page[280];DirectoryProgress p{};u64 cursor=0;bool found=false;
@@ -146,13 +146,13 @@ int main(int argc,char** argv) {
   assert(argc==3||argc==4);std::string dir=argv[1];directory=dir;group=argv[2];if(argc==4)only=argv[3];auto a=load(dir,"ext2-1024.img"),b=load(dir,"ext2-2048.img"),c=load(dir,"ext2-4096.img"),old=load(dir,"rev0.img");
   if(enabled("block-1k"))geometry(a,1024,256,"block-1k");if(enabled("block-2k"))geometry(b,2048,256,"block-2k");if(enabled("block-4k"))geometry(c,4096,256,"block-4k");if(enabled("revision-zero"))geometry(old,1024,128,"revision-zero");
   if(enabled("inode-stride")) {
-    auto m=load(dir,"stride512.img");ext::Filesystem f;OK(ext::open(view(m),f));assert(f.inode_size==512);auto k=lookup(f,"hello");char out[15];auto r=ext::operations().read_at(&f,k,0,out,15);OK(r.status);assert(r.bytes==15&&!std::memcmp(out,"SINO real ext2\n",15));ext::close(f);pass("inode-stride");
+    auto m=load(dir,"stride512.img");ext::Filesystem f;OK(ext::open(view(m),f));assert(f.inode_size==512);auto k=lookup(f,"hello");char out[15];auto r=ext::operations().read_at(&f,k,0,out,15);OK(r.status);assert(r.bytes==15&&!std::memcmp(out,"PAVO real ext2\n",15));ext::close(f);pass("inode-stride");
   }
   if(enabled("shared-xattr")) {
     auto m=load(dir,"attrs.img");ext::Filesystem f;OK(ext::open(view(m),f));assert(f.inode_size==128);
     auto first=lookup(f,"hello"),second=lookup(f,"second");u32 acl=le(inode_bytes(m,f,first)+104);assert(acl&&acl==le(inode_bytes(m,f,second)+104));
     const u8* attrs=m.bytes.data()+(u64)acl*f.block_size;assert(le(attrs)==0xea020000&&le(attrs+4)==2);
-    char out[15];for(u64 key:{first,second}){auto r=ext::operations().read_at(&f,key,0,out,15);OK(r.status);assert(r.bytes==15&&!std::memcmp(out,"SINO real ext2\n",15));}
+    char out[15];for(u64 key:{first,second}){auto r=ext::operations().read_at(&f,key,0,out,15);OK(r.status);assert(r.bytes==15&&!std::memcmp(out,"PAVO real ext2\n",15));}
     ext::close(f);pass("shared-xattr");
   }
   if(enabled("sparse-1k"))sparse(a,"sparse-1k");if(enabled("sparse-2k"))sparse(b,"sparse-2k");if(enabled("sparse-4k"))sparse(c,"sparse-4k");if(enabled("indexed-directory"))directories(c);

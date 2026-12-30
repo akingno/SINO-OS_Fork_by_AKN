@@ -30,7 +30,7 @@ function createGuest(context) {
     let requestId = 0;
     function healthy() {
         const log = guestLog();
-        assert(!/KERNEL PANIC|USER PROBE FAIL:|SELFTEST FAIL|NETWORK USER FAIL:/.test(log),
+        assert(!/KERNEL PANIC|USER PROBE FAIL:|SELFTEST FAIL/.test(log),
             'Guest reported failure: ' + log.slice(-1800));
     }
     async function until(predicate, label, timeout = job.timeoutMs) {

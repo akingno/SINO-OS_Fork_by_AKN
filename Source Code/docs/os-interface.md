@@ -12,6 +12,10 @@ numbers in `0x100..0x12e` independently of the executable format. Negative
 errors and the whole-file Write success value of zero follow the syscall ABI.
 
 Retired numbers return `S_INVALID` under both compatibility and strict policy.
+The range `0x117..0x122` formerly used for loopback sockets stays reserved.
+Dispatch rejects it before checking capabilities or touching user buffers.
+Capability mask `0x02` and object kind 3 remain unassigned. The following
+`SYS_MOVE` slot stays at `0x123` and is itself retired.
 The old thread calls `0x111` and `0x112`, `SYS_LEASE`, and the GUI window, scene,
 event, clipboard, open-path and drop-zone calls all remain reserved. Live calls
 still require their normal policy and rights checks.
@@ -76,8 +80,7 @@ and relative waits retain their existing wraparound arithmetic. The kernel
 increments a high word on low-word rollover before processing the scheduler
 tick. `kernel_ticks64()` reads both words with interrupts temporarily masked
 on the single CPU. This internal count is independent of RTC calendar time.
-The network self-test expires its own socket deadlines without advancing
-the clock. No high word is added to SystemInfo or SYS_TICKS.
+No high word is added to SystemInfo or SYS_TICKS.
 
 `QuerySystemSnapshot(SystemSnapshot*)` calls SYS_SYSTEM_SNAPSHOT (0x166).
 Both policies may read it without extra capabilities. EBX points to writable
@@ -480,7 +483,7 @@ Pointer, object-type and resource checks apply to both policies.
 
 Strict policy rejects live calls outside the allowlist with `S_DENIED` before
 any operation-specific side effect or user-buffer access. This covers ambient
-file access, Sync, networking, process enumeration and management, and launches
+file access, Sync, process enumeration and management, and launches
 via CreateProcess. The same checks apply to launches through
 aliases or writable copies.
 

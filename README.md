@@ -1,8 +1,9 @@
 # Pavonis OS
 
-Pavonis OS（孔雀座）是一个面向 32 位 x86 计算机的操作系统。系统启动后会进入 PavoShell，你可以在这里管理文件、编辑文本、运行程序，也可以通过管道把多个命令组合起来。
+Pavonis OS（孔雀座）是一个面向 32 位 x86 计算机的操作系统。系统启动后会进入 PavoShell，目前支持 文件管理、编辑文本、运行程序，命令与管道组合。
+当前开发版本：0.14.12
 
-项目从 [SkysoftStudio-Felix/SINO-OS](https://github.com/SkysoftStudio-Felix/SINO-OS) 的 `bf0cad1` 版本分支而来。目前我们独立维护内核和用户态程序，主要开发工作集中在内存管理、进程隔离和命令行环境上。
+项目从 [SkysoftStudio-Felix/SINO-OS](https://github.com/SkysoftStudio-Felix/SINO-OS) 的 `bf0cad1` 版本分支而来。目前独立维护内核和用户态程序，主要开发工作集中在内存管理、进程隔离和命令行环境上。
 
 **在 QEMU 中运行的 PavoShell**
 
@@ -105,7 +106,7 @@ Pavonis OS 支持读写标准 ext2 文件系统，也能读写由 Linux 创建�
 
 QEMU 默认配置为 4 GiB 内存和一个虚拟 CPU。系统面向主频约为 1–2 GHz 的单核 PC。由于内核采用 32 位非 PAE 分页，它只能管理 E820 标记为可用且位于 4 GiB 以下的物理页。因此，即使机器安装了 4 GiB 内存，系统实际可用的内存也可能少于这个数值。
 
-目前系统只使用一个 CPU 核心，尚不支持多处理器并行运行（SMP）、动态链接或 UEFI 启动。网络功能目前只在本机回环接口上验证过。
+目前系统只使用一个 CPU 核心，尚不支持多处理器并行运行（SMP）、动态链接或 UEFI 启动。当前版本不提供网络协议栈。
 
 ## 仓库结构
 
@@ -141,3 +142,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly
 ## 许可
 
 项目代码采用 [MIT](LICENSE)，保留上游版权。随源码提供的 NASM 采用 BSD-2-Clause，详见 [Documentation/Licenses](Documentation/Licenses) 和 [Source Code/SOURCES.md](Source%20Code/SOURCES.md)。
+

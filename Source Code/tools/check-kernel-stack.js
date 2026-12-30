@@ -52,7 +52,6 @@ function indirectBound(node) {
     const file = source.replaceAll('\\', '/');
     if (name.includes('completeOwner(')) return depth(find('resumeObjectCleanup(')).bytes;
     if (name.includes('ip_output(')) return depth(find('int loop_tx(')).bytes;
-    if (name === 'void net_poll()') return 0; // loopback never installs a poll callback
     if (file.includes('/fs/block_device.cpp:')) {
         const methods = ['MemoryDevice::read_sector('];
         if (!ramOnly) methods.push(...ataCallbacks);

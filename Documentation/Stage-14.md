@@ -215,6 +215,8 @@ OPEN 和 READY 协商方向、路径与长度。DATA 每帧最多 1016 字节数
 
 新构建使用 `PAVONIS.img`、`PAVONIS-hp.img` 等文件名，串口日志以 `PAVONIS BUILD ID` 标识构建。PavoShell 的程序名为 `pvsh.xqtb`，默认提示符为 `pvsh:~ $`。上文的旧版镜像名和日志用于追溯实测记录。
 
+> 以下兼容行为仅记录当时版本。14.12 C 起的卷标和构建变量见[当前约定](Stage-14.12-C.md)。
+
 引导参数标识改为 `PAVOHD01`，新系统卷与数据卷分别使用 `PAVO-SYSTEM` 和 `PAVO`。引导程序和系统卷须一起更新。14.5.5 创建的 HP 数据卷仍是 `SINO`，内核与宿主工具兼容此旧卷标，不自动重写。SDK 使用 `pavonis::`，启动入口为 `pavonis_startup` 和 `pavonis_thread_start`，旧源码需同步修改并重新编译。构建变量使用 `PAVONIS_` 前缀。未设置新值时仍读取 `SINO_EXT2_READONLY` 和 `SINO_EXT2_UUID`，保留原工作区限制。旧开发盘连接请参考[串口操作说明](Serial-Remote.md)。
 
 ## 14.8　安装到 SSD 并验证持久化

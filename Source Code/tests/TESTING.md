@@ -1,14 +1,16 @@
 # 按模块选择测试
 
+产品版本改动选普通 test-boot.js 1（Loader、清单与许可）、普通 test-console.js <目录> --colors 5（欢迎画面与 pavofetch）、串口 --serial 7（内核版本）和远程 --remote <目录> --case=commands 1。共 14 项，先以 --list 替换相应目录。
+
 构建输出、临时目录与归档使用 `node "Source Code/tests/host/test-output.js" --list` 预览 6 项，用本轮 `dev.ps1 -BuildOnly -SerialLog -DebugLog` 的普通构建目录替换 --list。只在本轮隔离树验证重复初始化、目录归属、临时目录重建、归档校验、原目录移走后符号定位和损坏冲突。摘要用打印的 output-report.json。普通入口变化加 test-boot.js 1，统一回归路径用 `regression.ps1 -Suite policy` 2 项（先 -List），串口采集入口加 --serial 7，独立应用构建加 test-xqtb.js 10，十进制专项输出变化加 test-decimal.js 4。合计 30 项，按实际变化选择。
 
 14.9 硬件交接见[实测矩阵与报告](../../Documentation/HP-Acceptance.md)。按需选择普通 test-boot.js 1 项、--ram 8 项、--serial 7 项和 --remote 5 项，分别使用匹配开关的独立构建。--ram uuid 使用无磁盘驱动的测试副本，禁止修改基线或将故障副本用于安装。真机结果与 QEMU 结果分开登记。仅改说明无需重跑。
 
-14.7 保留数据部署演练用 `node "Source Code/tests/host/test-boot.js" --rehearse --list`，18 项依序共用基线。用同一份源码执行两次 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote`，将 --list 替换为第二次构建目录和第一次构建目录（部署、救援）。仅在支持稀疏文件的 Windows 本地工作区运行，依赖 fsutil、WSL Debian 的 e2fsprogs。只创建 QEMU 私盘，不能传入目标设备。报告为 boot-rehearsal-report.json。选卷、持久化另选 selection 4、persistence 4。
+14.7 保留数据部署演练用 `node "Source Code/tests/host/test-boot.js" --rehearse --list`，18 项依序共用基线，先验证旧标拒绝、私盘备份、离线改标与 UUID，再从部署及救援启动读取迁移前文件。用同一份源码执行两次 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote`，将 --list 替换为第二次构建目录和第一次构建目录（部署、救援）。仅在支持稀疏文件的 Windows 本地工作区运行，依赖 fsutil、WSL Debian 的 e2fsprogs。只创建 QEMU 私盘，不能传入目标设备。报告为 boot-rehearsal-report.json。选卷、持久化另选 selection 4、persistence 4。
 
 14.6 远程开发镜像在下方 HP 构建命令追加 `-Remote`。执行 `node "Source Code/tests/host/test-boot.js" --remote --list`，用本轮构建目录替换 `--list`。共 5 项（编解码、只读、命令、文件与传输上限、故障），可选 `--case=files`（含传输期间本地 ps）。codec 覆盖半帧重启和超时输出，仅用 QEMU 私盘。实机另按 Documentation/Stage-14.md 验收。固定的两次启动、15 请求实机记录用 `node "Source Code/tools/hardware/verify-remote.js" --list` 预览，将 --list 替换为采集目录，离线复核 4 项，摘要用该目录下的 remote-report.json。
 
-HP 工作区使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog`。仅对指定 HP 和 QEMU 私盘生效，**符合条件时会写 P2**。测试入口 `node "Source Code/tests/host/test-boot.js" --hp <本轮目录>`，先以 `--list` 替换目录。12 项，覆盖缺盘、序列号、布局、UUID、脏卷与卷标诊断、部分样本、裸写冷读、PAVO 和旧 SINO 工作区冷读、写失败、刷新失败；均核对 exit 后 VGA 和 COM1 停机状态。支持 `--case=workspace` 等单选，报告为 boot-hp-report.json。实物步骤见 Documentation/Stage-14.md，严禁将真实设备作为 QEMU 夹具。
+HP 工作区使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog`。仅对指定 HP 和 QEMU 私盘生效，**符合条件时会写 P2**。测试入口 `node "Source Code/tests/host/test-boot.js" --hp <本轮目录>`，先以 `--list` 替换目录。12 项，覆盖缺盘、序列号、布局、UUID、脏卷与卷标诊断、部分样本、仅非远程调试私盘的裸写冷读、PAVO 工作区冷读、旧卷标拒写、写失败、刷新失败；均核对 exit 后 VGA 和 COM1 停机状态。支持 `--case=workspace` 等单选，报告为 boot-hp-report.json。实物步骤见 Documentation/Stage-14.md，严禁将真实设备作为 QEMU 夹具。
 
 HP 只读 PCI/IDE 探测使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -ProbeReadOnly -SerialLog -DebugLog`，再用 `node "Source Code/tests/host/test-boot.js" --probe <本轮目录>`，先以 `--list` 替换目录。共 3 项，覆盖无盘、非目标容量、同容量 qcow2 的 LBA28/48 分界与末尾，QMP 核对无写入和刷新。报告为 boot-probe-report.json。私盘用 qemu-img 和 qemu-io 创建，不连接真实设备。块层变更另选 block 6。
 
@@ -50,7 +52,7 @@ USB 只读实验镜像用 `.\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`�
 - 使用本次输出的准确 JSON 路径运行 `test-summary.ps1 -ReportFile`。独立专项不加入固定 ID 注册表。
 
 
-10.2 C 已将 ext2 设为唯一生产文件系统；不再设置候选宏。C 审查修正已按分步验收完成，报告和源码身份见 docs/ext2-c-implementation.md。正式 Shell 用 `regression.ps1 -Suite shell-commands`（2 项真实 pvsh/gcmd），宿主控制通道为 shell-transport（6 项）；稳定注册表 24 组 / 95 项（core 86、stress 9）。
+10.2 C 已将 ext2 设为唯一生产文件系统；不再设置候选宏。C 审查修正已按分步验收完成，报告和源码身份见 docs/ext2-c-implementation.md。正式 Shell 用 `regression.ps1 -Suite shell-commands`（2 项真实 pvsh/gcmd），宿主控制通道为 shell-transport（6 项）；稳定注册表 23 组 / 94 项（core 85、stress 9）。
 
 C 选测：文件对象/旧入口删除用 files 2、persistence 4、policy 2；加载/RunSession 改动追加 process 8、managed-cli 12、interactive 1。宿主工具/注册表改动用 test-regression-plan.js 12、test-report-summary.js --group selections 4、test-vm-config.js 4、test-vfs.js selection 4。每步仍至多 50、专项至多 20，先预览。
 
@@ -86,6 +88,8 @@ ext2 镜像生成与内存块设备（10.2 B0）：`node 'Source Code/tests/host
 ext2 可写后端（10.2 A）：稳定 `node 'Source Code/tests/host/test-ext2.js' write` 19 项、`write-faults` 8 项、`write-order` 14 项，均先加 `--list`。write 合并状态基础，覆盖正式显式可写挂载、分配/三级映射、文件/目录/发布、flags/HTree/属性、OOM/ENOSPC、回收与 WSL Debian 双向往返；write-faults 遍历 create/mkdir/remove/rename/truncate/stage/reclaim/commit 的实际写/flush 失败边界。仅使用本轮私有镜像，Linux e2fsck -fn 正常基线不允许修复掩盖错误；中断场景单列 -fn/-p/修复后 -fn。Linux 不可用记失败。修改读解析器加 read/reject；回收核心改动加 reclaim；新增单元构建两种镜像并审计实际回调栈。后端宿主覆盖不冒充正式 Shell/PIO 集成，调用者切换仍按阶段计划验收。
 
 ext2 普通文件连续读取合并使用 read 16（含三种块大小、热页分隔、跨间接索引）和 reject 9（含 partial-io 的前缀、碎片与错误顺序），另选 ext2-system/io 2、system-cache 5、writable-cache 7、disk-waits 4、普通 boot 1、large-read 两种块大小各 1，共 46 项。
+
+测试样本标识与证据更新后选 test-ext2.js read 16 和 write 19，先 --list，分别检查 PAVOSEG1、共享扩展属性和 Linux 往返。非法 Note 输入改变时另选 test-xqtb.js 10。
 
 只读 ext2 后端（`src32/fs/ext2/`）：稳定 `node 'Source Code/tests/host/test-ext2.js' <read/reject>`，读取 16 项、拒绝与回滚 9 项，先 `--list`；真实 Linux 镜像覆盖三种块大小、revision 0/1、大文件、目录和回滚。新增编译单元构建普通/ShellBridge 两种镜像；初始化变化加普通 boot 1，卷选择变化加 matrix 8。此宿主入口不验证正式 syscall；真实接入见下方 Ring 3 专项，C 故障验收见下方专项。
 
@@ -130,7 +134,7 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 
 共享内存维护预算与候选索引（`MaintenanceBudget / selectPurge / refreshReclaim`）选 `node 'Source Code/tests/host/test-maintenance.js' '<ShellBridge 构建目录>'`，4 项，先 `--list`。覆盖稀疏页表跳过、其他 VMA 持续缺页、高低池公平与失效候选轮转；密集提交/清理由 `test-cleanup.js` 覆盖。普通启动自检核对 present/low 计数、最后 PTE 归还和元数据所有权。普通切片 64 单位，单次不可分割 AVL 更新按高度从共享 256 单位预留并立即让出；统计 maxUnits 不得超过 256。
 
-对象等待中的用户缓冲区 OOM（`recoverUserPage / observeMemoryWait / waitCondition`）另有稳定专项：`node 'Source Code/tests/host/test-memory-waits.js' '<ShellBridge 构建目录>'`，13 项，先以 `--list` 预览。覆盖首次 prepare、low-only 页表 OOM、通知后 OOM 的票据交接、原绝对期限、保留副本时关闭原句柄、对端关闭、进程退出和缓冲区解除映射后归还预留、完成记录、join 消费者、终端请求快照，以及目录读取、启动和收包等待后一个缓冲区时前一个被解除映射。
+对象等待中的用户缓冲区 OOM（`recoverUserPage / observeMemoryWait / waitCondition`）另有稳定专项：`node 'Source Code/tests/host/test-memory-waits.js' '<ShellBridge 构建目录>'`，13 项，先以 `--list` 预览。覆盖首次 prepare、low-only 页表 OOM、通知后 OOM 的票据交接、原绝对期限、保留副本时关闭原句柄、对端关闭、进程退出和缓冲区解除映射后归还预留、完成记录、join 消费者、终端请求快照，以及目录读取和进程启动的双缓冲重验。解除映射后被拒绝的管道读取须保留已排队的字节。
 
 命令均从仓库根目录的 PowerShell 执行。组合套件用逗号，例如 `.\regression.ps1 -Suite 'files,persistence'`；运行前对同一选择加 `-List`。
 
@@ -179,10 +183,9 @@ ext2 开机挂载与故障：正式 matrix 8 项验证缺盘、坏卷、格式�
 | `sleep` 时限及取消 | `shell-waits` 4 项覆盖零时长、分段到期与阻塞观测 | 实际键盘取消或前台恢复变化选普通控制台 9 项 |
 | 进程目录继承与路径接口 | test-vfs.js path 4、prepare 3、authority 3、concurrency 12，先 --list | 布局变更加 test-process.js create 4。真实提示符、线程与孙进程选 shell-waits 4。优先用 shell-commands 2 的本轮目录执行 lifecycle.js cold 2 核对父先退出和跨重启提交。独立 ext2-system/vm.js 2 是同一组用例，两者只选一个。控制台与保存按下表分步选测 |
 | 根 Shell 直接创建 / 会话所有权 | `.\regression.ps1 -Suite interactive`；1 项 | Shell 结果交付变化加 `shell-waits`；控制者/终端生命周期变化加 `terminal-waits` |
-| 回环网络 | `.\regression.ps1 -Suite network`；1 项 | 只追加实际影响的标准流/进程机制；不扩大为外部网络验收 |
 | 系统只读快照、uptime、free | policy 2、rtc-driver 1（含 KiB 边界）、shell-commands 2、普通 test-boot.js 1 和 test-console.js --pipeline 5，共 11 项 | policy 核对两种策略、旧布局、跨页与受控触页。真实 pvsh 核对两次时间及内存守恒，普通镜像验证管道。 |
-| RTC 采样、解码、缓存、date 与计时换算 | `.\regression.ps1 -Suite rtc-driver`；1 项 | date 接入选 shell-commands 2、policy 2、普通 test-console.js --pipeline 5。PIT 进位加 process 8、普通 test-boot.js 1，网络自检计时变化加 network 1，共 20 项。回绕用局部样本 |
-| 测试计划、ID、去重或数量限制 | `node 'Source Code/tests/host/test-regression-plan.js'`；12 项 | 报告选择变化加 `test-report-summary.js --group selections`；4 项；报告文件读取变化加 `io` 组，12 项；报告契约变化选 `contracts` 组，18 项 |
+| RTC 采样、解码、缓存、date 与计时换算 | `.\regression.ps1 -Suite rtc-driver`；1 项 | date 接入选 shell-commands 2、policy 2、普通 test-console.js --pipeline 5。PIT 进位加 process 8、普通 test-boot.js 1，共 19 项。回绕用局部样本 |
+| 测试计划、ID、去重或数量限制 | `node 'Source Code/tests/host/test-regression-plan.js'`；12 项，先 --list，按本轮 plan-report.json 取摘要 | 报告选择变化加 `test-report-summary.js --group selections`；4 项；报告文件读取变化加 `io` 组，12 项；报告契约变化选 `contracts` 组，18 项 |
 | 键盘扫描码解码 | `node 'Source Code/verify-system.js'`；1 个宿主程序 | 无需启动镜像；不启动 VM |
 
 `dev.ps1 -VerifyOnly` 运行 `process` 套件（8 项）。`verify-system.js` 运行宿主键盘检查。
@@ -205,7 +208,7 @@ Ring 3 栈探测编译选项变更时，选 `thread-waits` 8 项、`process,shel
 
 物理页 buddy 分配器、slab 缓存或内核通用堆（kmalloc/kfree）核心变化，选 process 8 项、images 7 项、anonymous 7 项及普通启动 1 项，共 23 项。启动自检覆盖 buddy 位压缩元数据、连续页分配、跨分配误释放和子段释放拒绝、守护页与空闲链一致性；images 核对 E820 和 8 字节/PFN 元数据预算。普通启动和 process 启动用例核对 slab（大小类、跨页扩容、对象隔离、非法/重复释放、空页归还）及堆自检标记（大小类边界、清零、多页释放、页归属拒绝、页计数恢复）。调用模块改换分配接口时按对应模块选测。
 
-调度/主循环空闲决策变化选 process 8 项、shell-waits 4 项、普通启动 1 项；后台待办查询涉及网络与 RTC 时各加对应 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.xqtb /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
+调度/主循环空闲决策变化选 process 8 项、shell-waits 4 项、普通启动 1 项；后台待办查询涉及 RTC 时加 rtc-driver 1 项。process 的启动/抢占用例包含就绪/到期状态自检、实际 idle_halt 的 `sti; hlt; ret` 字节、`probe.xqtb /schedule` 主动让出/有限睡眠/竞争读重试，以及有界候选和空闲统计检查。`task_schedule_stats` 仅供宿主观察，不是用户 ABI。
 
 后台终端用 `test-job-events.js <ShellBridge 目录> --background` 和 `test-console.js <普通目录> --background` 各 1 项，先 --list --background，覆盖后台读与改模式、输入隔离、编辑重画与持续输出。
 

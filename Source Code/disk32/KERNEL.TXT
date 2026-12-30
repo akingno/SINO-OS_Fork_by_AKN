@@ -1,4 +1,4 @@
-PAVONIS32 KERNEL / PAVONIS 0.10
+PAVONIS32 KERNEL / PAVONIS 0.14.12
 
 The loader reads the kernel via BIOS. A unique IDE match lets the kernel
 read the system volume on demand. Otherwise the BIOS preloads the ext2
@@ -17,4 +17,4 @@ VFS supports 255-byte names, 4096-byte path buffers and 64-bit file lengths
 and offsets. Successful Shell modifications commit data and metadata and
 flush the device. ATA uses 512-byte sectors. Access beyond 128 GiB
 requires LBA48 support. Linux ext2 images interoperate
-within the supported feature set. Network services are loopback only.
+within the supported feature set.

@@ -9,7 +9,7 @@ ctime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
 atime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
 mtime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
 Extended attributes:
-  user.sino (14) = "ext2-attribute"
+  user.pavo (14) = "ext2-attribute"
   system.posix_acl_access (28) = 01 00 00 00 01 00 06 00 02 00 04 00 39 30 00 00 04 00 04 00 10 00 04 00 20 00 04 00 
 BLOCKS:
 (0):512
@@ -26,7 +26,7 @@ ctime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
 atime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
 mtime: 0x6b2d6706 -- Thu Dec 24 13:40:06 2026
 Extended attributes:
-  user.sino (14) = "ext2-attribute"
+  user.pavo (14) = "ext2-attribute"
   system.posix_acl_access (28) = 01 00 00 00 01 00 06 00 02 00 04 00 39 30 00 00 04 00 04 00 10 00 04 00 20 00 04 00 
 BLOCKS:
 (0):513

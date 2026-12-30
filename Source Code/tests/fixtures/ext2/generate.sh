@@ -54,7 +54,7 @@ mount_image ext2
 for i in $(seq 1 1500); do mkdir "$work/mnt/far-$i"; done
 last=$(find "$work/mnt" -mindepth 1 -maxdepth 1 -type d -printf '%i %f\n' | sort -n | tail -1 | cut -d' ' -f2-)
 find "$work/mnt" -mindepth 1 -maxdepth 1 -type d ! -name "$last" -exec rmdir {} +
-printf 'SINO at the far end\n' > "$work/mnt/$last/tail"
+printf 'PAVO at the far end\n' > "$work/mnt/$last/tail"
 unmount_image
 debugfs -R "stat /$last/tail" "$file" > "$dest/large-tail.txt" 2>&1
  : > "$dest/large-fsck.txt"

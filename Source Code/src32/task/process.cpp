@@ -11,7 +11,6 @@
 #include "../mm/range.h"
 #include "../object.h"
 #include "../vfs/reclaim.h"
-#include "../net.h"
 #include "../rtc.h"
 #include "../pit.h"
 #include "../filesys.h"
@@ -1184,15 +1183,12 @@ namespace task {
       const bool table = streq(probe_mode, "c-read-table") || streq(probe_mode, "c-dir-table");
       if (anon || table) { mmtest::arm(p->space.pd, anon ? mmtest::Stage::Anonymous : mmtest::Stage::Table, 0); }
     }
-    const bool severalBuffers = streq(probe_mode, "wait-buffers-dir") || streq(probe_mode, "wait-buffers-run") ||
-      streq(probe_mode, "wait-buffers-net");
+    const bool severalBuffers = streq(probe_mode, "wait-buffers-dir") || streq(probe_mode, "wait-buffers-run");
     // These modes need compatibility authority for the calls they exercise.
     // Their exact read-only probe selectors may inject preparation failure too.
     if ((policy == PROCESS_STRICT || severalBuffers || streq(probe_mode, "wait-completion")) && LOADED_PACKAGED &&
         LOADED_BOOT("/boot/reclaim.xqtb")) {
       const bool copy = streq(probe_mode, "copy");
-      // Ordinary launches never carry the network grant this call needs.
-      if (streq(probe_mode, "wait-buffers-net")) { caps |= CAP_NETWORK; }
       if (streq(probe_mode, "cleanup-gate") || streq(probe_mode, "cleanup-timeout")) {
         pr_debug("MM CLEANUP pd="); pr_debug_hex(virt_to_phys(p->space.pd)); pr_debug("\n");
       }
@@ -1367,7 +1363,7 @@ namespace task {
     p->policy = policy;
     p->workspace_frontend = console;
     p->life = ProcessLife::Live;
-    p->caps = caps & (CAP_HOME | CAP_NETWORK | CAP_MANAGE);
+    p->caps = caps & (CAP_HOME | CAP_MANAGE);
     u32 j = 0;
     const char* imageName=path;for(const char* at=path;*at;++at){if(*at=='/'){imageName=at+1;}}
     while (imageName[j] && j < 31) {
@@ -2063,6 +2059,7 @@ namespace task {
     }
   }
   static bool retiredCall(u32 call) {
+    if (call >= 0x117 && call <= 0x122) { return true; }
     switch (call) {
     case SYS_READ: case SYS_WRITE: case SYS_MKDIR: case SYS_REMOVE:
     case SYS_LIST: case SYS_SYNC: case SYS_MOVE: case SYS_UI_LANGUAGE: return true;
@@ -2085,10 +2082,6 @@ namespace task {
     if (retiredCall(f->eax)) { return S_INVALID; }
     if (current->policy == PROCESS_STRICT && !strict_call(f->eax)) {
       return f->eax >= SYS_EXIT && f->eax < SYS_CALL_END ? S_DENIED : S_INVALID;
-    }
-    if (f->eax >= SYS_SOCKET && f->eax <= SYS_RECVFROM &&
-      !(current->caps & CAP_NETWORK)) {
-      return S_DENIED;
     }
     if ((f->eax >= SYS_DIR_GRANT && f->eax <= SYS_FILE_COMMIT && f->eax != SYS_START_DIRECTORY) || f->eax==SYS_DIRECTORY_COMMIT) {
       return filesys_call(current->handles, current->cwd, current->directory, current->caps, f->eax, a, b, c,
@@ -2509,98 +2502,6 @@ namespace task {
           SYSTEM_FEATURES, 0};
         return copy_to_user(user_pd, a, &info, sizeof(info));
       }
-    case SYS_SENDTO:
-    case SYS_RECVFROM:
-      UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(SockMessage), (f->eax == SYS_RECVFROM) ? UserAccess::WRITE : UserAccess::READ));
-      o = handle_get(current->handles, a, ObjType::SOCKET,
-        f->eax == SYS_SENDTO ? 2 : 1);
-      if (!o) {
-        return S_BADHANDLE;
-      }
-      {
-        SockMessage message = *(const SockMessage*)b;
-        if (message.size > 1024) { return S_INVALID; }
-        for (;;) {
-          const u32 epoch = userAccessEpoch();
-          UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(message), f->eax == SYS_RECVFROM ? UserAccess::WRITE : UserAccess::READ));
-          UACCESS_TRY(uaccess_prepare(user_pd, message.buffer, message.size, f->eax == SYS_RECVFROM ? UserAccess::WRITE : UserAccess::READ));
-          if (epoch == userAccessEpoch()) { break; }
-        }
-        o = handle_get(current->handles, a, ObjType::SOCKET, f->eax == SYS_SENDTO ? 2 : 1);
-        if (!o) { return S_BADHANDLE; }
-        const int result = f->eax == SYS_SENDTO ? net_sendto(o->value, (const u8*)message.buffer, message.size, &message.address)
-          : net_recvfrom(o->value, (u8*)message.buffer, message.size, &message.address);
-        if (f->eax == SYS_RECVFROM) { ((SockMessage*)b)->address = message.address; }
-        return result;
-      }
-    case SYS_SOCKET:
-      n = net_socket((int)a);
-      if (n < 0) {
-        return n;
-      }
-      r = object_new(ObjType::SOCKET, n);
-      if (r < 0) {
-        net_close(n);
-        return r;
-      }
-      n = handle_open(current->handles, r, 3);
-      if (n < 0) { object_unref(r); }
-      return n;
-    case SYS_BIND:
-    case SYS_CONNECT:
-      o = handle_get(current->handles, a, ObjType::SOCKET, 2);
-      if (!o) {
-        return S_BADHANDLE;
-      }
-      UACCESS_TRY(uaccess_prepare(user_pd, b, sizeof(SockAddress), UserAccess::READ));
-      o = handle_get(current->handles, a, ObjType::SOCKET, 2);
-      if (!o) { return S_BADHANDLE; }
-      return f->eax == SYS_BIND ? net_bind(o->value, (const SockAddress*)b)
-      : net_connect(o->value, (const SockAddress*)b);
-    case SYS_LISTEN:
-      o = handle_get(current->handles, a, ObjType::SOCKET, 2);
-      return o ? net_listen(o->value) : S_BADHANDLE;
-    case SYS_ACCEPT:
-      o = handle_get(current->handles, a, ObjType::SOCKET, 1);
-      if (!o) {
-        return S_BADHANDLE;
-      }
-      n = net_accept(o->value);
-      if (n < 0) {
-        return n;
-      }
-      r = object_new(ObjType::SOCKET, n);
-      if (r < 0) {
-        net_close(n);
-        return r;
-      }
-      n = handle_open(current->handles, r, 3);
-      if (n < 0) { object_unref(r); }
-      return n;
-    case SYS_SEND:
-    case SYS_RECV:
-      o = handle_get(current->handles, a, ObjType::SOCKET,
-        f->eax == SYS_SEND ? 2 : 1);
-      if (!o) {
-        return S_BADHANDLE;
-      }
-      if (c > 1024) {
-        return S_INVALID;
-      }
-      UACCESS_TRY(uaccess_prepare(user_pd, b, c, (f->eax == SYS_RECV) ? UserAccess::WRITE : UserAccess::READ));
-      o = handle_get(current->handles, a, ObjType::SOCKET, f->eax == SYS_SEND ? 2 : 1);
-      if (!o) { return S_BADHANDLE; }
-      return f->eax == SYS_SEND ? net_send(o->value, (const u8*)b, c)
-      : net_recv(o->value, (u8*)b, c);
-    case SYS_NET_READY:
-      o = handle_get(current->handles, a, ObjType::SOCKET, 1);
-      return o ? net_ready(o->value) : S_BADHANDLE;
-    case SYS_NET_INFO:
-      UACCESS_TRY(uaccess_prepare(user_pd, a, sizeof(NetStats), UserAccess::WRITE));
-      *(NetStats*)a = net_loop.stats;
-      return 0;
-    case SYS_PING:
-      return net_ping(a, b);
     case SYS_CALENDAR: {
         if (c || b < sizeof(CalendarTime)) {
           return S_INVALID;

@@ -46,7 +46,7 @@ int main() {
     auto b=good;
     b[payload+12]='p'; assert(!valid(b));
     b=good; b[payload+19]=1; assert(!valid(b));
-    b=good; set(b,payload,5); std::memcpy(&b[payload+12],"SINO\0\0\0",8); assert(!valid(b));
+    b=good; set(b,payload,5); std::memcpy(&b[payload+12],"BAD!\0\0\0",8); assert(!valid(b));
     b=good; set(b,note+16,48); set(b,note+20,48);
     std::memcpy(&b[payload+24],&b[payload],24); assert(!valid(b));
     b[payload+36]='X'; assert(valid(b));

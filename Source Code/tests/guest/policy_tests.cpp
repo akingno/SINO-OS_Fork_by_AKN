@@ -26,18 +26,7 @@ static_assert(SYS_EVENT_CREATE == 0x113, "ABI 1 syscall number");
 static_assert(SYS_EVENT_SET == 0x114, "ABI 1 syscall number");
 static_assert(SYS_EVENT_WAIT == 0x115, "ABI 1 syscall number");
 static_assert(SYS_LEASE == 0x116, "ABI 1 syscall number");
-static_assert(SYS_SOCKET == 0x117, "ABI 1 syscall number");
-static_assert(SYS_BIND == 0x118, "ABI 1 syscall number");
-static_assert(SYS_LISTEN == 0x119, "ABI 1 syscall number");
-static_assert(SYS_CONNECT == 0x11a, "ABI 1 syscall number");
-static_assert(SYS_ACCEPT == 0x11b, "ABI 1 syscall number");
-static_assert(SYS_SEND == 0x11c, "ABI 1 syscall number");
-static_assert(SYS_RECV == 0x11d, "ABI 1 syscall number");
-static_assert(SYS_NET_READY == 0x11e, "ABI 1 syscall number");
-static_assert(SYS_NET_INFO == 0x11f, "ABI 1 syscall number");
-static_assert(SYS_PING == 0x120, "ABI 1 syscall number");
-static_assert(SYS_SENDTO == 0x121, "ABI 1 syscall number");
-static_assert(SYS_RECVFROM == 0x122, "ABI 1 syscall number");
+static_assert(CAP_HOME == 1 && CAP_MANAGE == 4, "capability 0x02 remains reserved");
 static_assert(SYS_MOVE == 0x123, "ABI 1 syscall number");
 static_assert(SYS_CLIP_GET == 0x124, "ABI 1 syscall number");
 static_assert(SYS_CLIP_SET == 0x125, "ABI 1 syscall number");
@@ -129,7 +118,7 @@ static_assert(SYS_SYSTEM_SNAPSHOT==0x166 && sizeof(SystemSnapshot)==40 &&
 static void snapshot_tests() {
   SystemInfo old{};
   StartInfo start{};
-  require(!QuerySystemInfo(&old) && !QueryStartInfo(&start) &&
+  require(!QuerySystemInfo(&old) && !QueryStartInfo(&start) && !(start.caps & 0x02u) &&
           (old.features&FEATURE_SYSTEM_SNAPSHOT) && start.features==old.features,
           "snapshot discovery");
   for (auto& word:buffer) word=0xccccccccu;
@@ -245,6 +234,9 @@ int main(void) {
   if (streq(Arguments(), "paging-c")) return paging_window_tests();
   int strict=streq(Arguments(),"strict");
   query_tests(strict);
+  for (u32 id=0x117;id<=0x122;++id) {
+    require(api(id,0xffffffffu,USER_BASE,1)==S_INVALID,"retired ABI range before policy and buffer checks");
+  }
   snapshot_tests();
   require(FileStream(0,STREAM_MODE_READ)==S_BADHANDLE && FileStream(0,3)==S_INVALID &&
           api(SYS_FILE_STREAM,0,STREAM_MODE_WRITE,1)==S_INVALID &&
@@ -259,12 +251,7 @@ int main(void) {
     require(TestList("/home/user",items,1)>=0,"explicit v2 directory grant works");
     Log("POLICY LEGACY PASS\n"); return 0;
   }
-  const u32 denied[]={
-    SYS_SOCKET,SYS_BIND,SYS_LISTEN,SYS_CONNECT,SYS_ACCEPT,SYS_SEND,
-    SYS_RECV,SYS_NET_READY,SYS_NET_INFO,SYS_PING,SYS_SENDTO,SYS_RECVFROM,
-    SYS_CONSOLE};
-  for(u32 i=0;i<sizeof(denied)/sizeof(denied[0]);i++)
-    require(api(denied[i],0,0,0)==S_DENIED,"old entry is denied before effects");
+  require(api(SYS_CONSOLE,0,0,0)==S_DENIED,"console requires explicit authority");
   require(TestRead("/home/user/contracts-persist.bin",buffer,sizeof(buffer))==S_DENIED &&
           TestRead("/boot/readme.txt",buffer,sizeof(buffer))==S_DENIED,"no ambient file read");
   require(TestWrite("/home/user/policy-escape","bad",3)==S_DENIED,"ambient write denied");

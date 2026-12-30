@@ -68,7 +68,7 @@ module.exports=async function(args,boot){
             const log=fs.readFileSync(path.join(folder,'serial.bin'),'utf8');
             assert.match(log,/LDR ENTER\nLDR MAP\nLDR LOAD\nLDR JUMP\nKERNEL ENTER\n/);
             const e9=fs.readFileSync(path.join(folder,'kernel.log'),'utf8');
-            for(const marker of ['PAVONIS BUILD ID: '+build.buildId,'TIMER IRQ0 delivered','EXT2 system root ready','PAVONIS CLI ready','CONSOLE SHELL ready'])
+            for(const marker of ['PAVONIS '+build.version+' native 32-bit kernel entered','PAVONIS BUILD ID: '+build.buildId,'TIMER IRQ0 delivered','EXT2 system root ready','PAVONIS CLI ready','CONSOLE SHELL ready'])
                 assert(log.includes(marker)&&e9.includes(marker),marker);
         },
         async absent(){

@@ -177,12 +177,6 @@
       "name": "interactive launch and broker contracts"
     }
   ],
-  "network": [
-    {
-      "id": "network.loopback-network-runs-in-ring-3-and-releases-its-handles",
-      "name": "loopback network runs in Ring 3 and releases its handles"
-    }
-  ],
   "managed-cli": [
     {
       "id": "managed-cli.v2-handshake-advertises-bounded-limits",

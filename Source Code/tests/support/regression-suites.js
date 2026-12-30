@@ -1,6 +1,6 @@
 /* Profiles compose leaf suites; leaf suites never call one another. */
 const native = ['process', 'process-reboot', 'policy', 'completion', 'cli', 'files',
-    'files-reboot', 'pipes', 'terminal', 'interactive', 'network'];
+    'files-reboot', 'pipes', 'terminal', 'interactive'];
 const profiles = {
     core: ['infrastructure', 'rtc-driver', 'shell-transport', 'shell-commands',
         ...native, 'managed-cli', 'persistence-write', 'persistence-read', 'runner-rejects-failure',

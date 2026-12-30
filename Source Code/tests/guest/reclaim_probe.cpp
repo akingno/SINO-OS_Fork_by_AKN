@@ -1,6 +1,5 @@
 #include "process_create.h"
 #include "stream.h"
-#include "socket.h"
 
 static_assert(SYS_PROCESS_GROUP == 0x157 && FEATURE_PROCESS_GROUP == 262144u, "process group ABI");
 static_assert(SYS_ANON_PURGEABLE == 0x158 && SYS_ANON_LOCK == 0x159 &&

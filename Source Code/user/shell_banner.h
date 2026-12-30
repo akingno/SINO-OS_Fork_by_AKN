@@ -1,8 +1,9 @@
 #pragma once
 #include "../src32/types.h"
+#include "../src32/product-version.h"
 
 namespace branding {
-constexpr char product[]="PAVONIS 0.10";
+constexpr char product[]="PAVONIS " PAVONIS_VERSION;
 constexpr char arch[]="x86";
 constexpr char shell[]="PavoShell";
 constexpr u8 ansi[]={0,4,2,6,1,5,3,7};

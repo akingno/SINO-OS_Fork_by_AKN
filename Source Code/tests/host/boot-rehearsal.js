@@ -1,5 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {fixtureSerial}=require('./boot-hp');
 const {target}=require('./boot-remote');
 const {fixture,read,access,inspect}=require('./rehearsal-disk');
 const {plan,sha,p1,p2,end,capacity,uuid}=require('../../tools/hardware/system-plan');
@@ -31,8 +32,8 @@ exports.tests=context=>{
     }
     const file='/home/user/hp146.bin',sample=Buffer.alloc(4097);
     for(let i=0;i<sample.length;i++)sample[i]=i;
-    sample.write('\nLDR ENTER\n!SINO EMERGENCY\nKERNEL PANIC\n',700);
-    assert.equal(sha(sample),'10125aa6efe7654e6480a966a72f016c9bc751f099dd8eb62752f10180c1d7b6');
+    sample.write('\nLDR ENTER\n!PAVONIS EMERGENCY\nKERNEL PANIC\n',700);
+    assert.equal(sha(sample),'4b7be1fe8438344436c9a32de218d0028dbd4692187a2c79f176f2d7208d6649');
     let disks,base,backup,restore,normal,broken,usb,system;
     report.boots=[];
     async function boot(label,disk,media,install=false){
@@ -40,7 +41,7 @@ exports.tests=context=>{
         const options={
             prepare:null,
             drives:['-drive','file=../'+path.basename(disk)+',format=raw,if=none,id=fixture',
-                '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial=SINO-PRIVATE-TEST'+(plugged?'':',bootindex=1')]
+                '-device','ide-hd,drive=fixture,bus=ide.0,model=P3-512,serial='+fixtureSerial+(plugged?'':',bootindex=1')]
         };
         if(!plugged)Object.assign(options,{kind:'installed',transport:[]});
         await target({...context,build:media.build},label,true,async(link,{q,log})=>{
@@ -55,6 +56,8 @@ exports.tests=context=>{
                 assert.equal(result.r.publication,2);
                 item.upload=result.r;
             }
+            const preserved=await link.request('get','/home/user/preserved');
+            assert(preserved.bytes.equals(Buffer.from('before migration')));
             const get=await link.request('get',file);
             assert(get.bytes.equals(sample));
             assert.equal(get.r.volume,uuid);
@@ -75,7 +78,7 @@ exports.tests=context=>{
             normal=disks.clone('normal');
             base=access(normal.file,'r',inspect);
             assert.equal(base.p2Hash,backup.sha256);
-            report.geometry={capacity,logical:512,p1,p2,end,uuid,model:'P3-512',serial:'SINO-PRIVATE-TEST'};
+            report.geometry={capacity,logical:512,p1,p2,end,uuid,model:'P3-512',serial:fixtureSerial};
         },
         ...Object.fromEntries(Object.entries(failures).map(([name,[alter,error]])=>[name,()=>{
             const input={...system,...base,bytes:capacity,logical:512,expected:normal.expected,

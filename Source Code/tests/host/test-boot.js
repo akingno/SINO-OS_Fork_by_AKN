@@ -107,7 +107,19 @@ async function main(args) {
     const bootDisk = fs.readFileSync(path.join(directory, 'PAVONIS.img'));
     assert.equal(hash(bootDisk), build.bootImageSha256, 'boot image does not match the build record');
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'boot-manifest.json'), 'utf8'));
-    const probeNames = ['EXT2QA','TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','NETTEST','BROKERQA','HEAPTEST','IMAGEPROBE','RECLAIM'].map(n => n + '.XQTB');
+    const version=require('../../tools/product-version');
+    assert.equal(manifest.version,version);
+    assert.equal(build.version,version);
+    assert(bootDisk.subarray(512,1048576).includes('Loading PAVONIS '+version+' 32-bit kernel'));
+    const license=fs.readFileSync(path.join(__dirname,'../../LICENSE'),'utf8').replace(/\r?\n/g,'\r\n');
+    const entry=manifest.files.find(f=>f.path==='/boot/license.txt');
+    assert.equal(Buffer.from(entry.payload,'base64').toString(),license);
+    assert(bootDisk.includes(license));
+    for(const name of ['Getting Started.txt','Release Notes.md','LICENSE']){
+        const source=name==='LICENSE'?'../../LICENSE':'../../release/'+name;
+        assert.deepEqual(fs.readFileSync(path.join(directory,name)),fs.readFileSync(path.join(__dirname,source)));
+    }
+    const probeNames = ['EXT2QA','TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','BROKERQA','HEAPTEST','IMAGEPROBE','RECLAIM'].map(n => n + '.XQTB');
     assert(manifest.files.some(f=>f.path==='/apps/hello.xqtb' &&
         Buffer.from(f.payload,'base64').readUInt32LE(0)===0x464c457f));
     assert(!manifest.files.some(f=>f.path.startsWith('/boot/elf-') || f.name==='HELLO-FIXTURE.XQTB'));
