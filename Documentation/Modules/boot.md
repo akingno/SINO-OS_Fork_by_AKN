@@ -4,6 +4,8 @@
 
 构建入口见 [开发说明](../Development.md)。从镜像布局追到 Loader 交接和 kmain。构建产物位于仓库根的 Build Output/，不提交。
 
+15.7 的 Loader 在磁盘装载后选择 VBE 或 VGA。按住 Shift 强制 VGA。boot-layout.h 定义 0x5300 独立显示记录，保留原系统卷交接。先核对 4096 字节装配上限和 BIOS 字体缓冲。普通 test-boot.js 1 项验证像素启动，--disk 8 和 RAM 构建 --ram 8 按选测指南触发。详见[显示交接](../../Source%20Code/docs/framebuffer.md)。
+
 ## 阅读入口
 
 相关文档按需查阅。[boot-image](../../Source%20Code/docs/boot-image.md)、[architecture](../../Source%20Code/docs/architecture.md)、[testing](../../Source%20Code/docs/testing.md)。

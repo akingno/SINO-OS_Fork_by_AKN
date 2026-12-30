@@ -100,7 +100,7 @@ Pavonis OS 支持读写标准 ext2 文件系统，也能读写由 Linux 创建�
 
 ## 运行环境与当前限制
 
-目前我们在 QEMU 和 HP Compaq 6730b 笔记本上测试过 Pavonis OS。系统通过 BIOS 从 MBR 磁盘启动，使用 VGA 文字模式显示界面，通过 PS/2 键盘接收输入。
+目前我们在 QEMU 和 HP Compaq 6730b 笔记本上测试过 Pavonis OS。系统通过 BIOS 从 MBR 磁盘启动，通过 PS/2 键盘接收输入。现在默认优先使用 VBE 1280×800（160 列、50 行），开机加载时按住 Shift 可强制使用 VGA 80×25。新版像素显示已在 QEMU 验证，HP 实机尚待核对。
 
 在 HP 上运行远程开发版时，可以用 USB 转 RS-232（DB9 母头）线连接 Windows 主机和笔记本的串口，然后通过 PowerShell [执行 PavoShell 命令、上传和下载文件](Documentation/Serial-Remote.md)。
 

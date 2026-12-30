@@ -4,6 +4,8 @@
 
 改 Buddy 从 page.cpp 和 page_internal.h 开始，核对分配、归还、分区和水位。只改分配器内部，无需读取文件系统。
 
+15.7 将 0x1f0000 保留为 PDE 1023 的显存页表，避开 KMAP 和用户空间。paging.cpp 的 mapVideo 在启动分页前验证并建立，正式目录冻结前继承。变动时查 src32/framebuffer.h、boot-layout.h 和 loader.asm，选 infrastructure 的 model.terminal 边界及普通 test-boot.js。详见[显示交接](../../Source%20Code/docs/framebuffer.md)。
+
 ## 阅读入口
 
 相关文档按需查阅。[mm-access](../../Source%20Code/docs/mm-access.md)。

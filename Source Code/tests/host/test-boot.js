@@ -27,7 +27,7 @@ async function boot(executable, directory, buildId, options = {}) {
     try {
         child = spawn(executable, [
             '-L', firmware, '-machine', 'pc', '-accel', 'tcg', ...vm.args(options.memory,true),
-            '-vga', 'std', '-nic', 'none', '-display', 'none', '-monitor', 'none',
+            '-vga', options.vga ? 'cirrus' : 'std', '-nic', 'none', '-display', 'none', '-monitor', 'none',
             '-serial', options.endpoint || (options.serial ? 'file:serial.bin' : 'none'), '-no-reboot', '-qmp', `tcp:127.0.0.1:${port},server=on,wait=off`,
             ...(options.transport || require('../../tools/vm-volumes').bootArgs('PAVONIS.img')),
             ...(options.drives || ['-drive', 'file=data.img,format=raw,if=ide,index=0']),
@@ -133,6 +133,9 @@ async function main(args) {
     fs.writeFileSync(path.join(run, 'PAVONIS.img'), bootDisk, {flag:'wx'});
     console.log(`Boot logs: ${run}`);
     const profile = await boot(executable, run, build.buildId);
+    const display=fs.readFileSync(path.join(run,'kernel.log'),'utf8');
+    assert.match(display,/VIDEO VBE width=0x00000500 height=0x00000320 pitch=0x00001400 base=/i);
+    assert.match(display,/CONSOLE SHELL ready/);
     assert.equal(hash(fs.readFileSync(path.join(run,'PAVONIS.img'))),build.bootImageSha256);
     fs.writeFileSync(path.join(run, 'boot-report.json'), JSON.stringify({result:'PASS',
         buildId:build.buildId, profile, cases:[{id:'boot.ordinary', result:'PASS'}]}, null, 2));

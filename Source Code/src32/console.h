@@ -7,6 +7,8 @@ extern "C" {
 #define CON_COLS 80
 #define CON_ROWS 25
 void con_init(void);
+void console_pixels(void);
+void console_rebind(void);
 void con_clear(void);
 void con_put(char);
 void con_write(const char *);

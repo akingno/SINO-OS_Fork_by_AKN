@@ -36,7 +36,7 @@ async function main(arg) {
     function launch() {
     error = null;
     const stderr = fs.openSync(path.join(directory,'qemu-stderr.log'),'a');
-    child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(),'-vga','std',
+    child = spawn(exe,['-L',firmware,'-machine','pc','-accel','tcg',...vm.args(),'-vga','cirrus',
         '-nic','none','-display','none','-serial','none','-monitor','none','-no-reboot',
         ...require('../../tools/vm-volumes').bootArgs('PAVONIS.img'),
         '-drive','file=data.img,format=raw,if=ide,index=0',

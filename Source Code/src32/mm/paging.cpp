@@ -1,4 +1,7 @@
 #include "../kernel.h"
+#include "../framebuffer.h"
+#include "../console.h"
+#include "e820.h"
 #include "../api.h"
 #include "../klog.h"
 #include "page.h"
@@ -51,6 +54,26 @@ static void init_identity_table(u32* pd, u32 index, u32* pt, u32 flags);
 	在正式的物理内存管理器和内核页表建立之前，用预留内存构造临时页表，让 CPU
 	能够安全开启分页
  */
+static_assert(VIDEO_PT==BOOT_PT+16*PAGE_SIZE && VIDEO_PT+PAGE_SIZE<=BOOT_POOL_START);
+static_assert(VIDEO_PDE_INDEX==KMAP_PDE_INDEX+1 && VIDEO_PDE_INDEX*TABLE_BYTES==fb::Window);
+static const fb::Mode* mapVideo(u32* pd) {
+  const auto& m=*reinterpret_cast<const fb::Mode*>(BOOT_VIDEO);
+  if (!m.id && !m.depth) { return nullptr; }
+  auto* entries=static_cast<const E820Entry*>(phys_to_virt(E820_TABLE_ADDRESS));
+  const u16 count=*static_cast<const u16*>(phys_to_virt(E820_COUNT_ADDRESS));
+  if (pd[VIDEO_PDE_INDEX] || !fb::valid(m) || !fb::isolated(m,entries,count)) {
+    panic("VBE mapping rejected; reboot holding Shift for VGA",m.physical,m.span);
+  }
+  auto* pt=static_cast<u32*>(phys_to_virt(VIDEO_PT));
+  memset(pt,0,PAGE_SIZE);
+  for (u32 i=0;i<m.mapped/PAGE_SIZE;++i) {
+    pt[i]=make_entry(page_floor(m.physical)+i*PAGE_SIZE,
+                     PAGE_PRESENT|PAGE_WRITE|PAGE_CACHE_DISABLE|PAGE_WRITE_THROUGH);
+  }
+  pd[VIDEO_PDE_INDEX]=make_entry(VIDEO_PT,PAGE_PRESENT|PAGE_WRITE);
+  return &m;
+}
+
 void paging_bootstrap(void) {
   u32* pd = static_cast<u32*>(phys_to_virt(BOOT_PD));
   u32* pt = static_cast<u32*>(phys_to_virt(BOOT_PT));
@@ -63,9 +86,11 @@ void paging_bootstrap(void) {
     init_identity_table(pd, i, pt, PAGE_PRESENT | PAGE_WRITE);
   }
   // 把页目录给 CPU
+  const auto* video=mapVideo(pd);
   write_cr3(BOOT_PD);
   // 操作 CR0 控制寄存器，开始映射
   write_cr0((read_cr0() & ~(CR0_CD | CR0_NW)) | CR0_PG | CR0_WP);
+  if (video) { console_pixels(); }
   pr_debug("PAGING bootstrap CR3=");
   pr_debug_hex(BOOT_PD);
   pr_debug("\n");
@@ -174,6 +199,8 @@ void init_kernel_page_tables(void) {
   }
 
   // 把pd写进CR3，意味着从启动时的临时页目录切换到刚刚建立的正式内核页目录
+  if (pd[VIDEO_PDE_INDEX]) { panic("Video PDE conflict",VIDEO_PDE_INDEX,0); }
+  pd[VIDEO_PDE_INDEX]=static_cast<const u32*>(phys_to_virt(BOOT_PD))[VIDEO_PDE_INDEX];
   paging_activate(pd);
   // 新分配的 KMAP 页表交给 KMAP 模块初始化
   kmap_init(kmap_pt);

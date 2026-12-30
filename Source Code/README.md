@@ -24,7 +24,7 @@ user/                 Ring 3 用户态程序
     include/          SDK 公开头与头文件组件
     runtime/          运行库、堆和 elf/ 入口及链接脚本
     lib/              系统程序共用的内部实现
-    services/conhost/ VGA 文字控制台服务与私有设备接口
+    services/conhost/ 文字控制台服务与私有设备接口
   shell/              PavoShell 主程序与作业、解析、重定向
   commands/           gcmd 与命令定义
   editor/             edit 全屏编辑器
@@ -67,7 +67,7 @@ docs/                 技术契约文档
 
 远程开发版已在 HP Compaq 6730b 上测试。用 USB 转 RS-232（DB9 母头）线连接 Windows 主机与 HP 的 COM1 后，可通过 PowerShell [执行 PavoShell 命令、上传和下载文件](../Documentation/Serial-Remote.md)。
 
-普通镜像自动进入 VGA 80×25 彩色文字控制台，由 Ring 3 的 conhost 和 pvsh 提供交互。Shift+PageUp / Shift+PageDown 浏览历史，浏览期间保留视口和底行输入。输入 `help` 查看命令，`help edit` 和 `help colors` 分别说明[文件编辑](docs/editor.md)与[用户配色](docs/config-files.md)。
+普通镜像优先进入 [VBE 1280×800 彩色文字控制台](docs/framebuffer.md)（160×50），开机加载时按住 Shift 可强制回到 VGA 80×25，由 Ring 3 的 conhost 和 pvsh 提供交互。Shift+PageUp / Shift+PageDown 浏览历史，浏览期间保留视口和底行输入。输入 `help` 查看命令，`help edit` 和 `help colors` 分别说明[文件编辑](docs/editor.md)与[用户配色](docs/config-files.md)。
 
 内存子系统通过 E820 解析、动态页状态元数据、分阶段页发布和 kmap 管理 4 GiB 地址范围内的可用物理页。内核直接映射上限为 1 GiB，用户页优先从高页分配；每进程独立页表、栈保护页和用户复制校验提供隔离。匿名区按需分配零页，SDK malloc/free 使用匿名映射；XQTB 使用参数页下方的 1 GiB 映像窗口。
 

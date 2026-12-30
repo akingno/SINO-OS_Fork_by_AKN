@@ -10,6 +10,8 @@ Shell 清屏和欢迎画面见 [PavoShell](shell.md)。clear_display 重置滚�
 
 SGR 100–107 亮背景经 terminal_control.h、console_view.h 和 src32/console.cpp 输出。VGA 属性位 7 表示背景亮度。编辑帧和 colors.conf 的背景仍限 0–7。修改亮背景时按选测指南的 pavofetch 组合检查终端模型和实际显存。
 
+15.7 经 SYS_CONSOLE View 查询实际行列。普通镜像默认优先 VBE 1280×800，开机加载时按住 Shift 强制 VGA。src32/framebuffer.h 负责位域、映射预算与逐格更新，console.cpp 负责后端选择和独立故障画面。检查标准 VGA 像素路径用 test-boot.js 普通 1 项。依赖文字内存的旧专项统一使用 Cirrus 回退。详见[显示交接](../../Source%20Code/docs/framebuffer.md)。
+
 ## 阅读入口
 
 相关文档按需查阅。[text-console](../../Source%20Code/docs/text-console.md)、[terminal-sessions](../../Source%20Code/docs/terminal-sessions.md)、[terminal-sdk](../../Source%20Code/docs/terminal-sdk.md)、[interactive-runs](../../Source%20Code/docs/interactive-runs.md)。

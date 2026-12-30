@@ -1,6 +1,7 @@
 /* Hosted assertions against the frontend's actual text model. */
 #include <stdio.h>
 #include <assert.h>
+#include "../../src32/framebuffer.h"
 #include "../../src32/console_region.h"
 #include <string.h>
 #include "../../user/platform/services/conhost/console_view.h"
@@ -247,7 +248,66 @@ static int terminal_model_selftest(TerminalModel *m) {
 }
 
 static TerminalModel model;
+static void framebuffer() {
+  fb::Mode m{sizeof(m),1,0x17a,32,0,1280,800,5120,{8,16},{8,8},{8,0},
+             0xffc18000,4096000,4096000};
+  assert(fb::valid(m));
+  ++m.physical; m.mapped+=4096;
+  assert(!fb::valid(m));
+  m.physical=0xe0000001;
+  assert(fb::valid(m));
+  struct Entry { u32 base,base_hi,length,length_hi,type,attributes; };
+  Entry map[]={{0xe0000000,0,1,0,1,1}};
+  assert(!fb::isolated(m,map,1));
+  map[0].type=2;
+  assert(fb::isolated(m,map,1));
+  m.pitch=5376; m.span=4300800; m.mapped=4300800;
+  assert(!fb::valid(m));
+  m.height=800; m.pitch=5242; m.physical=0xffc002c0;
+  m.span=4193600; m.mapped=4194304;
+  assert(fb::valid(m));
+  m.physical=0xe00002c1; m.mapped+=4096;
+  assert(!fb::valid(m));
+  m={sizeof(m),1,1,32,0,641,401,2571,{8,16},{8,8},{8,0},0xe0000003,2571*401,0};
+  m.mapped=(m.span+3+4095)&~4095u;
+  assert(fb::valid(m));
+  m.green.shift=15; assert(!fb::valid(m)); m.green.shift=8;
+  m.pitch=2563; assert(!fb::valid(m)); m.pitch=2571;
+  static u8 data[1100000],reference[1100000],font[2048];
+  memset(data,0xcd,sizeof(data)); memset(reference,0xcd,sizeof(reference));
+  font['A'*16]=0x81;
+  static fb::Raster r,full;
+  r.init(m,data+3,font); full.init(m,reference+3,font);
+  const u32 n=m.columns()*m.rows();
+  for (u32 i=0;i<n;++i) { assert(r.put(i,0x0720)==512); }
+  assert(!r.put(0,0x0720));
+  assert(r.put(0,0x9c41)==512);
+  assert(data[3]==0x55 && data[5]==255 && data[7]==255 && data[9]==0x55);
+  assert(r.move(0)==512 && r.move(n-1)==1024 && r.move(~0u)==512);
+  for (u32 pos=0;pos<n;++pos) {
+    const bool corner=(pos<80 || pos>=n-80) && (pos%80==0 || pos%80==79);
+    if (corner) { r.put(pos,0x9c41); }
+    full.put(pos,corner ? 0x9c41 : 0x0720);
+  }
+  assert(!memcmp(data,reference,sizeof(data)) && data[2]==0xcd && data[3+m.span]==0xcd);
+  for (u32 y=0;y<m.height;++y) {
+    for (u32 x=m.width*4;x<m.pitch;++x) { assert(data[3+y*m.pitch+x]==0xcd); }
+  }
+  assert(data[3+400*m.pitch]==0 && data[3+640*4]==0);
+  r.invalidate();
+  assert(r.put(0,0x9c41)==512);
+  // One character per row changes on a sparse scroll. Moving the whole
+  // screen would touch every pixel and also require reading device memory.
+  static u8 screen[4096000];
+  m={sizeof(m),1,1,32,0,1280,800,5120,{8,16},{8,8},{8,0},0xfd000000,4096000,4096000};
+  r.init(m,screen,font);
+  u32 first=0,scroll=0;
+  for (u32 i=0;i<8000;++i) { first+=r.put(i,i%160 ? 0x0720 : 0x0741+i/160%2); }
+  for (u32 i=0;i<8000;++i) { scroll+=r.put(i,i%160 ? 0x0720 : 0x0741+(1+i/160)%2); }
+  assert(first==4096000 && scroll==25600 && r.put(1,0x0741)==512);
+}
 int main(void) {
+  framebuffer();
   int failed = terminal_model_selftest(&model);
   if (failed) {
     printf("TERMINAL MODEL FAIL line=%d\n", failed);

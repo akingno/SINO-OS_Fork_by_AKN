@@ -128,7 +128,7 @@ public static class PavonisWindow {
     $shareUri=New-Object Uri ([IO.Path]::GetFullPath($qemuShare)+'\')
     $sharePath=if($dataUri.Scheme-eq $shareUri.Scheme-and $dataUri.Host-eq $shareUri.Host-and $dataUri.Segments[1]-eq $shareUri.Segments[1]){[Uri]::UnescapeDataString($dataUri.MakeRelativeUri($shareUri).ToString())}else{$qemuShare}
     $arguments = @('-L',('"'+$sharePath+'"'),'-name',('"'+$vmName+'"'),
-        '-machine','pc','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga','std','-nic','none',
+        '-machine','pc','-accel','tcg','-smp',([string]$cpuCount),'-m',($memoryMiB.ToString()+'M'),'-vga',$(if($HeadlessTest){'cirrus'}else{'std'}),'-nic','none',
         '-drive','file=data-ext2.img,format=raw,if=ide,index=0,id=pavonis-volume-0',
         '-drive','file=../PAVONIS.img,format=raw,if=none,id=pavonis-volume-2','-device','ide-hd,drive=pavonis-volume-2,bus=ide.1,unit=0,bootindex=1')
     $arguments+=@('-rtc','base=localtime','-display',$(if($HeadlessTest){'none'}else{'gtk,show-menubar=off,show-cursor=off,zoom-to-fit=off'}),

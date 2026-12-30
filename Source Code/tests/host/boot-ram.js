@@ -20,6 +20,7 @@ function customMap(root,image,records) {
     assert.notEqual(fixture,asm);
     fs.writeFileSync(path.join(root,'map.asm'),fixture);
     const flags=Object.entries(require('../../tools/boot-layout')).map(([k,v])=>'-D'+k+'='+v);
+    flags.push("-DPAVONIS_VERSION='"+require('../../tools/product-version')+"'");
     execFileSync(path.join(base,'tools/nasm-3.02/nasm.exe'),
         [...flags,'-DPAVONIS_SERIAL_LOG=1','-DPAVONIS_RAM_ONLY=1','-f','bin','map.asm','-o','map.bin'],
         {cwd:root,windowsHide:true});

@@ -36,6 +36,7 @@
 | 文件与 IPC | [terminal-sessions.md](terminal-sessions.md) | 文本会话、前后台及等待 |
 | 文件与 IPC | [interactive-runs.md](interactive-runs.md) | Shell 直接创建前台作业与启动时序图 |
 | 控制台与应用 | [editor.md](editor.md) | edit 编辑、查找、保存和冲突处理 |
+| 控制台与应用 | [framebuffer.md](framebuffer.md) | VBE 模式、显存、字体和救援启动 |
 | 控制台与应用 | [text-console.md](text-console.md) | 开机文字控制台和自动保存验收 |
 | 控制台与应用 | [user-shell.md](user-shell.md) | Shell 解析、路径与命令结果 |
 | 控制台与应用 | [floating-point.md](floating-point.md) | x87 线程状态、小数读写、数学函数和 calc |

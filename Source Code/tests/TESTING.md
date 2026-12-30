@@ -40,7 +40,7 @@ ATA 多扇区 PIO 使用 `node 'Source Code/tests/host/test-ata-read.js' '<Shell
 - BSS 2 项覆盖跨页输出、缺页重试和持续 OOM。主栈 2 项覆盖递归、向量、循环回收和溢出隔离。稀疏驻留选 images，参数编码选 managed-cli。涉及主栈时按下表追加 stack-memory、thread-waits 或 crash。
 - Shell 2 项覆盖同名程序、符号回退、命令查找与补全。涉及回溯、作业或 Shell 命令时按下表选测。
 
-USB 只读实验镜像用 `.\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`。`node 'Source Code/tests/host/test-boot.js' --ram <本轮目录>` 8 项，先以 --list 替换目录。覆盖构建身份、USB、IDE 克隆与数据盘隔离、错误 UUID、截断、64 MiB、小范围和重叠 E820。共用路径改动按下方选普通启动、--disk、--demand。此组不接触实盘。
+USB 只读实验镜像用 `.\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`。`node 'Source Code/tests/host/test-boot.js' --ram <本轮目录>` 8 项，先以 --list 替换目录。覆盖构建身份、USB、IDE 克隆与数据盘隔离、错误 UUID、截断、64 MiB、小范围和重叠 E820。自定义 E820 夹具与正式 Loader 共用 boot-layout 和 product-version 定义。共用路径改动按下方选普通启动、--disk、--demand。此组不接触实盘。
 
 真机串口日志用 `.\dev.ps1 -BuildOnly -SerialLog -DebugLog` 构建。`node "Source Code/tests/host/test-boot.js" --serial <本轮目录>` 共 7 项，以 `--list` 替换目录预览。含宿主 UART（模拟收发重叠和回复优先）、采集回放、引导标记、无串口、Loader 错误、Panic 和符号身份。修改共用 UART 加 shell-transport 6，日志改动按下方组合选择。实物插拔另验。
 
@@ -329,3 +329,5 @@ Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pip
 15.5 日用工具和历史同轮选 rtc-driver 1、policy 2、shell-commands 2、files 2、persistence 4、test-pvsh.js 2、test-vfs.js client 3、test-shell-chain.js 5、test-shell-redirect.js 9、普通 test-console.js --pipeline 5、--lists 4、--persistence 3、--chain-exit 1，共 43 项。持久化检查包括默认关闭、原文合并、退出与重启、清空和关闭、损坏文件保护及递归复制删除冷启动。
 
 15.6 终端模型与接口选 infrastructure 8、terminal 1、terminal-waits 11、interactive 1、policy 2、shell-waits 4、test-editor.js 16、test-pvsh.js --colors 4。设备与前台验收用普通 test-console.js --root 4（含矩形拒绝、重绑与恢复）、--sdk 7、--edit 11、--lists 4、--jobs 4、普通 9、--colors 5、--audit 5。各命令先预览。
+
+15.7 像素显示按 infrastructure 8（model.terminal 含栅格、映射与写入量）和 terminal 1 选测。普通 test-boot.js 1 验证标准 VGA 的 VBE 1280×800 与首帧。读取 0xb8000 的专项使用 Cirrus 强制走不支持 32 bpp 时的 VGA 回退，含 test-console.js 默认 9、--sdk 7、--edit 11，test-boot.js --disk 8 与 test-release.js 2。各组先按上文预览。物理屏幕观感及按住 Shift 的救援启动另验，不使用 QMP 读取像素。

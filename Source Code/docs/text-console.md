@@ -2,7 +2,7 @@
 
 普通 conhost 以 `shell-write-color` 启动 pvsh。交互 pvsh 独立加载 colors.conf 与 aliases.conf。别名更新只改变命令查找、补全和高亮，保留屏幕与原始历史。配置仅由 pvsh 读取，详见[用户配置](config-files.md)。[TerminalEditV3](shell-editing.md) 按原文字节区间绘制，编辑层单独保存空白区背景，前台交接恢复默认属性。暂停程序已有的屏幕内容仍可随输出滚入历史。
 
-普通镜像使用 BIOS VGA mode 3（80×25），内核启动唯一受信任的 `conhost.xqtb`。
+普通镜像优先使用 [BIOS VBE](framebuffer.md) 的 1280×800 模式（160×50），不支持时或启动加载期间按住 Shift 回退 VGA mode 3（80×25），内核启动唯一受信任的 `conhost.xqtb`。
 conhost 创建文本会话、取得 `/` 根目录授权并启动 PROCESS_STRICT、caps=0 的 `pvsh.xqtb`。
 pvsh 在 `/home/user` 启动，直接创建 gcmd 或显式路径、PATH 搜索选出的程序。整组成员清理完成后内核恢复 Shell 前台。
 有运行或暂停作业时，exit 和 Ctrl+D 首次只提醒，再次请求才退出。其他命令会重置确认。Shell 退出时，conhost 关闭旧会话、清理观察句柄，再启动新会话。

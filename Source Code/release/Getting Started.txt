@@ -7,6 +7,10 @@ then double-click Start PAVONIS.cmd. Install QEMU for Windows or set
 PAVONIS_QEMU_DIR to its directory. The launcher also searches PATH and
 Program Files\qemu.
 
+The loader prefers 1280 x 800 (160 columns by 50 rows). If the display
+is unreadable, restart and hold Shift during loading to force 80 x 25 VGA.
+The selection lasts for one boot. Unsupported modes fall back automatically.
+
 The VM uses 4096 MiB RAM and one virtual CPU. It boots from PAVONIS.img and creates a sparse 1 GiB ext2 disk at Data/data-ext2.img on first launch.
 Set PAVONIS_DATA_MIB before first launch to choose 16 to 524288 MiB.
 Existing disks are left in place. A regular file copy may use the full size.

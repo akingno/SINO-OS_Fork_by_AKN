@@ -514,6 +514,7 @@ int terminal::bindDisplay(HandleTable& owner,u32 pid,const ConsoleView& view) {
     return S_CHANGED;
   }
   t->local=true;
+  console_rebind();
   displayIdentity=t->identity;
   ++displayBinding;
   return h;

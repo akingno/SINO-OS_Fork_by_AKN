@@ -282,7 +282,10 @@ static void init_thread() {
       for (;;) halt();
     }
 #endif
-    if (pid<0) KLOG_ERROR("console","launch-failed","status",pid);
+    if (pid<0) {
+      KLOG_ERROR("console","launch-failed","status",pid);
+      con_clear(); con_write("Console launch failed; retrying\n"); con_flush();
+    }
     else KLOG_WARNING("console","host-restarting","pid",pid);
     if (pid < 0 || ticks - started < 100) {
       pause.wait(pause.epoch(), ticks + 100);

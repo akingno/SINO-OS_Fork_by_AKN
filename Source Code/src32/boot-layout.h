@@ -3,6 +3,13 @@
 // Shared by NASM, the image builder and the kernel. All disk LBAs use 512 bytes.
 #define BOOT_PARAMS 384
 #define BOOT_HANDOFF 20256
+#define BOOT_VIDEO 21248
+#define BOOT_VIDEO_VERSION 1
+#define BOOT_VIDEO_BYTES 32
+#define BOOT_VIDEO_WINDOW 4194304
+#define BOOT_VIDEO_FONT 32768
+#define BOOT_VIDEO_COLUMNS 240
+#define BOOT_VIDEO_ROWS 100
 #define BOOT_LOADER_BYTES 4096
 #define BOOT_KERNEL_LIMIT 389120
 #define BOOT_SYSTEM_START_SECTOR 2048

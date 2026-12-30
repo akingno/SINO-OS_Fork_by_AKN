@@ -210,9 +210,256 @@ start:
     call load
 .ready:
     serial_mark serial_load
-    ; The native console uses standard 80x25 VGA text, with US keyboard input.
-    mov ax, 0x0003
+    call video_init
+    jmp video_ready
+
+; Keep the firmware's list in place (it can be inside the controller block).
+%define V BOOT_VIDEO
+%define C 0x5400
+%define M 0x5600
+video_init:
+    xor ax,ax
+    mov es,ax
+    mov di,V
+    mov cx,BOOT_VIDEO_BYTES/2
+    cld
+    rep stosw
+    mov word [es:V],BOOT_VIDEO_BYTES
+    mov word [es:V+2],BOOT_VIDEO_VERSION
+    mov ah,2
+    int 0x16
+    test al,3
+    jnz .forced
+    ; ROM 8x16, first 128 characters. No font is bundled in the image.
+    mov ax,0x1130
+    mov bh,6
+    xor bp,bp
     int 0x10
+    mov ax,es
+    test ax,ax
+    jz .fallback
+    cmp bp,0xf800
+    ja .fallback
+    push ds
+    push es
+    pop ds
+    xor ax,ax
+    mov es,ax
+    mov si,bp
+    mov di,BOOT_VIDEO_FONT
+    mov cx,1024
+    cld
+    rep movsw
+    pop ds
+    ; Reject a missing or blank replacement glyph before switching modes.
+    mov di,BOOT_VIDEO_FONT+63*16
+    xor ax,ax
+    mov cx,8
+    repe scasw
+    je .fallback
+    mov di,C
+    mov dword [es:di],'VBE2'
+    mov ax,0x4f00
+    int 0x10
+    cmp ax,0x004f
+    jne .fallback
+    cmp dword [es:C],'VESA'
+    jne .fallback
+    cmp word [es:C+4],0x200
+    jb .fallback
+    mov eax,[es:C+14]
+    mov [list],eax
+.next:
+    dec word [remaining_modes]
+    jz .finish
+    lfs si,[list]
+    cmp si,0xfffe
+    jae .finish
+    mov cx,[fs:si]
+    add word [list],2
+    cmp cx,0xffff
+    je .finish
+    test cx,0xfe00
+    jnz .next
+    mov [mode_id],cx
+    mov di,M
+    mov ax,0x4f01
+    int 0x10
+    cmp ax,0x004f
+    jne .next
+    mov ax,[es:M]
+    and ax,0x99
+    cmp ax,0x99
+    jne .next
+    cmp word [es:M+24],0x2001 ; one plane, 32 bpp
+    jne .next
+    cmp byte [es:M+27],6
+    jne .next
+    mov si,M+31
+    movzx edx,word [es:M+16]
+    cmp word [es:C+4],0x300
+    jb .fields
+    mov si,M+54
+    movzx edx,word [es:M+50]
+.fields:
+    ; Three independent eight-bit masks.
+    xor ebx,ebx
+    mov di,si
+    mov bp,3
+.mask:
+    cmp byte [es:di],8
+    jne .next
+    mov cl,[es:di+1]
+    cmp cl,24
+    ja .next
+    mov eax,255
+    shl eax,cl
+    test ebx,eax
+    jnz .next
+    or ebx,eax
+    add di,2
+    dec bp
+    jnz .mask
+    movzx eax,word [es:M+18]
+    movzx ecx,word [es:M+20]
+    cmp ax,640
+    jb .next
+    cmp cx,400
+    jb .next
+    cmp ax,(BOOT_VIDEO_COLUMNS+1)*8
+    jae .oversize
+    cmp cx,(BOOT_VIDEO_ROWS+1)*16
+    jae .oversize
+    shl eax,2
+    cmp edx,eax
+    jb .next
+    mov [pitch],dx
+    imul edx,ecx
+    mov [span],edx
+    mov ebx,[es:M+40]
+    cmp ebx,0x40000000
+    jb .next
+    mov eax,ebx
+    and eax,4095
+    add edx,eax
+    add edx,4095
+    and edx,-4096
+    cmp edx,BOOT_VIDEO_WINDOW
+    ja .oversize
+    mov [mapped],edx
+    and ebx,-4096
+    dec edx
+    add edx,ebx               ; inclusive end permits exactly 4 GiB
+    jc .next
+    mov di,0x5000
+    mov bp,[es:0x4f00]
+.ram:
+    test byte [es:di+20],1
+    jz .skip
+    cmp dword [es:di+16],1
+    jne .skip
+    cmp dword [es:di+4],0
+    jne .skip
+    mov eax,[es:di]
+    cmp eax,edx
+    ja .skip
+    cmp dword [es:di+12],0
+    jne .next
+    add eax,[es:di+8]
+    jc .next
+    cmp eax,ebx
+    ja .next
+.skip:
+    add di,24
+    dec bp
+    jnz .ram
+    mov ax,[es:M+18]
+    shr ax,3
+    shr cx,4
+    mul cx
+    cmp dword [es:M+18],(800<<16)|1280
+    jne .rank
+    mov ax,0xffff
+.rank:
+    cmp ax,[best]
+    jbe .next
+    mov [best],ax
+    mov ax,[mode_id]
+    mov [es:V+4],ax
+    mov byte [es:V+6],32
+    mov eax,[es:M+18]
+    mov [es:V+8],eax
+    mov ax,[pitch]
+    mov [es:V+12],ax
+    mov di,V+14
+    mov cx,3
+    cld
+    es rep movsw
+    mov eax,[es:M+40]
+    mov [es:V+20],eax
+    mov eax,[span]
+    mov [es:V+24],eax
+    mov eax,[mapped]
+    mov [es:V+28],eax
+    jmp .next
+.oversize:
+    inc word [oversize]
+    jmp .next
+.finish:
+    cmp word [oversize],0
+    je .selected
+    mov si,skipped
+    call print
+    serial_mark skipped
+.selected:
+    cmp word [best],0
+    je .fallback
+    mov bx,[es:V+4]
+    or bx,0x4000
+    mov ax,0x4f02
+    int 0x10
+    cmp ax,0x004f
+    jne .fallback
+    mov ax,0x4f03
+    int 0x10
+    cmp ax,0x004f
+    jne .fallback
+    and bx,0x41ff
+    xor bx,0x4000
+    cmp bx,[es:V+4]
+    jne .fallback
+    ret
+.forced:
+    mov byte [es:V+7],1
+.fallback:
+    xor ax,ax
+    mov es,ax
+    ; Clear any candidate left over from a failed set/query.
+    mov di,V+8
+    mov cx,(BOOT_VIDEO_BYTES-8)/2
+    cld
+    rep stosw
+    mov word [es:V+4],0
+    mov byte [es:V+6],0
+    mov ax,3
+    int 0x10
+    mov ah,0x0f
+    int 0x10
+    and al,0x7f
+    cmp ax,0x5003
+    jne failure
+    ret
+oversize dw 0
+skipped db 'VBE: skipped modes exceeding cell or mapping limits',13,10,0
+list dd 0
+remaining_modes dw 513
+mode_id dw 0
+best dw 0
+pitch dw 0
+span dd 0
+mapped dd 0
+video_ready:
+    cld
     ; A20, flat GDT, then a 32-bit far jump into the native kernel.
     cli
     in al, 0x92
@@ -536,7 +783,7 @@ retries db 0
 chunk dw 0
 remaining dd 0
 destination dd 0
-message db 'Loading PAVONIS ', PAVONIS_VERSION, ' 32-bit kernel and PavoShell...', 13, 10, 0
+message db 'Loading PAVONIS ', PAVONIS_VERSION, ' 32-bit kernel and PavoShell... Hold Shift for VGA.', 13, 10, 0
 digits db '0123456789ABCDEF'
 last_status db 0
 read_error db 'PAVONIS loader failed: disk read',0

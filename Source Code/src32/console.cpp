@@ -1,12 +1,32 @@
 #include "klog.h"
 #include "console.h"
 #include "console_region.h"
+#include "framebuffer.h"
 #include "kernel.h"
 #include "lib/kstring.h"
 #include "mm/addr.h"
 #include "mm/layout.h"
 #define SCROLL_LINES CON_ROWS
 static u32 cells[SCROLL_LINES][CON_COLS];
+static fb::Raster pixels;
+static u8 tails[TerminalMaxRows][TerminalMaxColumns];
+
+void console_pixels(void) {
+  const auto& m=*reinterpret_cast<const fb::Mode*>(BOOT_VIDEO);
+  pixels.init(m,reinterpret_cast<volatile u8*>(fb::Window+(m.physical&4095)),
+              reinterpret_cast<const u8*>(BOOT_VIDEO_FONT));
+  pr_debug("VIDEO VBE width="); pr_debug_hex(m.width);
+  pr_debug(" height="); pr_debug_hex(m.height);
+  pr_debug(" pitch="); pr_debug_hex(m.pitch);
+  pr_debug(" base="); pr_debug_hex(m.physical);
+  pr_debug("\n");
+}
+void console_rebind(void) {
+  if (pixels.memory) {
+    pixels.move(ConsoleHidden);
+    pixels.invalidate();
+  }
+}
 static u32 utf_pending,utf_minimum;
 static int utf_need;
 static u32 line, column;
@@ -26,6 +46,8 @@ static void cursor(int pos) {
   }
 }
 void con_init(void) {
+  if (pixels.memory) { con_clear(); return; }
+  pr_debug("VIDEO VGA 80x25\n");
   // VGA attribute controller mode control, bit 3: use intensity instead
   // of blink for attribute bit 7. Preserve the other BIOS mode settings.
   (void)inb(0x3da);
@@ -41,26 +63,36 @@ void con_init(void) {
   outb(0x3d5, 15);
 }
 ConsoleView console_viewport(u32 binding) {
-  return {sizeof(ConsoleView),ConsoleVersion,CON_COLS,CON_ROWS,binding,0,0};
+  return {sizeof(ConsoleView),ConsoleVersion,pixels.memory ? pixels.mode.columns() : CON_COLS,
+          pixels.memory ? pixels.mode.rows() : CON_ROWS,binding,0,0};
 }
 // Preserve old glyph boundaries as well as validating the replacement.
 int console_region(const ConsoleRegion& r,const TerminalCell* data) {
-  static u8 tails[CON_ROWS][CON_COLS];
+  const u32 columns=console_viewport(0).columns;
   for (u32 y=r.y;y<r.y+r.height;++y) {
-    if (tails[y][r.x] || (r.x+r.width<CON_COLS && tails[y][r.x+r.width])) { return S_INVALID; }
+    if (tails[y][r.x] || (r.x+r.width<columns && tails[y][r.x+r.width])) { return S_INVALID; }
   }
   volatile u16* video=(volatile u16*)phys_to_virt(VGA_TEXT_BASE);
   for (u32 y=0;y<r.height;++y) {
     for (u32 x=0;x<r.width;++x) {
       const auto& cell=data[y*r.stride+x];
       tails[r.y+y][r.x+x]=terminal_continuation(cell);
-      video[(r.y+y)*CON_COLS+r.x+x]=display::vga(cell);
+      const u32 pos=(r.y+y)*columns+r.x+x;
+      if (pixels.memory) {
+        pixels.put(pos,display::vga(cell));
+      } else {
+        video[pos]=display::vga(cell);
+      }
     }
   }
-  if (r.final) { cursor(r.cursor==ConsoleHidden ? -1 : (int)r.cursor); }
+  if (r.final) {
+    if (pixels.memory) { pixels.move(r.cursor); }
+    else { cursor(r.cursor==ConsoleHidden ? -1 : (int)r.cursor); }
+  }
   return S_OK;
 }
 void con_clear(void) {
+  memset(tails,0,sizeof(tails));
   line = column = utf_pending = 0;
   utf_need = 0;
   for (u32 i = 0; i < SCROLL_LINES; i++)
@@ -133,6 +165,19 @@ void con_write(const char* s) {
 }
 void con_flush(void) {
   u32 start = line >= CON_ROWS ? line - CON_ROWS + 1 : 0;
+  if (pixels.memory) {
+    // Independent bounded diagnostic text, including panic before conhost.
+    const u32 stride=pixels.mode.columns();
+    for (u32 y=0;y<pixels.mode.rows();++y) {
+      for (u32 x=0;x<stride;++x) {
+        u32 c=' ';
+        if (y<CON_ROWS && x<CON_COLS && start+y<=line) { c=cells[(start+y)%SCROLL_LINES][x]; }
+        pixels.put(y*stride+x,0x0700u | (c==0x110000 ? ' ' : c<128 ? c : '?'));
+      }
+    }
+    pixels.move((line-start)*stride+column);
+    return;
+  }
   volatile u16* v = (volatile u16*)phys_to_virt(VGA_TEXT_BASE);
   for (u32 y = 0; y < CON_ROWS; y++)
     for (u32 x = 0; x < CON_COLS; x++) {

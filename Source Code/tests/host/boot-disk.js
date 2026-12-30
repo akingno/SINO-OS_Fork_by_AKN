@@ -53,7 +53,7 @@ module.exports=async function(args,boot,demand=false,ram=false,probe=false,hp=fa
         const panic=options.panic || label==='short-system';
         const start=Date.now();
         let result;
-        await boot(qemuPath(),folder,options.buildId||build.buildId,{endpoint:options.endpoint,serial:ram,transport:options.transport||transport(kind),drives,failure,panic,memory:options.memory,async observe(q){
+        await boot(qemuPath(),folder,options.buildId||build.buildId,{vga:true,endpoint:options.endpoint,serial:ram,transport:options.transport||transport(kind),drives,failure,panic,memory:options.memory,async observe(q){
             async function memory(addr,size,name) {
                 await q.hmp('pmemsave '+addr+' '+size+' '+name);
                 return fs.readFileSync(path.join(folder,name));

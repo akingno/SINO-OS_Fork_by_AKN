@@ -14,6 +14,9 @@ extern "C" {
  * | 0x00000000 - 0x00001000     | Null page, unmapped               |
  * | 0x00004F00                  | E820 entry count (loader.asm)     |
  * | 0x00005000 - 0x00005300     | E820 table, up to 32 entries      |
+ * | 0x00005300 - 0x00005320     | Display handoff                   |
+ * | 0x00005400 - 0x00005700     | VBE controller and mode info      |
+ * | 0x00008000 - 0x00008800     | Firmware 8x16 ASCII glyphs        |
  * | 0x00011000 - kernel end     | Kernel image (.text/.rdata/.data) |
  * | ...       - 0x00080000      | Kernel main stack (grows down)    |
  * | 0x00090000 - 0x00091000     | Bootstrap page directory          |
@@ -22,7 +25,8 @@ extern "C" {
  * | 0x00100000 - bss end        | Kernel .bss                       |
  * | bss end    - 0x001E0000     | .bss growth room (limit 0x1D0000) |
  * | 0x001E0000 - 0x001F0000     | Bootstrap page tables (up to 16)  |
- * | 0x001F0000 - 0x00200000     | Unused, 64 KiB                    |
+ * | 0x001F0000 - 0x001F1000     | Framebuffer page table            |
+ * | 0x001F1000 - 0x00200000     | Reserved                          |
  * | 0x00200000 - 0x00400000     | Padding to first full page table  |
  * | 0x00400000 - usable         | Page allocator pool               |
  *
@@ -53,11 +57,14 @@ extern "C" {
  *
  * 0x00000000 - direct_map_end   Direct mapping (virt == phys)
  * USER_BASE  - USER_END      User space (per-process, defined in api.h)
- * KMAP_BASE  - KMAP_BASE+4MiB   KMAP window (PDE 1022, shared page table) */
+ * KMAP_BASE  - KMAP_BASE+4MiB   KMAP window (PDE 1022, shared page table)
+ * 0xFFC00000 - 4 GiB            Display aperture (PDE 1023) */
 #define PHYS_LIMIT_PAGES 0x100000u /* 4 GiB in page frames */
 #define KMAP_PDE_INDEX 1022u       // KAMP占页目录第1022项
 #define KMAP_BASE 0xFF800000u
 #define KMAP_SLOTS 8u
+#define VIDEO_PT 0x1f0000u
+#define VIDEO_PDE_INDEX 1023u
 
 #ifdef __cplusplus
 }

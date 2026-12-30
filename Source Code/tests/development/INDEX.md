@@ -1,5 +1,7 @@
 # 当前临时测试
 
+15.7 的只探测 Loader 与错误映射注入已收尾。私有副本在 Build Output/temp/vbe-probe-JXNa7g，未接入正式镜像。永久边界检查归入 model.terminal，普通 VBE 启动归入 boot.ordinary。
+
 13.7 已将终端 SDK 探针提升为 tests/guest/screen_qa.cpp，稳定控制台 --sdk 目前 7 项。Stage 13 的编辑器和配色检查均已进入稳定专项，当前无活动的 Stage 13 临时测试。
 
 10.2 C 将 ext2 接口与启动覆盖并入正式测试：
