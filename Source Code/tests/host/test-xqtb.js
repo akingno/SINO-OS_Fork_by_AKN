@@ -32,6 +32,15 @@ try {
     assert.deepEqual(manifest(first).files,manifest(second).files);
     for (const {name} of manifest(first).files)
         assert(fs.readFileSync(path.join(first,name+'.xqtb')).equals(fs.readFileSync(path.join(second,name+'.xqtb'))),name);
+    // Cross-check each isolated target against the already verified batch.
+    for (const name of ['hello','pvsh','gcmd','edit','conhost']) {
+        const isolated=build(name,{out});
+        const inputs=fs.readFileSync(path.join(isolated,'inputs.sha256'),'utf8');
+        assert(!/ \.\/(?:tests\/|src32\/.*\.cpp)/.test(inputs),name);
+        if (name!=='conhost') assert(!inputs.includes('./user/platform/services/'),name);
+        if (name==='hello') assert(!/ \.\/user\/(?:commands|shell|editor|platform\/lib)\//.test(inputs));
+        assert.deepEqual(manifest(isolated).files,manifest(first).files.filter(f=>f.name===name));
+    }
     pass('reproducible');
 
     const dir = path.join(run,'test apps');

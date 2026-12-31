@@ -20,7 +20,7 @@
 
 ## XQTB 宿主专项
 
-`tests/host/test-xqtb.js`（先 `--list`）使用独立输出目录和 Debian 工具链。5 项格式检查覆盖身份、程序头、Note、段布局和保护页边界。5 项构建检查覆盖段与栈探测、符号及装载范围、重复构建、失败清理和应用发现。报告为本轮 xqtb-report.json。
+`tests/host/test-xqtb.js`（先 `--list`）使用独立输出目录和 Debian 工具链。5 项格式检查覆盖身份、程序头、Note、段布局和保护页边界。5 项构建检查覆盖段与栈探测、符号及装载范围、重复构建及五目标隔离对照、失败清理和应用发现。报告为本轮 xqtb-report.json。
 
 ## 崩溃与日志独立专项
 
@@ -84,6 +84,7 @@
 | `test-tee-commit.js` | 1 | tee 发布后提交故障与非零状态 |
 | `test-shell-chain.js` | 5 | 连接符与中断、展示内建、kill 参数及执行限制、多段绑定、回滚与复用、句柄峰值和退出故障 |
 | `test-console.js --chain-exit` | 1 | 前台取消、确认退出与跨重启文件保存 |
+| `test-console.js --read-vga / --read-vbe` | 7 / 6 | 两种原生视口下的过滤与后台交互，双进程文件身份只验一次 |
 | `test-console.js --pipeline` | 5 | 输入回显、管道传输、关闭、回滚、控制、状态和慢读 |
 | `test-console.js --jobs` 和 `--job-oom` | 4 + 1 | Shell 作业控制、单 PID 取消与通知、保存、退出、回收 |
 | `test-job-events.js --background` 和 `test-console.js --background` | 各 1 | 后台输入暂停及编辑重画 |
@@ -92,7 +93,7 @@
 | `test-console.js <普通 BuildOnly 目录> --namespace` | 4 | 单根 Shell 导航、跨卷补全、PATH 与已有数据冷启动 |
 | `test-console.js <普通 BuildOnly 目录> --root` | 4 | 普通版私有 Ring 3 探针检查禁执行、委派根边界、系统只读、跨卷路径和当前目录继承 |
 | `test-console.js <普通 BuildOnly 目录> --startup` | 1 | 私有副本增加 hello-fixture.xqtb，验证 PATH、argv、HOME、PWD、标准流和返回码 |
-| `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 不调用 sync；多路径部分成功、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
+| `test-console.js <普通 BuildOnly 目录> --persistence` | 3 | 装卷 hello、通配符与管道重定向、短路、多路径部分成功、更新/改名、删除后跨 QEMU 重启验证，保留其他文件 |
 | `test-console.js <普通 BuildOnly 目录>` | 9 | 开机提示、阻塞空闲与键盘唤醒、编辑/历史、工作区及分页、Ctrl+C 取消、ASCII 输入、退出重启、滚屏与输入固定 |
 | `test-boot.js <普通 BuildOnly 目录>` | 1 | PAVONIS.img 身份、MBR、ext2、计时器、普通启动隔离；ID 为 boot.ordinary |
 | `test-boot.js --ram <RamOnly 串口 BuildOnly 目录>` | 8 | 构建身份、USB 根与 IDE 隔离、故障、E820 选址及小内存 |
@@ -115,6 +116,7 @@
 | `mm/page-cache/test.js <ShellBridge 目录>` | 6 | 文件页身份、AVL、SLRU 与持有 |
 | `mm/page-cache/system.js <ShellBridge 目录>` | 5 | 不可变卷冷热读取、并发与故障 |
 | `mm/page-cache/large-read.js <ShellBridge 目录>` | 1 | 按需测量 16 MiB 顺序读，比较旁路、冷读、热读与小窗口 |
+| `mm/page-cache/read-patterns.js <ShellBridge 目录>` | 3 | 短读、分散访问和受限窗口热点保留 |
 | `mm/page-cache/pressure.js <ShellBridge 目录>` | 6 | 分池压力、预算与后台准入，分三份报告 |
 | `mm/page-cache/writable.js <ShellBridge 目录>` | 7 | 可写卷缓存、整文件失效与隔离，见[专项说明](../tests/host/mm/page-cache/README.md) |
 | `test-memory.js images <ShellBridge 目录>` | 7 | 4 GiB 和 2 GiB 单核/E820 与高页、定向映像/页表 OOM 回滚、XQTB 启动与稀疏驻留、线程栈复用 |

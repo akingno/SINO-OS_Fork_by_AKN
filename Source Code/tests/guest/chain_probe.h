@@ -52,10 +52,8 @@ static void checkChain(Command& command,int directory) {
   command("export BASE=logs; echo \"$BASE\"/*/a?.txt\n","logs/sub/a1.txt logs/sub/a2.txt\n");
   command("cat logs/*/x?y\n","ok\n");
   command("echo ok || echo missing/* >never\n","ok\n");
-  command("echo intact >first; echo x >first | cat >logs/*.txt\n","ambiguous redirect");
-  contents("first","intact\n");
-  command("echo x >first >logs/no-match*\n","ambiguous redirect");
-  contents("first","intact\n");
+  command("echo x >untouched >logs/no-match*\n","ambiguous redirect");
+  contents("untouched","before\n");
   command("echo unique >logs/b.*; cat <logs/b.*\n","unique\n");
   command("cd operands && del *\n","file error",false,true);
   command("cat tree/sentinel; ls -a; cd ..\n","ok\n");

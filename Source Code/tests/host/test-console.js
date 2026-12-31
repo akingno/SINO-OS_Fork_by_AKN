@@ -160,7 +160,7 @@ async function main(arg) {
     async function key(...codes){await q.call('send-key',{keys:codes.map(data=>({type:'qcode',data})),'hold-time':15});await sleep(65);}
     async function type(text) {
         const codes={' ':'spc','\n':'ret','\t':'tab','.':'dot','/':'slash','-':'minus',';':'semicolon',"'":'apostrophe','\\':'backslash','=':'equal'};
-        const shifted={'|':'backslash','&':'7','~':'grave_accent','>':'dot','<':'comma','"':'apostrophe','$':'4','?':'slash','+':'equal','_':'minus'};
+        const shifted={'*':'8','|':'backslash','&':'7','~':'grave_accent','>':'dot','<':'comma','"':'apostrophe','$':'4','?':'slash','+':'equal','_':'minus'};
         for(const c of text) {
             if(shifted[c] || /[A-Z]/.test(c)) await key('shift',shifted[c] || c.toLowerCase());
             else await key(codes[c] || c);
@@ -974,10 +974,16 @@ async function main(arg) {
                 assert.equal(merged.split('echo $HOME\n').length,2);
                 await command('mkdir work persist-dir','');
                 await command('echo original > work/file','');
-                await command('echo alpha > persist-dir/file.txt','');
+                // Run the installed example, then verify the same bytes after
+                // glob expansion, a pipeline, redirected output and reboot.
+                await command('hello >persist-dir/file.txt && echo ready','\nready\n');
+                await command('cat persist-dir/*.txt | grep Hello >result','');
+                await command("find persist-dir -name '*.txt' | wc -l","\n1\n");
+                await command('echo ok || rm persist-dir/*.txt','\nok\n');
                 await command('touch kept.txt','');
                 await command('cp -r persist-dir backup','');
-                assert.equal(snapshot().get('/home/user/persist-dir/file.txt')?.data.toString(),'alpha\n');
+                const hello='Hello, Pavonis!\n';
+                assert.equal(snapshot().get('/home/user/persist-dir/file.txt')?.data.toString(),hello);
                 assert(snapshot().has('/home/user/kept.txt'));
                 await command('mkdir -p work/a work/file/b work/c','mkdir: file error -18: work/file/b');
                 await command('status','status code=1 ');
@@ -988,23 +994,24 @@ async function main(arg) {
                 await command('history off','');
                 assert(snapshot().get(history).data.toString().startsWith('PVH1-'));
                 const tree=snapshot();
-                assert.equal(tree.get('/home/user/backup/file.txt')?.data.toString(),'alpha\n');
+                assert.equal(tree.get('/home/user/backup/file.txt')?.data.toString(),hello);
+                assert.equal(tree.get('/home/user/result')?.data.toString(),hello);
                 await command('rm -r backup','');
                 assert(tree.get('/home/user/work/a')?.dir && tree.get('/home/user/work/c')?.dir);
                 assert.equal(tree.get('/home/user/work/file')?.data.toString(),'original\n');
                 assert(!tree.has('/home/user/work/file/b'));
-                await command('cat persist-dir/file.txt','\nalpha\n');
+                await command('cat persist-dir/file.txt','\nHello, Pavonis!\n');
             });
             await check(cases[1],async()=>{
                 await command('echo beta >> persist-dir/file.txt','');
                 await command('mv persist-dir/file.txt persist-dir/moved.txt','');
                 const saved=snapshot();assert(!saved.has('/home/user/persist-dir/file.txt'));
-                assert.equal(saved.get('/home/user/persist-dir/moved.txt')?.data.toString(),'alpha\nbeta\n');
+                assert.equal(saved.get('/home/user/persist-dir/moved.txt')?.data.toString(),'Hello, Pavonis!\nbeta\n');
                 await command('echo corrupt > .pvsh_history','');
                 await reboot();
                 assert(!snapshot().has('/home/user/backup'));
                 assert.equal(snapshot().get('/home/user/.pvsh_history').data.toString(),'corrupt\n');
-                await command('cat persist-dir/moved.txt','\nalpha\nbeta\n');
+                await command('cat persist-dir/moved.txt','\nHello, Pavonis!\nbeta\n');
             });
             await check(cases[2],async()=>{
                 await command('rm persist-dir/moved.txt work/file','');

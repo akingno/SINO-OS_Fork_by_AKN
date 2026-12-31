@@ -61,12 +61,22 @@ function build(selection,{dir=path.join(root,'apps'),out,action='build'}={}) {
         const input = path.join(temp,'input'), result = path.join(temp,'result');
         fs.mkdirSync(input); fs.mkdirSync(result);
         const copy = (source,target)=>fs.cpSync(source,path.join(input,target),{recursive:true});
-        // A standalone application must build without command, service or kernel implementations.
-        const appOnly = !batch && plan[0][1][0].startsWith('apps/');
-        const sources = appOnly
-            ? ['user/platform/include','user/platform/runtime','src32/api.h','src32/terminal_cells.h','src32/types.h',
-               'src32/calendar_day.h','src32/task/xqtb.h']
-            : ['user','src32'];
+        // Standalone builds use a closed staging tree. The trusted console
+        // and each system command declare their own additional inputs.
+        const sdk = ['user/platform/include','user/platform/runtime','src32/api.h',
+            'src32/terminal_cells.h','src32/types.h','src32/calendar_day.h','src32/task/xqtb.h'];
+        const shell = ['user/shell','user/platform/lib/elf_symbols.h','src32/product-version.h',
+            ...['shell_text','shell_echo','filter_args','ls_options','find_args','du_args',
+                'path_args','shell_banner','shell_commands','integer'].map(n=>'user/commands/'+n+'.h')];
+        const privateInputs = new Map([
+            ['pvsh',shell],['pvsh-bridge',shell],
+            ['gcmd',['user/commands','user/platform/lib/cpu_name.h','src32/product-version.h']],
+            ['edit',['user/editor','user/commands/shell_commands.h']],
+            ['conhost',['user/platform/services/conhost','src32/keyboard.h','src32/remote_wire.h']]
+        ]);
+        const own = privateInputs.get(selection);
+        const sources = !batch && (own || plan[0][1][0].startsWith('apps/'))
+            ? [...sdk,...(own || [])] : ['user','src32'];
         for (const f of [...sources,'tools/xqtb','tools/build-xqtb.js','tools/user-programs.js'])
             copy(path.join(root,f),f);
         if (plan.some(([,files])=>files.some(f=>f.startsWith('tests/')))) {

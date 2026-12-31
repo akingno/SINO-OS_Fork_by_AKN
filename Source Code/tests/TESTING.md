@@ -1,8 +1,8 @@
 # 按模块选择测试
 
-15.2 句柄存储迁移先用旧配置 policy 2 和宿主 test-identifiers.js 6。提限后按编号寿命行核对 pids 8、policy 2、process 8、completion 5、Event 8、线程 8、普通启动 1。改到文件和管道满表夹具时追加 files 2、pipes 1，Shell 句柄测量加 test-shell-chain.js 5，共 48 项。终端继承改动另加 interactive 1，共 49 项。桥接启动自检覆盖跨表撤销、分段分配失败和等待中增长。探针以 SystemInfo 上报容量核算，PID 专项按实际容量校验签发数。
+仅核对编号编码用宿主 test-identifiers.js 6。容量调整按编号寿命行核对 pids 8、policy 2、process 8、completion 5、Event 8、线程 8、普通启动 1。改到文件和管道满表夹具时追加 files 2、pipes 1，Shell 句柄测量加 test-shell-chain.js 5，共 48 项。终端继承改动另加 interactive 1，共 49 项。桥接启动自检覆盖跨表撤销、分段分配失败和等待中增长。探针以 SystemInfo 上报容量核算，PID 专项按实际容量校验签发数。
 
-用户态平台目录、公开头和静态构建输入一起迁移时，选 `test-xqtb.js` 10 项、统一 `-Suite 'policy,shell-commands'` 4 项、普通 `test-console.js --pipeline` 5 项与 `--edit` 11 项、远程 `test-boot.js --remote --case=commands` 1 项，共 31 项。统一入口加 `-List`，各专项先用 `--list` 代替目录并保留选项。另用 `node "Source Code/tools/build-xqtb.js" hello` 检查独立应用清单不含服务实现。涉及运行时、装载或终端行为变化时按下方对应模块选测。
+用户态平台目录、公开头和静态构建输入一起迁移时，选 `test-xqtb.js` 10 项、统一 `-Suite 'policy,shell-commands'` 4 项、普通 `test-console.js --pipeline` 5 项与 `--edit` 11 项、远程 `test-boot.js --remote --case=commands` 1 项，共 31 项。统一入口加 `-List`，各专项先用 `--list` 代替目录并保留选项。xqtb.reproducible 已包含独立 hello、pvsh、gcmd、edit、conhost 输入隔离和批量产物对照。涉及运行时、装载或终端行为变化时按下方对应模块选测。
 
 产品版本改动选普通 test-boot.js 1（Loader、清单与许可）、普通 test-console.js <目录> --colors 5（欢迎画面与 pavofetch）、串口 --serial 7（内核版本）和远程 --remote <目录> --case=commands 1。共 14 项，先以 --list 替换相应目录。
 
@@ -334,4 +334,6 @@ Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pip
 
 15.8 读放大和热点保留用 ShellBridge 构建，先 node "Source Code/tests/host/mm/page-cache/read-patterns.js" --list，再以构建目录替换 --list，3 项。512 字节早退、分散读取和独立热页与 16 MiB 扫描各三轮。先用 test-summary.ps1 -ReportFile 核验精确报告，再用同一 JSON 路径执行 node "Source Code/tests/host/mm/page-cache/read-summary.js" 输出测量摘要。large-read 的三元组顺序为中位数、最小值、最大值。
 
-普通 BuildOnly 经 node "Source Code/tests/host/test-console.js" --list --read-vga 或 --list --read-vbe 预览，各 7 项，用普通构建目录替换 --list 执行。私盘 conaudit 记录提交与提示符时刻，outaudit 提供后台负载和双进程版本验证，真实命令走 pvsh/gcmd。计时两组串行，不与其他 QEMU 并跑。对应夹具变更追加 --audit 5 与 --pipeline 5。用 test-summary.ps1 -ReportFile 检查每份精确报告后可运行 read-summary.js。
+普通 BuildOnly 经 node "Source Code/tests/host/test-console.js" --list --read-vga 或 --list --read-vbe 预览，分别 7 和 6 项，用普通构建目录替换 --list 执行。私盘 conaudit 记录提交与提示符时刻，outaudit 提供后台负载和仅 VGA 运行的双进程版本验证，真实命令走 pvsh/gcmd。计时两组串行，不与其他 QEMU 并跑。对应夹具变更追加 --audit 5 与 --pipeline 5。用 test-summary.ps1 -ReportFile 检查每份精确报告后可运行 read-summary.js。
+
+15.9 单目标隔离清单变化选 test-xqtb.js 10 项。跨命令持久化用普通 test-console.js --persistence 3 项，含已装卷 hello 的输出与成功状态、通配符、find、管道、短路和重启读回。通配符歧义回滚用 ShellBridge test-shell-chain.js 5 项。按所改夹具选择，先 --list。

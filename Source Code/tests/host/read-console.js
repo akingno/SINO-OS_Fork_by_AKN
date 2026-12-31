@@ -18,7 +18,7 @@ const loads=['idle','cpu','scan','writer','pipe'];
 const fnv=text=>{let hash=2166136261;for(const byte of Buffer.from(text)) hash=Math.imul(hash^byte,16777619)>>>0;return hash;};
 module.exports=function profile(pixel) {
     const prefix=pixel?'read.vbe.':'read.vga.';
-    const cases=['filters',...loads,'identity'].map(c=>prefix+c);
+    const cases=['filters',...loads,...(pixel?[]:['identity'])].map(c=>prefix+c);
     const entries=[{path:'/user/rows',data},{path:'/user/version',data:Buffer.from('A')}];
     async function run({report,check,log,type,key,until,sleep}) {
         await until(()=>log().includes('CONSOLE SHELL ready'),'profile prompt');
@@ -60,7 +60,6 @@ module.exports=function profile(pixel) {
             samples=report.cases.at(-1).samples=[];
             await command('wc rows',wc);
             for(let i=0;i<3;i++) for(const [cmd,expected] of commands) await command(cmd,expected);
-            await command('status');
         });
         for(const [i,load] of loads.entries()) await check(cases[i+1],async()=>{
             const item=report.cases.at(-1);
@@ -86,6 +85,8 @@ module.exports=function profile(pixel) {
                 assert.equal(progress().length,end,'job stopped');
             }
         });
+        // File lifetime is independent of display geometry. Cover it once.
+        if (pixel) return;
         await check(cases.at(-1),async()=>{
             samples=report.cases.at(-1).samples=[];
             await command('a watch &');

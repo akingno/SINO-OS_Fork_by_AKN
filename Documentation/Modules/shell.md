@@ -55,3 +55,5 @@ ShellBridge 的 SlotProbe 只在命令链测试中按 QuerySystemInfo 填表。c
 | 用户配置、配色与别名 | user/platform/include/config.h、shell_config.h、shell_colors.h、shell_aliases.h、shell_alias_load.h、shell_highlight.h、pvsh.cpp | 新增 .conf 先读 [配置约定](../../Source%20Code/docs/config-files.md)。配置管理、别名展开与命令分派联动时按选测指南“配置与别名”组合预览。仅配色选 test-pvsh.js --colors 4 和普通 test-console.js --colors 5 |
 
 15.5 只读遍历见 du.h、list_directory.h 和 stream_commands.h，递归修改见 recursive.h、path_args.h 和 SDK conditional_file.h。日用命令见 daily.h、pvsh.cpp，历史见 shell_history.h、shell_jobs.h。按 TESTING.md 的递归命令及日用工具组合选测。
+
+命令与装卷应用的跨重启检查使用普通构建 `test-console.js --persistence` 3 项，先 --list。覆盖 hello 的成功状态、find、通配符、管道、短路和重定向读回。歧义目标检查归入 test-shell-chain.js 的 lists。

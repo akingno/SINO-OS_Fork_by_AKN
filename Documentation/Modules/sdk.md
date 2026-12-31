@@ -44,3 +44,5 @@
 | 11.4 XQTB | tools/build-xqtb.js、tools/xqtb/、user/platform/runtime/elf/、src32/task/xqtb.h、apps/；docs/app-dev-guide.md | `node 'Source Code/tests/host/test-xqtb.js'` 10 项。ShellBridge 构建使用 test-xqtb-system.js 11 项，均先 --list |
 | 用户态 slab 分配器 | user/platform/runtime/heap.h | `node 'Source Code/tests/host/test-user-heap.js'`；20 项，先 `--list` 预览 |
 | SDK 堆与线程同步 | user/platform/runtime/runtime.cpp、user/platform/include/sdk.h | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览；选测组合见 TESTING.md |
+
+单目标 SDK 隔离见[用户态平台边界](../../Source%20Code/docs/user-platform.md)。运行 `node "Source Code/tests/host/test-xqtb.js" --list` 预览 10 项，去掉 --list 执行。reproducible 同时对照 hello、pvsh、gcmd、edit 和 conhost 的单目标与批量结果。

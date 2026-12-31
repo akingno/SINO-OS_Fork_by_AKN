@@ -51,4 +51,4 @@ SGR 100–107 亮背景经 terminal_control.h、console_view.h 和 src32/console
 
 ## CLI 并发测量
 
-普通构建使用 `node "Source Code/tests/host/test-console.js" --read-vga --list` 或 `--read-vbe --list`，各 7 项。将 --list 换为本轮普通构建目录，依次运行。私有 conaudit 在 Ctrl+Y 后计时，outaudit 生成负载。只采集来宾事件，不读取像素显存。[测量口径和摘要](../../Source%20Code/docs/read-performance.md)。
+普通构建使用 `node "Source Code/tests/host/test-console.js" --read-vga --list` 或 `--read-vbe --list`，分别 7 和 6 项。双进程文件身份只在 VGA 组验证。将 --list 换为本轮普通构建目录，依次运行。私有 conaudit 在 Ctrl+Y 后计时，outaudit 生成负载。只采集来宾事件，不读取像素显存。[测量口径和摘要](../../Source%20Code/docs/read-performance.md)。

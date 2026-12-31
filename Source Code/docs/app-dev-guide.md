@@ -10,8 +10,13 @@
 
 ```powershell
 node 'Source Code/tools/build-xqtb.js' hello
+node 'Source Code/tools/build-xqtb.js' pvsh
+node 'Source Code/tools/build-xqtb.js' gcmd
+node 'Source Code/tools/build-xqtb.js' edit
 node 'Source Code/tools/build-xqtb.js' --all
 ```
+
+独立应用只引入公开 SDK 和自身代码。系统程序单独构建时还有[各自的私有输入](user-platform.md#系统程序单目标构建)。构建不会更新运行中的系统卷。
 
 单程序输出为 `Build Output/dev/runs/xqtb-<编号>/apps/hello/hello.xqtb`，批量输出在独立轮次的 `apps/all/`。取本次命令打印的目标目录，后续构建不会覆盖上一轮。个人文件请另存。检查文件时直接用 readelf、nm 或 GDB 打开 .xqtb。完整 DWARF 在同名 .debug 中，另有链接映射、段摘要和 readelf 报告。manifest.json 记录输入清单摘要、源文件和交付文件 SHA256，inputs.sha256、flags.txt、versions.txt 保存具体输入、编译参数与工具版本。
 
@@ -28,7 +33,7 @@ Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 
 
 系统程序放在 /boot，示例和自建应用放在 /apps。输入 hello、hello.xqtb 或 /apps/hello.xqtb 都可看到 Hello, Pavonis!。含斜杠的路径按原样查找。裸命令按 PATH 目录顺序查原名，无扩展名时在同一目录再试 .xqtb。数据卷禁止执行。
 
-XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量。入口文件见 user/platform/runtime/elf/entry.asm，脚本见 user/platform/runtime/elf/linker.ld。标准 PT_NOTE 中 namesz=8，名称含结尾 NUL，descsz=4，描述为小端 ABI 版本。加载器只映射 PT_LOAD，按 p_filesz 复制并把末页剩余字节清零，整页 BSS 在首次访问时分配。程序必须装入 [0x40000000, 0x80000000)，实际容量受可用内存约束。旧程序须重编译。交付文件保留 .symtab 和 .strtab，Shell 仅在能确认故障函数时显示原始符号名。[崩溃报告与日志](crash-reports.md) 说明如何使用同一构建的调试文件定位源代码。
+XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量。入口文件见 user/platform/runtime/elf/entry.asm，脚本见 user/platform/runtime/elf/linker.ld。标准 PT_NOTE 中 namesz=8，名称含结尾 NUL，descsz=4，描述为小端 ABI 版本。加载器只映射 PT_LOAD，按 p_filesz 复制并把末页剩余字节清零，整页 BSS 在首次访问时分配。程序必须装入 [0x40000000, 0x80000000)，实际容量受可用内存约束。旧格式或依赖已变更接口的程序须重编译。交付文件保留 .symtab 和 .strtab，Shell 仅在能确认故障函数时显示原始符号名。[崩溃报告与日志](crash-reports.md) 说明如何使用同一构建的调试文件定位源代码。
 
 ## ABI 限制
 
