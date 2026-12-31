@@ -6,6 +6,9 @@
 extern "C" {
 #endif
 /* Policy is checked before dispatch. The caller's address space stays active. */
+#if PAVONIS_REMOTE
+int filesys_install(HandleTable&, const InstallChange&);
+#endif
 int filesys_pin_root(u32, u32, vfs::WorkingDirectory*&);
 int filesys_chdir(vfs::WorkingDirectory*&, u32*, u32);
 int filesys_call(HandleTable&, vfs::WorkingDirectory*, u32, u32, u32, u32, u32, u32, u32* user_pd);

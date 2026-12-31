@@ -52,8 +52,8 @@ try {
   const modes = [0,1].map(debug => {
     const exe = path.join(run,'klog-test-'+debug+'.exe');
     const options = {windowsHide:true,timeout:30000};
-    execFileSync(host.tool('g++'),[path.join(__dirname,'test-klog.cpp'),'-DPAVONIS_DEBUG_LOG='+debug,
-      '-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',exe],options);
+    execFileSync(...host.hostCompile([path.join(__dirname,'test-klog.cpp'),'-DPAVONIS_DEBUG_LOG='+debug,
+      '-O2','-Wno-missing-field-initializers','-o',exe]),options);
     return execFileSync(exe,[],{...options,encoding:'utf8'}).trim().split(/\r?\n/).map(line=>{
       const match=line.match(/^CHECK\t([\w.-]+)\t([01])$/);
       assert(match,line);

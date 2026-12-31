@@ -190,7 +190,7 @@ namespace task {
       memset(&completions[index], 0, sizeof(completions[index]));
     }
   }
-  Process processes[MaxProcesses];
+  [[clang::require_constant_initialization]] Process processes[MaxProcesses]{};
   Process* current;
   int currentThread = -1;
   static ids::IdentityPool<MaxProcesses, 7, 0x00ffffffu> processIds;
@@ -536,6 +536,13 @@ namespace task {
           }
           ++c.slot; break;
         case CleanupPhase::Interactive:
+#if PAVONIS_REMOTE
+          if (p.installedImage.valid()) {
+            budget.take(Work::Owner);
+            vfs::release(p.installedImage);
+            break;
+          }
+#endif
           if (p.cwd) {
             budget.take(Work::Unmap);
             if (!vfs::drop_cwd_step(p.cwd)) { break; }
@@ -1303,6 +1310,10 @@ namespace task {
         if (rc < 0) { abortBuild(*p); return rc; }
       }
     }
+#if PAVONIS_REMOTE
+    status = source.pinInstalled(p->installedImage);
+    if (status != S_OK) { abortBuild(*p); return status; }
+#endif
     status = source.unchanged();
     if (status != S_OK) { abortBuild(*p); return status; }
     // Loading the executable can sleep. Revalidate the caller's output before
@@ -2106,6 +2117,42 @@ namespace task {
           return S_DENIED;
         }
 #if PAVONIS_REMOTE
+        if (a==(u32)ConsoleOp::InstallCapacity && c==sizeof(InstallCapacity)) {
+          // A boot discriminator on the HP's TSC-capable CPU, never a credential.
+          static u64 boot;
+          if (!boot) {
+            u32 lo,hi;
+            __asm__ volatile("rdtsc" : "=a"(lo),"=d"(hi));
+            boot = ((u64)hi << 32) | lo;
+          }
+          InstallCapacity capacity{boot,fs::ext2::install_capacity()};
+          return copy_to_user(user_pd,b,&capacity,sizeof(capacity));
+        }
+        if (a==(u32)ConsoleOp::InstallRecord && c==sizeof(InstallRecord)) {
+          InstallRecord row{};
+          UACCESS_TRY(copy_from_user(user_pd,&row.index,b,sizeof(row.index)));
+          auto status=vfs::installed::record(row);
+          if (status!=vfs::Status::Ok) { return (int)status; }
+          return copy_to_user(user_pd,b,&row,sizeof(row));
+        }
+        if (a==(u32)ConsoleOp::InstallInstance && c==sizeof(InstallInstance)) {
+          InstallInstance instance{};
+          UACCESS_TRY(copy_from_user(user_pd,&instance.cursor,b,sizeof(instance.cursor)));
+          while (instance.cursor<MaxProcesses) {
+            const auto& p=processes[instance.cursor++];
+            if (p.life==ProcessLife::Live && p.installedImage.valid()) {
+              instance.pid=p.pid;
+              instance.index=vfs::installed::index(p.installedImage);
+              return copy_to_user(user_pd,b,&instance,sizeof(instance));
+            }
+          }
+          return S_NOTFOUND;
+        }
+        if (a==(u32)ConsoleOp::InstallChange && c==sizeof(InstallChange)) {
+          InstallChange initial{};
+          UACCESS_TRY(copy_from_user(user_pd,&initial,b,c));
+          return filesys_install(current->handles,initial);
+        }
         if (a==(u32)ConsoleOp::RemoteReceive || a==(u32)ConsoleOp::RemoteTransmit) {
           if (!c || c>2102) return S_INVALID;
           UACCESS_TRY(uaccess_prepare(user_pd,b,c,a==(u32)ConsoleOp::RemoteReceive?UserAccess::WRITE:UserAccess::READ));
@@ -2950,9 +2997,9 @@ namespace task {
 }
 
 #ifdef PAVONIS_SHELL_BRIDGE
-// GCC/i386 inspection offsets only, not a C++ object serialization ABI.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+// Clang/i386 inspection offsets only, not a C++ object serialization ABI.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
 // Read-only host inspection metadata; no new syscall, mutable hook or traversal.
 extern "C" const u32 task_thread_inspection[] = {
   1, sizeof(task::Thread), (u32)task::threads, task::GlobalThreads,
@@ -2960,5 +3007,5 @@ extern "C" const u32 task_thread_inspection[] = {
   __builtin_offsetof(task::Thread, kernelWait), __builtin_offsetof(task::Thread, deviceWaiting),
   __builtin_offsetof(task::Thread, state), __builtin_offsetof(task::Thread, tid)
 };
-#pragma GCC diagnostic pop
+#pragma clang diagnostic pop
 #endif

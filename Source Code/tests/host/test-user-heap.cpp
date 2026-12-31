@@ -9,7 +9,7 @@
 namespace {
 
 constexpr u32 PageBytes = 4096;
-constexpr u32 SlabBytes = 64 * 1024;
+[[maybe_unused]] constexpr u32 SlabBytes = 64 * 1024;
 constexpr u8 BackingPattern = 0xA7;
 
 struct Mappings {

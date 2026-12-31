@@ -16,26 +16,26 @@ if ($HpWorkspace) {
 }
 if ($ext2Uuid -and ($ext2Uuid -notmatch '^[0-9a-f]{32}$' -or $ext2Uuid -eq ('0' * 32))) { throw 'PAVONIS_EXT2_UUID must be a nonzero UUID.' }
 $nasmPath = Join-Path $taskRoot 'tools\nasm-3.02\nasm.exe'
-$toolRoot = $env:PAVONIS_TOOLCHAIN
-if (-not $toolRoot) {
-    $gccCommand = Get-Command gcc -ErrorAction SilentlyContinue
-    if ($gccCommand) { $toolRoot = Split-Path -Parent $gccCommand.Source }
-    elseif (Test-Path -LiteralPath 'Z:\LunaMakerDebug\w64devkit\bin\gcc.exe') { $toolRoot = 'Z:\LunaMakerDebug\w64devkit\bin' }
-    else { throw 'Set PAVONIS_TOOLCHAIN to the bin folder of w64devkit / MinGW GCC with 32-bit code generation.' }
-}
-$gcc = Join-Path $toolRoot 'g++.exe'
-$ld = Join-Path $toolRoot 'ld.exe'
-$objcopy = Join-Path $toolRoot 'objcopy.exe'
-$env:PAVONIS_TOOLCHAIN = $toolRoot
 $buildPath = Join-Path $taskRoot 'build32'
-if (!$OutputDirectory) { $OutputDirectory = $buildPath }
+if (!$OutputDirectory) {
+    $OutputDirectory = & node (Join-Path $taskRoot 'tools/output.js') run kernel
+    if ($LASTEXITCODE -ne 0 -or !$OutputDirectory) { throw 'Cannot allocate kernel run' }
+    Write-Host "Build directory: $OutputDirectory"
+}
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $filename = if ($HpWorkspace) { 'PAVONIS-hp.img' } elseif ($ProbeReadOnly) { 'PAVONIS-probe.img' } elseif ($RamOnly) { 'PAVONIS-ram.img' } else { 'PAVONIS.img' }
 $target = Join-Path $OutputDirectory $filename
-if (Test-Path -LiteralPath $target -PathType Leaf) { Remove-Item -LiteralPath $target }
+if ((Test-Path -LiteralPath $target -PathType Leaf)) { Remove-Item -LiteralPath $target }
 New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
 if ($BuildId) {
     Set-Content -LiteralPath (Join-Path $buildPath 'build-id.h') -Encoding ASCII -Value ('#define PAVONIS_BUILD_ID "' + $BuildId + '"')
+}
+if ($Remote) {
+    if (!$BuildId) { throw 'Remote requires a unique build identity' }
+    $sealKey = New-Object byte[] 32
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $generator.GetBytes($sealKey) } finally { $generator.Dispose() }
+    Add-Content -LiteralPath (Join-Path $buildPath 'build-id.h') -Encoding ASCII -Value ('#define PAVONIS_CATALOG_KEY {' + ($sealKey -join ',') + '}')
 }
 $sourcePath = Join-Path $taskRoot 'src32'
 $bootDefines = @(Get-Content (Join-Path $sourcePath 'boot-layout.h') | ForEach-Object { if ($_ -match '^#define (BOOT_\w+) (\d+)$') { '-D' + $Matches[1] + '=' + $Matches[2] } })
@@ -54,14 +54,19 @@ foreach ($source in $bootSources) {
 if ($LASTEXITCODE -ne 0) { throw '32-bit entry assembly failed' }
 & node (Join-Path $taskRoot 'tools/build-user.js') $ShellBridge.IsPresent $Remote.IsPresent
 if ($LASTEXITCODE -ne 0) { throw 'User application build failed' }
+# Keep the input list, objects and reports together for this invocation.
+$kernelDir = Join-Path $OutputDirectory ('kernel-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path $kernelDir | Out-Null
+$versions = & node (Join-Path $taskRoot 'tools/host-tools.js')
+if ($LASTEXITCODE -ne 0) { throw 'LLVM tool discovery failed' }
+$versions += & $nasmPath --version
+$versions | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $kernelDir 'host-versions.txt')
 $variants = @('normal')
 if ($TestImage) { $variants += 'test' }
-$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/page_cache','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','serial_log','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','console','vfs/mount','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/cached_read','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
+$kernelSources = @('kernel','lib/kstring','panic','fs/block_device','fs/memory_device','fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/ext2/startup','mm/page','mm/page_cache','mm/slab','mm/kmalloc','mm/vma','mm/address_space','mm/range','mm/test_fault','mm/paging','mm/kmap','mm/uaccess','klog','serial_log','rtc','keyboard','object','task/process','task/thread','task/wait','task/memory','task/reclaim','task/kernel_stack','task/kernel_wait','task/scheduler','task/entry','sync/irq','sync/mutex','filesys','pipe','terminal','run_bridge','console','vfs/mount','vfs/installed','vfs/node','vfs/path','vfs/observation','vfs/io','vfs/cached_read','vfs/authority','vfs/request','vfs/open_file','vfs/reclaim','vfs/directory','vfs/abi','vfs/volume','shell_bridge','disk')
 foreach ($variant in $variants) {
     # The kernel owns its mapped stack; Windows stack-guard probing is inapplicable.
-    # Emit per-function stack reports beside objects for entry-stack audits.
-    $stackFlags = @('-fstack-usage','-fcallgraph-info=su','-Wframe-larger-than=1024')
-    $cflags = @('-m32','-march=i386','-std=c++17','-Os','-ffreestanding','-fno-builtin','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics','-fno-pic','-fno-pie','-fno-stack-protector','-fno-asynchronous-unwind-tables','-mno-stack-arg-probe','-mno-sse','-mno-mmx','-msoft-float','-mpreferred-stack-boundary=2','-mincoming-stack-boundary=2','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-register','-Wno-missing-field-initializers')
+    $cflags = @('-march=i386','-std=c++17','-Os','-ffreestanding','-fno-builtin','-fno-exceptions','-fno-rtti','-fno-threadsafe-statics','-fno-pic','-fno-pie','-fno-stack-protector','-fno-asynchronous-unwind-tables','-mno-stack-arg-probe','-mno-sse','-mno-mmx','-msoft-float','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-register','-Wno-missing-field-initializers')
     $cflags += $debugDefine
     if ($SerialLog) { $cflags += @('-g1','-fno-omit-frame-pointer','-fno-optimize-sibling-calls') }
     if ($ext2Uuid) {
@@ -74,23 +79,21 @@ foreach ($variant in $variants) {
     if ($ext2Readonly -eq '1') { $cflags += '-DPAVONIS_EXT2_READONLY=1' }
     if ($variant -eq 'test' -and $ShellBridge) { $cflags += '-DPAVONIS_KMAP_FORCE_SLOT=1' }
     if ($BuildId) { $cflags += @('-include',(Join-Path $buildPath 'build-id.h')) }
-    $kernelObjects = @()
-    $kernelGraphs = @()
-    foreach ($source in $kernelSources) {
-        $object = ($source -replace '/', '-')
-        $objectPath = Join-Path $buildPath "$object-$variant.o"
-        & $gcc @cflags @stackFlags -c (Join-Path $sourcePath "$source.cpp") -o $objectPath
-        if ($LASTEXITCODE -ne 0) { throw "C compilation failed: $source ($variant)" }
-        $kernelObjects += $objectPath
-        $kernelGraphs += Join-Path $buildPath "$object-$variant.ci"
-    }
-    if ($RamOnly) { $kernelGraphs = @('--ram-only') + $kernelGraphs }
-    & node (Join-Path $taskRoot 'tools/check-kernel-stack.js') @kernelGraphs
-    if ($LASTEXITCODE -ne 0) { throw "Kernel stack budget check failed ($variant, ShellBridge=$ShellBridge)" }
-    & $ld -m i386pe --image-base 0x10000 --file-alignment 0x200 --section-alignment 0x1000 --disable-reloc-section --disable-dynamicbase --no-insert-timestamp -T (Join-Path $sourcePath 'linker.ld') (Join-Path $buildPath 'entry.o') @kernelObjects -Map (Join-Path $buildPath "kernel-$variant.map") -o (Join-Path $buildPath "kernel-$variant.exe")
+    $plan = Join-Path $kernelDir "inputs-$variant.json"
+    @{ sources=$kernelSources; flags=$cflags } | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 -LiteralPath $plan
+    $stem = "kernel-$variant"
+    $objectDir = Join-Path $kernelDir $stem
+    & node (Join-Path $taskRoot 'tools/kernel-clang.js') $plan $objectDir
+    if ($LASTEXITCODE -ne 0) { throw "Clang compilation failed ($variant)" }
+    & node (Join-Path $taskRoot 'tools/check-clang-stack.js') $plan $objectDir
+    if ($LASTEXITCODE -ne 0) { throw "Kernel stack budget failed ($variant)" }
+    & node (Join-Path $taskRoot 'tools/kernel-link.js') $objectDir $nasmPath (Join-Path $buildPath 'entry.o')
     if ($LASTEXITCODE -ne 0) { throw '32-bit kernel link failed' }
-    & $objcopy -O binary (Join-Path $buildPath "kernel-$variant.exe") (Join-Path $buildPath "kernel-$variant.bin")
-    if ($LASTEXITCODE -ne 0) { throw 'Flat kernel extraction failed' }
+    & node (Join-Path $taskRoot 'tools/kernel-clang.js') --inspect $objectDir
+    if ($LASTEXITCODE -ne 0) { throw "Kernel inspection failed ($variant)" }
+    foreach ($suffix in 'exe','map','bin','layout.json') {
+        Copy-Item -LiteralPath "$objectDir.$suffix" -Destination (Join-Path $buildPath "$stem.$suffix") -Force
+    }
     & node (Join-Path $taskRoot 'build-image32.js') $variant $ShellBridge.IsPresent $OutputDirectory $DebugLog.IsPresent $SerialLog.IsPresent $RamOnly.IsPresent $ProbeReadOnly.IsPresent $HpWorkspace.IsPresent $Remote.IsPresent
     if ($LASTEXITCODE -ne 0) { throw '32-bit hard disk image creation failed' }
 }

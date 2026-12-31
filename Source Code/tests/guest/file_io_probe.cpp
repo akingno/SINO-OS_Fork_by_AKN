@@ -1,5 +1,5 @@
 #include "../../user/platform/include/sdk.h"
-#include "../support/sha256.h"
+#include "../../src32/lib/sha256.h"
 #include "../support/retired-file-wire.h"
 static CliInfo cli;
 static u8 data[65536];

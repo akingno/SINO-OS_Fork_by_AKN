@@ -26,7 +26,7 @@ function runPath(value) {
     return directory;
 }
 
-function sources() {
+function sources(appRoot=path.join(sourceRoot,'apps')) {
     const files = [];
     function walk(directory) {
         for (const item of fs.readdirSync(directory, {withFileTypes:true}).sort((a,b) => a.name.localeCompare(b.name))) {
@@ -35,7 +35,13 @@ function sources() {
             else if (item.isFile()) files.push(file);
         }
     }
-    for (const name of ['src32','user','apps','disk32','tools','tests']) walk(path.join(sourceRoot, name));
+    for (const name of ['src32','user','disk32','tools','tests']) walk(path.join(sourceRoot, name));
+    require('./build-xqtb').systemPlan(appRoot);
+    for (const [,source] of require('./user-programs').programs(false).bundled) {
+        const file=path.join(appRoot,source.slice('apps/'.length));
+        if (fs.statSync(file).isDirectory()) walk(file);
+        else files.push(file);
+    }
     for (const name of fs.readdirSync(sourceRoot)) if (/^build.*\.(js|ps1)$/.test(name)) files.push(path.join(sourceRoot, name));
     files.push(path.join(sourceRoot, 'LICENSE'));
     for(const name of fs.readdirSync(path.join(sourceRoot,'release')))if(name.endsWith('.ps1') || ['Getting Started.txt','Release Notes.md'].includes(name))files.push(path.join(sourceRoot,'release',name));
@@ -100,6 +106,21 @@ function record(directory) {
     const symbols=path.join(directory,'user-symbols');
     fs.mkdirSync(symbols,{recursive:true});
     const user=path.join(sourceRoot,'build32/user/all');
+    if (build.remote) {
+        const sdk=require('./build-xqtb').exportSdk(path.join(directory,'sdk'));
+        const fingerprint=readJSON(path.join(sdk,'sdk.json')).sha256;
+        if (!readJSON(path.join(user,'manifest.json')).files.every(f=>f.sdkSha256===fingerprint))
+            throw Error('Remote SDK inputs changed');
+        for (const f of ['runtime.o','versions.txt','flags.txt','manifest.json'])
+            fs.copyFileSync(path.join(user,f),path.join(sdk,f));
+        fs.copyFileSync(path.join(sourceRoot,'tools/xqtb/build.sh'),path.join(sdk,'build.sh'));
+        build.sdkSha256=fingerprint;
+        build.sdkFiles={};
+        for (const name of fs.readdirSync(sdk,{recursive:true})) {
+            const f=path.join(sdk,name);
+            if (fs.statSync(f).isFile()) build.sdkFiles[name.replaceAll('\\','/')]=sha(fs.readFileSync(f));
+        }
+    }
     const bridge=manifest.files.some(f=>f.name==='PROBE.XQTB');
     for (const {name} of readJSON(path.join(user,'manifest.json')).files) {
         if (name==='pvsh-bridge') continue;

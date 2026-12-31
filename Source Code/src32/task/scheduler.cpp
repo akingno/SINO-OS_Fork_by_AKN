@@ -118,7 +118,10 @@ namespace task {
   [[gnu::noinline]] void overflowStackProbe(u32 depth) {
     volatile u8 frame[512];
     frame[0] = (u8)depth;
+    // Keep the entire array live across recursion, even under scalar replacement.
+    asm volatile("" : : "m"(frame) : "memory");
     if (depth) { overflowStackProbe(depth - 1); }
+    asm volatile("" : : "m"(frame) : "memory");
     frame[511] = frame[0];
   }
 #endif

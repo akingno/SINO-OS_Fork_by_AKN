@@ -38,9 +38,12 @@ struct Reserved { NodeReservation ref; ~Reserved() { release(ref); } };
 struct Changes {
   ChangeTicket tickets[4];
   u32 count = 0;
-  Status add(const NodeRef& ref, ChangeKind kind = ChangeKind::Content) {
+  Status add(const NodeRef& ref, ChangeKind kind = ChangeKind::Content, const NodeRef* retire = nullptr) {
     if (count == 4) { return Status::Limit; }
-    Status status = prepare_change_locked(ref, kind, tickets[count]);
+    if (retire && (!ref.valid() || Access::get(*retire)!=Access::get(ref) || !Access::get(ref)->sealed)) {
+      return Status::Changed;
+    }
+    Status status = prepare_change_locked(ref, kind, tickets[count],retire!=nullptr);
     if (status == Status::Ok) { ++count; }
     return status;
   }
@@ -218,7 +221,7 @@ Status remove(const ParentPath& target, NodeKind expected, BackendCallContext* c
   if (status != Status::Ok) { return status; }
   Changes changes;
   status = changes.add(target.parent.node, ChangeKind::DirectoryEntries);
-  if (status == Status::Ok) { status = changes.add(node.ref); }
+  if (status == Status::Ok) { status = changes.add(node.ref,ChangeKind::Content,call ? call->retire : nullptr); }
   if (status != Status::Ok) { return status; }
   Mount& mount = *Access::get(target.parent.mount);
   AncestryChange topology_change(expected == NodeKind::Directory ? Access::get(node.ref) : nullptr);
@@ -353,7 +356,7 @@ Status publish(Stage& stage, BackendCallContext* call) {
   Changes changes;
   status = changes.add(parent, ChangeKind::DirectoryEntries);
   if (status == Status::Ok) { status = changes.add(data); }
-  if (status == Status::Ok && Access::target(observation).valid()) { status = changes.add(Access::target(observation)); }
+  if (status == Status::Ok && Access::target(observation).valid()) { status = changes.add(Access::target(observation),ChangeKind::Content,call ? call->retire : nullptr); }
   if (status != Status::Ok) { return status; }
   status = check_observation_locked(observation);
   if (status != Status::Ok) { return status; }
@@ -365,6 +368,7 @@ Status publish(Stage& stage, BackendCallContext* call) {
   const bool published = result.binding == PublishBinding::Published;
   changes.finish(result.effects || published);
   if (published) {
+    if (call && call->sealPublication) { node->sealed=true; }
     Access::published(stage) = true; Access::published_change(stage) = node->change;
     drop.ref = &observation;
   }

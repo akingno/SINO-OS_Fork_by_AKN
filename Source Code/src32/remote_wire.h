@@ -1,7 +1,8 @@
 #pragma once
 // v1. All integer fields little endian on i386. Buffers are caller-owned.
 namespace wire {
-enum Type { Hello=1, Ready, LogFrame, Command, Out, Err, Done, Put, Get, Ack, Data, Fin, Result, Cancel, Reject, Busy, Path };
+enum Type { Hello=1, Ready, LogFrame, Command, Out, Err, Done, Put, Get, Ack, Data, Fin, Result, Cancel, Reject, Busy, Path,
+            DeployInfo, Install, Inspect, InstallState, LocalDecision, Catalog, Instance };
 struct __attribute__((packed)) Packet {
   u8 version,type;
   u16 flags;

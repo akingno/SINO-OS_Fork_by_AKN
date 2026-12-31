@@ -298,8 +298,15 @@ static int ext2_shell(const char* mode="ext2-shell") {
     }
     require(false,"ext2 shell deadline");
   };
-  if(streq(mode,"elf-shadow") || streq(mode,"elf-hello")){
-    if(streq(mode,"elf-shadow")){
+  if(streq(mode,"elf-shadow") || streq(mode,"elf-hello") || streq(mode,"elf-installed")){
+    if(streq(mode,"elf-installed")){
+      command("/home/user/hello-dev.xqtb\n","execution denied");
+      command("ls /installed\n","hello-dev.xqtb");
+      command("/installed/hello-dev.xqtb\n","Hello, Pavonis!");
+      command("export PATH=/boot:/apps:/installed\n",nullptr);
+      command("hello-dev\n","Hello, Pavonis!");
+      command("/apps/hello.xqtb\n","Hello, Pavonis!");
+    }else if(streq(mode,"elf-shadow")){
       command("export PATH=/boot/shadow:/boot\n",nullptr);
       command("elf-crash\n","at 0x40000000 (details: dmesg)");
       require(!includes(shell_output,"user_start"),"invalid symbols ignored");

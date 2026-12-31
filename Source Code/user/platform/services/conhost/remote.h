@@ -139,6 +139,7 @@ struct Job {
 };
 
 #include "remote_file.inc"
+#include "install.inc"
 
 static int worker(void*) {
   for(;;) {
@@ -150,6 +151,7 @@ static int worker(void*) {
       u32 old=request;request=in.id;send(Reject,in.seq,nullptr,0);request=old;continue;
     }
     request=in.id; started=StreamTicks();
+    if (deployment::dispatch()) { continue; }
     if(in.type==Command && !in.flags && in.length && in.length<1024) {
       in.body[in.length]=0;
       if(strlen((char*)in.body)==in.length) {Job{}.run();continue;}

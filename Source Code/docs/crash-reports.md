@@ -18,7 +18,7 @@
 node 'Source Code/tools/decode-crash.js' 'Build Output/dev/runs/<构建编号>' '<本轮虚拟机目录>/kernel.log'
 ```
 
-开发构建在本轮目录的 user-symbols 下保存对应的带 DWARF 信息的用户 ELF .debug 文件。工具按程序名调用工具链的 addr2line，首项使用原地址，其余项减一以定位调用处。没有符号时保留原地址。调试段不打包进 XQTB。外部程序或同名替换镜像需要自行核对符号来源。
+开发构建在本轮目录的 user-symbols 下保存对应的带 DWARF 信息的用户 ELF .debug 文件。工具按程序名调用工具链的 llvm-addr2line，首项使用原地址，其余项减一以定位调用处。没有符号时保留原地址。调试段不打包进 XQTB。外部程序或同名替换镜像需要自行核对符号来源。
 
 ## SDK
 

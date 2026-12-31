@@ -167,7 +167,23 @@ struct ConsoleRegion {
 static_assert(sizeof(ConsoleView)==28 && sizeof(ConsoleRegion)==56,"console region ABI");
 enum class ConsoleOp : u32 { ReadKey = 0, // 1 retired (packed VGA frame)
   View=6, Bind=7, Region=8, Wait = 2, WorkspaceStatus = 3, WorkspaceCandidates = 4, StopOnExit = 5,
-  RemoteReceive = 100, RemoteTransmit = 101, RemoteBuildId = 102, RemoteBuildSize = 103 };
+  RemoteReceive = 100, RemoteTransmit = 101, RemoteBuildId = 102, RemoteBuildSize = 103,
+  InstallCapacity = 104, InstallChange = 105, InstallRecord = 106, InstallInstance = 107 };
+struct InstallCapacity { u64 boot, available; };
+enum class InstallAction : u32 { Activate=1, Candidate, Select, Uninstall };
+struct PACKED InstallManifest {
+  u64 boot;
+  u8 operation[16];
+  u32 bytes, required, version, arch, note, expected;
+  char name[28];
+  u8 digest[32], build[32], sdk[32];
+  InstallAction action;
+  u32 target;
+};
+static_assert(sizeof(InstallManifest)==180);
+struct InstallChange { u32 stage; InstallManifest manifest; };
+struct InstallRecord { u32 index, active, removed; InstallManifest manifest; };
+struct InstallInstance { u32 cursor, pid, index; };
 enum ConsoleInterest : u32 {
   CONSOLE_KEY = 1u << 0, CONSOLE_INPUT_RETRY = 1u << 1, CONSOLE_OUTPUT = 1u << 2,
   // Former request and command completion bits (3 and 5) remain invalid.

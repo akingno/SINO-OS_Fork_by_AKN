@@ -1,6 +1,6 @@
 # Build and run the development version
 
-Install Node.js, GCC/GNU Binutils with i386 output, and QEMU for Windows. NASM 3.02 is included in the source tree.
+Install Node.js, tar, LLVM-MinGW (x86_64 UCRT) and QEMU for Windows. NASM 3.02 is included. In WSL Debian install clang, lld, llvm-19, nasm, tar and libc++-19-dev, libc++abi-19-dev, libclang-rt-19-dev, libunwind-19-dev. Both targets use freestanding Clang. Native Windows models use LLVM-MinGW clang++, libc++ and LLD.
 
 From the repository root, open the development launcher or run:
 
@@ -71,7 +71,7 @@ Use the returned directory for `serial.ps1 -BuildDirectory` or `tools/decode-cra
 
 Before starting an existing workspace, migrate any old SINO_EXT2_READONLY and SINO_EXT2_UUID settings to PAVONIS_EXT2_READONLY and PAVONIS_EXT2_UUID. The old variables no longer restrict writes or select a volume. Use PAVONIS_QEMU_DIR for a custom QEMU installation. See the [offline volume checklist](Stage-14.12-C.md).
 
-- `PAVONIS_TOOLCHAIN` points to the GCC/Binutils bin directory when the tools are outside PATH.
+- `PAVONIS_LLVM` selects the LLVM-MinGW bin directory. The default is `%USERPROFILE%\lib\llvm-mingw-20261215-ucrt-x86_64\bin`. Keep the full distribution together. Only host C++ tests invoke the Windows compiler.
 - `PAVONIS_QEMU_DIR` points to the QEMU directory. The launcher also searches PATH and the standard Windows installation directory.
 - `Build Output/dev/runs/<build-id>/` contains PAVONIS.img, source fingerprints, build metadata and any logs produced for that run.
 - `Build Output/dev/data-ext2.img` is the persistent development disk. The release launcher uses its own `Data/data-ext2.img`.

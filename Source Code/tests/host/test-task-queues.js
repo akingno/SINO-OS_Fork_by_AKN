@@ -1,6 +1,6 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
-const {tool} = require('../../tools/host-tools');
+const {hostCompile} = require('../../tools/host-tools');
 const names = ['fifo-ownership-and-revoke-96', 'timer-capacity-and-cancel-96',
     'timer-wrap-and-fifo-ties', 'timer-revoke-and-reinsert', 'feedback-order-and-accounting', 'feedback-boost-revoke-and-gate'].map(n => 'task.queues.' + n);
 if (process.argv.length === 3 && process.argv[2] === '--list') {
@@ -13,8 +13,8 @@ if (process.argv.length === 3 && process.argv[2] === '--list') {
     const exe = path.join(directory, 'task-queues.exe');
     const report = {result:'FAIL', cases:[]};
     try {
-        execFileSync(tool('g++'), ['-std=c++17','-O2','-Wall','-Wextra','-Werror',
-            path.join(__dirname, 'test-task-queues.cpp'), '-o', exe], {windowsHide:true, timeout:30000});
+        execFileSync(...hostCompile(['-O2',
+            path.join(__dirname, 'test-task-queues.cpp'), '-o', exe]), {windowsHide:true, timeout:30000});
         const output = execFileSync(exe, [], {encoding:'utf8', windowsHide:true, timeout:10000});
         fs.writeFileSync(path.join(directory, 'output.log'), output);
         const ids = output.trim().split(/\r?\n/).map(line => { assert(line.startsWith('PASS ')); return line.slice(5); });

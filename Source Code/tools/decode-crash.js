@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {tool}=require('./host-tools');
+const {llvm}=require('./host-tools');
 
 function decode(directory,log) {
     const reports=[];
@@ -12,8 +12,9 @@ function decode(directory,log) {
         if (fs.existsSync(file)) {
             // A saved return address points just past the call.
             const addresses=pcs.map((pc,i)=>'0x'+(Number(pc)-(i?1:0)).toString(16));
-            const locations=execFileSync(tool('addr2line'),['-f','-C','-e',file,...addresses],
+            const locations=execFileSync(llvm('llvm-addr2line'),['-f','-C','-e',file,...addresses],
                 {encoding:'utf8',windowsHide:true}).trimEnd().split(/\r?\n/);
+            if (locations.length!==2*addresses.length) throw Error("Incomplete llvm-addr2line response");
             pcs.forEach((pc,i)=>lines.push(pc+' '+locations[i*2]+' '+locations[i*2+1]));
         } else lines.push('No symbols: '+frames);
         reports.push(lines.join('\n'));

@@ -29,7 +29,7 @@
 
 1. [独立构建器](../tools/build-xqtb.js) 从 apps/ 发现单文件或目录应用。单独选择应用时只暂存目标源码、公开头、runtime、构建工具和所需的 src32 声明。api.h、types.h、terminal_cells.h、calendar_day.h 供目标头使用，task/xqtb.h 供宿主格式校验使用。保持相对布局，不复制 ABI 常量。新增依赖须复查独立清单。
 2. [构建脚本](../tools/xqtb/build.sh) 对独立和批量目标使用同一套 Clang C++17、NASM、LLD 与静态 ELF32 入口。入口、运行库和应用对象链接成调试文件及交付文件。系统单目标附加输入见下表。批量和测试探针仍会暂存私有源码，无法单凭批量结果证明独立输入完整。
-3. [注册表](../tools/user-programs.js) 的 system 让普通和远程系统卷包含 conhost、pvsh、gcmd、edit。fixtures 的 rootqa、shlaudit、conaudit、screenqa、outaudit、schedload 只供测试替换。bridge 的 brokerqa、termtest、pipetest、fstest、heaptest、reclaim、clitest、comptest、poltest、probe、spin、imageprobe 和开发项仅在 ShellBridge 装卷。hello-fixture 与 apps/hello.cpp 分开。名称长度受进程名字段和扩展名约束，独立编译不会自动安装程序。
+3. [注册表](../tools/user-programs.js) 的 system 让普通和远程系统卷包含 conhost、pvsh、gcmd、edit。fixtures 的 rootqa、shlaudit、conaudit、screenqa、outaudit、schedload 只供测试替换。bridge 的 brokerqa、termtest、pipetest、fstest、heaptest、reclaim、clitest、comptest、poltest、probe、spin、imageprobe 和开发项仅在 ShellBridge 装卷。bundled 显式选择 /apps 的随附目标。hello-fixture 与 apps/hello.cpp 分开。名称长度受进程名字段和扩展名约束，独立编译不会自动安装程序。[选择 SDK 与独立应用](app-dev-guide.md#选择-sdk-与独立应用)说明源码快照和清单。
 4. 独立构建仍从当前工作树取 SDK，无法据此声明旧目标可复现。工具和参数见构建目录的 versions.txt 和 flags.txt，头与运行库身份见 inputs.sha256。Stage 16 用 svc 验证客户端与服务协议，Stage 17 再验证固定系统上的独立部署和回退。
 
 ## 系统程序单目标构建

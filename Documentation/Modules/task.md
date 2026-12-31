@@ -62,3 +62,5 @@ task 子系统契约见 [task-subsystem.md](../../Source%20Code/docs/task-subsys
 | 完成记录 | src32/task/process.cpp:serviceCleanup / SYS_PROCESS_CREATE / SYS_PROCESS_RESULT | `regression.ps1 -Suite completion`；契约 docs/os-interface.md |
 | 进程完成阻塞等待 | src32/task/process.cpp:serviceCleanup / user_completion_result / waitCondition；tests/guest/completion_tests.cpp | `tests/host/test-completion-waits.js <ShellBridge 构建目录>`（6 项）；契约 docs/os-interface.md |
 | 对象等待中的用户缓冲区 OOM | task/memory.cpp:recoverUserPage、task/process.cpp:waitCondition、task/wait.cpp:observeMemoryWait / handleClosed、object.cpp:handle_close | `tests/host/test-memory-waits.js <ShellBridge 目录>`（13 项，先 --list）；共用原 WaitKey/期限/join 占用和清理路径，选测组合见 TESTING.md |
+
+Remote 开发版在加载器最终检查前保留已安装映像的 NodeRef，进程清理进入 Interactive 时释放。InstallInstance 按 Live 进程返回 PID 与版本记录序号，查询不按名称猜测。对应 test-boot.js --remote 的 versions 用例。

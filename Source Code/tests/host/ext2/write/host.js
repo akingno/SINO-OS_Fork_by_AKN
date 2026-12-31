@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib'),assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
-const {tool}=require('../../../../tools/host-tools');
+const {hostCompile}=require('../../../../tools/host-tools');
 const group=process.argv[2];
 const stateNames=['state-admission','state-roundtrip','state-blockers','state-failures','limits-time'];
 const names=(group==='order'?['order.append','order.grow','order.create','order.mkdir','order.mkdir-expand','order.publish-absent','order.replace','order.replace-attributes','order.remove','order.hardlink-remove','order.rmdir','order.rename','order.rename-sector','order.rename-directory']:group==='faults'?['create-boundaries','mkdir-boundaries','remove-boundaries','rename-boundaries','truncate-boundaries','stage-boundaries','reclaim-boundaries','commit-boundaries']:group==='backend'?[...stateNames,'formats','sparse-truncate','directories','publish','orphan-cleanup','attributes','indexed','flags','no-space','no-memory','write-failures','publish-failures','performance','linux-interop']:[]).map(n=>'ext2.write.'+n);
@@ -24,10 +24,10 @@ if(process.argv[3]==='--list') {
       fs.writeFileSync(path.join(dir,name+'.img'),zlib.gunzipSync(bytes));
     }
     const units=['fs/ext2/ext2','fs/ext2/mount','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/block_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)];
-    const args=['-DPAVONIS_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-fno-exceptions','-fno-rtti',
+    const args=['-DPAVONIS_VFS_HOST','-O2','-Wno-missing-field-initializers','-fno-exceptions','-fno-rtti',
       path.join(__dirname,group+'.cpp'),path.join(source,'tests/host/vfs/synchronization.cpp'),...units.map(n=>path.join(source,'src32',n+'.cpp')),'-o',exe];
     const options={encoding:'utf8',windowsHide:true,timeout:120000};
-    fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),args,options));
+    fs.writeFileSync(path.join(dir,'build.log'),execFileSync(...hostCompile(args),options));
     if(group==='backend') require('./linux').prepare(dir);
     const output=execFileSync(exe,[dir],{...options,timeout:600000});fs.writeFileSync(path.join(dir,'output.log'),output);
     const ids=output.trim().split(/\r?\n/).map(line=>{assert(line.startsWith('PASS '));return line.slice(5);});

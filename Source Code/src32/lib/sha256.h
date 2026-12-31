@@ -1,6 +1,6 @@
-#ifndef EXT2_QA_SHA256_H
-#define EXT2_QA_SHA256_H
-// Test-only streaming SHA-256, compared with Linux sha256sum manifests.
+#ifndef PAVONIS_SHA256_H
+#define PAVONIS_SHA256_H
+// Streaming SHA-256, compared with Linux sha256sum manifests.
 struct Sha256 {
   u32 h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
   u8 block[64]{}; u32 used = 0; u64 bytes = 0;

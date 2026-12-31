@@ -2,6 +2,8 @@
 
 [开发总纲](../../AGENTS.md) · [按模块选测](../../Source%20Code/tests/TESTING.md)
 
+开发镜像中的 /installed 见 [执行来源](../../Source%20Code/docs/file-objects.md#installed-execution-view)。启动依赖 StartupVector 的应用使用 pvsh，私盘 RunSession 只提供旧式 CliInfo。涉及执行来源时选 test-installed.js 5 项。
+
 先区分构建工具、程序入口与运行库。新增应用从 apps/ 和应用开发指南开始。
 
 ## 阅读入口
@@ -46,3 +48,5 @@
 | SDK 堆与线程同步 | user/platform/runtime/runtime.cpp、user/platform/include/sdk.h | `node 'Source Code/tests/host/test-memory.js' heap '<ShellBridge 构建目录>'`；7 项，先 `heap --list` 预览；选测组合见 TESTING.md |
 
 单目标 SDK 隔离见[用户态平台边界](../../Source%20Code/docs/user-platform.md)。运行 `node "Source Code/tests/host/test-xqtb.js" --list` 预览 10 项，去掉 --list 执行。reproducible 同时对照 hello、pvsh、gcmd、edit 和 conhost 的单目标与批量结果。
+
+16.1a 使用 tools/build-xqtb.js --export-sdk 导出快照，用目标名配合 --sdk、--apps 和可重复的 --requires 构建独立应用。tools/user-programs.js 的 bundled 决定随附应用。tools/build-user.js、build-image32.js 与 tools/dev-run.js 共用系统目标选择。命令和制品见[开发指南](../../Source%20Code/docs/app-dev-guide.md#选择-sdk-与独立应用)。选测见[测试指南](../../Source%20Code/tests/TESTING.md)的 16.1a。

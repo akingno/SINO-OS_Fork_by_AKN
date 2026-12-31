@@ -1,9 +1,9 @@
 'use strict';
 const assert=require('node:assert/strict'),crypto=require('node:crypto');
-const T={hello:1,ready:2,log:3,command:4,out:5,err:6,done:7,put:8,get:9,ack:10,data:11,fin:12,result:13,cancel:14,reject:15,busy:16,path:17};
+const T={hello:1,ready:2,log:3,command:4,out:5,err:6,done:7,put:8,get:9,ack:10,data:11,fin:12,result:13,cancel:14,reject:15,busy:16,path:17,info:18,install:19,inspect:20,state:21,local:22,catalog:23,instance:24};
 const limit=1048576,volume='36801d74b8454b93a92f39c96308216a';
-function crc(bytes){
-    let v=-1;
+function crc(bytes,prior=0){
+    let v=~prior;
     for(const b of bytes){v^=b;for(let i=0;i<8;i++)v=(v>>>1)^((v&1)?0xedb88320:0);}
     return (~v)>>>0;
 }
@@ -121,6 +121,7 @@ class Link {
             r.volume=vol;
             if(op==='put'&&vol!==volume)throw Error('read-only workspace');
             this.id=r.id=1;
+            if(['capabilities','inspect','install','versions','select','uninstall'].includes(op)) return await require('./deploy').deploy(this,T,crc,op,arg,bytes);
             if(op==='command'){
                 const command=Buffer.from(arg);
                 assert(command.length>0&&command.length<=1023&&!/[\0\r\n]/.test(arg));
@@ -208,7 +209,7 @@ class Link {
                 const [stdout,stderr]=streams.map(a=>Buffer.concat(a));
                 e.partial={stdout,stderr};
             }
-            r.error=e.message;r.unknown=!!this.id && r.status===undefined;
+            r.error=e.message;r.unknown??=!!this.id && r.status===undefined;
             throw e;
         }finally{
             r.ms=Date.now()-start;r.bytesPerSecond=r.bytes?Math.round(1000*r.bytes/Math.max(1,r.ms)):0;

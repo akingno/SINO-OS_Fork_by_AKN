@@ -14,7 +14,10 @@
 DiskReadStats disk_reads[4];
 #endif
 namespace {
-constexpr u32 IdentifyTicks = 500, CommandTicks = 3000, FlushTicks = 6000, ResetTicks = 1000;
+constexpr u32 IdentifyTicks = 500, CommandTicks = 3000, ResetTicks = 1000;
+#if !PAVONIS_PROBE
+constexpr u32 FlushTicks = 6000;
+#endif
 struct Channel {
   sync::Mutex mutex;
   task::WaitQueue completion;

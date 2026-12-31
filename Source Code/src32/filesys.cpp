@@ -18,6 +18,23 @@ static Object* file_object(HandleTable& owner, u32 h) {
   }
   return nullptr;
 }
+#if PAVONIS_REMOTE
+#include "vfs/installed.h"
+// Only the original console owner's trusted worker owns this unshared Stage.
+// Hold the Object lease through every blocking verification and commit.
+int filesys_install(HandleTable& owner, const InstallChange& a) {
+  if (!a.stage) { return (int)vfs::installed::change(a.manifest,nullptr); }
+  Object* o = handle_get(owner,a.stage,ObjType::STAGING,FS_WRITE|FS_COMMIT);
+  if (!o) { return S_BADHANDLE; }
+  vfs::RequestBinding binding;
+  auto s = vfs::open_file_binding(*(vfs::OpenFile*)o->value,owner.rights(a.stage),o,binding);
+  if (s != vfs::Status::Ok || !binding.staging) { return S_BADHANDLE; }
+  ++o->refs;
+  s = vfs::installed::change(a.manifest,binding.staging);
+  object_unref(o-objects);
+  return (int)s;
+}
+#endif
 void filesys_close(int pointer) { vfs::close_open_file((vfs::OpenFile*)pointer); }
 bool filesys_release_step(int pointer, u32& cursor, mm::MaintenanceBudget& budget, vfs::ReleaseFence** waiting) {
   vfs::Status error;

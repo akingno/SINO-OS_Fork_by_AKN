@@ -1,6 +1,6 @@
 const fs = require('node:fs'), path = require('node:path');
 const {execFileSync} = require('node:child_process');
-const {tool} = require('../../tools/host-tools');
+const {hostCompile} = require('../../tools/host-tools');
 // Compile one model once and keep individual case IDs for failure summaries.
 module.exports=function runModel(name,group) {
     const args=process.argv.slice(2);
@@ -16,8 +16,8 @@ module.exports=function runModel(name,group) {
     const report={result:'FAIL',cases};
     const options={windowsHide:true,timeout:30000};
     try {
-        execFileSync(tool('g++'),['-std=c++17','-O2','-Wall','-Wextra','-Werror',
-            path.join(__dirname,'../host/test-'+name+'.cpp'),'-o',exe],options);
+        execFileSync(...hostCompile(['-O2',
+            path.join(__dirname,'../host/test-'+name+'.cpp'),'-o',exe]),options);
         for(const item of cases) {
             execFileSync(exe,[item.id.slice(name.length+1)],options);
             item.result='PASS';

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
-const {tool} = require('../../tools/host-tools');
+const {hostCompile} = require('../../tools/host-tools');
 
 const profiles = [
     {name:'normal', flags:[], cases:[
@@ -30,8 +30,8 @@ if (process.argv.length === 3 && process.argv[2] === '--list') {
     try {
         for (const profile of profiles) {
             const exe = path.join(directory, profile.name + '.exe');
-            execFileSync(tool('g++'), ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
-                ...profile.flags, source, '-o', exe], options);
+            execFileSync(...hostCompile(['-O2',
+                ...profile.flags, source, '-o', exe]), options);
             const output = execFileSync(exe, [], options);
             fs.writeFileSync(path.join(directory, profile.name + '.log'), output);
             const expected = profile.cases.map(caseId);

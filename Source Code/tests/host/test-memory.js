@@ -430,11 +430,7 @@ async function reclaimContracts(source) {
         });
         await check('memory.reclaim.late-candidate-and-idle', ['unchanged Critical pressure reclaims a later launch and permits idle with no candidate'], async () => {
             try {
-                const {execFileSync} = require('node:child_process');
-                const host = require('../../tools/host-tools');
-                const nm = execFileSync(host.tool('nm'), ['-n', path.join(source, 'kernel-normal.exe')],
-                    {encoding:'utf8', windowsHide:true});
-                const address = parseInt(nm.match(/^([\da-f]+) \w _task_schedule_stats\s*$/m)?.[1], 16);
+                const address = require('../../tools/kernel-pe').symbols(path.join(source,'kernel-normal.exe')).address('_task_schedule_stats');
                 assert(address > 0);
                 async function halts() {
                     const file = path.join(directory, 'idle-stats.bin');

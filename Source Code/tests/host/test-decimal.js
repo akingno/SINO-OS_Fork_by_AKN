@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {tool}=require('../../tools/host-tools');
+const {hostCompile}=require('../../tools/host-tools');
 const names=['format','parse','roundtrip','bounds'];
 if (process.argv[2]==='--list') {
     console.log(names.join('\n')+'\n4 cases');
@@ -23,8 +23,8 @@ function bits(x) {const b=Buffer.alloc(8);b.writeDoubleBE(x);return b.toString('
 function format(x) {return ['F'+bits(x)+' 0',Object.is(x,-0)?'-0':String(x)];}
 function parse(s,status=0) {return ['P'+s,status+' '+bits(status===1?1:Number(s))];}
 try {
-    execFileSync(tool('g++'),['-std=c++17','-O2','-Wall','-Wextra','-Werror',
-        path.join(__dirname,'test-decimal.cpp'),'-o',exe],{windowsHide:true});
+    execFileSync(...hostCompile(['-O2',
+        path.join(__dirname,'test-decimal.cpp'),'-o',exe]),{windowsHide:true});
     check('format',[
         ...[0,-0,Infinity,-Infinity,NaN,Number.MAX_VALUE,Number.MIN_VALUE,
             2**-1022,0.1,0.3,1e-6,1e-7,1e20,1e21,1e23,Math.PI].map(format),

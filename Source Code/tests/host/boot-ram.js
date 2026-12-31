@@ -2,7 +2,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const builder=require('../../tools/boot-image');
-const {tool}=require('../../tools/host-tools');
 exports.names=['identity','usb','clone','uuid','short','small','map','space'];
 
 // Replace just the firmware map in a private NASM fixture. Keep the real
@@ -44,7 +43,7 @@ exports.tests=({run,read,image,dir,root,report,build})=>{
             assert.throws(()=>builder.verify(image.subarray(0,-512),manifest,'RamOnly'),/mismatch/);
             const wrong=Buffer.from(image);wrong[408]^=1;
             assert.throws(()=>builder.verify(wrong,manifest,'RamOnly'),/mismatch/);
-            const symbols=execFileSync(tool('nm'),[path.join(dir,'kernel-normal.exe')],{encoding:'utf8',windowsHide:true});
+            const symbols=require('../../tools/kernel-pe').symbols(path.join(dir,'kernel-normal.exe')).listing;
             assert.doesNotMatch(symbols,/\b_disk_(init|irq|read|write|flush)\b/);
             require('../../tools/hardware/capture').prepare(dir,path.join(root,'capture'));
         },

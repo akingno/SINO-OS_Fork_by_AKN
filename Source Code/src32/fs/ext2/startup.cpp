@@ -8,6 +8,7 @@
 #include "../../vfs/cached_read.h"
 #include "../../boot-handoff.h"
 #include "../../vfs/authority.h"
+#include "../../vfs/installed.h"
 #include "../../lib/kstring.h"
 #include "../../panic.h"
 #include "../../klog.h"
@@ -207,6 +208,12 @@ void initialize_startup() {
     release(resolved);
     if (s != Status::Ok && s != Status::NotFound) { panic("EXT2 program identity",(u32)s,0); }
   }
+#if defined(PAVONIS_SHELL_BRIDGE) || PAVONIS_REMOTE
+  if (running.data_status == Status::Ok) {
+    s = vfs::installed::initialize(running.data.mount);
+    if (s != Status::Ok) { KLOG_WARNING("ext2","installed-disabled","status",(i32)s); }
+  }
+#endif
   ext2_boot_status = (i32)running.data_status;
 #if PAVONIS_RAM_ONLY && !PAVONIS_HP
   pr_debug("EXT2 data discovery disabled; read-only workspace\n");
@@ -231,6 +238,21 @@ bool finish_hp() {
   return s==Status::Ok && sequence && w.state==write::State::Clean &&
          !w.private_inodes && !w.unlinked_pins && !w.reclaim_tasks && !w.repair_records &&
          (f.state&3)==1 && disk_hp_safe();
+}
+#endif
+#if PAVONIS_REMOTE
+// Advisory only. The allocator still decides on every write. Leave room
+// for directory growth, indirect blocks and one equally large future copy.
+u64 install_capacity() {
+  auto& f = running.data.filesystem;
+  if (!vfs::installed::ready() || running.data_status != Status::Ok || !f.writer ||
+      write::access(f.writer->session) != Status::Ok) { return 0; }
+  u8 counters[20];
+  auto r = f.volume.read(1024,counters,sizeof(counters));
+  if (r.status != Status::Ok || r.bytes != sizeof(counters) || write::r32(counters+16) < 2) { return 0; }
+  u32 blocks = write::r32(counters+12), reserved = write::r32(counters+8);
+  if (blocks <= reserved || blocks-reserved <= 16) { return 0; }
+  return (u64)(blocks-reserved-16)*f.block_size*63/128;
 }
 #endif
 u32 workspace_candidates() { return candidates; }

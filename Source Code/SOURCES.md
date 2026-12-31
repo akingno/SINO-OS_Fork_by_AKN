@@ -23,7 +23,7 @@ welcome to use, modify and merge these changes under the MIT license.
 | --- | --- |
 | NASM 3.02 | Bundled assembler under BSD-2-Clause. See its [license](tools/nasm-3.02/LICENSE). |
 | QEMU and its SeaBIOS/VGA firmware | External emulator and firmware installed by the user. [QEMU](https://www.qemu.org/) |
-| GCC/GNU Binutils, Node.js | External tools for compilation, image building, testing. |
+| Clang/LLD, LLVM-MinGW, Node.js | External tools for compilation, image building, testing. |
 
 ## Protocol and architecture references
 

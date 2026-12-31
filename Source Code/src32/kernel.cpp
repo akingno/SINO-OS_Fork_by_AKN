@@ -3,6 +3,7 @@
 #include "serial_log.h"
 #include "rtc.h"
 #include "kernel.h"
+#include "lib/kstring.h"
 #include "pit.h"
 #include "mm/page_cache.h"
 #include "mm/page.h"
@@ -193,6 +194,15 @@ int key_read(void) { return keyboard.read(); }
 int key_job_control(bool capture,bool consume) { return keyboard.jobKey(capture,consume); }
 
 void kernel_tests(void) {
+#ifdef PAVONIS_SHELL_BRIDGE
+  char copy[] = "abcdef";
+  if (memmove(copy + 1, copy, 5) != copy + 1 || !streq(copy, "aabcde") ||
+      memmove(copy, copy + 1, 5) != copy || !streq(copy, "abcdee") ||
+      memmove(copy, copy + 1, 0) != copy || memmove(copy, copy, 6) != copy ||
+      !streq(copy, "abcdee")) {
+    panic("memmove", 0, 0);
+  }
+#endif
   mmtest::page_allocator_test();
   mm::slab_selftest();
   mmtest::kmalloc_selftest();

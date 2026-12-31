@@ -59,7 +59,7 @@ docs/                 技术契约文档
 
     powershell -NoProfile -ExecutionPolicy Bypass -File ..\dev.ps1 -BuildOnly
 
-用户程序使用 WSL Debian 的 Clang/LLD、NASM 和 Binutils，另需 tar、bash 和宿主 C++ 开发库，详见[应用开发指南](docs/app-dev-guide.md)。内核构建需要 Node.js、能生成 i386 目标的 G++ / GNU Binutils 和源码中包含的 NASM 3.02。运行虚拟机还需 QEMU。工具链不在 PATH 时设置 `PAVONIS_TOOLCHAIN` 环境变量；QEMU 不在 PATH 时设置 `PAVONIS_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
+内核与用户程序共用 WSL Debian 的 Clang，用户程序另需 LLD、NASM 和 LLVM 19，另需 tar、bash 和libc++-19-dev, libc++abi-19-dev, libclang-rt-19-dev, libunwind-19-dev，详见[应用开发指南](docs/app-dev-guide.md)。Windows 侧需要 Node.js、tar、LLVM-MinGW 和源码中包含的 NASM 3.02。运行虚拟机还需 QEMU。工具链安装位置与[默认目录](../Documentation/Development.md)不同时设置 `PAVONIS_LLVM` 环境变量；QEMU 不在 PATH 时设置 `PAVONIS_QEMU_DIR`。内核与用户程序使用 freestanding C++17，关闭异常和 RTTI，不依赖宿主 C++ 运行库。
 
 构建产物输出到 `Build Output/dev/runs/<构建编号>/`。
 

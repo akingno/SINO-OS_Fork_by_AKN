@@ -12,22 +12,22 @@ async function infrastructure({directory, command, readJSON}) {
     assert.equal(result.goalSatisfied, true);
     assert(result.checks.length === 4 && result.checks.every(c => c.result === 'PASS'));
     const model = path.join(folder, 'terminal-model.exe');
-    await command(host.tool('g++'), [path.join(hostRoot, 'test-terminal-model.cpp'),
-        '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-missing-field-initializers', '-o', model],
+    await command(...host.hostCompile([path.join(hostRoot, 'test-terminal-model.cpp'),
+        '-O2', '-Wno-unused-function', '-Wno-missing-field-initializers', '-o', model]),
         path.join(folder, 'terminal-model-build.txt'));
     const modelOutput = path.join(folder, 'terminal-model-output.txt');
     await command(model, [], modelOutput);
     assert.equal(fs.readFileSync(modelOutput, 'utf8').trim(), 'TERMINAL MODEL PASS');
     const parser=path.join(folder,'pvsh-parser.exe');
-    await command(host.tool('g++'),[path.join(hostRoot,'test-pvsh.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-o',parser],path.join(folder,'pvsh-build.txt'));
+    await command(...host.hostCompile([path.join(hostRoot,'test-pvsh.cpp'),'-O2','-Wno-missing-field-initializers','-o',parser]),path.join(folder,'pvsh-build.txt'));
     const parserOutput=path.join(folder,'pvsh-output.txt');
     await command(parser,[],parserOutput);
     assert.equal(fs.readFileSync(parserOutput,'utf8').trim(),'PVSH PARSER PASS');
     const editor=path.join(folder,'line-edit.exe');
-    await command(host.tool('g++'),[path.join(hostRoot,'test-line-edit.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-missing-field-initializers','-o',editor],path.join(folder,'line-edit-build.txt'));
+    await command(...host.hostCompile([path.join(hostRoot,'test-line-edit.cpp'),'-O2','-Wno-unused-function','-Wno-missing-field-initializers','-o',editor]),path.join(folder,'line-edit-build.txt'));
     const editOutput=path.join(folder,'line-edit-output.txt');await command(editor,[],editOutput);assert.equal(fs.readFileSync(editOutput,'utf8').trim(),'LINE EDIT PASS');
     for(const [name,marker] of [['line-model','LINE MODEL PASS']]){
-      const exe=path.join(folder,name+'.exe');await command(host.tool('g++'),[path.join(hostRoot,'test-'+name+'.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-missing-field-initializers','-o',exe],path.join(folder,name+'-build.txt'));
+      const exe=path.join(folder,name+'.exe');await command(...host.hostCompile([path.join(hostRoot,'test-'+name+'.cpp'),'-O2','-Wno-unused-function','-Wno-missing-field-initializers','-o',exe]),path.join(folder,name+'-build.txt'));
       const output=path.join(folder,name+'-output.txt');await command(exe,[],output);assert.equal(fs.readFileSync(output,'utf8').trim(),marker);
     }
     const caseIds = result.checks.map(item => item.id).concat(['model.terminal', 'model.gsh-parser',
@@ -37,8 +37,8 @@ async function infrastructure({directory, command, readJSON}) {
 }
 async function rtc({directory, command}) {
     const exe = path.join(directory, 'rtc-test.exe');
-    await command(host.tool('g++'), [path.join(hostRoot, 'test-rtc.cpp'), '-std=c++17',
-        '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers', '-o', exe], path.join(directory, 'rtc-build.txt'));
+    await command(...host.hostCompile([path.join(hostRoot, 'test-rtc.cpp'),
+        '-O2', '-Wno-missing-field-initializers', '-o', exe]), path.join(directory, 'rtc-build.txt'));
     const output = path.join(directory, 'rtc-output.txt');
     await command(exe, [], output);
     const match = fs.readFileSync(output, 'utf8').match(/RTC DRIVER PASS: (\d+) assertions/);

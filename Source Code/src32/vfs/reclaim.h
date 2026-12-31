@@ -39,6 +39,9 @@ struct BackendCallContext {
   // Borrowed only during the callback; prepare_reclaim takes its own pin.
   const MountRef* mount = nullptr;
   const MutationStamp* expected = nullptr;
+  // Kernel catalog only. Match a pinned inode under the mutation lock.
+  const NodeRef* retire = nullptr;
+  bool sealPublication = false;
 };
 enum class ReclaimState : u32 { Empty, Prepared, Queued, Running };
 enum class ReclaimDisposition : u32 { More, Done, Failed };

@@ -1,6 +1,25 @@
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
-function fromPath(name){try{return execFileSync('where.exe',[name],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','ignore']}).trim().split(/\r?\n/)[0];}catch{return null;}}
-const gcc=process.env.PAVONIS_TOOLCHAIN||(fromPath('gcc.exe')&&path.dirname(fromPath('gcc.exe')));
-const local='Z:/LunaMakerDebug/w64devkit/bin';
-function tool(name){const folder=gcc||(fs.existsSync(path.join(local,name+'.exe'))?local:null);if(!folder)throw Error('Set PAVONIS_TOOLCHAIN to the GCC/Binutils bin directory.');return path.join(folder,name+'.exe');}
-module.exports={tool};
+function llvm(name) {
+    const bin = process.env.PAVONIS_LLVM || path.join(require('node:os').homedir(),
+        'lib','llvm-mingw-20261215-ucrt-x86_64','bin');
+    const file = path.resolve(bin,name+'.exe');
+    if (!fs.existsSync(file)) throw Error('Missing '+file+' (set PAVONIS_LLVM to LLVM-MinGW bin)');
+    return file;
+}
+function hostCompile(args) {
+    const out = args.indexOf('-o');
+    if (out < 0 || !args[out+1]) throw Error('Missing host model output');
+    const driver = llvm('clang++');
+    const flags = ['-std=c++17','-Wall','-Wextra','-Werror'];
+    if (!args.includes('-c')) flags.push('-static','-fuse-ld=lld');
+    fs.rmSync(args[out+1],{force:true});
+    return [driver,flags.concat(args)];
+}
+module.exports={llvm,hostCompile};
+if (require.main===module) {
+    for (const name of ['ld.lld','llvm-nm','llvm-objdump','llvm-cxxfilt','llvm-addr2line']) {
+        const exe=llvm(name);
+        const version=execFileSync(exe,['--version'],{encoding:'utf8',windowsHide:true});
+        console.log(exe+' '+version.trim().split(/\r?\n/).slice(0,3).join(' '));
+    }
+}

@@ -1,6 +1,6 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
-const {tool} = require('../../tools/host-tools');
+const {hostCompile} = require('../../tools/host-tools');
 const groups = {
     reclaim: ['ownership', 'completion-race', 'failure-budget', 'volume-domain', 'last-reference'],
     concurrency: ['load-unique', 'load-recovery', 'publication', 'volume-commit', 'topology', 'cancellation', 'independent-read', 'parallel-path', 'open-create', 'deleted-directory', 'mixed-seeded', 'stage-seeded'],
@@ -41,10 +41,10 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
         if (['cleanup', 'sdk', 'client'].includes(group)) { units.push('open_file'); }
         if (['sdk', 'client'].includes(group)) { units.push('abi'); }
         if (['dirabi', 'sdk', 'client'].includes(group)) {
-            const layout = execFileSync(tool('g++'), ['-std=c++17', '-Wall', '-Wextra', '-Werror',
+            const layout = execFileSync(...hostCompile([
                 '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
                 '-m32', '-march=i386', '-ffreestanding', '-fno-builtin', '-c',
-                path.join(__dirname, 'vfs/test-' + group + '-layout.cpp'), '-o', path.join(directory, 'layout-i386.o')],
+                path.join(__dirname, 'vfs/test-' + group + '-layout.cpp'), '-o', path.join(directory, 'layout-i386.o')]),
                 {encoding:'utf8', windowsHide:true, timeout:30000});
             fs.writeFileSync(path.join(directory, 'layout-build.log'), layout);
         }
@@ -52,9 +52,9 @@ if (process.argv.length === 4 && process.argv[3] === '--list') {
             path.join(root, 'Source Code/src32/vfs', name + '.cpp'));
         if (!blockGroup) { sources.push(path.join(__dirname, 'vfs/synchronization.cpp')); }
         if (blockGroup) { sources.push(path.join(root, 'Source Code/src32/fs/block_device.cpp')); }
-        const output = execFileSync(tool('g++'), ['-DPAVONIS_VFS_HOST', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
+        const output = execFileSync(...hostCompile(['-DPAVONIS_VFS_HOST', '-O2',
             '-Wno-missing-field-initializers', '-fno-exceptions', '-fno-rtti',
-            path.join(__dirname, 'vfs/test-' + sourceName + '.cpp'), ...sources, '-o', exe],
+            path.join(__dirname, 'vfs/test-' + sourceName + '.cpp'), ...sources, '-o', exe]),
             {encoding:'utf8', windowsHide:true, timeout:30000});
         fs.writeFileSync(path.join(directory, 'build.log'), output);
         const result = execFileSync(exe, [], {encoding:'utf8', windowsHide:true, timeout:10000});

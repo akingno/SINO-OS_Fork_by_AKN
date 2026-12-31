@@ -23,13 +23,13 @@
 从仓库根目录 PowerShell 执行，必须显式选择一组：
 
 ```powershell
-$env:PAVONIS_TOOLCHAIN = Split-Path -Parent (Get-Command gcc).Source
+$env:PAVONIS_LLVM = "$HOME\lib\llvm-mingw-20261215-ucrt-x86_64\bin"
 node 'Source Code/tests/host/test-vfs.js' range --list
 node 'Source Code/tests/host/test-vfs.js' range
 .\test-summary.ps1 -ReportFile 'Build Output/dev/runs/<本次vfs-range目录>/range-report.json'
 ```
 
-其他组的预览和执行只需替换组名。驱动以 GCC C++17、`-Wall -Wextra -Werror` 编译本组及正式核心；dirabi/sdk/client 另先以 `-m32 -march=i386 -ffreestanding` 编译生产头/真实 SDK 调用。无需 ISO、QEMU 或数据盘，不隐式执行其他组。产物为 `Build Output/dev/runs/vfs-<group>-*/vfs.exe`、build.log、output.log 和 `<group>-report.json`，失败另写 failure.log。成功只看本次精确报告的摘要，失败才看对应日志。request-support.h 共享 prepare/cleanup 夹具；range-support.h 共享 sparse 后端与分配器，sdk-support.h 共享 SDK/client 的地址映射和实际 OpenFile 适配，套件不相互调用。
+其他组的预览和执行只需替换组名。驱动以 LLVM-MinGW C++17、`-Wall -Wextra -Werror` 编译本组及正式核心；dirabi/sdk/client 另先以 `-m32 -march=i386 -ffreestanding` 编译生产头/真实 SDK 调用。无需 ISO、QEMU 或数据盘，不隐式执行其他组。产物为 `Build Output/dev/runs/vfs-<group>-*/vfs.exe`、build.log、output.log 和 `<group>-report.json`，失败另写 failure.log。成功只看本次精确报告的摘要，失败才看对应日志。request-support.h 共享 prepare/cleanup 夹具；range-support.h 共享 sparse 后端与分配器，sdk-support.h 共享 SDK/client 的地址映射和实际 OpenFile 适配，套件不相互调用。
 
 范围组的内部断言包括超过 4 GiB 的 sparse 文件、64 KiB 单次上限、零长度与溢出、EOF/短读/洞/错误/超量返回、部分修改版本、创建结果预留与无后置分配、跨挂载/目录保护、UID/GID/mode 继承、旧硬链接与读句柄、观察冲突、发布 I/O 后可见性和 commit 失败/重试/历史确认。脚本后端的最后 forget 只登记预备清理任务，显式 drain 才完成清理，避免把隐式磁盘销毁当成合法 release。
 

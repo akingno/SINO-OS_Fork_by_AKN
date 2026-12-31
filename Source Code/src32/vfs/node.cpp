@@ -130,7 +130,7 @@ Status detail::stat_locked(const NodeRef& ref, NodeStat& out) {
   if (data.kind != node->kind) { return Status::Corrupt; }
   out = {{mount.id, node->key}, node->instance, node->change, node->directory_change,
          data.size, data.kind, data.uid, data.gid, data.mode, data.links,
-         data.access_time, data.modify_time, data.change_time, data.allocated_bytes, mount.readonly};
+         data.access_time, data.modify_time, data.change_time, data.allocated_bytes, mount.readonly || node->sealed};
   return Status::Ok;
 }
 Status operation_status(const NodeRef& ref, Operation operation) {
@@ -138,7 +138,7 @@ Status operation_status(const NodeRef& ref, Operation operation) {
   if (!node) { return Status::BadHandle; }
   if (node->deleted) { return Status::NotFound; }
   Mount& mount = *node->mount;
-  if (operation >= Operation::Create && operation <= Operation::Commit && mount.readonly) {
+  if (operation >= Operation::Create && operation <= Operation::Commit && (mount.readonly || (node->sealed && operation != Operation::Commit))) {
     return Status::ReadOnly;
   }
   const BackendOps& ops = *mount.ops;
@@ -161,12 +161,12 @@ Status operation_status(const NodeRef& ref, Operation operation) {
   }
   return present ? Status::Ok : Status::NotSupported;
 }
-Status detail::prepare_change_locked(const NodeRef& ref, ChangeKind kind, ChangeTicket& ticket) {
+Status detail::prepare_change_locked(const NodeRef& ref, ChangeKind kind, ChangeTicket& ticket, bool retiring) {
   if (Access::node(ticket).valid()) { return Status::Invalid; }
   Node* node = Access::get(ref);
   if (!node) { return Status::BadHandle; }
   if (kind != ChangeKind::Content && kind != ChangeKind::DirectoryEntries) { return Status::Invalid; }
-  if (node->mount->readonly) { return Status::ReadOnly; }
+  if (node->mount->readonly || (node->sealed && !retiring)) { return Status::ReadOnly; }
   if (node->changing) { return Status::Busy; }
   if (kind == ChangeKind::DirectoryEntries && node->kind != NodeKind::Directory) { return Status::NotDirectory; }
   u32 count = kind == ChangeKind::DirectoryEntries ? 2 : 1;

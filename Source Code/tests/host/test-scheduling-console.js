@@ -1,13 +1,12 @@
 /* Real VGA text and PS/2 input; no desktop, scene, screenshot or mouse helpers. */
 const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
 const assert = require('node:assert/strict');
-const {spawn, execFileSync} = require('node:child_process');
+const {spawn} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const root = path.resolve(__dirname, '../..');
 const {QMP} = require(path.join(root, 'tools/qmp'));
 const {qemuPath, sources} = require(path.join(root, 'tools/dev-run'));
 const vm = require('../../tools/vm-config');
-const {tool} = require('../../tools/host-tools');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const persistence = false;
 const baseline = process.argv.includes('--baseline');

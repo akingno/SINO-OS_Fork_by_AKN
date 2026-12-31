@@ -1,18 +1,20 @@
 # 按模块选择测试
 
+调整 COFF 调用图、栈检查或回调预算时，先用 `node "Source Code/tests/host/test-clang-stack.js" --list` 预览 20 项，去掉 --list 运行。单项复查可在预览和执行时同时加 --case=编号。用 test-summary.ps1 -ReportFile 读取打印的精确 clang-stack-report.json。实际对象使用[正式构建](../../Documentation/Modules/boot.md#内核编译与栈检查)验证，按变体核对 kernel-*.stack.json。修改溢出探针另选 test-kernel-stack.js 1 项。只读探测编译条件变化另选 test-boot.js --probe 3 项。
+
 仅核对编号编码用宿主 test-identifiers.js 6。容量调整按编号寿命行核对 pids 8、policy 2、process 8、completion 5、Event 8、线程 8、普通启动 1。改到文件和管道满表夹具时追加 files 2、pipes 1，Shell 句柄测量加 test-shell-chain.js 5，共 48 项。终端继承改动另加 interactive 1，共 49 项。桥接启动自检覆盖跨表撤销、分段分配失败和等待中增长。探针以 SystemInfo 上报容量核算，PID 专项按实际容量校验签发数。
 
 用户态平台目录、公开头和静态构建输入一起迁移时，选 `test-xqtb.js` 10 项、统一 `-Suite 'policy,shell-commands'` 4 项、普通 `test-console.js --pipeline` 5 项与 `--edit` 11 项、远程 `test-boot.js --remote --case=commands` 1 项，共 31 项。统一入口加 `-List`，各专项先用 `--list` 代替目录并保留选项。xqtb.reproducible 已包含独立 hello、pvsh、gcmd、edit、conhost 输入隔离和批量产物对照。涉及运行时、装载或终端行为变化时按下方对应模块选测。
 
 产品版本改动选普通 test-boot.js 1（Loader、清单与许可）、普通 test-console.js <目录> --colors 5（欢迎画面与 pavofetch）、串口 --serial 7（内核版本）和远程 --remote <目录> --case=commands 1。共 14 项，先以 --list 替换相应目录。
 
-构建输出、临时目录与归档使用 `node "Source Code/tests/host/test-output.js" --list` 预览 6 项，用本轮 `dev.ps1 -BuildOnly -SerialLog -DebugLog` 的普通构建目录替换 --list。只在本轮隔离树验证重复初始化、目录归属、临时目录重建、归档校验、原目录移走后符号定位和损坏冲突。摘要用打印的 output-report.json。普通入口变化加 test-boot.js 1，统一回归路径用 `regression.ps1 -Suite policy` 2 项（先 -List），串口采集入口加 --serial 7，独立应用构建加 test-xqtb.js 10，十进制专项输出变化加 test-decimal.js 4。合计 30 项，按实际变化选择。
+构建输出、临时目录与归档使用 `node "Source Code/tests/host/test-output.js" --list` 预览 6 项，用本轮 `dev.ps1 -BuildOnly -SerialLog -DebugLog` 的普通构建目录替换 --list。也可指定 -HpWorkspace -Remote -SerialLog 构建核对 SDK 与静态运行库归档。只在本轮隔离树验证重复初始化、目录归属、临时目录重建、归档校验、原目录移走后符号定位和损坏冲突。摘要用打印的 output-report.json。普通入口变化加 test-boot.js 1，统一回归路径用 `regression.ps1 -Suite policy` 2 项（先 -List），串口采集入口加 --serial 7，独立应用构建加 test-xqtb.js 10，十进制专项输出变化加 test-decimal.js 4。合计 30 项，按实际变化选择。
 
-14.9 硬件交接见[实测矩阵与报告](../../Documentation/HP-Acceptance.md)。按需选择普通 test-boot.js 1 项、--ram 8 项、--serial 7 项和 --remote 5 项，分别使用匹配开关的独立构建。--ram uuid 使用无磁盘驱动的测试副本，禁止修改基线或将故障副本用于安装。真机结果与 QEMU 结果分开登记。仅改说明无需重跑。
+14.9 硬件交接见[实测矩阵与报告](../../Documentation/HP-Acceptance.md)。按需选择普通 test-boot.js 1 项、--ram 8 项、--serial 7 项和 --remote 9 项，分别使用匹配开关的独立构建。--ram uuid 使用无磁盘驱动的测试副本，禁止修改基线或将故障副本用于安装。真机结果与 QEMU 结果分开登记。仅改说明无需重跑。
 
 14.7 保留数据部署演练用 `node "Source Code/tests/host/test-boot.js" --rehearse --list`，18 项依序共用基线，先验证旧标拒绝、私盘备份、离线改标与 UUID，再从部署及救援启动读取迁移前文件。用同一份源码执行两次 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog -Remote`，将 --list 替换为第二次构建目录和第一次构建目录（部署、救援）。仅在支持稀疏文件的 Windows 本地工作区运行，依赖 fsutil、WSL Debian 的 e2fsprogs。只创建 QEMU 私盘，不能传入目标设备。报告为 boot-rehearsal-report.json。选卷、持久化另选 selection 4、persistence 4。
 
-14.6 远程开发镜像在下方 HP 构建命令追加 `-Remote`。执行 `node "Source Code/tests/host/test-boot.js" --remote --list`，用本轮构建目录替换 `--list`。共 5 项（编解码、只读、命令、文件与传输上限、故障），可选 `--case=files`（含传输期间本地 ps）。codec 覆盖半帧重启和超时输出，仅用 QEMU 私盘。实机另按 Documentation/Stage-14.md 验收。固定的两次启动、15 请求实机记录用 `node "Source Code/tools/hardware/verify-remote.js" --list` 预览，将 --list 替换为采集目录，离线复核 4 项，摘要用该目录下的 remote-report.json。
+14.6 远程开发镜像在下方 HP 构建命令追加 `-Remote`。执行 `node "Source Code/tests/host/test-boot.js" --remote --list`，用本轮构建目录替换 `--list`。共 9 项（编解码、只读、命令、文件与传输上限、故障、安装确认及回执、安装断线、版本生命周期、安装错误）。16.1d 用 --case=versions 验证候选、切换、回退、旧 PID、重启、卸载和损坏目录，再选 install、cancel-install、install-errors（容量不足、错误映像、目录提交冲突）。--case=install 还验证确认页打开前和打开后 Ctrl+C 均交给前台作业、请求保留、重复 Ctrl+G 不作决定、Esc 拒绝及 Ctrl+Y 批准。16.1c 单选 --case=install 或 --case=cancel-install，安装用本轮 sdk 和私盘 PS/2 确认，可选 `--case=files`（含传输期间本地 ps）。codec 覆盖半帧重启和超时输出，仅用 QEMU 私盘。实机另按 Documentation/Stage-14.md 验收。固定的两次启动、15 请求实机记录用 `node "Source Code/tools/hardware/verify-remote.js" --list` 预览，将 --list 替换为采集目录，离线复核 4 项，摘要用该目录下的 remote-report.json。
 
 HP 工作区使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -HpWorkspace -SerialLog -DebugLog`。仅对指定 HP 和 QEMU 私盘生效，**符合条件时会写 P2**。测试入口 `node "Source Code/tests/host/test-boot.js" --hp <本轮目录>`，先以 `--list` 替换目录。12 项，覆盖缺盘、序列号、布局、UUID、脏卷与卷标诊断、部分样本、仅非远程调试私盘的裸写冷读、PAVO 工作区冷读、旧卷标拒写、写失败、刷新失败；均核对 exit 后 VGA 和 COM1 停机状态。支持 `--case=workspace` 等单选，报告为 boot-hp-report.json。实物步骤见 Documentation/Stage-14.md，严禁将真实设备作为 QEMU 夹具。
 
@@ -32,7 +34,9 @@ ATA 多扇区 PIO 使用 `node 'Source Code/tests/host/test-ata-read.js' '<Shell
 
 文件页缓存基础（`mm/page_cache.cpp`、Cache 页归属）：独立专项 `node 'Source Code/tests/host/mm/page-cache/test.js' '<ShellBridge 构建目录>'` 6 项，先用 `--list` 预览。新增页类型及双池试分配时选 pools 5、process 8、images 7、anonymous 7、普通 boot 1，共 34 项。仅检查缓存基础，不覆盖 VFS 读取或调度回收。见[文件缓存专项](host/mm/page-cache/README.md)。
 
-11.4 的宿主 ELF 校验器、入口汇编、链接脚本、应用发现与构建工具用 `node 'Source Code/tests/host/test-xqtb.js' --list` 预览，去掉 `--list` 运行 10 项。需要 WSL Debian 的 Clang/LLD、宿主 C++ 头和库、NASM、Binutils、GDB、tar。用 `test-summary.ps1 -ReportFile` 查看本轮精确 xqtb-report.json。此专项不启动 VM，改到共用的线程探针或映像检查时另选 thread-waits 8 和 images 7。
+11.4 的宿主 ELF 校验器、入口汇编、链接脚本、应用发现与构建工具用 `node 'Source Code/tests/host/test-xqtb.js' --list` 预览，去掉 `--list` 运行 10 项。需要 WSL Debian 的 Clang/LLD、libc++-19-dev, libc++abi-19-dev, libclang-rt-19-dev, libunwind-19-dev、NASM、LLVM 19、GDB、tar。用 `test-summary.ps1 -ReportFile` 查看本轮精确 xqtb-report.json。此专项不启动 VM，改到共用的线程探针或映像检查时另选 thread-waits 8 和 images 7。
+
+16.1b 执行来源用 node "Source Code/tests/host/test-installed.js" --list 预览，换成本轮 ShellBridge 构建目录运行 5 项。私盘验证拒绝、封存、装载和 Shell 权限，配合 test-vfs.js concurrency 的硬链接和预先暂存替换。
 
 11.4 系统专项用 `node 'Source Code/tests/host/test-xqtb-system.js' --list` 预览，以本轮 ShellBridge 构建目录替换 --list。共 11 项，复用一个私有 VM，报告为 xqtb-system-report.json。
 
@@ -52,7 +56,7 @@ USB 只读实验镜像用 `.\dev.ps1 -BuildOnly -RamOnly -SerialLog -DebugLog`�
 浮点与计算器（独立稳定专项，均先以 `--list` 替换目录或追加到无参命令预览）：
 
 - 调度器 x87 状态、首次使用、异常与回收：`node 'Source Code/tests/host/test-floating.js' '<ShellBridge 构建目录>'` 7 项。修改用户编译选项时合并 thread-waits 8、process 8、shell-waits 4、普通控制台 9、images 7、kernel-sleep 3、kernel-stack 1、普通启动 1，共 48 项。
-- SDK 十进制转换：`node 'Source Code/tests/host/test-decimal.js'` 4 项，宿主 GCC 和 Node，无需镜像。数学与表达式：`node 'Source Code/tests/host/test-calc.js' '<ShellBridge 构建目录>'` 1 项，使用真实 pvsh/gcmd。合并 shell-commands 2 和普通启动 1 共 8 项。
+- SDK 十进制转换：`node 'Source Code/tests/host/test-decimal.js'` 4 项，宿主 LLVM-MinGW 和 Node，无需镜像。数学与表达式：`node 'Source Code/tests/host/test-calc.js' '<ShellBridge 构建目录>'` 1 项，使用真实 pvsh/gcmd。合并 shell-commands 2 和普通启动 1 共 8 项。
 - 使用本次输出的准确 JSON 路径运行 `test-summary.ps1 -ReportFile`。独立专项不加入固定 ID 注册表。
 
 
@@ -337,3 +341,9 @@ Shell 管道用上述宿主语法 2 项和控制台 5 项。组合 pipes 1、pip
 普通 BuildOnly 经 node "Source Code/tests/host/test-console.js" --list --read-vga 或 --list --read-vbe 预览，分别 7 和 6 项，用普通构建目录替换 --list 执行。私盘 conaudit 记录提交与提示符时刻，outaudit 提供后台负载和仅 VGA 运行的双进程版本验证，真实命令走 pvsh/gcmd。计时两组串行，不与其他 QEMU 并跑。对应夹具变更追加 --audit 5 与 --pipeline 5。用 test-summary.ps1 -ReportFile 检查每份精确报告后可运行 read-summary.js。
 
 15.9 单目标隔离清单变化选 test-xqtb.js 10 项。跨命令持久化用普通 test-console.js --persistence 3 项，含已装卷 hello 的输出与成功状态、通配符、find、管道、短路和重启读回。通配符歧义回滚用 ShellBridge test-shell-chain.js 5 项。按所改夹具选择，先 --list。
+
+16.0 内核编译器切换按[引导指南](../../Documentation/Modules/boot.md#内核编译与栈检查)构建。统一入口 regression.ps1 -Suite 'process,files,persistence,policy,shell-commands' 18 项，先加 -List。复用该轮 ShellBridge 目录运行 test-thread-waits.js 8、test-memory.js images 7、test-floating.js 7、test-kernel-stack.js 1。普通构建运行 test-boot.js 1、test-console.js --pipeline 5。HP 远程构建运行 test-boot.js --remote --case=commands 1。共 48 项。专项先用 --list 替换构建目录，保留对应选项。ShellBridge 启动时核对 memmove 两种重叠方向、零长度、原址与返回指针。
+
+16.0 Phase D 的 Windows 模型通过 tools/host-tools.js 使用 LLVM-MinGW。编译参数变化按模型选测，键盘用 verify-system.js 1 项，终端和时钟用 infrastructure,rtc-driver 9 项，VFS 布局用 test-vfs.js client 3 项。PE 提取与回溯变化选普通 SerialLog + DebugLog 的 test-boot.js --serial 7 项、test-output.js 6 项和 process 8 项。ELF 工具变化选 test-xqtb.js 10 项。反汇编选 test-clang-stack.js 20 项。LLD 布局按上面的 48 项验收，均先预览。
+
+16.1a 应用构建和随附清单变更选 test-xqtb.js 10 项。discovery 包含私有坏源码、系统指纹、清单校验、SDK 快照与 hello 两版。普通构建选 test-boot.js 1 项，ShellBridge 构建选 test-xqtb-system.js 11 项和统一 policy 2 项，均先预览。

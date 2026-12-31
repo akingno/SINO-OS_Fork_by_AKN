@@ -46,6 +46,17 @@ void publication() {
   OK(a.status); OK(b.status); assert(f.backend.script.commits==1 && maximum==1); host_sync::reset();
   NodeRef file; open("/new",file); IO(write_at(file,0,"x",1),Status::Ok,1);
   EXPECT(commit(staged),Status::Changed); StageInfo info{}; OK(stage_info(staged,info)); assert(info.durable && info.commit_sequence);
+  // Two existing hard links and a replacement prepared before the seal.
+  f.backend.script.alias(1,"alias",info.identity.object_key);
+  NodeRef alias; open("/alias",alias); assert(Access::get(alias)==Access::get(file));
+  ParentPath old; target("/alias",old); Stage pending; NodeStat st{}; OK(stat(alias,st));
+  OK(stage(old,Expectation::Present,&alias,st.change,pending));
+  Access::get(file)->sealed=true;
+  IO(write_at(alias,0,"z",1),Status::ReadOnly,0);
+  EXPECT(truncate(alias,0),Status::ReadOnly);
+  EXPECT(publish(pending),Status::ReadOnly);
+  EXPECT(remove(old,NodeKind::Regular),Status::ReadOnly);
+  release(pending); release(old); release(alias);
   release(file); release(staged);
 }
 struct CommitCall { NodeRef* node; Status status=Status::Invalid; u64 sequence=0; };

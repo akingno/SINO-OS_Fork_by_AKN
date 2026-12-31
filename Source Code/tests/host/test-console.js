@@ -1,13 +1,13 @@
 /* Real VGA text and PS/2 input; no desktop, scene, screenshot or mouse helpers. */
 const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
 const assert = require('node:assert/strict');
-const {spawn, execFileSync} = require('node:child_process');
+const {spawn} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const root = path.resolve(__dirname, '../..');
 const {QMP} = require(path.join(root, 'tools/qmp'));
 const {qemuPath, sources} = require(path.join(root, 'tools/dev-run'));
 const vm = require('../../tools/vm-config');
-const {tool} = require('../../tools/host-tools');
+const {extract} = require('../../tools/kernel-pe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const persistence = process.argv.includes('--persistence');
 const audit = process.argv.includes('--audit');
@@ -57,12 +57,12 @@ async function main(arg) {
     if (!persistence) {
         const elf = path.join(buildDir,'kernel-normal.exe');
         const binary = path.join(directory,'inspection-kernel.bin');
-        execFileSync(tool('objcopy'),['-O','binary',elf,binary],{windowsHide:true});
+        extract(elf,binary);
         assert.equal(createHash('sha256').update(fs.readFileSync(binary)).digest('hex'), build.kernelSha256,
             'matching ordinary kernel symbols');
-        const symbols = execFileSync(tool('nm'),['-n',elf],{encoding:'utf8',windowsHide:true});
-        scheduleStats = Number.parseInt(symbols.match(/^([0-9a-f]+) \w _task_schedule_stats\s*$/m)?.[1],16);
-        ticksAddress = Number.parseInt(symbols.match(/^([0-9a-f]+) \w _ticks\s*$/m)?.[1],16);
+        const {address}=require('../../tools/kernel-pe').symbols(elf);
+        scheduleStats=address('_task_schedule_stats');
+        ticksAddress=address('_ticks');
         assert(Number.isInteger(scheduleStats) && Number.isInteger(ticksAddress),'scheduler inspection symbols');
     }
     const rootProbe=roots && fs.readFileSync(path.join(buildDir,'rootqa.xqtb'));

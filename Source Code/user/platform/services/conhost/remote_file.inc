@@ -31,8 +31,9 @@ struct Transfer {
   bool put=in.type==Put,replace=in.flags!=0;
   u64 offset=0,total=0;
   u32 seq=0,sum=0,publication=0,lastSize=0,lastType=0,progress=started;
+  bool installing=false;
   int wait(u32 begin) {
-    while(!elapsed(progress,1500) && !elapsed(started,60000)) {
+    while(!elapsed(progress,1500) && (installing || !elapsed(started,60000))) {
       if(elapsed(begin,200))return S_AGAIN;
       if(!next()) {Yield(1);continue;}
       if(interrupted())return S_INTERRUPTED;
@@ -114,6 +115,7 @@ struct Transfer {
         memcpy(&check,in.body+8,4);
         if(check!=sum)return S_CORRUPT;
         if(!writable())return S_READONLY;
+        if (installing) { return S_OK; } // FIN acknowledged only after local admission.
         CommitInfoV2 info{};
         rc=FilePublishV2(stage.h,&info);
         if(info.published)publication=1;

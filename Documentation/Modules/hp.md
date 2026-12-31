@@ -38,6 +38,10 @@ Stage 14 的实施顺序、日志开关、真机验收和交接见 [真机启动
 
 更新 SSD 前按[离线准备说明](../HP-SSD-Install.md#下次更新前的离线准备)核验备份。远程命令可用 `hardware.ps1 -Preview` 离线核对引号。
 
+## 串口应用安装
+
+16.1d 的远程开发版使用 [本机确认流程](../Serial-Remote.md#应用安装)。Windows 入口为 hardware.ps1 和 tools/hardware/deploy.js，受信控制台在 user/platform/services/conhost/install.inc 接收，src32/filesys.cpp 固定暂存对象并交给 vfs/installed.cpp。vfs/catalog.inc 管理带认证的 P2 版本记录。换远程镜像前保护原构建和制品，密钥不同不会自动承认旧记录。回归选 test-boot.js --remote，见选测指南。15.9 不支持安装。
+
 ## 验证
 
 按选测指南区分 HP、Remote 和 RamOnly 构建。QEMU 结果与实机结果分开记录。涉及插拔、开关机或刷盘时，逐步说明设备、动作、预期和反馈，等机主确认后继续。

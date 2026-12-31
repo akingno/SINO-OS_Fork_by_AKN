@@ -44,6 +44,7 @@ function inventory(dir, id, reports) {
         assert(/^[\w-]+\.debug$/.test(name),'Invalid symbol name');
         expected['user-symbols/'+name] = sum;
     }
+    for (const [name,sum] of Object.entries(build.sdkFiles||{})) expected['sdk/'+name]=sum;
     const files = {};
     for (const [name,sum] of Object.entries(expected)) {
         files[name] = hash(file(dir,name));

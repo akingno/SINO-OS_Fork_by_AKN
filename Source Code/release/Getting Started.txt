@@ -41,9 +41,9 @@ Use help aliases and help colors to configure the Shell.
 
 3. Build from source
 
-Install Node.js and GCC/GNU Binutils with i386 output. NASM 3.02 is
-included in Source Code. Set PAVONIS_TOOLCHAIN to the GCC bin directory if
-needed. From the repository root, run:
+Install Node.js, LLVM-MinGW (x86_64 UCRT) and WSL Debian with Clang, LLD, LLVM 19,
+NASM and libc++-19-dev, libc++abi-19-dev, libclang-rt-19-dev, libunwind-19-dev. Windows NASM is included. Set PAVONIS_LLVM
+to the LLVM-MinGW bin directory. From the repository root, run:
 
   powershell -NoProfile -ExecutionPolicy Bypass -File dev.ps1 -BuildOnly
 

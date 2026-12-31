@@ -12,7 +12,7 @@ if (process.argv[2]==='--list') {
     console.log(names.map(name=>'output.'+name).join('\n')+'\n'+names.length+' cases');
     return;
 }
-assert.equal(process.argv.length,3,'Pass an ordinary -BuildOnly -SerialLog run');
+assert.equal(process.argv.length,3,'Pass a -BuildOnly -SerialLog run');
 const source = path.resolve(process.argv[2]);
 const run = output.run('output');
 const paths = output.layout(path.join(run,'private tree'));
@@ -66,7 +66,7 @@ try {
     const reports=['sample-report.json'];
     check('archive',()=>{
         for (const name of ['build.json','prepare.json','boot-manifest.json','kernel-normal.bin',
-            'kernel-normal.exe',boot.filename(build.storagePolicy),'user-symbols']) {
+            'kernel-normal.exe',boot.filename(build.storagePolicy),'user-symbols',...(build.remote?['sdk']:[])]) {
             fs.cpSync(path.join(source,name),path.join(fixture,name),{recursive:true});
         }
         fs.writeFileSync(path.join(fixture,'data.img'),'private');
@@ -74,6 +74,10 @@ try {
         assert.equal(archive.save(fixture,reports,paths),dest);
         assert.equal(archive.save(fixture,[],paths),dest);
         assert(!fs.existsSync(path.join(dest,'data.img')));
+        if(build.remote){
+            assert.equal(get(path.join(dest,'sdk'),'sdk.json').sha256,build.sdkSha256);
+            assert(fs.statSync(path.join(dest,'sdk/runtime.o')).size>0);
+        }
         assert.equal(get(dest,reports[0]).buildId,id);
     });
     check('detached',()=>{

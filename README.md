@@ -125,7 +125,7 @@ Documentation/        项目文档与许可
 
 ## 构建与验证
 
-在 Windows 上构建内核需要 Node.js、支持 i386 目标的 G++ 和 GNU Binutils。仓库已经附带 NASM。内核和用户程序使用 freestanding C++17 编写，关闭了异常和 RTTI。用户程序还需要 WSL Debian 中的编译工具，完整的环境要求见 [源码 README](Source%20Code/README.md)。
+在 Windows 上构建内核需要 Node.js、tar 和LLVM-MinGW。仓库已经附带 NASM。内核和用户程序使用 freestanding C++17 编写，关闭了异常和 RTTI。内核和用户程序统一使用 WSL Debian 中的 Clang，完整的环境要求见 [源码 README](Source%20Code/README.md)。
 
 安装好 QEMU 后，在仓库根目录运行 `启动开发版.cmd`，脚本会重新构建系统并启动虚拟机。如果只想生成镜像，可以在 PowerShell 中运行下面的命令。
 

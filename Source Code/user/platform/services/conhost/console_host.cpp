@@ -144,6 +144,19 @@ int main(void) {
         if (pending < 0) { cleanup(); return 1; }
         if (!pending) break;
         inputChanged = true;
+#if PAVONIS_REMOTE
+        if (pending == 7) {
+          using remote::deployment::Review;
+          const auto result=remote::deployment::review();
+          if (result!=Review::Inactive) {
+            dirty=1;
+            if (result!=Review::Interrupt) { pending=0; break; }
+            // Use normal job control, including capture mode and the input
+            // epoch from before review. Never retarget a replacement job.
+            pending=3;
+          }
+        }
+#endif
         if (pending == KEY_SHIFT_PAGE_UP || pending == KEY_SHIFT_PAGE_DOWN) {
           int page=model.rows>2 ? (int)model.rows-2 : 1;
           terminal_model_scroll(&model, pending == KEY_SHIFT_PAGE_UP ? page : -page);

@@ -76,3 +76,70 @@ Stage keeps an observation of the target identity and change. Publish swaps in a
 FileCommit/DirectoryCommit confirm the affected volume, including data, metadata and flush. Successful publication followed by failed commit remains published but is not confirmed durable. No full unmount/shutdown protocol is provided in Stage 10. See [ext2 write ordering](ext2-write-order.md).
 
 Retired SYS_READ/WRITE/MKDIR/REMOVE/LIST/SYNC/MOVE/OPEN_PATH numbers return S_INVALID. Historical v1 request sizes are rejected, and their structures exist only in negative test fixtures. SystemInfo.max_file is reserved zero.
+
+## Installed execution view
+
+P2 stays non-executable. The ordinary image has no installer. ShellBridge
+only admits a fixed private fixture. On the remote image the original
+console owner transfers an unshared Stage or selects a previously verified
+version. The kernel checks authority by process identity, never by name.
+The mounted view uses one slot. Names allow 26 bytes plus .xqtb and NUL.
+The original directory grants, PATH and privileged program identities apply.
+
+### Publication and recovery
+
+A new payload is verified as an unlinked Stage. The installer checks the
+actual size, SHA-256, static ELF32 layout and Pavonis Note. It publishes a
+fresh P2 inode under the operation ID, commits it, then checks the published
+change ticket and unique link under the volume and ordered node locks.
+Sealing the live node blocks writes, truncation, replacement, rename and
+unlink through all ordinary aliases. Only the kernel's internal retirement
+context may replace or unlink the exact pinned sealed object. It cannot
+modify file contents.
+
+The selection is a separate copy-on-write snapshot at /home/.pavonis-state.
+Format 1 starts with four little-endian u32 values (0x31435056, 1, 180, 0),
+followed by ordered protocol 2 InstallManifest records, then HMAC-SHA256
+over header and records. The random 32-byte key is embedded only in the
+remote kernel and its private build products. Protect the image and these
+products. The threat model excludes possession of that key and offline
+rollback of a complete previously authenticated volume. There is no
+hardware anti-rollback counter. A different kernel build cannot authenticate
+the old catalog without a separate migration.
+
+The writer serializes validated events, stages a new snapshot, compares
+the old pinned object and its change ticket, then seals the new binding
+while holding the publication locks. Only a confirmed commit permits the
+in-memory directory switch. The ext2 dirty marker and device flush remain
+authoritative. A failed commit after publication disables further changes
+until recovery. Ordinary unselected bytes cannot grant execution. Errors
+can leave unreferenced data files on disk. Recovery never deletes an
+untrusted path merely because it resembles an operation ID.
+
+Before admitting user processes, authenticate the whole snapshot, replay
+only matching per-name generations, then verify and pin each retained file.
+Any failure leaves the installed view empty and the original shell available.
+The successful receipt history and selection survive clean restarts. A
+candidate remains out of lookup until selected. Selection is also the
+rollback mechanism. A revision is the generation of its upload. Each
+successful change consumes one u32 generation. View keys are history
+ordinals plus one, independent of paths or reusable inode numbers.
+
+### Lifetime and costs
+
+Like Unix unlink, revocation removes the name before the final reader is
+gone. A captured executable retains its exact view node during the load.
+The process retains another reference through exit cleanup. Old versions
+are available for rollback until uninstall. Uninstall first commits the
+revocation, then unlinks matching sealed payloads. The last view reference
+returns the underlying ext2 pin through the same reclamation fence.
+The view can only be backed by ext2 data, bounding nested release to two
+levels. Services and future mappings must acquire the same kind of pin
+before retaining a version independently of a process.
+
+The history is append-only in memory. One operation consumes one small
+record, and updates rewrite the authenticated history. Physical memory,
+P2 space, and 32-bit ordinals limit retention. There is no automatic
+history pruning. File data is streamed through a page buffer. Boot requires
+reading all retained payloads. Enumeration is a live snapshot of each row,
+so a PID may exit during a query.

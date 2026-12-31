@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'), fs=require('node:fs'),path=require('
 const {execFileSync}=require('node:child_process');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {sources,qemuPath}=require('../../tools/dev-run');
-const {tool}=require('../../tools/host-tools');
+const {hostCompile}=require('../../tools/host-tools');
 const hash=require('../../tools/hash-file');
 const capture=require('../../tools/hardware/capture');
 const names=['uart','replay','markers','absent','loader-error','panic','identity'];
@@ -49,7 +49,7 @@ module.exports=async function(args,boot){
     const tests={
         uart(){
             const exe=path.join(root,'uart.exe');
-            execFileSync(tool('g++'),[path.join(__dirname,'test-serial-log.cpp'),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-o',exe],{windowsHide:true});
+            execFileSync(...hostCompile([path.join(__dirname,'test-serial-log.cpp'),'-O2','-o',exe]),{windowsHide:true});
             execFileSync(exe,[],{timeout:5000,windowsHide:true});
         },
         replay(){
@@ -66,7 +66,7 @@ module.exports=async function(args,boot){
         async markers(){
             const folder=await run('normal',image);
             const log=fs.readFileSync(path.join(folder,'serial.bin'),'utf8');
-            assert.match(log,/LDR ENTER\nLDR MAP\nLDR LOAD\nLDR JUMP\nKERNEL ENTER\n/);
+            assert.match(log,/LDR ENTER\nLDR MAP\nLDR LOAD\n(?:VBE: skipped modes exceeding cell or mapping limits\r\n)?LDR JUMP\nKERNEL ENTER\n/);
             const e9=fs.readFileSync(path.join(folder,'kernel.log'),'utf8');
             for(const marker of ['PAVONIS '+build.version+' native 32-bit kernel entered','PAVONIS BUILD ID: '+build.buildId,'TIMER IRQ0 delivered','EXT2 system root ready','PAVONIS CLI ready','CONSOLE SHELL ready'])
                 assert(log.includes(marker)&&e9.includes(marker),marker);

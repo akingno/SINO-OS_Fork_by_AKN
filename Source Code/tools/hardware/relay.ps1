@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
+using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.IO.Ports;
 using System.Security.AccessControl;
@@ -11,8 +12,7 @@ using System.Threading;
 using System.Text;
 public static class PavonisPort {
     static SerialPort port;
-    static readonly AutoResetEvent answered=new AutoResetEvent(false);
-    static string answer;
+    static readonly BlockingCollection<string> replies=new BlockingCollection<string>();
     static void Client() {
         var acl=new PipeSecurity();
         acl.SetAccessRuleProtection(true,false);
@@ -24,10 +24,16 @@ public static class PavonisPort {
                 string line=reader.ReadLine();
                 if(line==null || line.Length>32768) continue;
                 Console.WriteLine("Q"+line);
-                answered.WaitOne();
-                byte[] output=Encoding.ASCII.GetBytes(answer+"\n");
-                pipe.Write(output,0,output.Length);pipe.Flush();
-                pipe.WaitForPipeDrain();
+                bool connected=true;
+                for(;;) {
+                    string response=replies.Take();
+                    if(connected) try {
+                        byte[] output=Encoding.ASCII.GetBytes(response+"\n");
+                        pipe.Write(output,0,output.Length);pipe.Flush();
+                    } catch(IOException) { connected=false; }
+                    if(response!="?") break;
+                }
+                if(connected)pipe.WaitForPipeDrain();
             } catch(IOException) {}
         }
     }
@@ -50,7 +56,8 @@ public static class PavonisPort {
             }){IsBackground=true}.Start();
             string line;
             while((line=Console.ReadLine())!=null) {
-                if(line.StartsWith("A")){answer=line.Substring(1);answered.Set();continue;}
+                if(line=="?"){replies.Add(line);continue;}
+                if(line.StartsWith("A")){replies.Add(line.Substring(1));continue;}
                 byte[] bytes=Convert.FromBase64String(line);
                 port.Write(bytes,0,bytes.Length);
             }

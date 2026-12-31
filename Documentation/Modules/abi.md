@@ -2,6 +2,8 @@
 
 [开发总纲](../../AGENTS.md) · [按模块选测](../../Source%20Code/tests/TESTING.md)
 
+Remote 变体的 ConsoleOp 104–107 仅限内核启动的控制台宿主。InstallCapacity 查询本次启动和数据卷容量，InstallChange 通过独占暂存句柄或已存版本提交经本机确认的变更。InstallRecord、InstallInstance 分别查询版本历史和活动进程。检查 task/process.cpp 的 workspace_frontend、filesys.cpp 的句柄引用和 vfs/installed.cpp 的封存检查。
+
 从编号、分派、参数校验到 SDK 成对检查。对于退役编号，保留拒绝行为。
 
 ABI 1 的 0x117–0x122 已退役。沿用 retiredCall，先于策略与参数检查返回 S_INVALID。保留能力掩码 0x02 和对象类型号 3。选 policy 2 项检查两种策略和相邻编号。

@@ -1,5 +1,6 @@
 bits 32
-section .start
+; First input to LLD. Keep _start at the beginning of .text.
+section .text
 global _start
 extern _kmain, ___bss_start, ___bss_end
 _start:

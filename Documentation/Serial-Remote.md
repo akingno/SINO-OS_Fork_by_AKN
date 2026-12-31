@@ -4,7 +4,7 @@
 
 ## 先确认现场
 
-当前基线为 [14.8 SSD 独立安装](HP-SSD-Install.md)。[14.9 验收记录](HP-Acceptance.md)确认保留远程开发版。实验 Kingston 现为只读救援盘，不提供远程命令。串口协议见 [14.6 实测与交接](Stage-14.md#146-实测与交接)。换会话后先核对现场，不能把历史记录当成当前连接。
+当前基线为 [16.1 SSD 远程开发版](HP-SSD-Install.md#161-实机更新)。[14.9 验收记录](HP-Acceptance.md)确认保留远程开发版。实验 Kingston 现为只读救援盘，不提供远程命令。串口协议见 [14.6 实测与交接](Stage-14.md#146-实测与交接)。换会话后先核对现场，不能把历史记录当成当前连接。
 
 | 需要确认 | 已验证的配置 |
 | --- | --- |
@@ -17,7 +17,7 @@
 **按当前状态选择入口。**
 
 1. **已有采集器且 HP 在 pvsh**：找到该进程打印的 `Capture:` 目录，直接做[只读连通检查](#只读连通检查)。不要启动第二个采集器。只有旧日志目录时，先确认采集进程是否还活着。
-2. **从内置 SSD 启动**：使用 `Build Output\dev\runs\hp-20261229-214256-896f3126` 启动采集，确认 Build ID 和数据 UUID 匹配。开机后也可连接，但无法补采之前的启动记录。日常调试不需要刷盘。旧 14.6 USB 镜像只识别 SINO 数据卷标，改名后可能回退只读，不要重新初始化数据卷。
+2. **从内置 SSD 启动**：使用 `Build Output\archive\hp-20261231-204425-e0dfad4f` 启动采集，确认 Build ID 和数据 UUID 匹配。开机后也可连接，但无法补采之前的启动记录。日常调试不需要刷盘。旧 14.6 USB 镜像只识别 SINO 数据卷标，改名后可能回退只读，不要重新初始化数据卷。
 3. **需要测试新代码或缺少匹配的镜像**：按下文构建、核对介质并请机主刷盘。仅执行已有系统命令时，无需例行重刷。
 
 仅限可信的直连 RS-232 线。收到命令的一方会按普通 pvsh 权限运行命令，命令本身可以修改工作区。随机会话号和 CRC 用于识别陈旧或损坏的数据，不能验证对方身份。不要把端口转发到网络。普通、只采集和 ShellBridge 镜像不开启此服务。
@@ -35,8 +35,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly -Hp
 **核对构建和端口**。将 `$build` 换成实际路径。下面的哈希检查只验证 Windows 上的镜像文件，不代表已经验证 U 盘内容。
 
 ~~~powershell
-# 示例为 14.8 安装记录。按目标实际 Build ID 查询已保全的版本。
-$build = node "Source Code/tools/archive-build.js" verify hp-20261229-214256-896f3126
+# 示例为 16.1 安装记录。按目标实际 Build ID 查询已保全的版本。
+$build = node "Source Code/tools/archive-build.js" verify hp-20261231-204425-e0dfad4f
 if ($LASTEXITCODE) { throw 'Check the exact installed build and original run' }
 $meta = Get-Content -LiteralPath (Join-Path $build 'build.json') -Raw | ConvertFrom-Json
 if (!$meta.remote -or !$meta.serialLog -or $meta.storagePolicy -ne 'HpWorkspace') { throw 'Wrong build' }
@@ -168,3 +168,46 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test-summary.ps1 -Repo
 2. 用 `blkid -t UUID=36801d74-b845-4b93-a92f-39c96308216a -o device` 查找数据卷。只有唯一匹配时才继续。核对父盘为预期的 P3-512，序列号与本地记录一致，P2 起始 LBA 为 2097152、长度为 2097152 个 512 字节扇区。检查 `/proc/mounts` 和 `/proc/swaps`，确认卷未挂载且未用作交换区。
 3. 将 `P2` 设为刚核实的分区路径，先运行 `e2fsck -fn "$P2"` 只读检查。保留检查输出，在独立设备完整备份 P2 并核对摘要。
 4. 仅在机主明确授权修复该分区后，运行 `e2fsck -f "$P2"` 并逐项审核。再运行 `e2fsck -fn "$P2"`，确认退出码为 0、文件系统干净且兼容，再刷新、关机并从 SSD 启动。若仍有错误，保留备份并停止写入。
+
+## 应用安装
+
+16.1d 的远程开发版使用部署协议 2。先确认采集器与构建 ID。旧端缺少协议 2 时停止安装。普通 GET、PUT 仍只访问原来授权的路径，保留 1 MiB 上限。仅使用可信的直连串口。
+
+`$run` 为活动采集目录，`$app` 和 `$next` 分别是 hello-dev 两个独立构建的输出目录。每个目录都要有 manifest.json 和同名 .xqtb。构建时用当前系统构建目录的 sdk 作为 --sdk 参数。保留原始制品与符号，记录操作 ID。以下示例假定 hello-dev 尚未安装。16.1 实机验收后已存在该名称，请先用 -Versions hello-dev 查询代次，或另建独立名称。
+
+~~~powershell
+.\hardware.ps1 -RunDirectory $run -Capabilities -Json
+$id = [guid]::NewGuid().ToString('N')
+.\hardware.ps1 -RunDirectory $run -Install $app -OperationId $id -Json
+.\hardware.ps1 -RunDirectory $run -Inspect $id -Json
+.\hardware.ps1 -RunDirectory $run -Versions hello-dev -Json
+~~~
+
+收到 Windows 确认提示后，在 HP 键盘按 Ctrl+G 查看受信页面。核对动作、名称、当前选择、代次和完整 SHA-256。批准按 Ctrl+Y，拒绝按 Esc。未打开确认页时 Ctrl+C 由前台作业处理。修复版确认页显示 Ctrl+C job，此时 Ctrl+C 会关闭页面并交给原前台作业，请求仍在原期限内等待，可再按 Ctrl+G。其余按键不作决定。实机旧构建 e0dfad4f 的页面仍显示 Other key reject，打开后非批准键都会拒绝。约两分钟未决定或会话被替换时取消。远程请求不能自批。安装不会启动程序或设为服务。交互程序在 HP 上输入 `/installed/hello-dev.xqtb`。短命令可用 `-Command '/installed/hello-dev.xqtb'`。
+
+### 候选、切换、回退与卸载
+
+每次先查 -Versions，检查 generation、selected、versions 和 instances。generation 是操作代次，revision 是安装该版本时产生的代次。两者在选版后可能不同。以下示例假定每步均成功且没有其他写者。
+
+~~~powershell
+.\hardware.ps1 -RunDirectory $run -Install $next -Candidate -ExpectedGeneration 1 -Json
+.\hardware.ps1 -RunDirectory $run -SelectApp hello-dev -Revision 2 -ExpectedGeneration 2 -Json
+.\hardware.ps1 -RunDirectory $run -SelectApp hello-dev -Revision 1 -ExpectedGeneration 3 -Json
+.\hardware.ps1 -RunDirectory $run -Versions hello-dev -Json
+~~~
+
+省略 -Candidate 可安装并立即选用。选择只影响新启动，已经运行的进程保留原版本。回退与选版使用同一操作。-Uninstall hello-dev -ExpectedGeneration 4 会在另一次本机确认后撤销该名称的全部版本，不删除普通用户文件。当前 PID 不会被强制终止。卸载记录保留，之后重新安装也必须传入最新代次。
+
+ACK 只确认收到的偏移。最终回执的 active、committed、removed 分别表示当时已选用、只提交候选和已撤销。-Inspect 返回历史结果，-Versions 返回当前状态及清洁重启时的选择。丢失最终响应先查原 ID。rejected 需用新 ID 重传。结果不明时禁止自动重放。成功操作可在同一镜像重启后查询。拒绝和中断的内存回执仅限本次启动。
+
+### 部署协议 2
+
+HELLO 和 READY 保留原格式。类型 18 查询能力，19 提交安装或管理请求，20 按 ID 查询，21 返回回执，22 提示本机确认，23 和 24 分页读取历史与进程。类型 18 返回启动标记 u64，随后为容量、块长、能力位集、版本、机器号和 Note ABI 六个 u32。i386 静态 ELF32 的机器号为 3，能力位从低到高为 streams、files-v2、terminal、threads。TSC 标记仅用于区分启动实例。
+
+类型 19 使用 api.h 的 180 字节 InstallManifest。命令仅带逻辑名称和元数据，P2 名称由目标生成。每包最多 1016 字节内容，另有 8 字节偏移。每次等候 2.5 秒，最多重试 3 次，目标约 15 秒无进展时终止。重复块必须与前次一致。FIN 核对长度和累计 CRC，授权后内核核对 SHA-256、ELF32 和 Note。中断后不复用暂存进度。
+
+容量估计取用户映像窗口、空闲内存一半和 P2 预算的最小值。P2 扣除保留块，留出 16 个目录及元数据块，再按 63/128 分配，留出间接块和另一份文件。实际写入和装载仍可能失败。会话内存回执预算为首次查询时空闲物理内存的 1/1024。耗尽后新事务返回 S_LIMIT，不驱逐旧回执。
+
+### 信任与维护边界
+
+远程构建生成独立的目录认证密钥。必须保护镜像、内核与构建输出。该机制防止只具有数据卷写权限的进程伪造授权，不防持有镜像密钥的攻击者，也不能检测整卷离线回放。更换远程系统镜像前须保留原镜像和制品，新密钥不能恢复旧目录。记录认证失败、保留文件损坏或 P2 不可用时关闭安装视图，保留原系统 Shell。不要手工覆盖 .pavonis-state 或 .pavonis-* 文件。

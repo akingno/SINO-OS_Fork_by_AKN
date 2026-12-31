@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
-const {generate}=require('../../../../tools/ext2-image'),{tool}=require('../../../../tools/host-tools'),layout=require('../../../../tools/boot-layout');
+const {generate}=require('../../../../tools/ext2-image'),{hostCompile}=require('../../../../tools/host-tools'),layout=require('../../../../tools/boot-layout');
 const names=['memory','system','data','large','deterministic','overflow','invalid','linux'].map(n=>'ext2.image.'+n);
 if(process.argv[3]==='--list') {console.log(names.join('\n')+'\n8 cases');process.exit(0);}
 assert.equal(process.argv.length,4,"image requires this run build directory");
@@ -58,7 +58,7 @@ try {
   fs.writeFileSync(failed,'keep');assert.throws(()=>generate({output:failed,capacityBytes:64*1024}));assert.equal(fs.readFileSync(failed,'utf8'),'keep');fs.unlinkSync(failed);checks.inputs(dir,saved,report.sourceSha256);pass('invalid');
   const sources=['fs/ext2/ext2','fs/ext2/write','fs/ext2/write_runtime','fs/ext2/write_reclaim','fs/ext2/write_metadata','fs/ext2/write_file','fs/ext2/write_directory','fs/ext2/mount','fs/block_device','fs/memory_device',...['mount','node','path','observation','io','directory','volume','reclaim'].map(n=>'vfs/'+n)].map(n=>path.join(root,'Source Code/src32',n+'.cpp'));
   const options={encoding:'utf8',windowsHide:true,timeout:120000},exe=path.join(dir,'reader.exe');
-  fs.writeFileSync(path.join(dir,'build.log'),execFileSync(tool('g++'),['-DPAVONIS_VFS_HOST','-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'reader.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...sources,'-o',exe],options));
+  fs.writeFileSync(path.join(dir,'build.log'),execFileSync(...hostCompile(['-DPAVONIS_VFS_HOST','-O2','-Wno-missing-field-initializers','-Wno-misleading-indentation','-fno-exceptions','-fno-rtti',path.join(__dirname,'reader.cpp'),path.join(root,'Source Code/tests/host/vfs/synchronization.cpp'),...sources,'-o',exe]),options));
   const output=execFileSync(exe,[dir],options);fs.writeFileSync(path.join(dir,'reader.log'),output);
   assert.deepEqual(output.trim().split(/\r?\n/),names.slice(0,4).map(n=>'PASS '+n));for(const n of ['memory','system','data','large'])pass(n);
   for(const name of ['system','data','large'])checks.metadata(fs.readFileSync(path.join(dir,name+'.img')));

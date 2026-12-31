@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {sources} = require('../../tools/dev-run');
-const {tool} = require('../../tools/host-tools');
+const {extract} = require('../../tools/kernel-pe');
 const {runVM} = require('../support/regression-vm');
 const cases = ['cancel-gated-save','unrelated-save','gate-fairness','bulk-disk-fairness','slow-device-reclaim'].map(name=>({name,id:'task.liveness.'+name}));
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -79,7 +79,7 @@ async function main(args) {
     const symbols = path.join(directory, 'kernel-normal.exe');
     const name = 'task-liveness-' + crypto.randomBytes(4).toString('hex');
     const binary = path.join(directory, name + '-kernel.bin');
-    execFileSync(tool('objcopy'), ['-O', 'binary', symbols, binary], {windowsHide:true});
+    extract(symbols,binary);
     assert.equal(hash(binary), build.kernelSha256, 'matching symbol snapshot');
     build.symbolsSha256 = hash(symbols);
     const result = await runVM({directory, build, name,

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {sources} = require('../../tools/dev-run');
-const {tool} = require('../../tools/host-tools');
+const {extract} = require('../../tools/kernel-pe');
 const {runVM} = require('./regression-vm');
 const hash = require('../../tools/hash-file');
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -26,7 +26,7 @@ async function execute({name, cases, run, volumes, noCandidateData, memoryMiB}, 
         checkIdentity(build, 'before ' + name);
         const symbols = path.join(directory, 'kernel-normal.exe');
         const binary = path.join(directory, folder + '-kernel.bin');
-        execFileSync(tool('objcopy'), ['-O', 'binary', symbols, binary], {windowsHide:true});
+        extract(symbols,binary);
         assert.equal(hash(binary), build.kernelSha256, 'symbols match the built kernel');
         fs.rmSync(binary);
         build.symbolsSha256 = hash(symbols);

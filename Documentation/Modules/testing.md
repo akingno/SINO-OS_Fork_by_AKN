@@ -31,7 +31,7 @@
 
 开发中临时测试放在 [tests/development/](../../Source%20Code/tests/development/README.md)，按模块/功能命名，在 [INDEX.md](../../Source%20Code/tests/development/INDEX.md) 登记命令、数量及启用/收尾条件。只在当前功能需要时运行，不默认加入稳定回归；功能完成必须决定提升稳定覆盖、合并重复、迁入压力专项或删除临时验证，并清理活动登记。
 
-日常启动检查先执行 `-BuildOnly`，再把该次输出目录传给 `tests/host/test-boot.js`。独立系统专项显式接收本次构建目录。GCC/Binutils 和 QEMU 路径不在环境中时，设置 `PAVONIS_TOOLCHAIN` 与 `PAVONIS_QEMU_DIR`，见 [环境说明](../../Source%20Code/docs/testing.md#环境要求)。
+日常启动检查先执行 `-BuildOnly`，再把该次输出目录传给 `tests/host/test-boot.js`。独立系统专项显式接收本次构建目录。Windows LLVM-MinGW 和 QEMU 位于非默认目录时，设置 `PAVONIS_LLVM` 与 `PAVONIS_QEMU_DIR`，见 [环境说明](../../Source%20Code/docs/testing.md#环境要求)。
 
 `node 'Source Code/verify-system.js'` 只运行 1 个宿主键盘逻辑检查，不需要 启动镜像；系统功能验收使用 regression.ps1。注册表变更运行 tests/host/test-regression-plan.js（12 项），报告选择变更运行 tests/host/test-report-summary.js --group selections（4 项）；路径相对 Source Code/。
 
@@ -70,3 +70,5 @@ Shell 宿主测试参数：`-ExpectedExitCode 1` 断言预期失败，`-TimeoutS
 | 查看回归结果 | `.\test-summary.ps1 -RunDirectory 'Build Output/dev/runs/<编号>'` | 不重跑，正常通过不展开；独立报告用 `-ReportFile` |
 | 运行独立 CLI | `.\run.ps1 -Program /boot/clitest.xqtb -Arguments echo` | 严格进程，独立 stdout/stderr |
 | 找接口 | `rg -n 'SYS_READ' 'Source Code/src32/task/process.cpp' 'Source Code/user/platform/include/sdk.h'` | 替换符号和文件 |
+
+Windows 模型统一调用 tools/host-tools.js 的 hostCompile。使用 x86_64 UCRT 和静态 libc++，编译 i386 布局对象时不传链接参数。独立模型与统一入口按[选测指南](../../Source%20Code/tests/TESTING.md)验证。

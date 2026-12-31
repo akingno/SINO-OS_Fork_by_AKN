@@ -52,3 +52,15 @@ PAVONIS.img 是 BIOS/MBR 硬盘镜像，系统分区从 1 MiB 开始。开发、
 | 任务 | 起读文件 / 符号 | 对应验证入口 |
 | --- | --- | --- |
 | 构建、引导 | build32.ps1、build-image32.js、src32/loader.asm、src32/kernel.cpp:kmain | `tests/host/test-boot.js <普通 BuildOnly 目录>`；1 项 |
+
+## 内核编译与栈检查
+
+Remote 构建使用 Windows 随机源生成 32 字节的构建专用密钥，写入内核构建输入。保护远程镜像和全部构建目录，旧目录只由对应镜像自动恢复。Remote 构建在本轮目录的 sdk/ 保存同批头文件、静态运行库对象、构建参数和版本。dev-run.js 核对 SDK 指纹，archive-build.js 逐文件验证。test-output.js 支持使用该远程版检查离线归档。
+
+仓库根目录执行 dev.ps1 -BuildOnly 或 regression.ps1 -BuildOnly。dev.ps1 的串口、RAM、只读探测及 HP 配置和 build32.ps1 的 SELFTEST 使用同一条内核编译路径。内核和用户态共用 WSL Debian 的 clang++。内核目标 i386-w64-windows-gnu，用户态目标 i386-unknown-none-elf。Windows 需要 Node.js、tar、随仓库提供的 NASM 和 LLVM-MinGW x86_64 UCRT。PAVONIS_LLVM 指向 bin 目录，默认位置见[开发说明](../Development.md)。Debian 需要 clang、lld、llvm-19、nasm、bash、tar、sha256sum 和libc++-19-dev, libc++abi-19-dev, libclang-rt-19-dev, libunwind-19-dev。
+
+build32.ps1 按调用新建本轮目录下的 kernel-<随机编号>/。tools/kernel-clang.js 和 kernel-clang.sh 每个变体批量编译一次。先检查栈，再链接和提取平坦内核。入口、装载余量、BSS 和浮点指令检查通过后才交给镜像生成器。查看 inputs-*.json、host-versions.txt、kernel-*/version.txt、flags.txt、manifest.json 和 kernel-*.stack.json、.layout.json、.map、.nm、.asm。调试串口镜像时用本轮 kernel-normal.exe 和 llvm-addr2line 解析地址。
+
+tools/clang-stack-graph.js 核对清单、哈希和 .su，将 COFF 对象、节、偏移相同的函数别名合并。沿反汇编控制流计算活跃栈用量，普通调用另计返回地址，尾跳要求已恢复栈。内嵌跳转表的数据须逐项核对链接地址才可排除出浮点检查。kernel-*.stack.json 列出线程入口、VFS、IRQ 和变体根的最深路径、剩余字节和中断叠加。单帧上限 1024 字节，路径上限 6144 字节。回调族、汇编边界、递归上界与线程入口由 check-clang-stack.js 显式维护，新增调用者时同步核对。ShellBridge 单独验证破坏性探针保留 512 字节递归帧。选测见[测试指南](../../Source%20Code/tests/TESTING.md)。
+
+内核由 tools/kernel-link.js 调用 ld.lld -flavor link。entry.o 排在最前，src32/boundaries.asm 提供代码末端和 BSS 两端。LLD 将 BSS 合入 .data，首次链接测出未初始化区起点，第二次仅在虚拟地址空间预留至 0x100000。tools/kernel-pe.js 从 PE32 节表按装载地址提取文件内容，忽略调试节。镜像生成核对 layout.json 中的变体、地址范围、PE 与平坦文件 SHA256。map 仅供诊断。

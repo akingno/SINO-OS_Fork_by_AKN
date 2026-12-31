@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawn} = require('node:child_process');
-const host = require('../../tools/host-tools');
+const {extract} = require('../../tools/kernel-pe');
 const {sources} = require('../../tools/dev-run');
 const catalog = require('../support/regression-catalog');
 const {createPlan, assertCaseIds} = require('../support/regression-plan');
@@ -64,7 +64,7 @@ async function run(directory, suite = 'core', {full = false} = {}) {
         assert.equal(hash(build.bootDisk), build.bootImageSha256, 'boot image identity before tests');
         const symbols = path.join(directory, 'kernel-normal.exe');
         const extracted = path.join(directory, 'kernel-symbol-check.bin');
-        await command(host.tool('objcopy'), ['-O', 'binary', symbols, extracted], path.join(directory, 'symbol-check.log'));
+        extract(symbols,extracted);
         assert.equal(hash(extracted), build.kernelSha256, 'symbol snapshot matches built kernel');
         build.symbolsSha256 = hash(symbols);
         report.build = build;

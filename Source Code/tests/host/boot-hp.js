@@ -20,7 +20,8 @@ function create(cwd,name) {
     if(['raw','partial','write-error','flush-error'].includes(name)) {
         const b=Buffer.alloc(name==='partial'?18*512:512);if(name==='partial')b[17*512]=1;b.write('PAVO-RAW-'+uuid);fs.writeFileSync(file,b);
     } else {
-        generate({output:file,capacityBytes:16777216,entries:[{path:'/user/origin',data:Buffer.from('persisted\n')}]});
+        generate({output:file,capacityBytes:16777216,entries:[{path:'/user/origin',data:Buffer.from('persisted\n')},
+            ...(name==='install-full'?[{path:'/user/reserved',data:Buffer.alloc(16040*1024)}]:[])]});
         const fd=fs.openSync(file,'r+');
         if(name!=='uuid')fs.writeSync(fd,Buffer.from(uuid,'hex'),0,16,1128);
         if(name==='label')fs.writeSync(fd,Buffer.from('PAVOX'),0,5,1144);

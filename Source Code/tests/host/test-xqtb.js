@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const {build,discover} = require('../../tools/build-xqtb');
+const {build,discover,systemPlan,verifySystem,exportSdk} = require('../../tools/build-xqtb');
 const verified = ['identity','headers','note','layout','bounds','segments','symbols'];
 const names = [...verified,'reproducible','failure','discovery'];
 const ids = names.map(n=>'xqtb.'+n);
@@ -61,6 +61,55 @@ try {
         assert.throws(()=>discover(dir),/Invalid or duplicate/);
         fs.unlinkSync(invalid);
     }
+    // Work only in this run. A broken, unbundled target must not enter the
+    // production plan, the system fingerprint or the staged compiler inputs.
+    const hello=path.join(dir,'hello.cpp');
+    assert.throws(()=>systemPlan(dir),/Missing bundled/);
+    const original=fs.readFileSync(path.resolve(__dirname,'../../apps/hello.cpp'),'utf8');
+    fs.writeFileSync(hello,original);
+    const fingerprint=()=>require('../../tools/dev-run').sources(dir).sha256;
+    const before=fingerprint();
+    fs.appendFileSync(path.join(multi,'main.cpp'),'// changed animation\n');
+    assert.equal(fingerprint(),before);
+    const built=build('--system',{out:path.join(run,'system'),dir});
+    const packed=verifySystem(built,'build',dir);
+    assert(packed.has('hello') && !packed.has('multi'));
+    assert(!fs.readFileSync(path.join(built,'inputs.sha256'),'utf8').includes('apps/multi/'));
+    assert.throws(()=>verifySystem(built,'remote',dir),/Wrong system/);
+    const originalManifest=fs.readFileSync(path.join(built,'manifest.json'));
+    const list=manifest(built);
+    const entry=list.files.find(f=>f.name==='hello');
+    const save=()=>fs.writeFileSync(path.join(built,'manifest.json'),JSON.stringify(list));
+    entry.sources=['apps/multi/main.cpp']; save();
+    assert.throws(()=>verifySystem(built,'build',dir),/mismatched/);
+    entry.sources=['apps/hello.cpp']; entry.sha256='0'.repeat(64); save();
+    assert.throws(()=>verifySystem(built,'build',dir),/Invalid system artifact/);
+    fs.writeFileSync(path.join(built,'manifest.json'),originalManifest);
+
+    const sdk=exportSdk();
+    const version=(number)=>{
+        fs.writeFileSync(hello,original.replace('Hello, Pavonis!','Hello v'+number+'!'));
+        const folder=build('hello',{dir,sdk,out:path.join(run,'version-'+number),requires:['streams']});
+        const [item]=manifest(folder).files;
+        assert.equal(item.name,'hello');
+        assert.equal(item.abi,1);
+        assert.equal(item.architecture,'i386');
+        assert.equal(item.format,'ELF32');
+        assert.deepEqual(item.requires,['streams']);
+        assert.equal(item.bytes,fs.statSync(path.join(folder,'hello.xqtb')).size);
+        assert.equal(item.sdkSha256,JSON.parse(fs.readFileSync(path.join(sdk,'sdk.json'))).sha256);
+        assert(fs.existsSync(path.join(folder,'inputs/apps/hello.cpp')));
+        return item;
+    };
+    const a=version(1), b=version(2);
+    assert.notEqual(fingerprint(),before);
+    assert.notEqual(a.sha256,b.sha256);
+    assert.notEqual(a.buildId,b.buildId);
+    assert.equal(a.sdkSha256,b.sdkSha256);
+    const sdkCopy=path.join(run,'changed-sdk');
+    fs.cpSync(sdk,sdkCopy,{recursive:true});
+    fs.appendFileSync(path.join(sdkCopy,'user/platform/include/sdk.h'),'\n// changed\n');
+    assert.throws(()=>build('hello',{dir,sdk:sdkCopy,out:path.join(run,'bad-sdk')}),/SDK digest mismatch/);
     pass('discovery');
     assert.deepEqual(report.cases.map(c=>c.id),ids);
     report.result='PASS';

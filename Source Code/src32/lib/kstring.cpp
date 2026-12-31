@@ -10,6 +10,22 @@ void* memcpy(void* d, const void* s, u32 n) {
     *p++ = *q++;
   return result;
 }
+// Clang can lower aggregate assignments to memmove even with -fno-builtin.
+// Keep DF clear throughout: an interrupt can enter C++ during the copy.
+void* memmove(void* d, const void* s, u32 n) {
+  auto* dst = static_cast<u8*>(d);
+  const auto* src = static_cast<const u8*>(s);
+  if (!n || dst == src) { return d; }
+  if (reinterpret_cast<__UINTPTR_TYPE__>(dst) < reinterpret_cast<__UINTPTR_TYPE__>(src)) {
+    for (u32 i = 0; i < n; ++i) { dst[i] = src[i]; }
+  } else {
+    while (n) {
+      --n;
+      dst[n] = src[n];
+    }
+  }
+  return d;
+}
 void* memset(void* d, int v, u32 n) {
   void* result = d;
   u32 words = n / 4, tail = n & 3, pattern = (u8)v * 0x01010101u;

@@ -6,8 +6,13 @@ const storagePolicy=require('./tools/boot-image').policy(process.argv[7],process
 const filename=variant==='test'?'PAVONIS-test.img':require('./tools/boot-image').filename(storagePolicy);
 const targetImage=path.join(destination,filename);
 const boot=fs.readFileSync(path.join(build,'boot.bin')),loader=fs.readFileSync(path.join(build,'loader.bin')),kernel=fs.readFileSync(path.join(build,`kernel-${variant}.bin`));
-const map=fs.readFileSync(path.join(build,`kernel-${variant}.map`),'utf8');
-const bss=map.match(/0x([0-9a-f]+)\s+___bss_end/);if(!bss||parseInt(bss[1],16)<0x100000||parseInt(bss[1],16)>=0x1d0000)throw Error('Kernel BSS must stay below the page-table reserve at 0x1e0000');
+const kernelLayout=JSON.parse(fs.readFileSync(path.join(build,'kernel-'+variant+'.layout.json')));
+const digest=data=>crypto.createHash('sha256').update(data).digest('hex');
+if (kernelLayout.variant!==variant || kernelLayout.entry!==0x11000 || kernelLayout.bssStart!==0x100000 ||
+    !(kernelLayout.end>=kernelLayout.bssStart && kernelLayout.end<0x1d0000) ||
+    kernelLayout.flat!==kernel.length || kernelLayout.sha256!==digest(kernel) ||
+    kernelLayout.peSha256!==digest(fs.readFileSync(path.join(build,'kernel-'+variant+'.exe'))))
+    throw Error('Kernel layout or identity mismatch');
 
 const bridge = (process.argv[3] || '').toLowerCase() === 'true';
 const entries=['README.TXT','ABOUT.TXT','KERNEL.TXT','SOURCES.TXT'].map(name=>[name,fs.readFileSync(path.join(root,'disk32',name))]);
@@ -22,14 +27,17 @@ for(const name of ['Getting Started.txt','Release Notes.md'])
 // Keep the full project copyright and MIT terms with bootable distributions.
 entries.push(['LICENSE.TXT',fs.readFileSync(path.join(root,'LICENSE'))]);
 const user=path.join(build,'user','all');
-const programs=JSON.parse(fs.readFileSync(path.join(user,'manifest.json')));
-for(const [name] of require('./tools/user-programs').programs(bridge).images) {
+const registry=require('./tools/user-programs').programs(bridge);
+const action=bridge?'bridge':process.argv[10]?.toLowerCase()==='true'?'remote':'build';
+const artifacts=require('./tools/build-xqtb').verifySystem(user,action);
+for(const [name] of registry.images) {
     const target=bridge && name==='pvsh'?'pvsh-bridge':name;
-    entries.push([name.toUpperCase()+'.XQTB',fs.readFileSync(path.join(user,target+'.xqtb'))]);
+    entries.push([name.toUpperCase()+'.XQTB',artifacts.get(target)]);
 }
-for(const {name,sources} of programs.files) if(sources[0].startsWith('apps/'))
-    entries.push([name.toUpperCase()+'.XQTB',fs.readFileSync(path.join(user,name+'.xqtb')),'/apps/']);
+for(const [name] of registry.bundled)
+    entries.push([name.toUpperCase()+'.XQTB',artifacts.get(name),'/apps/']);
 const manifest=[],systemEntries=[{path:'/apps',directory:true},{path:'/home/user',directory:true}];
+if(action!=='build') systemEntries.push({path:'/installed',directory:true});
 for(let i=0;i<entries.length;i++){
     let [name,data,dir="/boot/"]=entries[i];if(name.endsWith('.TXT'))data=Buffer.from(data.toString().replace(/\r?\n/g,'\r\n'),'utf8');
     systemEntries.push({path:dir+name.toLowerCase(),data,mode:name.endsWith('.XQTB')?0o755:0o644});
@@ -71,5 +79,5 @@ for(const [name,capacityBytes,files] of [
 
 const system=fs.readFileSync(path.join(build,`system-${variant}.ext2`));
 const image=require('./tools/boot-image').publish(targetImage,boot,loader,kernel,system);
-fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({remote:process.argv[10]?.toLowerCase()==='true',storagePolicy,imageBytes:image.length,systemUuid:system.subarray(1128,1144).toString('hex'),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'PAVONIS',version,bits:32,interface:'PAVONIS CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:parseInt(bss[1],16),sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
+fs.writeFileSync(path.join(build,`manifest-${variant}.json`),JSON.stringify({remote:process.argv[10]?.toLowerCase()==='true',storagePolicy,imageBytes:image.length,systemUuid:system.subarray(1128,1144).toString('hex'),serialLog:(process.argv[6]||'').toLowerCase()==='true',debugLog:(process.argv[5]||'').toLowerCase()==='true',ext2System:true,name:'PAVONIS',version,bits:32,interface:'PAVONIS CLI / ShellBridge',filename,kernelBytes:kernel.length,bssEnd:kernelLayout.end,sha256:crypto.createHash('sha256').update(image).digest('hex'),files:manifest},null,2)+'\n');
 console.log(`Built ${filename}: native 32-bit kernel ${kernel.length} bytes, ext2 system image`);

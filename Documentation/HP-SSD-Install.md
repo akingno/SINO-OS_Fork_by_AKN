@@ -56,6 +56,14 @@
 
 维护盘已卸载，临时 root 串口已关闭。保留两只独立 U 盘和 Windows 的备份。此后正常使用无需插盘；在 pvsh 本地输入 exit 并等到 HP SAFE TO POWER OFF 后再关机。
 
+## 16.1 实机更新
+
+2026-12-31 将 HP 6730b 内置 SSD 从 hp-20261231-032150-7cced3a7 更新至 **hp-20261231-204425-e0dfad4f**。同源码的救援构建为 hp-20261231-204326-3bca5c02，两个构建均已按 ID 归档并验证。部署镜像 SHA-256 为 `1852ddc5f3cf2cdda0c3f75da78ee2af5d532397870bfda50e2fbec02d8931c4`。QEMU 私盘演练 18/18，串口专项 9/9。保留实际部署构建及其 SDK，重新构建会改变目录认证密钥。
+
+本次记录位于 `Build Output/hardware/161-e0dfad4f/`。Debian 维护环境下核对 ATA 身份、布局、UUID、未挂载和无交换区。prefix.bin 和 p2.bin 分别为本次更新前 1835008 字节启动区及完整 1 GiB P2 备份。Windows 复核摘要、文件清单与内存试写结果后，经机主确认按 plan/plan.json 写入并逐段同步读回。启动区更新后 SHA-256 为 `8748219d5d1dfdafad621388f192f182f80117a3f70d1ef8ff8eca592bad68c4`。MBR 字节 440–511 和 P2 摘要未变，P1/P2 写前、写后 e2fsck -fn 均通过。该备份早于应用安装，下次更新须重新备份。
+
+两次无 USB 启动均为 1024×768，系统 UUID 为 6058d9f9feb224bdad77ec859b71bec2，P2 可写。串口记录见 ssd/，应用及符号见 v1/、v2/。同一次开机通过协议 2 安装 hello-dev 两版，各 16280 字节，传输分别耗时 1950、1981 ms，均无重传。每次由机主在 HP 确认。依次运行 /installed/hello-dev.xqtb 得到 v1、v2，手动选回第 1 版得到 v1。冷启动仍为代次 3、选中 1、保留 2，输出 v1，四次退出码均为 0。原四份文件和新增的 /home/user/hp14/check161-e0dfad4f.txt 冷启动读回一致。
+
 ## 下次更新前的离线准备
 
 在 Windows 仓库根目录运行[离线分段工具](../Source%20Code/tools/hardware/prepare-update.js)。它读取已有备份和构建文件，先按构建 ID [归档并校验](Development.md#preserve-a-hardware-build)，再生成本地分段和计划，不连接 HP，也不写 SSD。归档失败时保留原构建，不能继续部署。工具能检查备份内部是否一致，无法证明备份来自此刻的目标盘。

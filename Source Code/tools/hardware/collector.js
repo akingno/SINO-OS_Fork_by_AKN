@@ -14,7 +14,10 @@ fs.writeFileSync(file('serial.bin'),'');
 const link=new Link(meta.buildId,b=>child.stdin.write(b.toString('base64')+'\n'),b=>{
     fs.appendFileSync(file('serial.bin'),b);event('data',b.length);offset+=b.length;
     process.stdout.write(b.toString('latin1').replace(/[^\x20-\x7e\r\n\t]/g,'?'));
-},(direction,{session,id,type,seq,body,flags})=>log('frames',{direction,session:session?.toString('hex'),id,type,seq,flags,bytes:body?.length}));
+},(direction,{session,id,type,seq,body,flags})=>{
+    if(direction==='local') child.stdin.write('?\n');
+    log('frames',{direction,session:session?.toString('hex'),id,type,seq,flags,bytes:body?.length});
+});
 function publish(to,bytes,replace){
     const tmp=path.join(path.dirname(to),'.pavonis-'+crypto.randomUUID());
     const fd=fs.openSync(tmp,'wx');
@@ -30,10 +33,12 @@ async function handle(line,current){
     try{
         q=JSON.parse(Buffer.from(line,'base64').toString());
         const {op,arg,local,replace}=q;
-        if(!['get','put','command'].includes(op)||typeof arg!=='string')throw Error('invalid request');
-        if(op!=='command' && (!path.isAbsolute(local)||local.startsWith('\\\\')))throw Error('expected local absolute path');
+        if(!['get','put','command','capabilities','inspect','install','versions','select','uninstall'].includes(op)||typeof arg!=='string')throw Error('invalid request');
+        if(['put','get','install'].includes(op) && (!path.isAbsolute(local)||local.startsWith('\\\\')))throw Error('expected local absolute path');
         if(op==='get'&&!replace&&fs.existsSync(local))throw Error('destination exists');
         let data;
+        if(op==='install') data={...require('./deploy').artifact(local),expected:q.expected,candidate:q.candidate};
+        if(op==='select'||op==='uninstall') data={name:q.name,expected:q.expected,target:q.target};
         if(op==='put'){
             const fd=fs.openSync(local,'r');
             try{

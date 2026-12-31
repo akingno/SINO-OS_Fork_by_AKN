@@ -18,20 +18,35 @@ node 'Source Code/tools/build-xqtb.js' --all
 
 独立应用只引入公开 SDK 和自身代码。系统程序单独构建时还有[各自的私有输入](user-platform.md#系统程序单目标构建)。构建不会更新运行中的系统卷。
 
-单程序输出为 `Build Output/dev/runs/xqtb-<编号>/apps/hello/hello.xqtb`，批量输出在独立轮次的 `apps/all/`。取本次命令打印的目标目录，后续构建不会覆盖上一轮。个人文件请另存。检查文件时直接用 readelf、nm 或 GDB 打开 .xqtb。完整 DWARF 在同名 .debug 中，另有链接映射、段摘要和 readelf 报告。manifest.json 记录输入清单摘要、源文件和交付文件 SHA256，inputs.sha256、flags.txt、versions.txt 保存具体输入、编译参数与工具版本。
+单程序输出为 `Build Output/dev/runs/xqtb-<编号>/apps/hello/hello.xqtb`，批量输出在独立轮次的 `apps/all/`。取本次命令打印的目标目录，后续构建不会覆盖上一轮。个人文件请另存。检查文件时直接用 llvm-readelf、llvm-nm 或 GDB 打开 .xqtb。完整 DWARF 在同名 .debug 中，另有链接映射、段摘要和 llvm-readelf 报告。manifest.json 记录输入清单摘要、源文件和交付文件 SHA256，inputs.sha256、flags.txt、versions.txt 保存具体输入、编译参数与工具版本。
 
-Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 端需要 bash、tar、Clang/LLD、宿主 C++ 开发库、NASM、Binutils，专项还使用 GDB。批量构建只调用一次 WSL，使用默认用户的临时目录，无需盘符映射或 root。原生 Linux 可用 Node 和相同 Debian 工具直接运行。宿主校验器使用本机 C++ 库，目标程序只使用项目 SDK。
+Windows 端需要 Node、tar.exe 和 WSL 中名为 Debian 的发行版。Debian 端需要 bash、tar、Clang/LLD、libc++-19-dev, libc++abi-19-dev, libclang-rt-19-dev, libunwind-19-dev、NASM、LLVM 19，专项还使用 GDB。批量构建只调用一次 WSL，使用默认用户的临时目录，无需盘符映射或 root。原生 Linux 可用 Node 和相同 Debian 工具直接运行。宿主校验器使用本机 C++ 库，目标程序只使用项目 SDK。
 
 - 在 `Source Code/apps/` 添加 `name.cpp` 或 `name/`，后者编译该目录第一层全部 .cpp，头文件可放在子目录。无需登记。名称限 1–26 个小写 ASCII 字母、数字、下划线或连字符，首字符为字母。拒绝系统程序、测试夹具和应用之间的重名，以及 Windows 设备名、entry、runtime 和 all。
 - 参考 [hello.cpp](../apps/hello.cpp)。推荐 `extern "C" int main()`。同时支持已有的 C++ main 无参、argc/argv 或 argc/argv/envp 形式。入口调用 pavonis_startup，按现有启动向量传参，返回值交给 SYS_EXIT。工作线程沿用 SDK 的 pavonis_thread_start。pvsh-bridge 和 hello-fixture 分别是测试 Shell 变体和旧的 hello 探针。
 - Clang 使用 i386 裸机目标、4 字节调用栈对齐、x87 和 4 KiB 栈探测。LLD 直接生成静态 ELF32。PT_NOTE 的 owner 是 Pavonis，type 和 ABI 均为 1。GDB 可能提示 .note.pavonis 位于 LOAD 外，因首个文件页仅供校验。调试符号和反汇编仍可使用。
 - [共享校验器](../src32/task/xqtb.h) 仅读首个文件页，以完整文件长度检查段范围。RX 起始地址为 0x40000000，文件和内存长度相同。可选 RW 段允许纯 BSS。段地址与文件偏移都按 4096 对齐。符号表和节名由宿主另查，内核不依赖它们。缺少 Pavonis 声明、动态链接或不支持的程序头均拒绝。
 
+## 选择 SDK 与独立应用
+
+在仓库根目录用 PowerShell 导出当前 SDK，然后指定一个包含 `hello.cpp` 或 `hello/` 的源码目录。下面使用仓库示例，外部项目只需替换 `--apps` 的目录。
+
+```powershell
+$builder = 'Source Code/tools/build-xqtb.js'
+$sdk = node $builder --export-sdk
+node $builder hello --sdk $sdk --apps 'Source Code/apps' --requires streams
+```
+
+- `--export-sdk` 在独立轮次保存公开头、静态运行库源码、入口与链接脚本、共享声明和 sdk.json。用对应系统构建的清单核对 sdkSha256。仅使用可信 SDK，摘要只能检查一致性。
+- `--sdk` 和 `--apps` 省略时使用工作树中的 SDK 和 apps。目录按名称选取，其他应用不会被编译。显式 `--all` 会编译整批发现的目标，适合开发检查。
+- `--requires` 可重复。每项用小写字母开头，其余字符为小写字母、数字、点、下划线或连字符。该项声明额外平台能力，默认空列表。能力协商和授权在后续阶段实施。
+- 单目标应用目录的 inputs/ 保存实际暂存的输入。manifest.json 的 files 项包含名称、i386、ELF32、校验器读取的 Note ABI、能力列表、源码与 SDK 摘要、字节数和内容 SHA256。buildId 是这些字段的确定性摘要，重复构建相同内容可得到同一身份。系统版本号不参与判断。调试文件、参数及源码留在宿主，16.1a 尚未提供安装命令。
+
 ## 打包与运行
 
-在仓库根目录用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly` 构建普通镜像，或用 `启动开发版.cmd` 构建并启动。内核仍由 Windows 工具链生成。用户程序统一经 tools/build-user.js 调用 WSL Debian，无需在客户机安装工具。
+在仓库根目录用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 -BuildOnly` 构建普通镜像，或用 `启动开发版.cmd` 构建并启动。内核由 WSL Debian 的 Clang 编译，Windows LLD 链接。用户程序统一经 tools/build-user.js 调用 WSL Debian，无需在客户机安装工具。
 
-系统程序放在 /boot，示例和自建应用放在 /apps。输入 hello、hello.xqtb 或 /apps/hello.xqtb 都可看到 Hello, Pavonis!。含斜杠的路径按原样查找。裸命令按 PATH 目录顺序查原名，无扩展名时在同一目录再试 .xqtb。数据卷禁止执行。
+系统程序放在 /boot。仅 [注册表](../tools/user-programs.js) 的 bundled 项会装入 /apps，目前为 hello。普通独立应用不随系统编译、装卷，也不计入系统源码指纹。输入 hello、hello.xqtb 或 /apps/hello.xqtb 都可看到 Hello, Pavonis!。含斜杠的路径按原样查找。裸命令按 PATH 目录顺序查原名，无扩展名时在同一目录再试 .xqtb。数据卷禁止执行。
 
 XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量。入口文件见 user/platform/runtime/elf/entry.asm，脚本见 user/platform/runtime/elf/linker.ld。标准 PT_NOTE 中 namesz=8，名称含结尾 NUL，descsz=4，描述为小端 ABI 版本。加载器只映射 PT_LOAD，按 p_filesz 复制并把末页剩余字节清零，整页 BSS 在首次访问时分配。程序必须装入 [0x40000000, 0x80000000)，实际容量受可用内存约束。旧格式或依赖已变更接口的程序须重编译。交付文件保留 .symtab 和 .strtab，Shell 仅在能确认故障函数时显示原始符号名。[崩溃报告与日志](crash-reports.md) 说明如何使用同一构建的调试文件定位源代码。
 
@@ -167,3 +182,19 @@ XQTB 是静态 i386 ELF32 ET_EXEC，使用 Pavonis 系统调用和启动向量�
 - [shell-editing.md](shell-editing.md) — 行编辑
 - [text-console.md](text-console.md) — 开机文字控制台
 - [boot-image.md](boot-image.md) — 启动镜像布局
+
+## Serial deployment on development targets
+
+Use the exact remote build's `sdk` directory. It carries the SDK input digest, the runtime object from the system build, compiler flags, tool versions and linker script. The standalone builder still compiles the supplied runtime sources. Keep the returned directory with its manifest and symbols.
+
+~~~powershell
+$app = node 'Source Code/tools/build-xqtb.js' hello-dev --apps $sources --sdk "$build\sdk" --requires streams
+.\hardware.ps1 -RunDirectory $run -Capabilities -Json
+$id = [guid]::NewGuid().ToString('N')
+.\hardware.ps1 -RunDirectory $run -Install $app -OperationId $id -Json
+.\hardware.ps1 -RunDirectory $run -Inspect $id -Json
+~~~
+
+Here `$sources` contains hello-dev.cpp, `$build` identifies the remote image, and `$run` is the current serial capture. A trusted direct cable and physical confirmation are required. See [the operator guide](../../Documentation/Serial-Remote.md#应用安装). An installed app can run via `/installed/hello-dev.xqtb` and remains selected after a clean reboot of the same image. Run interactive programs on the target keyboard.
+
+The protocol reports i386 ELF32, Note ABI 1, the current boot discriminator and a per-transfer capacity estimate. Features are streams, files-v2, terminal and threads. Requirements describe compatibility only. The system build ID, application build ID, SDK fingerprint and content hash are separate. Deployment protocol 2 supports -Candidate, -Versions, -SelectApp and -Uninstall. Read generation before updating and pass it with -ExpectedGeneration. The revision identifies an installed payload, while generation also advances on selection and removal. A lost reply calls for a receipt query before any retry.

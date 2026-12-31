@@ -1,5 +1,6 @@
 #if defined(PAVONIS_SHELL_BRIDGE) || defined(SELFTEST)
 #include "kernel.h"
+#include "vfs/installed.h"
 #include "uart.h"
 #include "task/kernel_wait.h"
 #include "klog.h"
@@ -244,6 +245,11 @@ static int command(Context* c,int argc,char** argv) {
     if (argc != 2 || !parse_number(argv[1], &pid) || !task::testProtectReclaimHarness(pid)) { return error(out, cmd, "expected live sessionless brokerqa harness PID"); }
     return 0;
   }
+#ifdef PAVONIS_SHELL_BRIDGE
+  if (streq(cmd, "installtest") && argc == 2) {
+    num(out,(u32)-(i32)vfs::installed::probe(argv[1])); put(out,"\n"); return 0;
+  }
+#endif
   if (streq(cmd, "mmtest-watermark")) {
     if (argc == 2 && streq(argv[1], "reset")) {
       mmtest::restoreWatermarks();

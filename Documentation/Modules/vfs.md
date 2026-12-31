@@ -27,6 +27,7 @@
 
 ## 开发约束与补充说明
 
+- 开发镜像的 /installed 使用 src32/vfs/installed.cpp、catalog.inc 和 node.cpp。只读视图固定已封存的 P2 节点，写入、删除、重命名与 Stage 替换都要走节点变更检查。见 [执行来源](../../Source%20Code/docs/file-objects.md#installed-execution-view)。选 test-installed.js 5 项和 test-vfs.js concurrency 12 项。远程版的目录提交与恢复另选 test-boot.js --remote 的 versions 和 install-errors。
 - 正式 VFS 为 ext2：活节点按需分配，16 个挂载，名称 255 字节、路径缓冲 4096（含 NUL）；长度/位置 u64，单次 I/O 64 KiB。Stage 替换 inode；目录提交要求 FS_COMMIT。旧 RAM 节点树、整文件 syscall、v1 结构/SDK 和 SINODSK1 快照已删除，旧编号拒绝。
 
 - 新目录 v2 为 40 字节页头、24 字节记录头，名称/NUL/补零按 8 字节对齐，最长记录 280 字节。每页一次 `BackendOps.iterate`，由 `DirectorySink` 限制最多读取 64 KiB 目录数据；提交记录或跳过空槽的内部位置严格前进。页满、扫描额度不足或出错时先返回已验证的安全前缀。枚举无需逐项 stat/load，SDK 对 Again 最多自动重试两次。所有正式调用者只执行 v2。

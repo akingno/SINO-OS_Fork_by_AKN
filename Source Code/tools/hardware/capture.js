@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'), path=require('node:path'), assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
-const {tool}=require('../host-tools');
+const {llvm}=require('../host-tools');
 const hash=require('../hash-file');
 const {decode}=require('../decode-crash');
 const json=file=>JSON.parse(fs.readFileSync(file,'utf8'));
@@ -63,8 +63,9 @@ function analyze(dir) {
             } else {
                 assert(verified('kernel-normal.exe'),'Missing or mismatched kernel symbols');
                 const addresses=item.frames.map((pc,i)=>'0x'+(Number(pc)-(i||item.software?1:0)).toString(16));
-                const lines=execFileSync(tool('addr2line'),['-f','-C','-e',path.join(dir,'kernel-normal.exe'),...addresses],
+                const lines=execFileSync(llvm('llvm-addr2line'),['-f','-C','-e',path.join(dir,'kernel-normal.exe'),...addresses],
                     {encoding:'utf8',windowsHide:true,timeout:10000}).trimEnd().split(/\r?\n/);
+                if (lines.length!==2*addresses.length) throw Error("Incomplete llvm-addr2line response");
                 item.decoded=item.frames.map((pc,i)=>pc+' '+lines[2*i]+' '+lines[2*i+1]).join('\n');
             }
         } catch(e){item.error=e.message;}

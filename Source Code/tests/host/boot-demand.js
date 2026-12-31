@@ -81,9 +81,9 @@ exports.tests=({run,read,image,dir,root,report})=>{
             await run('channel','ide',[[3,data(),true]],'read-write',['cp /boot/hbtail copy','pvsh:~ $ cp'],disk,{
                 async observe({q,log,until,execute,type,screen,memory}){
                     await execute('cat copy','tail-marker-9387');
-                    const symbols=execFileSync(require('../../tools/host-tools').tool('nm'),['-n',path.join(dir,'kernel-normal.exe')],{encoding:'utf8',windowsHide:true});
+                    const {address}=require('../../tools/kernel-pe').symbols(path.join(dir,'kernel-normal.exe'));
                     async function value(name){
-                        const addr=symbols.match(new RegExp('^([0-9a-f]+) [A-Za-z] _'+name+'$','mi'))[1];
+                        const addr=address('_'+name).toString(16);
                         return (await memory('0x'+addr,4,'counter.bin')).readUInt32LE();
                     }
                     const offset=log().length,pins=await value('ext2_inode_pins');

@@ -120,6 +120,8 @@ async function main(args) {
         assert.deepEqual(fs.readFileSync(path.join(directory,name)),fs.readFileSync(path.join(__dirname,source)));
     }
     const probeNames = ['EXT2QA','TERMTEST','PIPETEST','FSTEST','CLITEST','COMPTEST','POLTEST','PROBE','FAULT','IOFAULT','SPIN','UDFAULT','BROKERQA','HEAPTEST','IMAGEPROBE','RECLAIM'].map(n => n + '.XQTB');
+    assert.deepEqual(manifest.files.filter(f=>f.path.startsWith('/apps/')).map(f=>f.path).sort(),
+        require('../../tools/user-programs').programs(false).bundled.map(([name])=>'/apps/'+name+'.xqtb').sort());
     assert(manifest.files.some(f=>f.path==='/apps/hello.xqtb' &&
         Buffer.from(f.payload,'base64').readUInt32LE(0)===0x464c457f));
     assert(!manifest.files.some(f=>f.path.startsWith('/boot/elf-') || f.name==='HELLO-FIXTURE.XQTB'));

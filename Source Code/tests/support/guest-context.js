@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const {execFileSync} = require('node:child_process');
-const host = require('../../tools/host-tools');
+const pe=require('../../tools/kernel-pe');
 const {createCaseRecorder} = require('./case-recorder');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -13,11 +12,9 @@ function createGuest(context) {
     const {directory, build, job, qmp, channel, report, guestLog} = context;
     const symbolFile = path.join(path.dirname(directory), 'kernel-normal.exe');
     assert.equal(hash(symbolFile), build.symbolsSha256, 'matching symbol snapshot');
-    const symbols = {};
-    for (const line of execFileSync(host.tool('nm'), ['-n', symbolFile],
-        {encoding:'utf8', windowsHide:true}).split('\n')) {
-        const match = line.match(/^([0-9a-f]+) [A-Za-z] _(\w+)\s*$/);
-        if (match) symbols[match[2]] = parseInt(match[1], 16);
+    const table=pe.symbols(symbolFile), symbols=Object.create(null);
+    for (const name of table.names) {
+        if (/^_\w+$/.test(name)) Object.defineProperty(symbols,name.slice(1),{get:()=>table.address(name)});
     }
     // Fail visibly when this private inspection adapter needs updating.
     const objectHeader = fs.readFileSync(path.join(__dirname, '../../src32/object.h'), 'utf8');

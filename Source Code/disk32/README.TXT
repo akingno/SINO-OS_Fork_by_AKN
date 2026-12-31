@@ -17,5 +17,5 @@ The host launcher stores personal data in Data/data-ext2.img.
 The VGA text display supports ASCII; UTF-8 file data remains supported.
 
 This custom C++/assembly OS is not compatible with Windows, Linux or DOS programs.
-Tools include NASM, GCC/Binutils, Node.js and QEMU; firmware is SeaBIOS/VGA BIOS.
+Tools include NASM, Clang/LLD, LLVM-MinGW, Node.js and QEMU; firmware is SeaBIOS/VGA BIOS.
 See /boot/license.txt and /boot/sources.txt for licensing and source information.

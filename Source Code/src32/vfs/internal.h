@@ -67,7 +67,7 @@ struct Node {
   NodeKind kind;
   ReferenceCount refs;
   u32 cwd_pins;
-  bool changing, loading, deleted;
+  bool changing, loading, deleted, sealed;
   Mutex mutex;
 };
 struct Registry {
@@ -139,7 +139,7 @@ struct Access {
 // Locked helpers are only called with the operation's explicit lock set.
 Status lookup_locked(const NodeRef&, Name, NodeRef&);
 Status stat_locked(const NodeRef&, NodeStat&);
-Status prepare_change_locked(const NodeRef&, ChangeKind, ChangeTicket&);
+Status prepare_change_locked(const NodeRef&, ChangeKind, ChangeTicket&, bool retiring = false);
 Status check_observation_locked(const Observation&);
 Status directory_move_status_locked(const PathRef&, const PathRef&);
 Status namespace_root_locked(PathRef&);

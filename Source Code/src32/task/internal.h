@@ -1,6 +1,9 @@
 #ifndef PAVONIS_TASK_INTERNAL_H
 #define PAVONIS_TASK_INTERNAL_H
 #include "task.h"
+#if PAVONIS_REMOTE
+#include "../vfs/vfs.h"
+#endif
 #include "../mm/paging.h"
 #include "kernel_stack.h"
 #include "limits.h"
@@ -188,6 +191,9 @@ struct Process {
   TerminationSource terminationSource;
   u32 directory;
   vfs::WorkingDirectory* cwd;
+#if PAVONIS_REMOTE
+  vfs::NodeRef installedImage;
+#endif
   u32 parentPid, sessionManager, sessionId, startedTick;
   CalendarTime started;
   u64 retiredCycles, childCycles, userSamples, kernelSamples;

@@ -21,6 +21,9 @@ void initialize_startup();
 bool finish_hp();
 #endif
 int workspace_status();
+#if PAVONIS_REMOTE
+u64 install_capacity();
+#endif
 u32 workspace_candidates();
 bool system_node(const NodeStat&);
 bool trusted_program(const NodeStat&, const char* absolute);

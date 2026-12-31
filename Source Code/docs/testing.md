@@ -42,8 +42,8 @@ node 'Source Code/tests/host/test-boot.js' 'Build Output/dev/runs/<本轮构建�
 
 ## 环境要求
 
-- **宿主**：Windows，WSL Debian（见 [用户程序构建](app-dev-guide.md)），GCC/GNU Binutils（能生成 i386 目标），Node.js，源码包含 NASM 3.02
-- **环境变量**：`PAVONIS_TOOLCHAIN`（GCC bin 目录）、`PAVONIS_QEMU_DIR`（QEMU 目录）
+- **宿主**：Windows，WSL Debian（见 [用户程序构建](app-dev-guide.md)），Clang/LLD、Windows LLVM-MinGW，Node.js，源码包含 NASM 3.02
+- **环境变量**：`PAVONIS_LLVM`（Windows LLVM-MinGW 目录）、`PAVONIS_QEMU_DIR`（QEMU 目录）
 - **客户机**：32 位 x86，4096 MiB RAM、单核，标准 VGA 文字模式，PS/2，BIOS/MBR，ATA IDE
 - **重新生成 ext2 样本**：WSL Debian（已验证 e2fsprogs 1.47.2），需要 loop 挂载权限、e2fsprogs、util-linux、coreutils/findutils、Perl、acl、attr；脚本在 `/root` 私有目录创建稀疏文件，不操作实体盘。ACL 样本使用 ext4 驱动挂载 ext2 格式。只读样本解析可使用仓库压缩样本离线验证；Linux 互操作、fsck 和非清洁盘恢复检查要求 WSL；命令与二进制清单格式见 [ext2 专项](../tests/host/ext2-system/README.md)。
 
@@ -183,7 +183,7 @@ Shell 等待专项需要同次目录中的 `kernel-normal.exe`。没有匹配构
 
 ### 可写 ext2 的 Linux 验收环境
 
-B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项（先 --list），生成 ext2 结构使用 Windows/Node，用户程序编译需要 WSL Debian；此专项还需要现有 GCC、WSL Debian root、e2fsprogs 和 drvfs 挂载权限。`tests/host/ext2/image/test.js` 仅挂载本轮私有输出目录，执行 `e2fsck -fn`，返回非零即失败，不修复、不挂载镜像、不修改用户数据盘。本轮保存检查脚本、Linux 版本、各镜像 fsck 日志及 SHA256。生成格式和容量边界见 [ext2-images.md](ext2-images.md)。
+B0 镜像生成验收为稳定 `node 'Source Code/tests/host/test-ext2.js' image '<本轮构建目录>'` 8 项（先 --list），生成 ext2 结构使用 Windows/Node，用户程序编译需要 WSL Debian；此专项的宿主程序还需要 Windows LLVM-MinGW、WSL Debian root、e2fsprogs 和 drvfs 挂载权限。`tests/host/ext2/image/test.js` 仅挂载本轮私有输出目录，执行 `e2fsck -fn`，返回非零即失败，不修复、不挂载镜像、不修改用户数据盘。本轮保存检查脚本、Linux 版本、各镜像 fsck 日志及 SHA256。生成格式和容量边界见 [ext2-images.md](ext2-images.md)。
 
 稳定 `node 'Source Code/tests/host/test-ext2.js' write`（20 项）、`write-faults`（8 项）与 `write-order`（14 项）需要本机 WSL Debian、root 运行权限、e2fsprogs（mke2fs/e2fsck/debugfs）、util-linux、acl/attr、Perl 基础解释器和 coreutils（含 sha256sum）。先对同一组加 `--list`。不自动安装软件或修改 WSL 配置；缺少环境即失败，不降为 PAVONIS 自读自写。
 
